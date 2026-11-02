@@ -758,7 +758,7 @@ fn fix_text_edits(
             &mut edits,
             &mut edits_capacity,
             TextEdit {
-                new_text: Cow::Owned(request.copy_temporary_text(&edit.replacement)?),
+                new_text: Cow::Owned(request.copy_prepaid_text(&edit.replacement)?),
                 range: Range::from_points(start, end),
             },
         )?;
@@ -775,8 +775,8 @@ fn fix_code_action(
     fix: &FixIt,
     edits: Vec<TextEdit<'static>>,
 ) -> Result<CodeAction, QueryError> {
-    let message = request.copy_temporary_text(&entry.diagnostic.message)?;
-    let title = request.copy_temporary_text(&fix.message)?;
+    let message = request.copy_prepaid_text(&entry.diagnostic.message)?;
+    let title = request.copy_prepaid_text(&fix.message)?;
     let (diagnostic_start, diagnostic_end) = positions.utf16_span(entry.diagnostic.span)?;
     let uri = uri_for_with_request(request, path, document_uris)?;
     admit_temporary_lsp_scalar(request)?;

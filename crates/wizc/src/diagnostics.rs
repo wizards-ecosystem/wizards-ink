@@ -8,7 +8,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
-use crate::span::Span;
+use crate::span::{At, Span};
 
 const EXCERPT_WIDTH: usize = 100;
 
@@ -135,12 +135,6 @@ pub(super) enum PositionColumns {
     Utf16,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct SourcePosition {
-    pub(super) line: u32,
-    pub(super) column: u32,
-}
-
 #[derive(Debug)]
 struct WideCharacter {
     start: u32,
@@ -226,7 +220,7 @@ impl SourceIndex {
         budget: &dyn Budget,
         offset: u32,
         columns: PositionColumns,
-    ) -> Result<Option<SourcePosition>, CompilerError> {
+    ) -> Result<Option<At>, CompilerError> {
         budget.work(1)?;
         if offset > self.length {
             return Ok(None);
@@ -253,7 +247,7 @@ impl SourceIndex {
         budget.work(1)?;
         budget.nodes(1)?;
         budget.poll()?;
-        Ok(Some(SourcePosition { line, column }))
+        Ok(Some(At { line, column }))
     }
 
     pub(super) fn offset(
@@ -311,6 +305,12 @@ impl SourceIndex {
         }
         budget.poll()?;
         Ok(Some(offset))
+    }
+
+    pub(super) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        self.charge_retirement_walk(budget)?;
+        drop(self);
+        Ok(())
     }
 
     pub(super) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
@@ -499,7 +499,7 @@ impl SourceWithRequest<'_, '_> {
             .render_into_answer(self.request, diagnostic, output)
     }
 
-    pub fn retire_with_request(self) -> Result<(), CompilerError> {
+    pub fn retire(self) -> Result<(), CompilerError> {
         let request = self.request;
         self.source
             .index

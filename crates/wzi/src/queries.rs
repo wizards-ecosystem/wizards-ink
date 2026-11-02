@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use wizc::api::{At, FileDiagnostic, ProgramView, Session, SourcePositions};
+use wizc::api::{FileDiagnostic, ProgramView, Session, SourcePositions};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::span::At;
 
 use crate::compiler::{
     admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,

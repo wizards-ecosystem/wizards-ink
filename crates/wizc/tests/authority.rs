@@ -19,9 +19,9 @@ fn any_session(source: &str) -> Session {
     Session::from_modules(modules, 0).unwrap()
 }
 
-fn point(source: &str, offset: usize) -> wizc::api::At {
+fn point(source: &str, offset: usize) -> wizc::span::At {
     let prefix = &source[..offset];
-    wizc::api::At {
+    wizc::span::At {
         line: prefix.bytes().filter(|byte| *byte == b'\n').count() as u32,
         column: prefix.rsplit('\n').next().unwrap().chars().count() as u32,
     }

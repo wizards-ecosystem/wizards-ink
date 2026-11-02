@@ -61,7 +61,7 @@ pub(super) fn check(
                 let report =
                     wizc::api::sarif_report_with_request(&request, &found, &session.modules)?;
                 output.stdout().push_json_pretty(&report)?;
-                report.retire_with_request()?;
+                report.retire()?;
                 output.stdout().push_str("\n")?;
             }
             Format::Json => {
@@ -146,7 +146,7 @@ fn render_diagnostics_into_with_request<'request, 'source>(
         let changed = current.is_none() || !request.text_eq(current_file, &entry.file)?;
         if changed {
             if let Some(prepared) = current.take() {
-                prepared.retire_with_request()?;
+                prepared.retire()?;
             }
             let source = session
                 .source_with_request(request, &entry.file)?
@@ -163,7 +163,7 @@ fn render_diagnostics_into_with_request<'request, 'source>(
         output.push_str("\n\n")?;
     }
     if let Some(prepared) = current {
-        prepared.retire_with_request()?;
+        prepared.retire()?;
     }
     request.poll()
 }

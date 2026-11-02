@@ -22,3 +22,10 @@ impl Span {
         &source[self.start as usize..self.end as usize]
     }
 }
+
+/// A point in a file, as an editor thinks of it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+pub struct At {
+    pub line: u32,
+    pub column: u32,
+}

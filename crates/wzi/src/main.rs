@@ -530,8 +530,8 @@ fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn zero_based_at(line: u32, column: u32) -> wizc::api::At {
-    wizc::api::At {
+fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
+    wizc::span::At {
         line: line - 1,
         column: column - 1,
     }

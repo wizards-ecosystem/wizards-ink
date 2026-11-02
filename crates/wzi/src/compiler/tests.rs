@@ -54,13 +54,13 @@ fn malformed_unknown_duplicate_and_noninteger_limits_are_refused() {
 #[test]
 fn temporary_text_methods_preserve_empty_and_nonempty_owner_boundaries() {
     let empty = CompilerRequest::new(CompilerProfile::default());
-    assert_eq!(empty.copy_temporary_text("").unwrap(), "");
+    assert_eq!(empty.copy_prepaid_text("").unwrap(), "");
     assert_eq!(empty.format_temporary_text(format_args!("")).unwrap(), "");
     assert_eq!(empty.usage(), CompilerUsage::default());
     empty.try_publish().unwrap();
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let measured_text = measured.copy_temporary_text("x").unwrap();
+    let measured_text = measured.copy_prepaid_text("x").unwrap();
     assert_eq!(measured_text, "x");
     let usage = measured.usage();
     assert!(usage.work > 0);
@@ -77,7 +77,7 @@ fn temporary_text_methods_preserve_empty_and_nonempty_owner_boundaries() {
         .validate()
         .unwrap(),
     );
-    let exact_text = exact.copy_temporary_text("x").unwrap();
+    let exact_text = exact.copy_prepaid_text("x").unwrap();
     assert_eq!(exact_text, "x");
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
@@ -92,7 +92,7 @@ fn temporary_text_methods_preserve_empty_and_nonempty_owner_boundaries() {
         .validate()
         .unwrap(),
     );
-    let error = one_under.copy_temporary_text("x").unwrap_err();
+    let error = one_under.copy_prepaid_text("x").unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));
 }

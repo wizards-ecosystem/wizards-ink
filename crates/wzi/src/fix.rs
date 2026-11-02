@@ -71,8 +71,8 @@ fn original_modules(
             None
         } else {
             Some((
-                request.copy_temporary_text(&module.path)?,
-                request.copy_temporary_text(&module.source)?,
+                request.copy_prepaid_text(&module.path)?,
+                request.copy_prepaid_text(&module.source)?,
             ))
         };
         originals.push(request, original)?;
@@ -147,7 +147,7 @@ fn formatted_modules(
                 if request.text_eq(&source, &module.source)? {
                     charge_owned_text_retirement_walk(request, &source)?;
                 } else {
-                    let path = request.copy_temporary_text(&module.path)?;
+                    let path = request.copy_prepaid_text(&module.path)?;
                     formatted.push(request, (path, source))?;
                 }
             }
@@ -214,9 +214,9 @@ fn changed_modules(
         let old_path = project::copy_path_with_request(request, Path::new(old_path))?;
         let new_path = project::copy_path_with_request(request, Path::new(&module.path))?;
         let path = project::module_path_text_with_request(request, &new_path)?;
-        let shown = request.copy_temporary_text(path)?;
-        let original = request.copy_temporary_text(old_source)?;
-        let source = request.copy_temporary_text(&module.source)?;
+        let shown = request.copy_prepaid_text(path)?;
+        let original = request.copy_prepaid_text(old_source)?;
+        let source = request.copy_prepaid_text(&module.source)?;
         changes.push(
             request,
             CommitChange {
@@ -299,7 +299,7 @@ fn pending_machine_fixes(
             charge_owned_text_retirement_walk(request, &patched)?;
             continue;
         }
-        let path = request.copy_temporary_text(&module.path)?;
+        let path = request.copy_prepaid_text(&module.path)?;
         pending.push(request, (path, patched))?;
     }
     Ok(pending)
@@ -347,8 +347,8 @@ fn apply_workspace_change(
         };
         let module = &modules[index];
         let stem = project::module_stem_text_with_request(request, Path::new(&rename.new_file))?;
-        let name = request.copy_temporary_text(stem.unwrap_or(&module.name))?;
-        let source = request.copy_temporary_text(&module.source)?;
+        let name = request.copy_prepaid_text(stem.unwrap_or(&module.name))?;
+        let source = request.copy_prepaid_text(&module.source)?;
         project::admit_module_data_owner(request)?;
         let next =
             project::analyze_source_with_request(request, db, &name, &rename.new_file, source)?;

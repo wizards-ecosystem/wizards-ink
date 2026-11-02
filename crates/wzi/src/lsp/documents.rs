@@ -100,7 +100,7 @@ impl WorkspaceFiles {
                     admit_temporary_lsp_scalar(request)?;
                     request.nodes(1)?;
                     self.seen.insert(key);
-                    let path = request.copy_temporary_text(path)?;
+                    let path = request.copy_prepaid_text(path)?;
                     admit_temporary_lsp_scalar(request)?;
                     request.push_vec(&mut self.files, &mut self.files_capacity, path)?;
                 }
@@ -245,7 +245,7 @@ pub(super) fn prepare_documents(
     };
     match change {
         DocumentChange::Buffer { file, source } => {
-            let source = request.copy_temporary_text(source)?;
+            let source = request.copy_prepaid_text(source)?;
             charge_owned_text_retirement_walk(request, &source)?;
             service.open_buffer_view_prepared_with_request(request, file, &source, prepare)
         }
@@ -375,7 +375,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         };
         charge_lookup(request, key.len())?;
         let uri = match document_uris.get(&key) {
-            Some(uri) => request.copy_temporary_text(uri)?,
+            Some(uri) => request.copy_prepaid_text(uri)?,
             None => to_uri_with_request(request, &file)?,
         };
         charge_lookup(request, key.len())?;
@@ -508,7 +508,7 @@ fn sorted_stale_uris(
         request.work(1)?;
         charge_lookup(request, key.len())?;
         if next_uris.get(key) != Some(uri) {
-            let uri = request.copy_temporary_text(uri)?;
+            let uri = request.copy_prepaid_text(uri)?;
             charge_owned_text_retirement_walk(request, &uri)?;
             admit_temporary_lsp_scalar(request)?;
             request.push_vec(&mut stale_uris, &mut stale_uris_capacity, uri)?;
@@ -640,7 +640,7 @@ fn diagnostic_group<'groups, 'diagnostics>(
     if !by_file.contains_key(key) {
         let required = checked_capacity(request, by_file.len(), 1)?;
         request.reserve_map(by_file, by_file_capacity, required)?;
-        let owned_key = request.copy_temporary_text(key)?;
+        let owned_key = request.copy_prepaid_text(key)?;
         charge_owned_text_retirement_walk(request, &owned_key)?;
         admit_temporary_lsp_collection(request)?;
         admit_temporary_lsp_scalar(request)?;

@@ -455,8 +455,8 @@ fn public_source_positions_have_an_exact_retirement_boundary() {
             .utf16_span(wizc::span::Span::new(0, SOURCE.len() as u32))
             .unwrap(),
         (
-            wizc::api::At { line: 0, column: 0 },
-            wizc::api::At { line: 1, column: 0 }
+            wizc::span::At { line: 0, column: 0 },
+            wizc::span::At { line: 1, column: 0 }
         )
     );
     let before_retirement = measured.usage();
@@ -566,7 +566,7 @@ fn sarif_carries_the_change_a_fix_would_make() {
         serde_json::to_string_pretty(&prepared).unwrap(),
         serde_json::to_string_pretty(&report).unwrap()
     );
-    prepared.retire_with_request().unwrap();
+    prepared.retire().unwrap();
     request.try_publish().unwrap();
     let result = &report["runs"][0]["results"][0];
     let fix = &result["fixes"][0];
@@ -619,7 +619,7 @@ fn sarif_preparation_has_an_exact_storage_boundary() {
     let report = wizc::api::sarif_report_with_request(&baseline, &found, &session.modules).unwrap();
     let required = baseline.usage().storage;
     assert!(required > 0);
-    report.retire_with_request().unwrap();
+    report.retire().unwrap();
     baseline.try_publish().unwrap();
 
     for storage in [required - 1, required] {
@@ -632,7 +632,7 @@ fn sarif_preparation_has_an_exact_storage_boundary() {
         if storage == required {
             let report = result.unwrap();
             assert_eq!(request.usage().storage, required);
-            report.retire_with_request().unwrap();
+            report.retire().unwrap();
             request.try_publish().unwrap();
         } else {
             assert!(matches!(
@@ -652,8 +652,8 @@ fn sarif_fix_columns_count_unicode_scalars() {
     };
     let found = [wizc::api::FileDiagnostic {
         file: "unicode.wzi".to_string(),
-        start: wizc::api::At { line: 0, column: 1 },
-        end: wizc::api::At { line: 0, column: 2 },
+        start: wizc::span::At { line: 0, column: 1 },
+        end: wizc::span::At { line: 0, column: 2 },
         diagnostic: wizc::diagnostics::Diagnostic::error(
             "unicode-fix",
             wizc::span::Span::new(4, 5),

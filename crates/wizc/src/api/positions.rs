@@ -1,5 +1,3 @@
-pub(super) use crate::diagnostics::PositionColumns as Columns;
-
 use std::sync::Arc;
 
 use crate::check::Checked;
@@ -9,18 +7,16 @@ use crate::compiler_control::materialize::{
     retire_aggregate_owner, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::{SourceIndex, SourcePosition};
+use crate::diagnostics::{PositionColumns, SourceIndex};
 use crate::project::{self, ModuleData};
-use crate::span::Span;
-
-use super::At;
+use crate::span::{At, Span};
 
 /// Source coordinates prepared and projected under one compiler request.
 #[must_use = "retire source positions with retire_with_request before publishing the request"]
 #[derive(Debug)]
 pub struct SourcePositions<'request> {
     request: &'request CompilerRequest,
-    index: Index,
+    index: SourceIndex,
 }
 
 impl<'request> SourcePositions<'request> {
@@ -29,37 +25,41 @@ impl<'request> SourcePositions<'request> {
         source: &str,
     ) -> Result<Self, CompilerError> {
         let meter = request.control();
-        let index = Index::new(meter, source)?;
+        let index = SourceIndex::new(meter, source)?;
         admit_aggregate_owner(meter)?;
         Ok(Self { request, index })
     }
 
     pub fn utf16_span(&self, span: Span) -> Result<(At, At), CompilerError> {
-        self.span(span, Columns::Utf16)
+        self.span(span, PositionColumns::Utf16)
     }
 
     pub fn utf16_offset(&self, line: u32, column: u32) -> Result<Option<u32>, CompilerError> {
         self.index
-            .offset(self.request.control(), line, column, Columns::Utf16)
+            .offset(self.request.control(), line, column, PositionColumns::Utf16)
     }
 
     pub fn utf16_at(&self, offset: u32) -> Result<Option<At>, CompilerError> {
         self.index
-            .at(self.request.control(), offset, Columns::Utf16)
+            .at(self.request.control(), offset, PositionColumns::Utf16)
     }
 
     pub fn scalar_offset(&self, line: u32, column: u32) -> Result<Option<u32>, CompilerError> {
-        self.index
-            .offset(self.request.control(), line, column, Columns::Scalar)
+        self.index.offset(
+            self.request.control(),
+            line,
+            column,
+            PositionColumns::Scalar,
+        )
     }
 
     pub fn scalar_at(&self, offset: u32) -> Result<Option<At>, CompilerError> {
         self.index
-            .at(self.request.control(), offset, Columns::Scalar)
+            .at(self.request.control(), offset, PositionColumns::Scalar)
     }
 
     pub(super) fn scalar_span(&self, span: Span) -> Result<(At, At), CompilerError> {
-        self.span(span, Columns::Scalar)
+        self.span(span, PositionColumns::Scalar)
     }
 
     /// Retires this handle through the request that created it.
@@ -72,7 +72,7 @@ impl<'request> SourcePositions<'request> {
         self.index.retire(meter)
     }
 
-    fn span(&self, span: Span, columns: Columns) -> Result<(At, At), CompilerError> {
+    fn span(&self, span: Span, columns: PositionColumns) -> Result<(At, At), CompilerError> {
         let meter = self.request.control();
         meter.work(1)?;
         if span.start > span.end {
@@ -88,42 +88,6 @@ impl<'request> SourcePositions<'request> {
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
         meter.poll()?;
         Ok((start, end))
-    }
-}
-
-#[derive(Debug)]
-pub(super) struct Index(SourceIndex);
-
-impl Index {
-    pub(super) fn new(budget: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
-        SourceIndex::new(budget, source).map(Self)
-    }
-
-    pub(super) fn at(
-        &self,
-        budget: &dyn Budget,
-        offset: u32,
-        columns: Columns,
-    ) -> Result<Option<At>, CompilerError> {
-        self.0
-            .at(budget, offset, columns)
-            .map(|position| position.map(at))
-    }
-
-    pub(super) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        self.0.charge_retirement_walk(budget)?;
-        drop(self);
-        Ok(())
-    }
-
-    fn offset(
-        &self,
-        budget: &dyn Budget,
-        line: u32,
-        column: u32,
-        columns: Columns,
-    ) -> Result<Option<u32>, CompilerError> {
-        self.0.offset(budget, line, column, columns)
     }
 }
 
@@ -226,7 +190,7 @@ impl Ranges {
 pub(super) struct ModuleIndex {
     module: ModuleData,
     pub(super) file: String,
-    pub(super) positions: Index,
+    pub(super) positions: SourceIndex,
     pub(super) expressions: Ranges,
     pub(super) patterns: Ranges,
 }
@@ -251,7 +215,7 @@ impl ModuleIndex {
         budget.admit_retirement(9)?;
         let owned = module.copy_in(budget)?;
         let file = project::file_key_in(budget, &module.path)?;
-        let positions = Index::new(budget, &module.source)?;
+        let positions = SourceIndex::new(budget, &module.source)?;
         // Derived source has no position in the file, so nothing indexes it.
         let ast = module.ast();
         let placed = |span: Span| match &ast.derived {
@@ -291,7 +255,7 @@ impl ModuleIndex {
         budget.work(9)?;
         retire_aggregate_owner(budget)?;
         retire_text(budget, &self.file)?;
-        self.positions.0.charge_retirement_walk(budget)?;
+        self.positions.charge_retirement_walk(budget)?;
         self.expressions.retire(budget)?;
         self.patterns.retire(budget)
     }
@@ -418,13 +382,6 @@ pub(super) fn snapshot_text_eq(
         }
     }
     Ok(true)
-}
-
-fn at(position: SourcePosition) -> At {
-    At {
-        line: position.line,
-        column: position.column,
-    }
 }
 
 fn fill_interval_ends(budget: &dyn Budget, values: &mut [RangeNode]) -> Result<u32, CompilerError> {

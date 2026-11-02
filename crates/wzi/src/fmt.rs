@@ -114,7 +114,7 @@ impl<'request> FormatRun<'request> {
                 .push_format(format_args!("error: {}\n", error.message))?;
         }
         let code = error.code;
-        let message = request.copy_temporary_text(&error.message)?;
+        let message = request.copy_prepaid_text(&error.message)?;
         error.retire_with_request(request)?;
         self.problems.push(
             request,
@@ -174,7 +174,7 @@ impl<'request> FormatRun<'request> {
                 labels,
                 fixits,
             } = diagnostic;
-            let file = request.copy_temporary_text(name)?;
+            let file = request.copy_prepaid_text(name)?;
             self.problems.push(
                 request,
                 Problem::Diagnostic {
@@ -188,7 +188,7 @@ impl<'request> FormatRun<'request> {
                 },
             )?;
         }
-        prepared.retire_with_request()?;
+        prepared.retire()?;
         for text in [source, name] {
             charge_owned_text_retirement_walk(request, text)?;
         }

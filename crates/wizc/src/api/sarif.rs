@@ -22,7 +22,7 @@ pub struct SarifReport<'source, 'request> {
 
 impl SarifReport<'_, '_> {
     /// Retires this report through the request that prepared it.
-    pub fn retire_with_request(self) -> Result<(), CompilerError> {
+    pub fn retire(self) -> Result<(), CompilerError> {
         let Self {
             request,
             diagnostics: _,
@@ -58,7 +58,7 @@ pub struct OwnedSarifReport<'request> {
 
 impl OwnedSarifReport<'_> {
     #[doc(hidden)]
-    pub fn retire_with_request(self) -> Result<(), CompilerError> {
+    pub fn retire(self) -> Result<(), CompilerError> {
         let Self {
             request,
             diagnostics,
@@ -86,7 +86,7 @@ impl RetireWithRequest for OwnedSarifReport<'_> {
         if !std::ptr::eq(self.request, request) {
             return Err(self.request.fail(CompilerError::Invalidated));
         }
-        Self::retire_with_request(self)
+        Self::retire(self)
     }
 }
 
@@ -889,7 +889,7 @@ fn sarif_with_request(
     let mut answer = request.answer()?;
     answer.push_json_pretty(&report)?;
     let rendered = answer.finish()?;
-    report.retire_with_request()?;
+    report.retire()?;
     Ok(rendered)
 }
 

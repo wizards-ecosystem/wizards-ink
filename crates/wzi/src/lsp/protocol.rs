@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::Value;
-use wizc::api::{At, CallableFacts, Hover};
+use wizc::api::{CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
+use wizc::span::At;
 
 use crate::compiler::charge_lookup;
 use crate::queries::{QueryError, request_error};

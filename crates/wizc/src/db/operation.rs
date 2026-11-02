@@ -173,7 +173,7 @@ impl Request {
     }
 
     #[doc(hidden)]
-    pub fn copy_temporary_text(&self, text: &str) -> Result<String, CompilerError> {
+    pub fn copy_prepaid_text(&self, text: &str) -> Result<String, CompilerError> {
         copy_prepaid_text(&self.control, text)
     }
 

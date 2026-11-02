@@ -137,7 +137,7 @@ impl QueryAnswer<'_> {
                 code.retire_with_request(request)
             }
             Self::Explained(codes) => codes.retire_with_request(request),
-            Self::Sarif(report) => report.retire_with_request(),
+            Self::Sarif(report) => report.retire(),
         }
     }
 }

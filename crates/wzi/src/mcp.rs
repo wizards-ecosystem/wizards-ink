@@ -527,14 +527,14 @@ fn prepare_opened_workspace<'request, R>(
             admit_scalar_collection_owner(request)?;
         }
         admit_scalar_owner(request)?;
-        let file = request.copy_temporary_text(file)?;
+        let file = request.copy_prepaid_text(file)?;
         request.push_vec(&mut copied, &mut copied_capacity, file)?;
     }
     prepare_query_answer(
         request,
         QueryAnswer::Files {
             files: copied,
-            workspace: Some(request.copy_temporary_text(handle)?),
+            workspace: Some(request.copy_prepaid_text(handle)?),
         },
         prepare,
     )

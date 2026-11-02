@@ -60,7 +60,7 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 #[test]
 fn a_lone_carriage_return_ends_a_line() {
     let meter = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let index = Index::new(&meter, "a\rb\r\nc\r").unwrap();
+    let index = SourceIndex::new(&meter, "a\rb\r\nc\r").unwrap();
     for (offset, line, column) in [
         (0, 0, 0),
         (1, 0, 1),
@@ -70,12 +70,14 @@ fn a_lone_carriage_return_ends_a_line() {
         (7, 3, 0),
     ] {
         assert_eq!(
-            index.at(&meter, offset, Columns::Scalar).unwrap(),
+            index.at(&meter, offset, PositionColumns::Scalar).unwrap(),
             Some(At { line, column }),
             "at {offset}"
         );
         assert_eq!(
-            index.offset(&meter, line, column, Columns::Scalar).unwrap(),
+            index
+                .offset(&meter, line, column, PositionColumns::Scalar)
+                .unwrap(),
             Some(offset),
             "of {line}:{column}"
         );
@@ -86,12 +88,12 @@ fn a_lone_carriage_return_ends_a_line() {
 fn positions_preserve_scalar_and_utf16_columns_and_reject_partial_characters() {
     for source in ["", "a\nb", "\r\n", "éλ😀\n中🙂\r\nz", "\n\n"] {
         let meter = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-        let index = Index::new(&meter, source).unwrap();
+        let index = SourceIndex::new(&meter, source).unwrap();
         let original = LineIndex::new(source);
         for offset in 0..=source.len() as u32 + 1 {
             for (columns, encoding) in [
-                (Columns::Scalar, WideEncoding::Utf32),
-                (Columns::Utf16, WideEncoding::Utf16),
+                (PositionColumns::Scalar, WideEncoding::Utf32),
+                (PositionColumns::Utf16, WideEncoding::Utf16),
             ] {
                 let expected = original
                     .try_line_col(TextSize::new(offset))
@@ -110,8 +112,8 @@ fn positions_preserve_scalar_and_utf16_columns_and_reject_partial_characters() {
         for line in 0..=source.lines().count() as u32 + 1 {
             for column in 0..=source.len() as u32 + 1 {
                 for (columns, encoding) in [
-                    (Columns::Scalar, WideEncoding::Utf32),
-                    (Columns::Utf16, WideEncoding::Utf16),
+                    (PositionColumns::Scalar, WideEncoding::Utf32),
+                    (PositionColumns::Utf16, WideEncoding::Utf16),
                 ] {
                     let expected = original
                         .to_utf8(encoding, WideLineCol { line, col: column })
@@ -145,7 +147,7 @@ fn index_construction_charges_scans_records_and_actual_sequence_growth() {
             (work, storage - 1, false),
         ] {
             let meter = control(work_limit, storage_limit);
-            let result = Index::new(&meter, source);
+            let result = SourceIndex::new(&meter, source);
             if succeeds {
                 let index = result.unwrap();
                 assert_eq!(
@@ -175,7 +177,7 @@ fn index_retirement_is_exact_and_stops_before_an_unadmitted_drop_walk() {
     for (source, construction, retirement, storage) in [("", 1, 1, 64), ("a\nβ😀", 14, 6, 256)] {
         let complete = construction + retirement;
         let exact = control(complete, storage);
-        let index = Index::new(&exact, source).unwrap();
+        let index = SourceIndex::new(&exact, source).unwrap();
         index.retire(&exact).unwrap();
         assert_eq!(
             exact.usage(),
@@ -188,14 +190,14 @@ fn index_retirement_is_exact_and_stops_before_an_unadmitted_drop_walk() {
         exact.try_publish().unwrap();
 
         let refused = control(complete - 1, storage);
-        let index = Index::new(&refused, source).unwrap();
+        let index = SourceIndex::new(&refused, source).unwrap();
         let error = index.retire(&refused).unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(refused.try_publish(), Err(error));
     }
 
     let cancelled = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    let index = Index::new(&cancelled, "a\nβ😀").unwrap();
+    let index = SourceIndex::new(&cancelled, "a\nβ😀").unwrap();
     let before = cancelled.usage();
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(index.retire(&cancelled), Err(CompilerError::Cancelled));
@@ -246,10 +248,10 @@ fn source_positions_retire_the_wrapper_and_index_exactly() {
 #[test]
 fn position_answers_have_their_own_limits_and_observe_cancellation() {
     let construction = control(1, 64);
-    let index = Index::new(&construction, "").unwrap();
+    let index = SourceIndex::new(&construction, "").unwrap();
     for (work, storage, succeeds) in [(2, 64, true), (1, 64, false), (2, 63, false)] {
         let meter = control(work, storage);
-        let answer = index.at(&meter, 0, Columns::Scalar);
+        let answer = index.at(&meter, 0, PositionColumns::Scalar);
         if succeeds {
             assert_eq!(answer.unwrap(), Some(At { line: 0, column: 0 }));
             assert_eq!(
@@ -267,7 +269,10 @@ fn position_answers_have_their_own_limits_and_observe_cancellation() {
         }
     }
     let invalid = control(1, 0);
-    assert_eq!(index.at(&invalid, 1, Columns::Scalar).unwrap(), None);
+    assert_eq!(
+        index.at(&invalid, 1, PositionColumns::Scalar).unwrap(),
+        None
+    );
     assert_eq!(
         invalid.usage(),
         CompilerUsage {
@@ -279,17 +284,17 @@ fn position_answers_have_their_own_limits_and_observe_cancellation() {
     let cancelled = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        index.at(&cancelled, 0, Columns::Utf16),
+        index.at(&cancelled, 0, PositionColumns::Utf16),
         Err(CompilerError::Cancelled)
     );
     assert!(matches!(
-        Index::new(&cancelled, "a"),
+        SourceIndex::new(&cancelled, "a"),
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(cancelled.usage(), CompilerUsage::default());
     let fresh = control(2, 64);
     assert_eq!(
-        index.at(&fresh, 0, Columns::Scalar).unwrap(),
+        index.at(&fresh, 0, PositionColumns::Scalar).unwrap(),
         Some(At { line: 0, column: 0 })
     );
     assert!(construction.cancel_handle().cancel());
@@ -300,10 +305,13 @@ fn position_answers_have_their_own_limits_and_observe_cancellation() {
 #[test]
 fn inverse_position_answers_stop_exactly_before_unadmitted_work() {
     let construction = control(1, 64);
-    let index = Index::new(&construction, "").unwrap();
+    let index = SourceIndex::new(&construction, "").unwrap();
 
     let exact = control(1, 0);
-    assert_eq!(index.offset(&exact, 0, 0, Columns::Utf16).unwrap(), Some(0));
+    assert_eq!(
+        index.offset(&exact, 0, 0, PositionColumns::Utf16).unwrap(),
+        Some(0)
+    );
     assert_eq!(
         exact.usage(),
         CompilerUsage {
@@ -314,7 +322,9 @@ fn inverse_position_answers_stop_exactly_before_unadmitted_work() {
     exact.try_publish().unwrap();
 
     let refused = control(0, 0);
-    let error = index.offset(&refused, 0, 0, Columns::Utf16).unwrap_err();
+    let error = index
+        .offset(&refused, 0, 0, PositionColumns::Utf16)
+        .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(refused.poll(), Err(error.clone()));
     assert_eq!(refused.try_publish(), Err(error));
@@ -323,7 +333,7 @@ fn inverse_position_answers_stop_exactly_before_unadmitted_work() {
     let cancelled = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        index.offset(&cancelled, 0, 0, Columns::Scalar),
+        index.offset(&cancelled, 0, 0, PositionColumns::Scalar),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());

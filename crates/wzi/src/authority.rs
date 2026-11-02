@@ -20,8 +20,8 @@ const TRANSITION_ROW: &str = "  ";
 pub(super) fn authority_transition(
     file: &Path,
     replacement: &Path,
-    before: wizc::api::At,
-    after: wizc::api::At,
+    before: wizc::span::At,
+    after: wizc::span::At,
     json: bool,
 ) -> ExitCode {
     let request = CompilerRequest::new(CompilerProfile::default());

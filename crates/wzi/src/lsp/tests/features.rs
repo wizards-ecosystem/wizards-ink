@@ -909,8 +909,8 @@ fn invalid_typed_query_locations_never_become_plausible_editor_answers() {
         &wizc::api::Location {
             file: path.to_string(),
             span: wizc::span::Span::new(0, u32::MAX),
-            start: wizc::api::At { line: 0, column: 0 },
-            end: wizc::api::At { line: 0, column: 0 },
+            start: wizc::span::At { line: 0, column: 0 },
+            end: wizc::span::At { line: 0, column: 0 },
         },
     ) else {
         panic!("an invalid definition span must be rejected")
@@ -923,8 +923,8 @@ fn invalid_typed_query_locations_never_become_plausible_editor_answers() {
 
     let diagnostic = |code, severity, end, message| FileDiagnostic {
         file: path.to_string(),
-        start: wizc::api::At { line: 0, column: 0 },
-        end: wizc::api::At { line: 0, column: 0 },
+        start: wizc::span::At { line: 0, column: 0 },
+        end: wizc::span::At { line: 0, column: 0 },
         diagnostic: wizc::diagnostics::Diagnostic {
             severity,
             ..wizc::diagnostics::Diagnostic::error(code, wizc::span::Span::new(0, end), message)

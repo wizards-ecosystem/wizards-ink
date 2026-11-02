@@ -55,7 +55,7 @@ use crate::compiler_control::{
 use crate::db::{AnalysisPurpose, AnalysisRole, ModuleFile, QueryCounts, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
-use crate::span::Span;
+use crate::span::{At, Span};
 
 const HOLE: &str = "???";
 
@@ -697,13 +697,6 @@ pub struct RetainedInputUsage {
     pub text_bytes: u64,
 }
 
-/// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-pub struct At {
-    pub line: u32,
-    pub column: u32,
-}
-
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Location {
     pub file: String,
@@ -1009,7 +1002,7 @@ fn materialize_probe_source(
     Ok(probed.into_inner())
 }
 
-fn copy_temporary_source_inputs(
+fn copy_prepaid_source_inputs(
     meter: &(impl Budget + ?Sized),
     path: &str,
     source: &str,

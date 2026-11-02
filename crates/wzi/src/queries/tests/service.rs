@@ -167,7 +167,7 @@ fn controlled_positions_keep_current_then_reverse_workspace_selection() {
             .unwrap()
             .unwrap();
         let (_, end) = positions.utf16_span(wizc::span::Span::new(0, 9)).unwrap();
-        assert_eq!(end, wizc::api::At { line: 0, column });
+        assert_eq!(end, wizc::span::At { line: 0, column });
         assert_eq!(
             Some(end),
             view.session_of("./shared.wzi")

@@ -50,9 +50,10 @@ fn stage_closed_document(
 #[test]
 fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky() {
     use crate::queries::Service;
-    use wizc::api::{At, FileDiagnostic};
+    use wizc::api::FileDiagnostic;
     use wizc::compiler_control::{CompilerLimits, CompilerRequest};
     use wizc::diagnostics::Diagnostic;
+    use wizc::span::At;
     use wizc::span::Span;
 
     let file = "untitled:large-publication";
@@ -885,9 +886,10 @@ fn a_range_change_is_ignored_rather_than_obeyed() {
 #[test]
 fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
     use crate::queries::{QueryError, Service};
-    use wizc::api::{At, FileDiagnostic};
+    use wizc::api::FileDiagnostic;
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
     use wizc::diagnostics::{Diagnostic, Severity};
+    use wizc::span::At;
     use wizc::span::Span;
 
     let file = "untitled:typed-diagnostics";

@@ -21,7 +21,7 @@ pub(super) fn document_with_request(
         .pointer("/textDocument/uri")
         .and_then(Value::as_str)
         .ok_or_else(|| request_error(request, format_args!("request needs textDocument.uri")))?;
-    let uri = request.copy_temporary_text(uri)?;
+    let uri = request.copy_prepaid_text(uri)?;
     charge_owned_text_retirement_walk(request, &uri)?;
     let path = from_uri_with_request(request, &uri)?;
     charge_owned_text_retirement_walk(request, &path)?;
@@ -65,7 +65,7 @@ pub(super) fn uri_for_with_request(
     let key = version_key_with_request(request, path)?;
     charge_lookup(request, key.len())?;
     match document_uris.get(&key) {
-        Some(uri) => request.copy_temporary_text(uri).map_err(QueryError::from),
+        Some(uri) => request.copy_prepaid_text(uri).map_err(QueryError::from),
         None => to_uri_with_request(request, path),
     }
 }
@@ -124,7 +124,7 @@ pub(super) fn root_path_with_request(
                     format_args!("rootPath must not name a Windows network or device path"),
                 ));
             }
-            Ok(Some(request.copy_temporary_text(path)?))
+            Ok(Some(request.copy_prepaid_text(path)?))
         }
         _ => Ok(None),
     }
@@ -154,10 +154,10 @@ pub(super) fn to_uri_with_request(
     {
         let decoded = from_uri_with_request(request, path)?;
         decoded.retire_with_request(request)?;
-        return request.copy_temporary_text(path).map_err(QueryError::from);
+        return request.copy_prepaid_text(path).map_err(QueryError::from);
     }
     if wizc::project::is_virtual_uri_with_request(request, path)? {
-        return request.copy_temporary_text(path).map_err(QueryError::from);
+        return request.copy_prepaid_text(path).map_err(QueryError::from);
     }
     let normalized = if cfg!(windows) {
         admit_scalar_collection_owner(request)?;
@@ -180,7 +180,7 @@ pub(super) fn to_uri_with_request(
             )
         })?
     } else {
-        request.copy_temporary_text(path)?
+        request.copy_prepaid_text(path)?
     };
     charge_owned_text_retirement_walk(request, &normalized)?;
     if cfg!(windows) && normalized.starts_with("//") {
@@ -208,7 +208,7 @@ pub(super) fn from_uri_with_request(
 ) -> Result<String, QueryError> {
     request.work(1)?;
     if wizc::project::is_virtual_uri_with_request(request, uri)? {
-        return request.copy_temporary_text(uri).map_err(QueryError::from);
+        return request.copy_prepaid_text(uri).map_err(QueryError::from);
     }
     let (scheme, hierarchy) = uri
         .split_once(':')
@@ -290,7 +290,7 @@ pub(super) fn from_uri_with_request(
         && rest.as_bytes()[0].is_ascii_alphabetic()
         && rest.as_bytes()[1] == b':'
     {
-        request.copy_temporary_text(rest).map_err(QueryError::from)
+        request.copy_prepaid_text(rest).map_err(QueryError::from)
     } else {
         Ok(decoded)
     }

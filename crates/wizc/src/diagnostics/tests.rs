@@ -65,7 +65,7 @@ fn controlled_render(
     let mut answer = request.answer()?;
     prepared.render_into(diagnostic, &mut answer)?;
     let rendered = answer.finish()?;
-    prepared.retire_with_request()?;
+    prepared.retire()?;
     Ok(rendered)
 }
 
@@ -80,7 +80,7 @@ fn excerpt_text_retirement_is_conditional_and_cancellation_safe() {
         let before = request.usage();
         excerpt.retire(request.control()).unwrap();
         assert_eq!(request.usage().work - before.work, expected_retirement);
-        prepared.retire_with_request().unwrap();
+        prepared.retire().unwrap();
         request.try_publish().unwrap();
     }
 
@@ -107,7 +107,7 @@ fn controlled_rendering_matches_the_ordinary_bytes_and_reuses_its_index() {
     let second = prepared.render(&diagnostic).unwrap();
     assert_eq!(first, expected);
     assert_eq!(second, expected);
-    prepared.retire_with_request().unwrap();
+    prepared.retire().unwrap();
     request.try_publish().unwrap();
 }
 
@@ -201,7 +201,7 @@ fn controlled_source_retirement_is_an_exact_running_boundary() {
     let prepared = Source::new_with_request(&measured, "main.wzi", source).unwrap();
     let rendered = prepared.render(&diagnostic).unwrap();
     let before_retirement = measured.usage();
-    prepared.retire_with_request().unwrap();
+    prepared.retire().unwrap();
     let complete = measured.usage();
     assert!(complete.work > before_retirement.work);
     measured.try_publish().unwrap();
@@ -214,7 +214,7 @@ fn controlled_source_retirement_is_an_exact_running_boundary() {
     let prepared = Source::new_with_request(&refused, "main.wzi", source).unwrap();
     let rendered = prepared.render(&diagnostic).unwrap();
     assert_eq!(refused.usage(), before_retirement);
-    let error = prepared.retire_with_request().unwrap_err();
+    let error = prepared.retire().unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(refused.try_publish(), Err(error));
     drop(rendered);
@@ -238,10 +238,7 @@ fn controlled_rendering_observes_cancellation_and_keeps_the_first_stop_sticky() 
     let before = request.usage();
     assert!(request.cancel_handle().cancel());
     assert_eq!(prepared.render(&diagnostic), Err(CompilerError::Cancelled));
-    assert_eq!(
-        prepared.retire_with_request(),
-        Err(CompilerError::Cancelled)
-    );
+    assert_eq!(prepared.retire(), Err(CompilerError::Cancelled));
     assert_eq!(request.usage(), before);
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 }

@@ -11,7 +11,6 @@ mod texts;
 pub(super) use members::{finish_members, finish_qualifier_members, sort_member_names};
 pub(super) use symbols::append_symbol;
 
-use crate::api::positions::{Columns, Index};
 use crate::api::{FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, Symbol};
 use crate::ast::{self, ExprId};
 use crate::check::CallTarget;
@@ -24,12 +23,13 @@ use crate::compiler_control::materialize::{
     push_admitting_shell, retire_collection,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::{PositionColumns, SourceIndex};
 use crate::span::Span;
 
 pub(super) struct Projection<'session, 'request> {
     view: ProgramView<'session>,
     request: &'request CompilerRequest,
-    positions: Vec<(usize, Index)>,
+    positions: Vec<(usize, SourceIndex)>,
     positions_capacity: u64,
     admitted: std::cell::Cell<bool>,
 }
@@ -267,21 +267,21 @@ impl Projection<'_, '_> {
             self.admit_program()?;
             let start = admitted
                 .positions
-                .at(meter, span.start, Columns::Scalar)?
+                .at(meter, span.start, PositionColumns::Scalar)?
                 .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
             let end = admitted
                 .positions
-                .at(meter, span.end, Columns::Scalar)?
+                .at(meter, span.end, PositionColumns::Scalar)?
                 .ok_or_else(|| self.request.fail(CompilerError::Invalidated))?;
             (start, end)
         } else {
             let slot = self.positions_slot(index)?;
             let positions = &self.positions[slot].1;
             let start = positions
-                .at(meter, span.start, Columns::Scalar)?
+                .at(meter, span.start, PositionColumns::Scalar)?
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
             let end = positions
-                .at(meter, span.end, Columns::Scalar)?
+                .at(meter, span.end, PositionColumns::Scalar)?
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
             (start, end)
         };
@@ -312,7 +312,7 @@ impl Projection<'_, '_> {
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
             .source
             .as_str();
-        let positions = Index::new(meter, source)?;
+        let positions = SourceIndex::new(meter, source)?;
         let slot = self.positions.len();
         push_admitting_shell(
             meter,

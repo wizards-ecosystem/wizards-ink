@@ -219,12 +219,7 @@ impl<'output> Server<'output> {
                 &self.documents.document_uris,
                 &self.documents.versions,
             )?;
-            insert_uri_entry(
-                request,
-                &mut staged,
-                request.copy_temporary_text(&key)?,
-                uri,
-            )?;
+            insert_uri_entry(request, &mut staged, request.copy_prepaid_text(&key)?, uri)?;
             insert_version_entry(request, &mut staged, key, version)?;
             Ok::<_, QueryError>(staged)
         })();

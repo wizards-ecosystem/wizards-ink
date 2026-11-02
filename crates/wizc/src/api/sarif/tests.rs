@@ -83,7 +83,7 @@ fn serialized_report_retires_every_prepared_owner_before_publication() {
     answer.push_json_pretty(&report).unwrap();
     let rendered = answer.finish().unwrap();
     let before_retirement = retirement.usage();
-    report.retire_with_request().unwrap();
+    report.retire().unwrap();
     assert!(retirement.usage().work > before_retirement.work);
     retirement.try_publish().unwrap();
     assert_eq!(
@@ -230,7 +230,7 @@ fn rule_and_empty_fix_preparation_have_exact_work_boundaries() {
     let plain_report =
         owned_sarif_report_with_request(&plain, diagnostic(false), &[("main.wzi", "")]).unwrap();
     let plain_usage = plain.usage();
-    plain_report.retire_with_request().unwrap();
+    plain_report.retire().unwrap();
     plain.try_publish().unwrap();
 
     let baseline = CompilerRequest::new(CompilerProfile::default());
@@ -251,7 +251,7 @@ fn rule_and_empty_fix_preparation_have_exact_work_boundaries() {
         rendered["runs"][0]["results"][0]["fixes"],
         serde_json::json!([])
     );
-    baseline_report.retire_with_request().unwrap();
+    baseline_report.retire().unwrap();
     baseline.try_publish().unwrap();
 
     let exact = CompilerRequest::new(
@@ -295,7 +295,7 @@ fn owned_report_lifecycle_has_exact_one_under_and_cancelled_boundaries() {
     let report =
         owned_sarif_report_with_request(&measured, diagnostic(true), &[("main.wzi", "")]).unwrap();
     let construction = measured.usage();
-    report.retire_with_request().unwrap();
+    report.retire().unwrap();
     let complete = measured.usage();
     assert!(complete.work > construction.work);
     assert!(complete.storage > 0);
@@ -305,7 +305,7 @@ fn owned_report_lifecycle_has_exact_one_under_and_cancelled_boundaries() {
     let report =
         owned_sarif_report_with_request(&exact, diagnostic(true), &[("main.wzi", "")]).unwrap();
     assert_eq!(exact.usage(), construction);
-    report.retire_with_request().unwrap();
+    report.retire().unwrap();
     assert_eq!(exact.usage(), complete);
     exact.try_publish().unwrap();
 
@@ -317,7 +317,7 @@ fn owned_report_lifecycle_has_exact_one_under_and_cancelled_boundaries() {
         owned_sarif_report_with_request(&one_under, diagnostic(true), &[("main.wzi", "")]).unwrap();
     assert_eq!(one_under.usage(), construction);
     let error = report
-        .retire_with_request()
+        .retire()
         .expect_err("the final report owner needs one more unit");
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.usage().work, complete.work - 1);
@@ -337,7 +337,7 @@ fn owned_report_lifecycle_has_exact_one_under_and_cancelled_boundaries() {
         owned_sarif_report_with_request(&cancelled, diagnostic(true), &[("main.wzi", "")]).unwrap();
     let before = cancelled.usage();
     assert!(cancelled.cancel_handle().cancel());
-    assert_eq!(report.retire_with_request(), Err(CompilerError::Cancelled));
+    assert_eq!(report.retire(), Err(CompilerError::Cancelled));
     assert_eq!(cancelled.usage(), before);
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }

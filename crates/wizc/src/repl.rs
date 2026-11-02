@@ -1128,7 +1128,7 @@ fn render_repl_diagnostics<'diagnostics>(
         }
         answer.finish()
     });
-    source.retire_with_request().and(rendered)
+    source.retire().and(rendered)
 }
 
 fn prepare_allowance_text(

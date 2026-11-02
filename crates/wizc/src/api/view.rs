@@ -8,8 +8,9 @@ use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 
-use super::positions::{Columns, Index, SourcePositions};
+use super::positions::SourcePositions;
 use super::{At, FileDiagnostic};
+use crate::diagnostics::{PositionColumns, SourceIndex};
 
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy, Debug)]
@@ -221,7 +222,7 @@ impl<'modules> ProgramView<'modules> {
             request.reserve_vec(&mut all, &mut capacity, required)?;
             let owned_lines = match self.indices {
                 Some(_) => None,
-                None => Some(Index::new(meter, &module.source)?),
+                None => Some(SourceIndex::new(meter, &module.source)?),
             };
             meter.work(1)?;
             let lines = match self.indices {
@@ -273,7 +274,7 @@ impl<'modules> ProgramView<'modules> {
 
 fn project_diagnostic(
     budget: &dyn Budget,
-    lines: &Index,
+    lines: &SourceIndex,
     path: &str,
     diagnostic: Diagnostic,
 ) -> Result<FileDiagnostic, CompilerError> {
@@ -282,10 +283,10 @@ fn project_diagnostic(
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let start = lines
-        .at(budget, diagnostic.span.start, Columns::Scalar)?
+        .at(budget, diagnostic.span.start, PositionColumns::Scalar)?
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     let end = lines
-        .at(budget, diagnostic.span.end, Columns::Scalar)?
+        .at(budget, diagnostic.span.end, PositionColumns::Scalar)?
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     admit_aggregate_owner(budget)?;
     Ok(FileDiagnostic {

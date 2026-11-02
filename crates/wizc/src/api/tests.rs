@@ -196,7 +196,7 @@ fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
     const SOURCE: &str = "value.member";
 
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let (path, source) = copy_temporary_source_inputs(measured.control(), PATH, SOURCE).unwrap();
+    let (path, source) = copy_prepaid_source_inputs(measured.control(), PATH, SOURCE).unwrap();
     let construction_usage = measured.usage();
     retire_owned_text(measured.control(), path).unwrap();
     retire_owned_text(measured.control(), source).unwrap();
@@ -205,7 +205,7 @@ fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(exact_limits(total_usage).validate().unwrap());
-    let (path, source) = copy_temporary_source_inputs(exact.control(), PATH, SOURCE).unwrap();
+    let (path, source) = copy_prepaid_source_inputs(exact.control(), PATH, SOURCE).unwrap();
     assert_eq!(exact.usage(), construction_usage);
     retire_owned_text(exact.control(), path).unwrap();
     retire_owned_text(exact.control(), source).unwrap();
@@ -213,7 +213,7 @@ fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
     exact.try_publish().unwrap();
 
     let cancelled = CompilerRequest::new(exact_limits(construction_usage).validate().unwrap());
-    let inputs = copy_temporary_source_inputs(cancelled.control(), PATH, SOURCE).unwrap();
+    let inputs = copy_prepaid_source_inputs(cancelled.control(), PATH, SOURCE).unwrap();
     assert!(cancelled.cancel_handle().cancel());
     drop(inputs);
     assert_eq!(cancelled.usage(), construction_usage);
@@ -227,7 +227,7 @@ fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
         .validate()
         .unwrap(),
     );
-    let error = copy_temporary_source_inputs(one_under.control(), PATH, SOURCE).unwrap_err();
+    let error = copy_prepaid_source_inputs(one_under.control(), PATH, SOURCE).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(
         one_under.usage().work,
@@ -237,8 +237,7 @@ fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
 
     let already_cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(already_cancelled.cancel_handle().cancel());
-    let error =
-        copy_temporary_source_inputs(already_cancelled.control(), PATH, SOURCE).unwrap_err();
+    let error = copy_prepaid_source_inputs(already_cancelled.control(), PATH, SOURCE).unwrap_err();
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(already_cancelled.usage(), CompilerUsage::default());
     assert_eq!(already_cancelled.try_publish(), Err(error));

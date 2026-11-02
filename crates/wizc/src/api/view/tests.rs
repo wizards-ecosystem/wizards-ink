@@ -140,7 +140,7 @@ fn indexed_diagnostics_preserve_payloads_and_omit_exact_index_rebuild_cost() {
     );
     let rebuilding = CompilerRequest::new(CompilerProfile::default());
     for module in &modules {
-        Index::new(rebuilding.control(), &module.source)
+        SourceIndex::new(rebuilding.control(), &module.source)
             .unwrap()
             .retire(rebuilding.control())
             .unwrap();
