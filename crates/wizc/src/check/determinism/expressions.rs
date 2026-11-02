@@ -7,6 +7,7 @@ use super::storage::{AggregateKind, CallableListId, EnvId, Projection, ValueId, 
 use super::{Checker, Site, TaskOwner, WalkState};
 
 impl<'budget> Checker<'budget, '_> {
+    #[expect(clippy::too_many_lines, reason = "one arm per expression form")]
     pub(super) fn enter_expr(
         &mut self,
         expr: ExprId,

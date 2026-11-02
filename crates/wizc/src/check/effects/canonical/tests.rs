@@ -89,7 +89,7 @@ impl Budget for CancelAtAdmission {
 fn exact<T: std::fmt::Debug + PartialEq>(
     work: u64,
     storage: u64,
-    expected: T,
+    expected: &T,
     run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
 ) {
     for (work_limit, storage_limit, succeeds) in [
@@ -100,7 +100,7 @@ fn exact<T: std::fmt::Debug + PartialEq>(
         let budget = limited(work_limit, storage_limit);
         let result = run(&budget);
         if succeeds {
-            assert_eq!(result.unwrap(), expected);
+            assert_eq!(&result.unwrap(), expected);
             assert_eq!(budget.usage().work, work);
             assert_eq!(budget.usage().storage, storage);
         } else {
@@ -158,23 +158,23 @@ fn controlled_canonicalization_preserves_authority_nominality_and_sorted_text() 
 fn canonical_membership_and_temporary_disposal_have_exact_bills() {
     let effects = Effects::default();
     let empty = EffectSet::new();
-    exact(7, 64, EffectSet::new(), |budget| {
+    exact(7, 64, &EffectSet::new(), |budget| {
         effects.canonical_in(budget, &empty)
     });
     let mut effects = Effects::default();
     let root = effects.declare("a");
     let set = EffectSet::of([root]);
-    exact(22, 256, set.clone(), |budget| {
+    exact(22, 256, &set.clone(), |budget| {
         effects.canonical_in(budget, &set)
     });
-    exact(16, 160, EffectSet::new(), |budget| {
+    exact(16, 160, &EffectSet::new(), |budget| {
         effects.canonical_in(budget, &empty)
     });
     let mut namespace = Effects::default();
     let leaf = namespace.declare("fs.read");
     let root = namespace.lookup("fs").unwrap();
     let leaves = EffectSet::of([leaf]);
-    exact(35, 320, EffectSet::of([root]), |budget| {
+    exact(35, 320, &EffectSet::of([root]), |budget| {
         namespace.canonical_in(budget, &leaves)
     });
 }
@@ -183,7 +183,7 @@ fn canonical_membership_and_temporary_disposal_have_exact_bills() {
 fn rendering_bills_sorted_keys_each_row_and_shared_output_growth() {
     let effects = Effects::default();
     let empty = EffectSet::new();
-    exact(15, 64, String::new(), |budget| {
+    exact(15, 64, &String::new(), |budget| {
         effects.render_in(budget, &empty)
     });
     for work in [1, 2] {
@@ -200,17 +200,17 @@ fn rendering_bills_sorted_keys_each_row_and_shared_output_growth() {
     let mut effects = Effects::default();
     let root = effects.declare("a");
     let set = EffectSet::of([root]);
-    exact(39, 292, "a".to_owned(), |budget| {
+    exact(39, 292, &"a".to_owned(), |budget| {
         effects.render_in(budget, &set)
     });
-    exact(50, 298, "uses a".to_owned(), |budget| {
+    exact(50, 298, &"uses a".to_owned(), |budget| {
         effects.clause_in(budget, &set)
     });
     let mut effects = Effects::default();
     let b = effects.declare("b");
     let a = effects.declare("a");
     let set = EffectSet::of([b, a]);
-    exact(73, 420, "a, b".to_owned(), |budget| {
+    exact(73, 420, &"a, b".to_owned(), |budget| {
         effects.render_in(budget, &set)
     });
 }

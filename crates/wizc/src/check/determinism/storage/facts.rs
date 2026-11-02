@@ -12,7 +12,7 @@ use super::{
 };
 
 impl Workspace<'_> {
-    /// Cuts the facts back to the lengths of `mark`, dropping what an unsettled loop turn recorded.
+    /// The rewind of the facts to the lengths of `mark`, dropping what an unsettled loop turn recorded.
     pub(in crate::check::determinism) fn facts_rewind(
         &mut self,
         budget: &dyn Budget,

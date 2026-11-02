@@ -376,6 +376,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(result.2)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per frame kind")]
     fn resume(
         &mut self,
         frame: Frame<'budget>,

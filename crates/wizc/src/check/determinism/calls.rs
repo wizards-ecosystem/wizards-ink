@@ -33,6 +33,12 @@ struct GivenActuals {
     type_args: Segment,
 }
 
+enum FirstTurn {
+    Answered,
+    Seeded(CallSummary, bool),
+    Walk,
+}
+
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_call(
         &mut self,
@@ -604,6 +610,92 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.poll()
     }
 
+    /// What a first walk of `call` starts from, unless recursion or a finished walk answers it.
+    fn first_turn_gate(
+        &mut self,
+        call: NamedCall,
+        activation: Activation,
+        work: &mut Traversal<'budget>,
+    ) -> Result<FirstTurn, CompilerError> {
+        let NamedCall {
+            id,
+            actuals,
+            call_site,
+            ..
+        } = call;
+        if self
+            .workspace
+            .fn_stack_contains(self.budget, work.state.active_calls, id)?
+        {
+            match self.workspace.fn_stack_recursion(
+                self.budget,
+                work.state.active_calls,
+                id,
+                activation,
+                work.state.recursion_spent,
+            )? {
+                Recursion::Covered(summary) => {
+                    work.actuals = self.recursive_post_actuals(id, actuals, Some(summary))?;
+                    work.value = summary.returned;
+                    return Ok(FirstTurn::Answered);
+                }
+                Recursion::Exhausted => {
+                    self.give_up_call(id, actuals, call_site, work)?;
+                    return Ok(FirstTurn::Answered);
+                }
+                Recursion::New => {}
+            }
+        }
+        let mut start = FirstTurn::Walk;
+        if let Some((_, found)) = self.workspace.finished_walk(self.budget, id, activation)? {
+            if found.memo
+                && self.workspace.owner_cmp(
+                    self.budget,
+                    found.activation.owner,
+                    activation.owner,
+                )? == Ordering::Equal
+            {
+                work.value = found.result.returned;
+                work.actuals = found.result.inout;
+                work.state.suspensions = work
+                    .state
+                    .suspensions
+                    .checked_add(found.crossings)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                return Ok(FirstTurn::Answered);
+            }
+            if found.seed {
+                start = FirstTurn::Seeded(found.summary, found.plural);
+            }
+        }
+        if work.state.walks >= WALK_LIMIT {
+            self.give_up_call(id, actuals, call_site, work)?;
+            return Ok(FirstTurn::Answered);
+        }
+        Ok(start)
+    }
+
+    fn bind_params(
+        &mut self,
+        id: FnId,
+        actuals: ValueListId,
+        callable_actuals: CallableListId,
+        suspensions: u64,
+    ) -> Result<EnvId, CompilerError> {
+        let info = self.world.fn_info(id);
+        let mut env = None;
+        for (index, param) in info.params.iter().enumerate() {
+            self.budget.work(1)?;
+            let value = self.actual_or_unknown(actuals, index)?;
+            env = self.bind_pattern(info.module, param.pattern, value, env, suspensions)?;
+            if matches!(param.ty, Ty::Fn(..)) {
+                let callable = self.callable_or_unknown(callable_actuals, index)?;
+                env = self.bind_callable_pattern(info.module, param.pattern, callable, env)?;
+            }
+        }
+        Ok(env)
+    }
+
     fn enter_named_turn(
         &mut self,
         call: NamedCall,
@@ -628,52 +720,14 @@ impl<'budget> Checker<'budget, '_> {
             callables: callable_actuals,
             type_args,
         };
-        if number == 0
-            && self
-                .workspace
-                .fn_stack_contains(self.budget, work.state.active_calls, id)?
-        {
-            match self.workspace.fn_stack_recursion(
-                self.budget,
-                work.state.active_calls,
-                id,
-                activation,
-                work.state.recursion_spent,
-            )? {
-                Recursion::Covered(summary) => {
-                    work.actuals = self.recursive_post_actuals(id, actuals, Some(summary))?;
-                    work.value = summary.returned;
-                    return Ok(());
-                }
-                Recursion::Exhausted => return self.give_up_call(id, actuals, call_site, work),
-                Recursion::New => {}
-            }
-        }
         if number == 0 {
-            if let Some((_, found)) = self.workspace.finished_walk(self.budget, id, activation)? {
-                if found.memo
-                    && self.workspace.owner_cmp(
-                        self.budget,
-                        found.activation.owner,
-                        activation.owner,
-                    )? == Ordering::Equal
-                {
-                    work.value = found.result.returned;
-                    work.actuals = found.result.inout;
-                    work.state.suspensions = work
-                        .state
-                        .suspensions
-                        .checked_add(found.crossings)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    return Ok(());
+            match self.first_turn_gate(call, activation, work)? {
+                FirstTurn::Answered => return Ok(()),
+                FirstTurn::Seeded(seed, seed_plural) => {
+                    summary = seed;
+                    plural = seed_plural;
                 }
-                if found.seed {
-                    summary = found.summary;
-                    plural = found.plural;
-                }
-            }
-            if work.state.walks >= WALK_LIMIT {
-                return self.give_up_call(id, actuals, call_site, work);
+                FirstTurn::Walk => {}
             }
         }
         work.state.walks = work.state.walks.saturating_add(1);
@@ -700,22 +754,7 @@ impl<'budget> Checker<'budget, '_> {
                 turn,
             },
         )?;
-        let mut env = None;
-        for (index, param) in info.params.iter().enumerate() {
-            self.budget.work(1)?;
-            let value = self.actual_or_unknown(actuals, index)?;
-            env = self.bind_pattern(
-                info.module,
-                param.pattern,
-                value,
-                env,
-                work.state.suspensions,
-            )?;
-            if matches!(param.ty, Ty::Fn(..)) {
-                let callable = self.callable_or_unknown(callable_actuals, index)?;
-                env = self.bind_callable_pattern(info.module, param.pattern, callable, env)?;
-            }
-        }
+        let env = self.bind_params(id, actuals, callable_actuals, work.state.suspensions)?;
         work.state.returns = self
             .workspace
             .return_frame_push(self.budget, work.state.returns)?;
@@ -749,9 +788,7 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<ValueId, CompilerError> {
         self.budget.lookup(4)?;
         let bound = match self.tables(module).pattern_resolutions.get(&pattern) {
-            Some(PatRes::Binding(slot)) => {
-                self.workspace.env_local(self.budget, env, *slot)?.flatten()
-            }
+            Some(PatRes::Binding(slot)) => self.workspace.env_local(self.budget, env, *slot)?,
             _ => None,
         };
         match bound {

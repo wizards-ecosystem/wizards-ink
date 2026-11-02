@@ -2,11 +2,9 @@ use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
-use crate::compiler_control::{
-    CompilerError,
-    budget::Budget,
-    materialize::{reserve_next, reserve_vec},
-};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::span::Span;
 
 use super::solver::retire_effects;

@@ -93,8 +93,8 @@ enum TaskOwner {
 impl TaskOwner {
     fn same_role(self, other: Self) -> bool {
         match (self, other) {
-            (Self::Scope(left), Self::Scope(right)) => left == right,
-            (Self::Spawn { site: left, .. }, Self::Spawn { site: right, .. }) => left == right,
+            (Self::Scope(left), Self::Scope(right))
+            | (Self::Spawn { site: left, .. }, Self::Spawn { site: right, .. }) => left == right,
             (
                 Self::SpawnMany {
                     site: left,
@@ -266,9 +266,9 @@ impl<'budget> Checker<'budget, '_> {
                 .recorded
                 .take()
                 .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-            let result = BodyDiagnostics::new(self.budget, diagnostics, reads)?;
-            let result = pass.diagnostics_store(self.budget, definition, self.effects, result)?;
-            retire::finish(self.budget, result, Ok(()))?;
+            let body = BodyDiagnostics::new(self.budget, diagnostics, reads)?;
+            let stored = pass.diagnostics_store(self.budget, definition, self.effects, body)?;
+            retire::finish(self.budget, stored, Ok(()))?;
         }
         Ok(())
     }

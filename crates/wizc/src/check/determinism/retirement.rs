@@ -59,7 +59,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    /// Defers the drain check of a `while let Some(v) = ch.receive()` loop always reached.
+    /// The drain check of a `while let Some(v) = ch.receive()` loop always reached.
     pub(super) fn enter_drain_loop(
         &mut self,
         expr: ExprId,

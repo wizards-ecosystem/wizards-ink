@@ -203,6 +203,10 @@ impl<'budget> Walk<'budget> {
         self.budget.work(count)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "retiring takes the value out of use"
+    )]
     pub(super) fn retire_ty(&self, ty: Ty) -> Result<(), CompilerError> {
         self.budget.work(ty.retirement_work_in(self.budget)?)?;
         Ok(())

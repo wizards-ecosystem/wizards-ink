@@ -82,7 +82,7 @@ impl Checker<'_, '_> {
         Ok(self.bind_pattern_slots(module, pat, value, env, born)?.0)
     }
 
-    /// Binds a pattern in the frame being walked, for the loops that frame is running.
+    /// The binding of a pattern in the frame being walked, for the loops that frame is running.
     pub(super) fn bind_frame_pattern(
         &mut self,
         pat: PatId,

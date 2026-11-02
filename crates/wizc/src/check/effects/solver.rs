@@ -298,6 +298,10 @@ pub(in crate::check) fn check(
     Ok(analysis)
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "retiring takes the value out of use"
+)]
 pub(super) fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
     budget.work(effects.retirement_work_in(budget)?)?;
     Ok(())

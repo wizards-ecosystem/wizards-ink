@@ -423,7 +423,7 @@ pub(super) fn check(
     let mut plans = owned_vec(budget)?;
     let mut plans_capacity = 0;
     reserve_vec(budget, &mut plans, &mut plans_capacity, tables.len())?;
-    for _ in tables.iter() {
+    for _ in &*tables {
         budget.work(1)?;
         budget.nodes(1)?;
         plans.push(ModuleOutput::new(budget)?);

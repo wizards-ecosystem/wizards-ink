@@ -687,7 +687,9 @@ fn merge_replacement(
                 .transpose()
         }
         (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
-        (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
+        (Ownership::Moved { at }, _)
+        | (_, Ownership::Moved { at })
+        | (Ownership::Live { .. }, Ownership::Maybe { at }) => {
             Ok(Some(Ownership::maybe(budget, *at)?))
         }
         (Ownership::Borrowed, _) => Ok(None),
@@ -695,9 +697,6 @@ fn merge_replacement(
         (Ownership::Read, _) => Ok(None),
         (_, Ownership::Read) => Ok(Some(Ownership::read(budget)?)),
         (Ownership::Maybe { .. }, _) => Ok(None),
-        (Ownership::Live { .. }, Ownership::Maybe { at }) => {
-            Ok(Some(Ownership::maybe(budget, *at)?))
-        }
     }
 }
 
