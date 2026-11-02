@@ -835,6 +835,10 @@ fn a_conformance_naming_the_wrong_parameter_count_is_its_target_error() {
         "Pair<T>",
         "Int<T>",
         "T<T>",
+        "Int<Int>",
+        "Box<Box>",
+        "Pair<Pair, U>",
+        "Describe<Describe>",
     ] {
         let source = format!(
             "interface Describe {{
@@ -842,6 +846,10 @@ fn a_conformance_naming_the_wrong_parameter_count_is_its_target_error() {
 }}
 
 struct Point {{}}
+
+struct Box<A> {{
+    value: A,
+}}
 
 struct Pair<A, B> {{
     left: A,

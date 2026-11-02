@@ -199,8 +199,13 @@ impl World {
             generics: &info.generic_names,
             bounds: &info.bounds,
         };
-        self.report_shadowing_parameters(meter, module_id, def, output.diagnostics)?;
-        let head = self.conformance_head(meter, scope, def, info.generics, output)?;
+        let target_shadows =
+            self.report_shadowing_parameters(meter, module_id, def, output.diagnostics)?;
+        let head = if target_shadows {
+            None
+        } else {
+            self.conformance_head(meter, scope, def, info.generics, output)?
+        };
         let found = self.conformed_interface(meter, scope, def, output)?;
         let (interface, args) = match found {
             Some((interface, args)) => (Some(interface), args),
@@ -449,13 +454,15 @@ impl World {
         self.requirement_types(meter, scope, receiver, written, output)
     }
 
+    /// Whether the reported parameters include the name the target is, which leaves it no type.
     fn report_shadowing_parameters(
         &self,
         meter: &Controlled<'_>,
         module_id: ModuleId,
         def: &ast::ConformDef,
         diagnostics: &mut TransferredVec<Diagnostic>,
-    ) -> Result<(), CompilerError> {
+    ) -> Result<bool, CompilerError> {
+        let mut target_shadows = false;
         for param in &def.generics {
             meter.work(1)?;
             let name = param.name.text.as_str();
@@ -473,9 +480,11 @@ impl World {
                         "this declares a type parameter named `{name}`: a conformance's parameters stand for its type's own, so it conforms the type for every argument, as in `conform List<T> to ...`"
                     ),
                 )?;
+                target_shadows |=
+                    matches!(def.target.as_slice(), [only] if only.text == param.name.text);
             }
         }
-        Ok(())
+        Ok(target_shadows)
     }
 
     fn conformance_head(
