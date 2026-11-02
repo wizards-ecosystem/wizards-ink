@@ -1,0 +1,105 @@
+# ADR-0174: Evidence lives outside the tree and a declaration is a page plus a tag
+
+- Status: accepted
+- Date: 2026-11-02
+- Amends: [ADR-0085](0085-the-core-gate-is-an-executable-relation.md) in what checks the gate,
+  [ADR-0042](0042-theory-sequencing.md) in its exemption for `docs/research/`, and
+  [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) in where a declaration
+  and its evidence live
+
+## Problem
+
+A checkout carried 228 MB, and 201 MB of it was logs and evidence: `docs/research`, the audit
+suite's results, comparison inputs and dated benchmark records. More than half of the Markdown was
+the same material. The compiler reads almost none of it, and most of what depended on it was tests
+that policed the logs themselves. A contributor searching the tree met dated records before the
+law, and every declaration added to the pile: the M1 record alone is 140 KB with 293 links. The
+existing rule that a change needs no new audit or plan file did not stop the growth, because
+nothing failed when one was added. The owner decided on 2026-11-02 that the logs leave the tree.
+
+## Program
+
+The gate is the program, as it is for the other process records. The worked cases are the M0 and
+M1 declarations, which [docs/declarations/](../declarations/m1.md) holds as one page each, and the
+G-023 row, whose evidence that page finds at the tag.
+
+## Decision
+
+**Evidence lives outside the tree, and a declaration is one page in `docs/declarations/` plus an
+annotated tag that reaches the evidence.**
+
+1. The tree holds law, teaching, test inputs and the current status and plan. Studies, audits,
+   implementation records, run logs, dated measurements and raw results are not tracked on `main`.
+   What happened is in git, the commit and the pull request.
+2. A declaration page is `docs/declarations/mN.md`, one per milestone. For each revision declared
+   it states the full source revision, the rows, the limitations, the evidence tag, and the
+   SHA-256 of each evidence manifest it relies on. A held roadmap row carries its decision and a
+   link to that page.
+3. Everything that left the tree on this record stays reachable at the annotated tag
+   `evidence-2026-11`, on the last commit that tracked it, through links of the form
+   `https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/<path>`. History is not
+   rewritten, and no release asset is attached.
+4. A later declaration writes its bundle outside the tree. To publish that bundle the declarer
+   places a new annotated `evidence-*` tag on a commit outside `main` whose tree adds the bundle,
+   and the page names that tag. An evidence tag is never a `v*` tag, which would start the release
+   workflow.
+5. ADR-0085's gate is checked by `crates/wizc/tests/core_law.rs` alone. The foundation law matrix
+   is frozen at the tag and no longer has to index each decision. ADR-0042's exemption for
+   `docs/research/` lapses because the directory is gone: `a_guarantee_names_its_evidence` reads
+   every page under `docs/`.
+6. A record's text keeps its meaning. A link in a decision record that pointed at a removed path
+   changes to the tag by path alone, and no other word of the record changes.
+
+## Rejected
+
+- **Keeping the evidence in an archive directory.** The bytes, the search results and the policing
+  tests all stay, and the Problem is unchanged.
+- **Rewriting history to shrink the clone.** It would change the revisions the declarations bind,
+  `80cf76c` among them, and that identity is what a declaration is for.
+- **A release asset for the bundle.** Publishing an artifact is the owner's act under
+  [GOVERNANCE.md](../../GOVERNANCE.md), and a tag already reaches every byte without one.
+- **A private record as the evidence.** A public claim cannot rest on a page its reader cannot open.
+  The private record keeps plans; the launch playbooks moved there on this record because they are
+  plans, and no claim cites them.
+- **A second repository for evidence.** A tag in this repository reaches the same bytes with one
+  mechanism fewer, and each link stays bound to the revision next to it.
+
+## Interactions
+
+- **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
+- **Tooling:** `scripts/declare_rows.py` writes its bundle to a directory outside the tree and its
+  page to `docs/declarations/`. The audit harness reads retained JSON restored from the tag;
+  `evals/leetcode/README.md` gives the command, and the removed paths are ignored so a restored copy
+  leaves a clean tree. Harness tests that need that data skip with the same command as their reason.
+  `crates/wizc/tests/leetcode.rs` reads only what stays.
+- **Native and component boundaries:** none.
+- **Self-hosting:** none.
+
+## Migration status
+
+Greenfield incubation under [ADR-0126](0126-stability-is-earned-in-stages.md). No pinned project is
+affected, no source compatibility is involved, and no migration epoch or targeted diagnostic is
+created. A permalink returns 404 until the repository is public.
+
+## Acceptance
+
+`the_tree_keeps_no_logs_of_its_work`, `tracked_size_stays_under_its_ratchet` and their controls in
+`crates/wizc/tests/law.rs` refuse a tracked path that left, an unlisted `docs/` directory, a
+date-stamped filename under `docs/`, `benchmarks/` or `evals/`, a tracked `.log`, `.lcov` or `.gz`,
+and growth past the ceilings. `every_roadmap_row_is_well_formed_and_acyclic` and
+`every_declaration_page_binds_its_rows` in `crates/wizc/tests/records.rs` hold a held row to its
+page and a page to its revision, rows, limitations and tag. `scripts/test_declare_rows.py` holds the
+tool to writing outside the tree. `core_law.rs` keeps ADR-0085's gate.
+
+## Rationale
+
+Records are not the reference: peers keep decisions beside the code and measurements elsewhere, and
+Wizzy's tests bind its decisions to its code, so those stay. A permalink keeps every citation
+checkable while the checkout, the search and the review surface hold only what is current. A soft
+rule did not hold this, so a failing test does.
+
+## Revisit if
+
+A reader or a release needs evidence the tag cannot serve, for example if the repository opens and
+a tag link stops being a stable way to reach a large file. The superseding record moves the bundle
+to a release asset, not back into the tree.
