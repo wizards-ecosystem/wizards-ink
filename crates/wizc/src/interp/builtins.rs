@@ -11,7 +11,8 @@ use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
     Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string, checked_float,
-    compare_values, float_binary, render_debug, repeat_text, slice_string, values_equal,
+    compare_values, float_binary, render_debug, render_float, repeat_text, slice_string,
+    values_equal,
 };
 use crate::numeric::{
     Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
@@ -1202,7 +1203,7 @@ fn take_payload(args: &mut BuiltinArgs) -> Value {
 
 fn shown_number(source: &Value) -> String {
     match source {
-        Value::Float(float) => format!("Float value {float}"),
+        Value::Float(float) => format!("Float value {}", render_float(*float)),
         Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
         _ => {
             let value = source.as_integer().expect("an integer source");

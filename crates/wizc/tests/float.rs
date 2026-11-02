@@ -257,6 +257,24 @@ fn raw_floats_show_their_bits_and_convert_to_float_only_when_finite() {
     );
 }
 
+#[test]
+fn a_float_conversion_panic_shows_the_value_as_show_writes_it() {
+    backends::traps_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/float/a_float_conversion_panic_shows_the_value_as_show_writes_it-01.wzi"
+        ),
+        "Float value 300.0 does not fit in Uint8",
+        3,
+    );
+    backends::traps_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/float/a_float_conversion_panic_shows_the_value_as_show_writes_it-02.wzi"
+        ),
+        "Float value 1e300 does not fit in Int",
+        3,
+    );
+}
+
 /// `total_key` gives a sort its order because the type has no `Ord`.
 #[test]
 fn total_keys_sort_raw_floats_in_ieee_total_order() {

@@ -13,7 +13,7 @@ pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
     slice_string, take_iter_element, take_list_slice,
 };
-pub(crate) use render::{format_value, repeat_text};
+pub(crate) use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
 
 use std::cell::RefCell;

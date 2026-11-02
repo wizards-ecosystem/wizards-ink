@@ -279,7 +279,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
 
 /// A `Float`, which always shows a point or an exponent so it cannot read as an `Int`
 /// ([spec/03](../../../../../docs/spec/03-types.md)). Rust's `Debug` for `f64` is that shape.
-pub(super) fn render_float(float: f64) -> String {
+pub(crate) fn render_float(float: f64) -> String {
     debug_assert!(float.is_finite(), "non-finite Float reached Show");
     format!("{float:?}")
 }

@@ -1,0 +1,4 @@
+fn main() uses io {
+    let value = 1e300
+    print("{Int(value)}")
+}

@@ -1,0 +1,4 @@
+fn main() uses io {
+    let value = 300.0
+    print("{Uint8(value)}")
+}
