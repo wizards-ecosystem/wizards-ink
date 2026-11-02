@@ -1,7 +1,7 @@
 use crate::check::types::Ty;
 use crate::check::types::materialize::Producer;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, push, signature, vector};
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
@@ -10,18 +10,18 @@ use super::OPTION;
 /// The fixed-width and raw IEEE surface: one signature per domain, so the argument selects the overload ([ADR-0134]).
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    conversions(meter, output, capacity)?;
-    integer_operations(meter, output, capacity)?;
-    raw_float_bits(meter, output, capacity)?;
+    conversions(meter, signatures, capacity)?;
+    integer_operations(meter, signatures, capacity)?;
+    raw_float_bits(meter, signatures, capacity)?;
     meter.poll()
 }
 
 fn conversions<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
     let integers = IntKind::ALL.map(Target::Int);
@@ -31,15 +31,15 @@ fn conversions<M: WorldProducer>(
             if from == to {
                 continue;
             }
-            unchecked_conversion(meter, output, capacity, to.name(), from, to)?;
-            checked_conversion(meter, output, capacity, to.checked_name(), from, to)?;
+            unchecked_conversion(meter, signatures, capacity, to.name(), from, to)?;
+            checked_conversion(meter, signatures, capacity, to.checked_name(), from, to)?;
         }
     }
     for from in integers.into_iter().chain(raws) {
         let to = Target::Float;
-        unchecked_conversion(meter, output, capacity, "Float", from, to)?;
+        unchecked_conversion(meter, signatures, capacity, "Float", from, to)?;
         if let Target::Raw(_) = from {
-            checked_conversion(meter, output, capacity, "checked_float", from, to)?;
+            checked_conversion(meter, signatures, capacity, "checked_float", from, to)?;
         }
     }
     for to in raws {
@@ -47,7 +47,7 @@ fn conversions<M: WorldProducer>(
             if from == to {
                 continue;
             }
-            unchecked_conversion(meter, output, capacity, to.name(), from, to)?;
+            unchecked_conversion(meter, signatures, capacity, to.name(), from, to)?;
         }
     }
     Ok(())
@@ -55,10 +55,9 @@ fn conversions<M: WorldProducer>(
 
 fn integer_operations<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
     for kind in IntKind::ALL {
         let value = Target::Int(kind);
         let count = Target::Int(IntKind::I64);
@@ -94,7 +93,7 @@ fn integer_operations<M: WorldProducer>(
                     return_type,
                     B::Integer(family, op),
                 )?;
-                push(meter, output, capacity, sig)?;
+                push(meter, signatures, capacity, sig)?;
             }
         }
         let sig = signature(
@@ -105,7 +104,7 @@ fn integer_operations<M: WorldProducer>(
             ty(meter, count)?,
             B::CountOnes,
         )?;
-        push(meter, output, capacity, sig)?;
+        push(meter, signatures, capacity, sig)?;
         if kind == IntKind::I64 {
             continue;
         }
@@ -118,12 +117,12 @@ fn integer_operations<M: WorldProducer>(
                 ty(meter, value)?,
                 B::AbsInt,
             )?;
-            push(meter, output, capacity, sig)?;
+            push(meter, signatures, capacity, sig)?;
         }
         for (name, builtin) in [("min", B::MinInt), ("max", B::MaxInt)] {
             let params = types(meter, &[value, value])?;
             let sig = signature(meter, name, 0, params, ty(meter, value)?, builtin)?;
-            push(meter, output, capacity, sig)?;
+            push(meter, signatures, capacity, sig)?;
         }
     }
     Ok(())
@@ -131,10 +130,9 @@ fn integer_operations<M: WorldProducer>(
 
 fn raw_float_bits<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
     for raw in [FloatKind::F32, FloatKind::F64] {
         let float = Target::Raw(raw);
         let bits = Target::Int(raw.bits_kind());
@@ -152,7 +150,7 @@ fn raw_float_bits<M: WorldProducer>(
                 ty(meter, to)?,
                 builtin,
             )?;
-            push(meter, output, capacity, sig)?;
+            push(meter, signatures, capacity, sig)?;
         }
     }
     Ok(())
@@ -160,29 +158,29 @@ fn raw_float_bits<M: WorldProducer>(
 
 fn unchecked_conversion<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
     name: &'static str,
     from: Target,
     to: Target,
 ) -> Result<(), M::Error> {
-    let kind = Builtin::Convert { to, checked: false };
+    let kind = B::Convert { to, checked: false };
     let sig = signature(meter, name, 0, types(meter, &[from])?, ty(meter, to)?, kind)?;
-    push(meter, output, capacity, sig)
+    push(meter, signatures, capacity, sig)
 }
 
 fn checked_conversion<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
     name: &'static str,
     from: Target,
     to: Target,
 ) -> Result<(), M::Error> {
-    let kind = Builtin::Convert { to, checked: true };
+    let kind = B::Convert { to, checked: true };
     let return_type = nominal(meter, OPTION, types(meter, &[to])?, Ty::Enum)?;
     let sig = signature(meter, name, 0, types(meter, &[from])?, return_type, kind)?;
-    push(meter, output, capacity, sig)
+    push(meter, signatures, capacity, sig)
 }
 
 fn types<M: Producer>(meter: &M, targets: &[Target]) -> Result<Vec<Ty>, M::Error> {

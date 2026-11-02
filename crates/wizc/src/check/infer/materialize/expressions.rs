@@ -5,6 +5,7 @@ use crate::compiler_control::materialize::copy_text;
 
 use super::{record, sequence};
 
+#[expect(clippy::too_many_lines, reason = "one match over the closed ExprKind")]
 pub(in crate::check::infer) fn copy_expr_kind(
     budget: &dyn Budget,
     value: &ExprKind,

@@ -1,19 +1,31 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, tuple, unary};
 
 use super::{FS_ERROR, OPTION, RESULT};
 
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
+    options(meter, signatures, capacity)?;
+    results(meter, signatures, capacity)?;
+    files(meter, signatures, capacity)?;
+    host(meter, signatures, capacity)?;
+    concurrency(meter, signatures, capacity)?;
+    Ok(())
+}
+
+fn options<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     append_sequence![
         meter,
-        output,
+        signatures,
         capacity;
         signature(
             meter,
@@ -59,7 +71,20 @@ pub(super) fn append<M: WorldProducer>(
             ],
             leaf(meter, || Ty::Bool)?,
             B::OptIsNone
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn results<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "unwrap",
@@ -124,7 +149,20 @@ pub(super) fn append<M: WorldProducer>(
             ],
             leaf(meter, || Ty::Bool)?,
             B::ResIsErr
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn files<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "read_text",
@@ -217,7 +255,20 @@ pub(super) fn append<M: WorldProducer>(
                 Ty::Enum
             )?,
             B::FsListDir
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn host<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "args",
@@ -282,7 +333,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Int)?],
             leaf(meter, || Ty::Never)?,
             B::Exit
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn concurrency<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "join",

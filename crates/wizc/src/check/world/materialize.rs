@@ -148,13 +148,13 @@ pub(in crate::check::world) fn signature<M: Producer>(
 
 pub(in crate::check::world) fn push<M: Producer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
     sig: BuiltinSig,
 ) -> Result<(), M::Error> {
     meter.work(1)?;
-    meter.grow(output, capacity, 1)?;
-    output.push(sig);
+    meter.grow(signatures, capacity, 1)?;
+    signatures.push(sig);
     Ok(())
 }
 

@@ -284,6 +284,10 @@ pub(crate) fn builtin_first_read(kind: Builtin) -> bool {
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over the closed Builtin, listing every kind so a new one must choose"
+)]
 pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
     use Builtin as B;
     match kind {
@@ -484,6 +488,10 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table over the closed Builtin, listing every kind so a new one must choose"
+)]
 fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     use Builtin as B;
     use DeterminismRequirement as D;

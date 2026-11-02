@@ -1,6 +1,6 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{
     WorldProducer, leaf, map, nominal, signature, tuple, unary,
 };
@@ -9,13 +9,26 @@ use super::OPTION;
 
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
+    list_elements(meter, signatures, capacity)?;
+    list_order(meter, signatures, capacity)?;
+    maps(meter, signatures, capacity)?;
+    sets(meter, signatures, capacity)?;
+    deques(meter, signatures, capacity)?;
+    heaps(meter, signatures, capacity)?;
+    Ok(())
+}
+
+fn list_elements<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     append_sequence![
         meter,
-        output,
+        signatures,
         capacity;
         signature(
             meter,
@@ -81,7 +94,20 @@ pub(super) fn append<M: WorldProducer>(
             ],
             nominal(meter, OPTION, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?,
             B::ListGet
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn list_order<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "sort",
@@ -161,7 +187,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?],
             nominal(meter, OPTION, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?,
             B::ListMax
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn maps<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "len",
@@ -244,7 +283,20 @@ pub(super) fn append<M: WorldProducer>(
                 Ty::Enum
             )?,
             B::MapFirst
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn sets<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "add",
@@ -324,7 +376,20 @@ pub(super) fn append<M: WorldProducer>(
             ],
             unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?,
             B::SetDifference
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn deques<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "push_front",
@@ -388,7 +453,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?],
             leaf(meter, || Ty::Int)?,
             B::DequeLen
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn heaps<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "Heap",

@@ -1,19 +1,30 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, unary};
 
 use super::{OPTION, PARSE_ERROR, RANGE, RESULT};
 
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
+    measures_and_slices(meter, signatures, capacity)?;
+    ascii_classes(meter, signatures, capacity)?;
+    searches_and_rewrites(meter, signatures, capacity)?;
+    parsers(meter, signatures, capacity)?;
+    Ok(())
+}
+
+fn measures_and_slices<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     append_sequence![
         meter,
-        output,
+        signatures,
         capacity;
         signature(
             meter,
@@ -86,7 +97,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Str)?, leaf(meter, || Ty::Int)?],
             leaf(meter, || Ty::Str)?,
             B::StrRepeat
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn ascii_classes<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "is_ascii_digit",
@@ -118,7 +142,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Str)?],
             leaf(meter, || Ty::Bool)?,
             B::StrIsAsciiSpace
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn searches_and_rewrites<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "lines",
@@ -195,7 +232,20 @@ pub(super) fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Str)?],
             leaf(meter, || Ty::Str)?,
             B::StrToLower
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn parsers<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "parse_int",

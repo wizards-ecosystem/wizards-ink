@@ -1,6 +1,6 @@
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, map, signature, tuple, unary, vector};
 
 use super::{bytes, checked, collections, numeric, runtime, strings};
@@ -9,28 +9,38 @@ pub(super) fn builtins<M: WorldProducer>(
     meter: &M,
     capacity: &mut u64,
 ) -> Result<Vec<BuiltinSig>, M::Error> {
-    let mut output = vector(meter)?;
-    append(meter, &mut output, capacity)?;
-    checked::append(meter, &mut output, capacity)?;
-    numeric::append(meter, &mut output, capacity)?;
-    collections::append(meter, &mut output, capacity)?;
-    strings::append(meter, &mut output, capacity)?;
-    bytes::append(meter, &mut output, capacity)?;
-    runtime::append(meter, &mut output, capacity)?;
+    let mut signatures = vector(meter)?;
+    append(meter, &mut signatures, capacity)?;
+    checked::append(meter, &mut signatures, capacity)?;
+    numeric::append(meter, &mut signatures, capacity)?;
+    collections::append(meter, &mut signatures, capacity)?;
+    strings::append(meter, &mut signatures, capacity)?;
+    bytes::append(meter, &mut signatures, capacity)?;
+    runtime::append(meter, &mut signatures, capacity)?;
     meter.poll()?;
-    Ok(output)
+    Ok(signatures)
 }
 
 fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
+    constructors(meter, signatures, capacity)?;
+    reports(meter, signatures, capacity)?;
+    arithmetic(meter, signatures, capacity)?;
+    bits(meter, signatures, capacity)?;
+    Ok(())
+}
 
+fn constructors<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     append_sequence![
         meter,
-        output,
+        signatures,
         capacity;
         signature(
             meter,
@@ -63,7 +73,20 @@ fn append<M: WorldProducer>(
             sequence![meter; ],
             unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?,
             B::DequeNew
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn reports<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "print",
@@ -79,7 +102,20 @@ fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Str)?],
             leaf(meter, || Ty::Never)?,
             B::Panic
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn arithmetic<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "sqrt",
@@ -135,7 +171,20 @@ fn append<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?],
             leaf(meter, || Ty::Float)?,
             B::MaxFloat
-        )?,
+        )?
+    ];
+    Ok(())
+}
+
+fn bits<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
         signature(
             meter,
             "bit_and",

@@ -1,7 +1,7 @@
 use crate::bytes::{ENCODED, Operation, orders};
 use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
+use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, push, signature, tuple, unary,
 };
@@ -12,16 +12,25 @@ use super::{OPTION, RESULT, UTF8_ERROR};
 /// `Bytes`: construction, `Byte` access, encoded numbers and checked UTF-8 ([ADR-0134]).
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
-    output: &mut Vec<BuiltinSig>,
+    signatures: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
-    use Builtin as B;
+    values(meter, signatures, capacity)?;
+    encoded_numbers(meter, signatures, capacity)?;
+    meter.poll()
+}
+
+fn values<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     let bytes = || leaf(meter, || Ty::Bytes);
     let byte = || leaf(meter, || Ty::Fixed(IntKind::U8));
     append_sequence![
         meter,
-        &mut *output,
-        &mut *capacity;
+        signatures,
+        capacity;
         signature(meter, "Bytes", 0, sequence![meter; ], bytes()?, B::BytesNew)?,
         signature(
             meter,
@@ -89,7 +98,15 @@ pub(super) fn append<M: WorldProducer>(
             B::BytesDecodeUtf8
         )?
     ];
+    Ok(())
+}
 
+fn encoded_numbers<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    let bytes = || leaf(meter, || Ty::Bytes);
     for target in ENCODED {
         let value = || {
             leaf(meter, || match target {
@@ -128,9 +145,9 @@ pub(super) fn append<M: WorldProducer>(
                         kind,
                     )?,
                 };
-                push(meter, output, capacity, sig)?;
+                push(meter, signatures, capacity, sig)?;
             }
         }
     }
-    meter.poll()
+    Ok(())
 }
