@@ -90,7 +90,7 @@ plan.
 
 ## Rationale
 
-The first three answers cost one type, three functions and two already shipped statements. The
+The first three answers cost one type, a few prelude functions and two already shipped statements. The
 general mechanisms each cost a law, and each would be spent on a corpus that has not needed it yet.
 Stating the small answer now keeps the door open: every general mechanism here is additive, and the
 freeze covers what compiles ([ADR-0122](0122-the-freeze-covers-what-compiles.md)). A separate
