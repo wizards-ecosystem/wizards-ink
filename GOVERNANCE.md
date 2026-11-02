@@ -87,8 +87,9 @@ names: one record may declare every row whose acceptance holds at the declared r
 with its own evidence, and that evidence may be the merge and nightly runs already retained
 at the revision rather than runs made for the declaration
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
-`scripts/declare_rows.py draft` verifies readiness and evidence and writes the record for
-the declarer to complete; `apply` then sets the rows `held` and indexes the record.
+`scripts/declare_rows.py draft` verifies readiness and evidence, copies the reports outside the
+tree and writes a section of the milestone's page in `docs/declarations/` for the declarer to
+complete; `apply` then sets the rows `held` and links that page.
 
 Security reports follow [SECURITY.md](SECURITY.md) and do not wait for roadmap priority.
 A public preview cannot ship until its release record names a private reporting route,
