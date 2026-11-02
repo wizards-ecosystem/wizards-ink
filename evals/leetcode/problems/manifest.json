@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "recovery_sha256": "0bbba4bdcd6820db0d6e84334be83918e0e685279c28d108b3091dc50f83edd0",
   "catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
-  "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
+  "compiler_inputs_sha256": "0ed3a341786ca4cc9521b89c6209b6894eb3f2697a0e1916fa13f47d868433ad",
   "review_artifacts": [
     {
       "path": "results/review-2026-09-05.json",
@@ -1595,25 +1595,25 @@
         {
           "path": "docs/spec/02-bindings-and-mutation.md",
           "recorded_sha256": "55b2d6a8a19ea11ac0941578645cc591b6c9278990131afe4ea39eff2cbe1f5c",
-          "current_sha256": "6b23b818321d9fe40b68e18d42d3c606dc061143f8af8d6685a55af2b1beb092",
+          "current_sha256": "a1cac5301f1c496ed304b7fd40c567d3ac9907b5372c11b069dc5f218b478a7c",
           "matches": false
         },
         {
           "path": "docs/spec/03-types.md",
           "recorded_sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4",
-          "current_sha256": "80fe6a32bb835aff463bf74b93c629471dd1ad13e309e712bd545caba5457b14",
+          "current_sha256": "54cbd41191b231baee54afceca10015878c6fcbbf9db6320e32cc447dfb3a0f2",
           "matches": false
         },
         {
           "path": "docs/spec/05-functions.md",
           "recorded_sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460",
-          "current_sha256": "b932b92f23c4167af8cc9d96775e986b4fb106453c84018d660505d059678718",
+          "current_sha256": "082177c45cb8e4f0c52b5553871978ba427e9f9cafbc408440f2f9d2c5578f14",
           "matches": false
         },
         {
           "path": "docs/spec/10-traits.md",
           "recorded_sha256": "b5f6fcea3d1b318f1128cc75ef0618948d40cc706e856eec93ba330eb8889747",
-          "current_sha256": "c5ca520dcf4798d22e1f0fd1675052e512c729ed55e64767e9116a183f6de9c7",
+          "current_sha256": "d3da4820b9ba96b02538133b2c558381c92e9a7d0575f1f9b3b5a77ae8f08c57",
           "matches": false
         },
         {
@@ -1625,25 +1625,25 @@
         {
           "path": "docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md",
           "recorded_sha256": "09f8beb3fb57daffdb88950c1dd1ed82a6b679135a9a35701585a72108193c73",
-          "current_sha256": "287d2faed3bf3d3bc240b91434249c3a88abc865a85ba7a7ce28513c7f8b2d68",
+          "current_sha256": "5fd1d80ed43844ed392246f8eff6397f94a871872c1947b1c03095bb29819a82",
           "matches": false
         },
         {
           "path": "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md",
           "recorded_sha256": "00de34a3d1aaaffe02b3239537279d0d0a73a478b9b1d6f9dbe0eb9e1f8dfc58",
-          "current_sha256": "2a0c3298159daa2d751fab45ff8b434ed972705750982ce11f71af6e968a9f0f",
+          "current_sha256": "8554ab691358b6712aea8ecd878861a89fae951c8e2ab638de823933f0106b2c",
           "matches": false
         },
         {
           "path": "STATUS.md",
           "recorded_sha256": "31df5c059bec6f2d797569d01c5f1f109e7a4f7f53aa4395d822e2fea17f8e86",
-          "current_sha256": "76aff18a6ec53a3c8f0a657df5d08cbae2135f960daec3529c1b973582ef8d54",
+          "current_sha256": "443de7eeed2d379a446dba0b873f0abc66697c0021c2e850a82eba24da661d03",
           "matches": false
         },
         {
           "path": "ROADMAP.md",
           "recorded_sha256": "fbcb458e21f18faa99b3fb536c9fb4ae4684822700d0f0fe353204fae23b9123",
-          "current_sha256": "e9877df8537d52cf89502c90a0f829d944387d12a7ed67375ed63d35c086d3b3",
+          "current_sha256": "1436087e3c6f111b86aad822eb222ab68ff4b64e94ac6e9f88e72119f7f32c6f",
           "matches": false
         }
       ],
@@ -1933,8 +1933,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -2176,7 +2176,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -2405,8 +2405,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -2486,7 +2486,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -2723,8 +2723,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -2966,7 +2966,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3222,8 +3222,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -3483,7 +3483,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3522,14 +3522,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "44c959f9a31b086f3f70caece30b49c36e364c605bc9bdd645a699d8e78d780c",
+      "source_sha256": "4a37ac6cc86f4dc14f75b42257c5de8feaab1c6076d71ffdbc530003adb9f476",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -3558,7 +3558,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -3619,8 +3619,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -3808,7 +3808,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -3983,8 +3983,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -4064,7 +4064,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -4238,8 +4238,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -4319,7 +4319,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -4540,8 +4540,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -4783,7 +4783,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5000,8 +5000,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -5243,7 +5243,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5410,8 +5410,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -5599,7 +5599,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -5781,8 +5781,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -5862,7 +5862,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -6116,8 +6116,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -6377,7 +6377,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -6674,8 +6674,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -6935,7 +6935,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -7187,8 +7187,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -7430,7 +7430,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -7782,8 +7782,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -8025,7 +8025,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -8259,8 +8259,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -8340,7 +8340,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -8593,8 +8593,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -8836,7 +8836,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9107,8 +9107,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -9368,7 +9368,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9406,14 +9406,14 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "2e31b1bd57e3216834e09b7d8f16362ccbf68be6a01daf6e626ee7e62cd654a9",
+      "source_sha256": "fff14a6cb304e01cc867f63ee9969396740f1afa7aafc25ad5de9cc5af58db6d",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -9442,7 +9442,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -9502,8 +9502,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -9691,7 +9691,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -9728,14 +9728,14 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "d3c15254b7b3937eb05a7130faed29b8e4d598c0ef8444b28517ba8f9ef1d824",
+      "source_sha256": "28fc3a41b47135eec2dc72bcb9e2ae0ffb6e57cc504d8ef853492faf99d1b057",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -9764,7 +9764,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -9825,8 +9825,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -10014,7 +10014,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -10273,8 +10273,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -10516,7 +10516,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -10685,8 +10685,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -10874,7 +10874,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -11045,8 +11045,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0045-2026-09-05.json",
@@ -11306,7 +11306,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -11437,8 +11437,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -11626,7 +11626,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -11911,8 +11911,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -12154,7 +12154,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -12192,7 +12192,7 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "f4f8dbaf5b9c35ffa5371289ebd1f579981c0f8d72c90bb4c3dc6463f2825251",
+      "source_sha256": "d30b4d05850b912710ea3bdeade11d1f3b918ac54ee3f0dc13d21d58a20edba1",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -12272,7 +12272,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -12322,7 +12322,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -12355,7 +12355,7 @@
               "follow_up": "Rechecked after the header rewrap: fmt --check clean; diff against the before copy shows header lines 6-8 plus the reviewed solver change, with the header words unchanged. Line 8 is still 112 columns (lines 6 and 7 are 89 and 91), so the over-length issue moved from line 6 to line 8 and is not resolved.",
               "binding_note": "The reviewed bytes differ from the bound bytes only by a header comment rewrap that the reviewer requested; no code or test changed."
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch4-2026-09-05.json",
@@ -12478,8 +12478,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -12721,7 +12721,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -13125,8 +13125,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -13368,7 +13368,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -13576,8 +13576,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0053-2026-09-05.json",
@@ -13837,7 +13837,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -13971,8 +13971,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0054-2026-09-05.json",
@@ -14214,7 +14214,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -14385,8 +14385,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0055-2026-09-05.json",
@@ -14646,7 +14646,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -14875,8 +14875,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -15118,7 +15118,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -15156,14 +15156,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "b4b675356de232bdff176f93215521be74995b28d5dd5c4ccd842b5621051450",
+      "source_sha256": "c41aeee4e311597021a047fc484926af3938b131b74bbbdc7ab4a17325ec6432",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -15192,7 +15192,7 @@
               "judgment": "No candidate wrong-answer or author-law defect found in static review. All remaining limits are stated; runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -15252,8 +15252,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0057-2026-09-05.json",
@@ -15495,7 +15495,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -15627,8 +15627,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0062-2026-09-05.json",
@@ -15870,7 +15870,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -16047,8 +16047,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0066-2026-09-05.json",
@@ -16290,7 +16290,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -16470,8 +16470,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0070-2026-09-05.json",
@@ -16713,7 +16713,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -16749,14 +16749,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "6a4cdce88587370a535c8a5888b3dacdafb5cf1b8b0b75d84bd72be64a5b7788",
+      "source_sha256": "4ab1517301666218b098b12f2f54ee4153235d2931f2b9f64ad977bc4b439073",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -16785,7 +16785,7 @@
               "judgment": "No candidate wrong-answer or author-law defect found in static review. All remaining limits are stated; runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -16845,8 +16845,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0072-2026-09-05.json",
@@ -17088,7 +17088,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -17125,14 +17125,14 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "ef7cfe1a0f83a4c34773b907eafa7ca4dc543078d400c67b4519338f8077f05d",
+      "source_sha256": "3b1a8092f2b65cd3ca22bd35f3e46dba91c06d75201d714799cfc6f2ca512933",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -17263,7 +17263,7 @@
                 "none found in the reviewed use-site change; execution and comparison qualification remain separate"
               ]
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch9-2026-09-05.json",
@@ -17351,8 +17351,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0073-2026-09-05.json",
@@ -17594,7 +17594,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -17781,8 +17781,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -18024,7 +18024,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -18299,8 +18299,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -18542,7 +18542,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -18631,7 +18631,7 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "eee30cf924cb71634c15b91fb0e02b05aaa75f178fdde88ba4558676bdb489f6",
+      "source_sha256": "077aedade3cecdaaf58d21adcac7888d067d4b87ff609747bc4ffae85e59261e",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -18682,7 +18682,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -18705,7 +18705,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch4-2026-09-05.json",
@@ -18827,8 +18827,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -19070,7 +19070,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -19408,8 +19408,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -19651,7 +19651,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -19687,14 +19687,14 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "9e7d8633db9536cf9678f8a878c8cd76399745405659c1a3e4bcbb4521b3c3b6",
+      "source_sha256": "961f0b8cbcc241009ba05231b28a0498f0bbcebe53c48a358487b1e629544b6c",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -19723,7 +19723,7 @@
               "judgment": "No candidate wrong-answer or author-law defect found in static review. All remaining limits are stated; runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -19783,8 +19783,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch9-lc0090-2026-09-05.json",
@@ -20026,7 +20026,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -20064,14 +20064,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "8eae534b0eb216d07f535c98fa0a11972ab8acfe8716b6652688479f10c69776",
+      "source_sha256": "7f825678e9f143d2334a19693a0727e52aff6701c029ea023deddf8eba32b9e9",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -20100,7 +20100,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -20161,8 +20161,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -20350,7 +20350,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -20386,14 +20386,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "caa22fd8be053e5c96268dfa321769aeb1fa08f60f304aa29f3a72a3f5ad08ac",
+      "source_sha256": "794ef29f60191c46bb2a001be615e42474a1749ccec816af5bbf97822686d4ba",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -20422,7 +20422,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -20482,8 +20482,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -20671,7 +20671,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -20866,8 +20866,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -21109,7 +21109,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -21235,8 +21235,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/structured-corpus-lc0100-2026-10-11.json",
@@ -21334,7 +21334,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -21581,8 +21581,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -21824,7 +21824,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22218,8 +22218,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -22461,7 +22461,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22696,8 +22696,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -22777,7 +22777,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -22952,8 +22952,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -23033,7 +23033,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -23070,14 +23070,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "d5a90e4ddd91458c59da0b41a7f4a30b93e6b2dd866f9c097d3e23fa6c413584",
+      "source_sha256": "61125eda6afb312ec0f169d9d006b1909705a88115099ec22c50684b6f429585",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -23107,7 +23107,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -23149,7 +23149,7 @@
                 "none"
               ]
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -23210,8 +23210,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -23291,7 +23291,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -23508,8 +23508,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -23751,7 +23751,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -23958,8 +23958,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -24039,7 +24039,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -24272,8 +24272,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -24515,7 +24515,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -24692,8 +24692,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -24773,7 +24773,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25062,8 +25062,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -25305,7 +25305,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25477,8 +25477,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -25558,7 +25558,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -25930,8 +25930,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0134-2026-09-05.json",
@@ -26173,7 +26173,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -26407,8 +26407,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0136-2026-09-05.json",
@@ -26650,7 +26650,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -26787,14 +26787,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "6fa7fb3a7541a4c88f12f5b87571411b324387a7008cdeb30fb512926967ee30",
+      "source_sha256": "95aa6a16363ace9442167125136a33da197d3cb199e4d8ba5090ac427d78d4b8",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -26823,7 +26823,7 @@
               "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -26884,8 +26884,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -27073,7 +27073,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -27352,8 +27352,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -27433,7 +27433,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -27472,7 +27472,7 @@
         "differentiation_potential": "high"
       },
       "present": true,
-      "source_sha256": "5221a981aa3bd27dd79a1132928962588196ffb3cc7bbf17c984799285a0be27",
+      "source_sha256": "d4b2d2de7c641397896d1fcc4768139f05b7e3cebde8b7a2740833ac23542952",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -27543,7 +27543,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -27566,7 +27566,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch5-2026-09-05.json",
@@ -27694,8 +27694,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -27937,7 +27937,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28174,8 +28174,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -28435,7 +28435,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28568,8 +28568,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/preparation-0bdc012-reviewed82-2026-09-05.json",
@@ -28757,7 +28757,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -28975,8 +28975,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -29218,7 +29218,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -29548,8 +29548,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -29827,7 +29827,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30056,8 +30056,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -30299,7 +30299,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30477,8 +30477,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -30558,7 +30558,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30734,8 +30734,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -30815,7 +30815,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -30851,14 +30851,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "f1e1b5cf598220cf6404be2bd38340ee6d457150eca02a78b55dd83f637babe0",
+      "source_sha256": "6391a24adacb2fba03f09e2701b7b36a6649dc6012428abd843a3cc4353079ca",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -30881,7 +30881,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch3-2026-09-05.json",
@@ -30986,8 +30986,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0198-2026-09-05.json",
@@ -31247,7 +31247,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -31419,8 +31419,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -31500,7 +31500,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -31742,8 +31742,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -31985,7 +31985,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32167,8 +32167,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0202-2026-09-05.json",
@@ -32410,7 +32410,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -32739,8 +32739,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -32982,7 +32982,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -33385,8 +33385,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -33628,7 +33628,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -34022,8 +34022,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -34283,7 +34283,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -34550,8 +34550,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -34631,7 +34631,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -34873,8 +34873,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -34954,7 +34954,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -35134,8 +35134,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -35215,7 +35215,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -35251,14 +35251,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "818e68c8f76979d117d8652248617f32c64e303a5598f50494bbb286ff8db12e",
+      "source_sha256": "2f9473c2d93a4eee91f38f285afaf7eb81de0df43918cb0a1690afff353c7fd5",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -35281,7 +35281,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch3-2026-09-05.json",
@@ -35386,8 +35386,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0213-2026-09-05.json",
@@ -35647,7 +35647,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -35819,8 +35819,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -35900,7 +35900,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -36118,8 +36118,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -36361,7 +36361,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -36569,8 +36569,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -36650,7 +36650,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -36823,8 +36823,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -36904,7 +36904,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -37080,8 +37080,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -37161,7 +37161,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -37462,8 +37462,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -37705,7 +37705,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -38023,8 +38023,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -38266,7 +38266,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -38508,8 +38508,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -38751,7 +38751,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -39270,8 +39270,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0268-2026-09-05.json",
@@ -39531,7 +39531,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -39671,7 +39671,7 @@
         "differentiation_potential": "high"
       },
       "present": true,
-      "source_sha256": "915d731421e1bf43691b34bb14eafa58dbc63b29791d8881cc321615bcca188d",
+      "source_sha256": "977e704a5fb1b24124e77a7f1a14b9b7e23125d46623f14f4db0b87182f9a4da",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -39740,7 +39740,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -39763,7 +39763,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch5-2026-09-05.json",
@@ -39890,8 +39890,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -40133,7 +40133,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -40402,8 +40402,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -40483,7 +40483,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -40853,8 +40853,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -41096,7 +41096,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41276,8 +41276,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -41357,7 +41357,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41393,14 +41393,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "f00da95cd3dd00e9020070557cfcbf47cee3e2a48acb9e017d20310931bcc15d",
+      "source_sha256": "4edb57221d212adf3676377ea0203cd0509ff2df4b71c686e65c8f12d59a1f07",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -41423,7 +41423,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch7-2026-09-05.json",
@@ -41533,8 +41533,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/batch7-lc0300-2026-09-05.json",
@@ -41776,7 +41776,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -41951,8 +41951,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -42032,7 +42032,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42206,8 +42206,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -42287,7 +42287,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -42325,7 +42325,7 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "87df8ec0e101e831f7d4a62825014a9e75a9efa6533a576da6f9d245a50436ca",
+      "source_sha256": "10647898b71ad237c610930f8fbddacd5de21539fb497e26c4764e14b7e6a2a4",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -42365,7 +42365,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -42388,7 +42388,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch2-2026-09-05.json",
@@ -42504,8 +42504,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -42747,7 +42747,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43017,8 +43017,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -43098,7 +43098,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43271,8 +43271,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -43352,7 +43352,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -43389,7 +43389,7 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "4ce1593687d2727b6ccae696a8e3ff20a07c6ad6bb5bd1fba90bcf9bb22a9091",
+      "source_sha256": "9d9ced3c1ca43296d2a80354d7323fa17e13e043c2199a30beadd8cec89da4ac",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -43449,7 +43449,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -43499,7 +43499,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -43530,7 +43530,7 @@
               },
               "defects": []
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch6-2026-09-05.json",
@@ -43654,8 +43654,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -43897,7 +43897,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44124,8 +44124,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -44367,7 +44367,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44645,8 +44645,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -44726,7 +44726,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -44899,8 +44899,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -44980,7 +44980,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -45156,8 +45156,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -45237,7 +45237,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -45458,8 +45458,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -45701,7 +45701,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -45876,8 +45876,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -45957,7 +45957,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46131,8 +46131,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46212,7 +46212,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46248,14 +46248,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "7f49575360910dda4fb127361570e172f59d3359d9b6388da882f6ac1ac06ebb",
+      "source_sha256": "f2ea7fd9db61ef1fe338554ef87b033233df5a45d3995ad1130e7e672adf0c7d",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -46285,7 +46285,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -46327,7 +46327,7 @@
                 "none"
               ]
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },
@@ -46387,8 +46387,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46468,7 +46468,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -46643,8 +46643,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -46724,7 +46724,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -47015,8 +47015,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -47258,7 +47258,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -47433,8 +47433,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -47514,7 +47514,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -47787,8 +47787,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -47868,7 +47868,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48041,8 +48041,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -48122,7 +48122,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48296,8 +48296,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -48377,7 +48377,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48549,8 +48549,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -48630,7 +48630,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -48944,8 +48944,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -49187,7 +49187,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49373,8 +49373,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -49616,7 +49616,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -49892,8 +49892,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -50135,7 +50135,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -50305,8 +50305,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/checkpoint2-lc0746-2026-09-05.json",
@@ -50566,7 +50566,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -50741,8 +50741,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -50822,7 +50822,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -50996,8 +50996,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -51077,7 +51077,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -51251,8 +51251,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -51332,7 +51332,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -51699,8 +51699,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -51960,7 +51960,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -52221,8 +52221,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -52464,7 +52464,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -52819,8 +52819,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -53062,7 +53062,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -53370,8 +53370,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -53451,7 +53451,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -53631,8 +53631,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/structured-corpus-lc1046-2026-10-11.json",
@@ -53730,7 +53730,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -53767,14 +53767,14 @@
         "differentiation_potential": "low"
       },
       "present": true,
-      "source_sha256": "dd9a2b0c56e69660297b597f2c6f76ef0b5fcfdf1976e30800cc19f72823d485",
+      "source_sha256": "f7a8ce79a07311024c27a244da1fd01ad05bd729a4be77d4da8c7fd88c3280d9",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -53797,7 +53797,7 @@
               "review": "Only the leading verification comment changed; executable bytes and prior algorithm judgments, cost qualifications and coverage gaps are unchanged.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch2-2026-09-05.json",
@@ -53913,8 +53913,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/reviewed59-2026-09-05.json",
@@ -54156,7 +54156,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -54329,8 +54329,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -54410,7 +54410,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -54583,8 +54583,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -54664,7 +54664,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {
@@ -54842,8 +54842,8 @@
         ]
       },
       "verification": {
-        "status": "pass",
-        "timeout_seconds": 120.0,
+        "status": "not-run",
+        "timeout_seconds": null,
         "observations": [
           {
             "run": "results/catalogue-2026-10-22.json",
@@ -54923,7 +54923,7 @@
             "binary_sha256": "ad8b400933af1bf7100106e2110b567b77c9ef91ee447f6981e56e25334751a5",
             "compiler_inputs_sha256": "86f860ec9ff77787335812fd408bc06bdada95c6c7332f759e9e7cabeb3ee356",
             "source_binding": "built-from-recorded-inputs",
-            "current_compiler": true,
+            "current_compiler": false,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
             "record": {

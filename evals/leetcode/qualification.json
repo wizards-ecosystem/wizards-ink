@@ -2906,7 +2906,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0005_longest_palindromic_substring.wzi",
-        "sha256": "44c959f9a31b086f3f70caece30b49c36e364c605bc9bdd645a699d8e78d780c",
+        "sha256": "4a37ac6cc86f4dc14f75b42257c5de8feaab1c6076d71ffdbc530003adb9f476",
         "solver": "longest_palindrome",
         "regions": [
           {
@@ -6297,7 +6297,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0039_combination_sum.wzi",
-        "sha256": "2e31b1bd57e3216834e09b7d8f16362ccbf68be6a01daf6e626ee7e62cd654a9",
+        "sha256": "fff14a6cb304e01cc867f63ee9969396740f1afa7aafc25ad5de9cc5af58db6d",
         "solver": "combination_sum",
         "regions": [
           {
@@ -6532,7 +6532,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0040_combination_sum_ii.wzi",
-        "sha256": "d3c15254b7b3937eb05a7130faed29b8e4d598c0ef8444b28517ba8f9ef1d824",
+        "sha256": "28fc3a41b47135eec2dc72bcb9e2ae0ffb6e57cc504d8ef853492faf99d1b057",
         "solver": "combination_sum_once",
         "regions": [
           {
@@ -7934,7 +7934,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0049_group_anagrams.wzi",
-        "sha256": "f4f8dbaf5b9c35ffa5371289ebd1f579981c0f8d72c90bb4c3dc6463f2825251",
+        "sha256": "d30b4d05850b912710ea3bdeade11d1f3b918ac54ee3f0dc13d21d58a20edba1",
         "solver": "group_anagrams",
         "regions": [
           {
@@ -9353,7 +9353,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0057_insert_interval.wzi",
-        "sha256": "b4b675356de232bdff176f93215521be74995b28d5dd5c4ccd842b5621051450",
+        "sha256": "c41aeee4e311597021a047fc484926af3938b131b74bbbdc7ab4a17325ec6432",
         "solver": "insert_interval",
         "regions": [
           {
@@ -10277,7 +10277,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0072_edit_distance.wzi",
-        "sha256": "6a4cdce88587370a535c8a5888b3dacdafb5cf1b8b0b75d84bd72be64a5b7788",
+        "sha256": "4ab1517301666218b098b12f2f54ee4153235d2931f2b9f64ad977bc4b439073",
         "solver": "edit_distance",
         "regions": [
           {
@@ -10508,7 +10508,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0073_set_matrix_zeroes.wzi",
-        "sha256": "ef7cfe1a0f83a4c34773b907eafa7ca4dc543078d400c67b4519338f8077f05d",
+        "sha256": "3b1a8092f2b65cd3ca22bd35f3e46dba91c06d75201d714799cfc6f2ca512933",
         "solver": "set_matrix_zeroes",
         "regions": [
           {
@@ -11234,7 +11234,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0078_subsets.wzi",
-        "sha256": "eee30cf924cb71634c15b91fb0e02b05aaa75f178fdde88ba4558676bdb489f6",
+        "sha256": "077aedade3cecdaaf58d21adcac7888d067d4b87ff609747bc4ffae85e59261e",
         "solver": "subsets",
         "regions": [
           {
@@ -11713,7 +11713,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0090_subsets_ii.wzi",
-        "sha256": "9e7d8633db9536cf9678f8a878c8cd76399745405659c1a3e4bcbb4521b3c3b6",
+        "sha256": "961f0b8cbcc241009ba05231b28a0498f0bbcebe53c48a358487b1e629544b6c",
         "solver": "subsets_with_duplicates",
         "regions": [
           {
@@ -11944,7 +11944,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0091_decode_ways.wzi",
-        "sha256": "8eae534b0eb216d07f535c98fa0a11972ab8acfe8716b6652688479f10c69776",
+        "sha256": "7f825678e9f143d2334a19693a0727e52aff6701c029ea023deddf8eba32b9e9",
         "solver": "decode_ways",
         "regions": [
           {
@@ -12175,7 +12175,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0097_interleaving_string.wzi",
-        "sha256": "caa22fd8be053e5c96268dfa321769aeb1fa08f60f304aa29f3a72a3f5ad08ac",
+        "sha256": "794ef29f60191c46bb2a001be615e42474a1749ccec816af5bbf97822686d4ba",
         "solver": "is_interleaving",
         "regions": [
           {
@@ -13930,7 +13930,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0115_distinct_subsequences.wzi",
-        "sha256": "d5a90e4ddd91458c59da0b41a7f4a30b93e6b2dd866f9c097d3e23fa6c413584",
+        "sha256": "61125eda6afb312ec0f169d9d006b1909705a88115099ec22c50684b6f429585",
         "solver": "num_distinct",
         "regions": [
           {
@@ -13942,7 +13942,7 @@
       "drivers": {
         "wzi": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.wzi",
-          "sha256": "6455396e7832a753ff87705fc18aad0ff9c1ab5a36ea9239dbc88c248fa515b0"
+          "sha256": "f97dd7a89963cba7d90ec7535353d42bd405a01b8f5a1959470649196668109c"
         },
         "py": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.py",
@@ -16073,7 +16073,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0139_word_break.wzi",
-        "sha256": "6fa7fb3a7541a4c88f12f5b87571411b324387a7008cdeb30fb512926967ee30",
+        "sha256": "95aa6a16363ace9442167125136a33da197d3cb199e4d8ba5090ac427d78d4b8",
         "solver": "word_break",
         "regions": [
           {
@@ -16539,7 +16539,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0146_lru_cache.wzi",
-        "sha256": "5221a981aa3bd27dd79a1132928962588196ffb3cc7bbf17c984799285a0be27",
+        "sha256": "d4b2d2de7c641397896d1fcc4768139f05b7e3cebde8b7a2740833ac23542952",
         "solver": "lru_cache",
         "regions": [
           {
@@ -18516,7 +18516,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0198_house_robber.wzi",
-        "sha256": "f1e1b5cf598220cf6404be2bd38340ee6d457150eca02a78b55dd83f637babe0",
+        "sha256": "6391a24adacb2fba03f09e2701b7b36a6649dc6012428abd843a3cc4353079ca",
         "solver": "rob",
         "regions": [
           {
@@ -20930,7 +20930,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0213_house_robber_ii.wzi",
-        "sha256": "818e68c8f76979d117d8652248617f32c64e303a5598f50494bbb286ff8db12e",
+        "sha256": "2f9473c2d93a4eee91f38f285afaf7eb81de0df43918cb0a1690afff353c7fd5",
         "solver": "rob_circle",
         "regions": [
           {
@@ -24100,7 +24100,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0300_longest_increasing_subsequence.wzi",
-        "sha256": "f00da95cd3dd00e9020070557cfcbf47cee3e2a48acb9e017d20310931bcc15d",
+        "sha256": "4edb57221d212adf3676377ea0203cd0509ff2df4b71c686e65c8f12d59a1f07",
         "solver": "lis_length",
         "regions": [
           {
@@ -24827,7 +24827,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0322_coin_change.wzi",
-        "sha256": "87df8ec0e101e831f7d4a62825014a9e75a9efa6533a576da6f9d245a50436ca",
+        "sha256": "10647898b71ad237c610930f8fbddacd5de21539fb497e26c4764e14b7e6a2a4",
         "solver": "coin_change",
         "regions": [
           {
@@ -25520,7 +25520,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0338_counting_bits.wzi",
-        "sha256": "4ce1593687d2727b6ccae696a8e3ff20a07c6ad6bb5bd1fba90bcf9bb22a9091",
+        "sha256": "9d9ced3c1ca43296d2a80354d7323fa17e13e043c2199a30beadd8cec89da4ac",
         "solver": "count_bits",
         "regions": [
           {
@@ -27450,7 +27450,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0518_coin_change_ii.wzi",
-        "sha256": "7f49575360910dda4fb127361570e172f59d3359d9b6388da882f6ac1ac06ebb",
+        "sha256": "f2ea7fd9db61ef1fe338554ef87b033233df5a45d3995ad1130e7e672adf0c7d",
         "solver": "change",
         "regions": [
           {
@@ -27462,7 +27462,7 @@
       "drivers": {
         "wzi": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.wzi",
-          "sha256": "451d5196aae406740531f1054533820d40de2f7f8ce6870b608c1ed36899a1f8"
+          "sha256": "8c60dcaa80b17c23342f242122ce7a55a67e9c153d55fd02acb603813a98ee8b"
         },
         "py": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.py",
@@ -32167,7 +32167,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc1143_longest_common_subsequence.wzi",
-        "sha256": "dd9a2b0c56e69660297b597f2c6f76ef0b5fcfdf1976e30800cc19f72823d485",
+        "sha256": "f7a8ce79a07311024c27a244da1fd01ad05bd729a4be77d4da8c7fd88c3280d9",
         "solver": "longest_common_subsequence",
         "regions": [
           {
