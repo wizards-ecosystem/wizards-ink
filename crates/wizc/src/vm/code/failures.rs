@@ -1,5 +1,6 @@
 use crate::check::types::ModuleId;
 use crate::check::world::Builtin;
+use crate::execution::FailureSite;
 use crate::span::Span;
 
 use super::{Body, Callee, Op, OwnershipClass, ParamDecl, Program};
@@ -20,15 +21,9 @@ pub enum FailureSiteKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FailureOrigin {
-    Source { module: ModuleId, span: Span },
-    HostEntry,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct FailureSite {
+pub struct FailureDeclaration {
     pub kind: FailureSiteKind,
-    pub origin: FailureOrigin,
+    pub origin: FailureSite,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,7 +41,7 @@ pub struct FailureProbe {
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct FailureMetadata {
-    pub sites: Vec<FailureSite>,
+    pub sites: Vec<FailureDeclaration>,
     pub entry_probes: Vec<FailureProbe>,
     pub instructions: Vec<Vec<FailureProbe>>,
 }
@@ -55,10 +50,10 @@ impl FailureMetadata {
     pub(in crate::vm) fn declare(
         &mut self,
         kind: FailureSiteKind,
-        origin: FailureOrigin,
+        origin: FailureSite,
     ) -> FailureSiteId {
         let id = FailureSiteId(u32::try_from(self.sites.len()).expect("failure site indices fit"));
-        self.sites.push(FailureSite { kind, origin });
+        self.sites.push(FailureDeclaration { kind, origin });
         id
     }
 
@@ -68,18 +63,18 @@ impl FailureMetadata {
         module: ModuleId,
         span: Span,
     ) -> FailureSiteId {
-        self.declare(kind, FailureOrigin::Source { module, span })
+        self.declare(kind, FailureSite::Source { module, span })
     }
 
     pub(in crate::vm) fn complete(&mut self, program: &Program, body: &Body) {
         let cleanup = cleanup_boundaries(program, body);
-        let site = self.declare(FailureSiteKind::ResourceLimit, FailureOrigin::HostEntry);
+        let site = self.declare(FailureSiteKind::ResourceLimit, FailureSite::HostEntry);
         self.entry_probes.push(FailureProbe {
             site,
             phase: FailureProbePhase::Boundary,
         });
         if body.params.iter().copied().any(ParamDecl::owns_linear) {
-            let site = self.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
+            let site = self.declare(FailureSiteKind::Cleanup, FailureSite::HostEntry);
             self.entry_probes.push(FailureProbe {
                 site,
                 phase: FailureProbePhase::Boundary,

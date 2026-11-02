@@ -33,7 +33,7 @@ fn body(code: Vec<Op>) -> Body {
 #[test]
 fn continuation_keeps_boundaries_without_repeating_decisions_or_signals() {
     let mut metadata = FailureMetadata::default();
-    let source = FailureOrigin::Source {
+    let source = FailureSite::Source {
         module: ModuleId(0),
         span: Span::new(3, 7),
     };

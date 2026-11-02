@@ -204,7 +204,7 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
             .unwrap();
         let origin = metadata.sites[declaration.site as usize].origin;
         match origin {
-            vm::code::FailureOrigin::Source { module, span } => {
+            wizc::execution::FailureSite::Source { module, span } => {
                 assert_eq!(declaration.module, Some(module.0));
                 assert_eq!(declaration.span, Some(span));
                 let source = report
@@ -219,7 +219,7 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
                         .is_some()
                 );
             }
-            vm::code::FailureOrigin::HostEntry => {
+            wizc::execution::FailureSite::HostEntry => {
                 assert_eq!(declaration.module, None);
                 assert_eq!(declaration.span, None);
                 assert!(declaration.bindings.contains(&None));

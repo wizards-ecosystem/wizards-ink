@@ -1,4 +1,5 @@
-use crate::vm::code::{FailureOrigin, FailureProbePhase, FailureSiteId, FailureSiteKind};
+use crate::execution::FailureSite;
+use crate::vm::code::{FailureProbePhase, FailureSiteId, FailureSiteKind};
 use crate::vm::verify::*;
 
 fn compiled() -> Program {
@@ -77,7 +78,7 @@ fn source_metadata_survives_releases_and_retains_shared_semantic_ids() {
                 .enumerate()
                 .filter(|(_, site)| site.kind == kind)
             {
-                assert!(matches!(site.origin, FailureOrigin::Source { .. }));
+                assert!(matches!(site.origin, FailureSite::Source { .. }));
                 let probes = metadata
                     .instructions
                     .iter()
@@ -140,7 +141,7 @@ fn source_metadata_refuses_missing_alignment_indices_and_wrong_phases() {
                                 } else {
                                     FailureSiteKind::TryPropagation
                                 }
-                                && matches!(site.origin, FailureOrigin::Source { .. })
+                                && matches!(site.origin, FailureSite::Source { .. })
                         })
                 })
                 .unwrap()
@@ -203,11 +204,11 @@ fn entry_admission_has_an_entry_anchor_without_an_instruction() {
             .any(|param| param.ownership == crate::vm::code::OwnershipClass::Linear);
         assert_eq!(metadata.entry_probes.len(), 1 + usize::from(owned));
         let site = metadata.sites[metadata.entry_probes[0].site.0 as usize];
-        assert_eq!(site.origin, FailureOrigin::HostEntry);
+        assert_eq!(site.origin, FailureSite::HostEntry);
         assert_eq!(site.kind, FailureSiteKind::ResourceLimit);
         if owned {
             let cleanup = metadata.sites[metadata.entry_probes[1].site.0 as usize];
-            assert_eq!(cleanup.origin, FailureOrigin::HostEntry);
+            assert_eq!(cleanup.origin, FailureSite::HostEntry);
             assert_eq!(cleanup.kind, FailureSiteKind::Cleanup);
             assert_eq!(metadata.entry_probes[1].phase, FailureProbePhase::Boundary);
         }
@@ -217,7 +218,7 @@ fn entry_admission_has_an_entry_anchor_without_an_instruction() {
                 .iter()
                 .flatten()
                 .all(|probe| metadata.sites[probe.site.0 as usize].origin
-                    != FailureOrigin::HostEntry)
+                    != FailureSite::HostEntry)
         );
     }
 }
@@ -248,7 +249,7 @@ fn owned_entry_cleanup_refuses_missing_duplicate_and_source_anchors() {
             0 => metadata.entry_probes.retain(|probe| *probe != cleanup),
             1 => metadata.entry_probes.push(cleanup),
             2 => {
-                metadata.sites[cleanup.site.0 as usize].origin = FailureOrigin::Source {
+                metadata.sites[cleanup.site.0 as usize].origin = FailureSite::Source {
                     module: body.module,
                     span: body.span,
                 }
@@ -278,7 +279,7 @@ fn owned_entry_cleanup_refuses_missing_duplicate_and_source_anchors() {
         })
         .unwrap();
     let metadata = program.bodies[index].failure_metadata.as_mut().unwrap();
-    let site = metadata.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
+    let site = metadata.declare(FailureSiteKind::Cleanup, FailureSite::HostEntry);
     metadata.entry_probes.push(crate::vm::code::FailureProbe {
         site,
         phase: FailureProbePhase::Boundary,

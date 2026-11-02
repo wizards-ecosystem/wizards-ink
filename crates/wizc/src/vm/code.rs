@@ -90,7 +90,7 @@ macro_rules! binary {
 mod failures;
 
 pub use failures::{
-    FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
+    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSiteId,
     FailureSiteKind,
 };
 pub(super) use failures::{

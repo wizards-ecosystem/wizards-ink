@@ -1,8 +1,9 @@
+use crate::execution::FailureSite;
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
 use super::code::{
-    Body, BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
+    Body, BodyId, FailureDeclaration, FailureProbePhase, FailureSiteKind, Op, Program,
 };
 
 #[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
@@ -216,6 +217,7 @@ impl Report {
 pub(super) struct Collector {
     counts: Vec<Vec<Counts>>,
     failures: Vec<Vec<SemanticSite>>,
+    site_kinds: Vec<Vec<FailureSiteKind>>,
     bindings: Vec<(
         Vec<super::code::FailureProbe>,
         Vec<Vec<super::code::FailureProbe>>,
@@ -234,6 +236,11 @@ impl Collector {
                 .iter()
                 .enumerate()
                 .map(|(body_index, body)| failure_sites(body_index as u32, body))
+                .collect(),
+            site_kinds: program
+                .bodies()
+                .iter()
+                .map(|body| declared_sites(body).iter().map(|site| site.kind).collect())
                 .collect(),
             bindings: program
                 .bodies()
@@ -273,14 +280,7 @@ impl Collector {
         let probes = self.bindings[body.0 as usize].1[pc].clone();
         for probe in probes {
             if let FailureProbePhase::OutcomeBranch { failure_when_taken } = probe.phase {
-                let category = match self.failures[body.0 as usize][probe.site.0 as usize]
-                    .kind
-                    .as_str()
-                {
-                    "tryPropagation" => FailureSiteKind::TryPropagation,
-                    "assertion" => FailureSiteKind::Assertion,
-                    _ => unreachable!("verified outcome probe"),
-                };
+                let category = self.site_kinds[body.0 as usize][probe.site.0 as usize];
                 self.observe(
                     CodeAnchor {
                         body: body.0,
@@ -356,7 +356,7 @@ impl Collector {
             .pc
             .map_or(entry.as_slice(), |pc| instructions[pc as usize].as_slice());
         if !probes.iter().any(|probe| {
-            self.failures[anchor.body as usize][probe.site.0 as usize].kind == "cleanup"
+            self.site_kinds[anchor.body as usize][probe.site.0 as usize] == FailureSiteKind::Cleanup
         }) {
             self.origin_errors.push(format!(
                 "cleanup origin is absent for body {} pc {:?}",
@@ -844,8 +844,8 @@ fn failure_sites(body_index: u32, body: &Body) -> Vec<SemanticSite> {
         .enumerate()
         .map(|(id, site)| {
             let (module, span) = match site.origin {
-                FailureOrigin::Source { module, span } => (Some(module.0), Some(span)),
-                FailureOrigin::HostEntry => (None, None),
+                FailureSite::Source { module, span } => (Some(module.0), Some(span)),
+                FailureSite::HostEntry => (None, None),
             };
             let mut bindings = Vec::new();
             if metadata
@@ -908,7 +908,7 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
 }
 
 /// A Copy site takes the first unclaimed general site of its kind and origin, else shares the first.
-fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
+fn pair_sites(from: &[FailureDeclaration], to: &[FailureDeclaration]) -> Vec<Option<u32>> {
     let mut claimed = vec![false; to.len()];
     from.iter()
         .map(|site| {
@@ -921,7 +921,7 @@ fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
         .collect()
 }
 
-fn declared_sites(body: &Body) -> &[FailureSite] {
+fn declared_sites(body: &Body) -> &[FailureDeclaration] {
     body.failure_metadata
         .as_ref()
         .map_or(&[], |metadata| metadata.sites.as_slice())

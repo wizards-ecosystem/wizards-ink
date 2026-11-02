@@ -1637,7 +1637,7 @@ fn main() uses io {
 #[cfg(not(target_family = "wasm"))]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_recursive_direct_frame_exports_its_terminal_panic_tail() {
-    use crate::vm::code::{FailureOrigin, FailureProbePhase, FailureSiteKind};
+    use crate::vm::code::{FailureProbePhase, FailureSiteKind};
     let source = r#"
 resource Token { n: Int }
 fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
@@ -1690,7 +1690,7 @@ fn main() uses io {
     assert_eq!(probe.phase, FailureProbePhase::Boundary);
     assert_eq!(
         original.sites[probe.site.0 as usize].origin,
-        FailureOrigin::Source {
+        FailureSite::Source {
             module: body.module,
             span: body.spans[panic],
         }

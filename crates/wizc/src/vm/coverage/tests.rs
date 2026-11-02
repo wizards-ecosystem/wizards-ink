@@ -69,6 +69,7 @@ fn counts_preserve_both_outcomes_and_do_not_wrap() {
     let mut collector = Collector {
         counts: vec![vec![Counts::default()]],
         failures: vec![vec![]],
+        site_kinds: vec![vec![]],
         bindings: vec![(vec![], vec![vec![]])],
         observations: vec![],
         cleanups: vec![],
@@ -378,6 +379,7 @@ fn a_copy_body_failure_observation_without_a_counterpart_is_an_origin_error() {
     let mut collector = Collector {
         counts: vec![vec![Counts::default()], vec![Counts::default()]],
         failures: vec![vec![], vec![]],
+        site_kinds: vec![vec![], vec![]],
         bindings: vec![(vec![], vec![vec![]]), (vec![], vec![vec![]])],
         observations: vec![observation(0), observation(1)],
         cleanups: vec![],
@@ -406,9 +408,9 @@ fn a_copy_body_failure_observation_without_a_counterpart_is_an_origin_error() {
 fn a_copy_body_site_beyond_its_general_body_counts_at_the_site_with_its_origin() {
     use crate::check::types::ModuleId;
     use crate::span::Span;
-    let site = |start| FailureSite {
+    let site = |start| FailureDeclaration {
         kind: FailureSiteKind::Panic,
-        origin: FailureOrigin::Source {
+        origin: FailureSite::Source {
             module: ModuleId(0),
             span: Span::new(start, start + 1),
         },
@@ -431,6 +433,7 @@ fn a_copy_body_site_beyond_its_general_body_counts_at_the_site_with_its_origin()
     let mut collector = Collector {
         counts: vec![vec![Counts::default()], vec![Counts::default()]],
         failures: vec![vec![], vec![]],
+        site_kinds: vec![vec![], vec![]],
         bindings: vec![(vec![], vec![vec![]]), (vec![], vec![vec![]])],
         observations: vec![observation(2), observation(3)],
         cleanups: vec![],

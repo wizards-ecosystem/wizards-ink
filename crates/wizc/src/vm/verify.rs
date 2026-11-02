@@ -10,12 +10,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::check::types::ModuleId;
 use crate::check::world::{builtin_first_inout, builtin_first_read};
+use crate::execution::FailureSite;
 use crate::interp::ExecutionError;
 use crate::vm::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
-    FailureOrigin, FailureProbe, FailureProbePhase as Phase, FailureSiteKind as Kind, Mode, Op,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
-    binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
+    FailureProbe, FailureProbePhase as Phase, FailureSiteKind as Kind, Mode, Op, OwnershipClass,
+    ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback, binary,
+    can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
     local_operand, operand, unary,
 };
 
@@ -33,6 +34,7 @@ impl CodeLocation {
         }
     }
 
+    #[must_use]
     fn at(self, pc: usize) -> Self {
         Self {
             pc: Some(pc as u32),
@@ -276,10 +278,10 @@ impl BodyVerifier<'_> {
         for site in &metadata.sites {
             self.site.require(
                 match site.origin {
-                    FailureOrigin::HostEntry => {
+                    FailureSite::HostEntry => {
                         matches!(site.kind, Kind::ResourceLimit | Kind::Cleanup)
                     }
-                    FailureOrigin::Source { module, span } => {
+                    FailureSite::Source { module, span } => {
                         module == self.body.module && span.start <= span.end
                     }
                 },
@@ -299,7 +301,7 @@ impl BodyVerifier<'_> {
             )?;
             self.site.require(
                 (site.kind == Kind::ResourceLimit || (site.kind == Kind::Cleanup && entry_cleanup))
-                    && site.origin == FailureOrigin::HostEntry
+                    && site.origin == FailureSite::HostEntry
                     && probe.phase == Phase::Boundary,
                 "entry probes declare host call admission or owned arguments",
             )?;
@@ -341,7 +343,7 @@ impl BodyVerifier<'_> {
             "each continuation binds one probe of each failure kind",
         )?;
         site.require(
-            matches!(declared.origin, FailureOrigin::Source { .. }),
+            matches!(declared.origin, FailureSite::Source { .. }),
             "instruction probes have source origins",
         )?;
         let op = self.body.code[pc];
@@ -555,6 +557,11 @@ impl BodyVerifier<'_> {
         false
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
+    #[expect(
+        clippy::unnested_or_patterns,
+        reason = "an instruction family macro sits beside single instructions"
+    )]
     fn op(&self, op: Op) -> Result<(), ExecutionError> {
         self.site.require(
             op.uses_operand_domain(),
@@ -699,11 +706,11 @@ impl BodyVerifier<'_> {
                 self.root(root)?;
                 self.path(path)?;
             }
-            Op::Call(dst, callee, start, count, index) => {
+            Op::Call(dst, callee, start, count, writebacks) => {
                 self.reg(dst)?;
                 self.window(start, count)?;
                 self.callee(callee, count)?;
-                self.call_writebacks(callee, count, index)?;
+                self.call_writebacks(callee, count, writebacks)?;
             }
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
