@@ -4,7 +4,7 @@ use crate::check::{NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 
 use super::driver::{Frame, IterLoop, LoopTurn, Traversal};
-use super::storage::{CallableValueId, EnvId, Projection, Stack, ValueId};
+use super::storage::{CallableValueId, EnvId, LoopElement, Projection, Stack, ValueId};
 use super::{Checker, LOOP_TURNS, Site};
 
 impl<'budget> Checker<'budget, '_> {
@@ -188,6 +188,16 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let iterable_value = work.value;
         self.push_loop(iter.site, work)?;
+        if iter.inout {
+            self.workspace.loop_set_element(
+                work.state.loops,
+                LoopElement {
+                    pat: iter.pat,
+                    iterable: iter.iterable,
+                    value: iterable_value,
+                },
+            );
+        }
         self.iter_turn(iter, iterable_value, 0, work)
     }
 
@@ -207,11 +217,16 @@ impl<'budget> Checker<'budget, '_> {
             continues
         };
         if iter.inout {
+            let element = LoopElement {
+                pat: iter.pat,
+                iterable: iter.iterable,
+                value: iterable_value,
+            };
             if reached || continues.is_some() {
-                work.env = self.write_back_element(iter, iterable_value, work.env, work.module)?;
+                work.env = self.write_back_element(element, work.env, work.module)?;
             }
             if breaks.is_some() {
-                breaks = self.write_back_element(iter, iterable_value, breaks, work.module)?;
+                breaks = self.write_back_element(element, breaks, work.module)?;
             }
         }
         work.env = self
@@ -464,6 +479,8 @@ impl<'budget> Checker<'budget, '_> {
             work.owner,
             work.env,
         )?;
+        self.workspace
+            .loop_set_returns(work.state.loops, work.state.returns);
         work.defer(self.budget, Frame::LoopPop)
     }
 
@@ -492,15 +509,32 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(self.budget, Frame::Cleanup(span))
     }
 
+    /// The state a `return` or `try` leaves with: every `for inout` it exits has written back.
+    pub(super) fn return_env(&mut self, work: &Traversal<'budget>) -> Result<EnvId, CompilerError> {
+        let mut env = work.env;
+        let mut loops = work.state.loops;
+        while let Some(node) = self.workspace.loop_exit(loops) {
+            self.budget.work(1)?;
+            if node.returns != work.state.returns {
+                break;
+            }
+            if let Some(element) = node.element {
+                env = self.write_back_element(element, env, work.module)?;
+            }
+            loops = node.parent;
+        }
+        Ok(env)
+    }
+
     fn write_back_element(
         &mut self,
-        iter: IterLoop,
-        iterable_value: ValueId,
+        element: LoopElement,
         mut env: EnvId,
         module: ModuleId,
     ) -> Result<EnvId, CompilerError> {
         self.budget.lookup(4)?;
-        let Some(PatRes::Binding(binder)) = self.tables(module).pattern_resolutions.get(&iter.pat)
+        let Some(PatRes::Binding(binder)) =
+            self.tables(module).pattern_resolutions.get(&element.pat)
         else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
@@ -513,8 +547,8 @@ impl<'budget> Checker<'budget, '_> {
             .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
         let updated = self
             .workspace
-            .value_replace(self.budget, iterable_value, path, value)?;
-        if !self.assign_place(module, iter.iterable, updated, &mut env)? {
+            .value_replace(self.budget, element.value, path, value)?;
+        if !self.assign_place(module, element.iterable, updated, &mut env)? {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         }
         Ok(env)

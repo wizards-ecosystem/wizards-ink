@@ -155,6 +155,22 @@ fn a_lone_assignment_target_runs_before_its_value() {
 }
 
 #[test]
+fn a_return_or_try_out_of_a_for_inout_writes_its_element_back() {
+    let returned = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-01.wzi"
+    );
+    assert_eq!(codes(returned), ["nondeterministic-channel"]);
+    let tried = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-02.wzi"
+    );
+    assert_eq!(codes(tried), ["nondeterministic-channel"]);
+    let written = include_str!(
+        "../../../../tests/fixtures/embedded/programs/determinism/a_return_or_try_out_of_a_for_inout_writes_its_element_back-03.wzi"
+    );
+    assert!(codes(written).is_empty(), "{:?}", codes(written));
+}
+
+#[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
     let source = r"
 resource Marker {

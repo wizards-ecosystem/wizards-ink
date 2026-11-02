@@ -16,7 +16,7 @@ mod values;
 pub(super) use crate::check::arena::{Arena, Segment};
 pub(super) use paths::{index_keys_overlap, text_cmp};
 
-use crate::ast::ExprId;
+use crate::ast::{ExprId, PatId};
 use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
@@ -377,7 +377,25 @@ struct SiteStackNode {
     broke: bool,
     breaks: EnvId,
     continues: EnvId,
+    returns: ReturnStackId,
+    element: Option<LoopElement>,
     parent: SiteStackId,
+}
+
+/// What a `for inout` writes back: its binding, its iterable place and that place's value.
+#[derive(Clone, Copy)]
+pub(super) struct LoopElement {
+    pub(super) pat: PatId,
+    pub(super) iterable: ExprId,
+    pub(super) value: ValueId,
+}
+
+/// What a `return` needs of a loop it leaves.
+#[derive(Clone, Copy)]
+pub(super) struct LoopExit {
+    pub(super) returns: ReturnStackId,
+    pub(super) element: Option<LoopElement>,
+    pub(super) parent: SiteStackId,
 }
 
 #[derive(Clone, Copy)]

@@ -7,9 +7,9 @@ use crate::compiler_control::materialize::RetirementPermit;
 
 use super::{
     Activation, CallSummary, CleanupNominal, ContextId, EnvId, FinishedWalk, FnStackId,
-    FnStackNode, NamedWalk, NominalStackId, NominalStackNode, Recursion, ReturnFrame,
-    ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeStackId, TypeStackNode,
-    ValueId, ValueListId, Workspace,
+    FnStackNode, LoopElement, LoopExit, NamedWalk, NominalStackId, NominalStackNode, Recursion,
+    ReturnFrame, ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeStackId,
+    TypeStackNode, ValueId, ValueListId, Workspace,
 };
 
 impl Workspace<'_> {
@@ -108,6 +108,8 @@ impl Workspace<'_> {
                 broke: false,
                 breaks: None,
                 continues: None,
+                returns: None,
+                element: None,
                 parent,
             })
             .map(Some)
@@ -160,6 +162,37 @@ impl Workspace<'_> {
 
     pub(in crate::check::determinism) fn site_stack_pop(&self, stack: SiteStackId) -> SiteStackId {
         stack.and_then(|id| self.site_stacks.values[id].parent)
+    }
+
+    pub(in crate::check::determinism) fn loop_exit(&self, stack: SiteStackId) -> Option<LoopExit> {
+        stack.map(|id| {
+            let node = self.site_stacks.values[id];
+            LoopExit {
+                returns: node.returns,
+                element: node.element,
+                parent: node.parent,
+            }
+        })
+    }
+
+    pub(in crate::check::determinism) fn loop_set_returns(
+        &mut self,
+        stack: SiteStackId,
+        returns: ReturnStackId,
+    ) {
+        if let Some(id) = stack {
+            self.site_stacks.values[id].returns = returns;
+        }
+    }
+
+    pub(in crate::check::determinism) fn loop_set_element(
+        &mut self,
+        stack: SiteStackId,
+        element: LoopElement,
+    ) {
+        if let Some(id) = stack {
+            self.site_stacks.values[id].element = Some(element);
+        }
     }
 
     pub(in crate::check::determinism) fn loop_set_header(&mut self, stack: SiteStackId, on: bool) {
