@@ -204,10 +204,10 @@ fn select<M: TypeProducer>(
     let fails = |ty: &Ty| table.holds(ty, bounds, meter).map(|holds| !holds);
     let index = match ty {
         Ty::List(_) | Ty::Deque(_) => Some(0),
-        Ty::Heap(_) if !matches!(table.wanted, Trait::Ord | Trait::Hash) => Some(0),
-        Ty::Heap(inner) => fails(inner)?.then_some(0),
-        Ty::Set(_) if table.wanted != Trait::Ord => Some(0),
-        Ty::Set(inner) => fails(inner)?.then_some(0),
+        Ty::Heap(inner) => {
+            (!matches!(table.wanted, Trait::Ord | Trait::Hash) || fails(inner)?).then_some(0)
+        }
+        Ty::Set(inner) => (table.wanted != Trait::Ord || fails(inner)?).then_some(0),
         Ty::Map(key, _) if table.wanted != Trait::Ord => Some(usize::from(!fails(key)?)),
         Ty::Map(key, value) => {
             if fails(key)? {

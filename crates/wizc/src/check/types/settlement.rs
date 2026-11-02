@@ -24,6 +24,10 @@ impl<'values> Restored<'values> {
             .into_inner())
     }
 
+    #[expect(
+        clippy::option_option,
+        reason = "the outer layer says the variable was restored, the inner holds what it was restored to"
+    )]
     fn get(
         &self,
         var: u32,

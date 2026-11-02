@@ -268,7 +268,7 @@ impl Checker<'_> {
 
     fn nameable(&self) -> CheckResult<BorrowedCandidates<'_, bool>> {
         BorrowedCandidates::collect(self.budget, |candidates| {
-            for body in self.bodies.iter() {
+            for body in &*self.bodies {
                 self.budget.work(1)?;
                 for scope in &body.scopes {
                     self.budget.work(1)?;

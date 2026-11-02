@@ -26,6 +26,10 @@ impl Formula {
         Ok(formula)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the union retires `other`, whose drop it prepays"
+    )]
     pub(super) fn union<M: Producer>(&mut self, other: Self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         let mut left = 0;

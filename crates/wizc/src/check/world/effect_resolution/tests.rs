@@ -14,13 +14,15 @@ use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 #[test]
 fn carriable_paths_preserve_sorting_duplicates_and_exact_collection_bills() {
     let empty = world_with(&[]);
-    exact(3, 64, Vec::<&str>::new(), |budget| {
+    exact(3, 64, &Vec::<&str>::new(), |budget| {
         empty.carriable_effects_in(budget)
     });
     let one = world_with(&[Builtin::Print]);
-    exact(6, 96, vec!["io"], |budget| one.carriable_effects_in(budget));
+    exact(6, 96, &vec!["io"], |budget| {
+        one.carriable_effects_in(budget)
+    });
     let duplicate = world_with(&[Builtin::TimeNowMs, Builtin::TimeSleepMs]);
-    exact(41, 96, vec!["time"], |budget| {
+    exact(41, 96, &vec!["time"], |budget| {
         duplicate.carriable_effects_in(budget)
     });
     let mixed = world_with(&[Builtin::TimeNowMs, Builtin::Print, Builtin::TimeSleepMs]);
@@ -32,11 +34,11 @@ fn carriable_paths_preserve_sorting_duplicates_and_exact_collection_bills() {
 #[test]
 fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
     let empty = world_with(&[]);
-    exact(1, 0, false, |budget| {
+    exact(1, 0, &false, |budget| {
         empty.deterministically_forbidden_in(budget, "time")
     });
     let print = world_with(&[Builtin::Print]);
-    exact(3, 0, false, |budget| {
+    exact(3, 0, &false, |budget| {
         print.deterministically_forbidden_in(budget, "io")
     });
     let time = world_with(&[Builtin::TimeNowMs]);
@@ -46,7 +48,7 @@ fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
         ("timer", 17, false),
         ("ti", 6, false),
     ] {
-        exact(work, 0, expected, |budget| {
+        exact(work, 0, &expected, |budget| {
             time.deterministically_forbidden_in(budget, path)
         });
     }

@@ -311,7 +311,7 @@ impl<'input> Walk<'input> {
         let done = state.first.map(|index| state.call.args[index].value);
         let mut args = Vec::new();
         let mut capacity = 0;
-        for arg in state.call.args.iter() {
+        for arg in &*state.call.args {
             self.budget.work(1)?;
             if Some(arg.value) != done {
                 reserve_next(self.budget, &mut args, &mut capacity)?;

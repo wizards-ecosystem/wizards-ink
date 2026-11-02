@@ -225,6 +225,10 @@ impl StoredBody {
         Ok(handle.create(|| Arc::new(body)).into_inner())
     }
 
+    #[expect(
+        clippy::option_option,
+        reason = "the outer layer says the body was reused, the inner holds a constant's type"
+    )]
     pub(super) fn reuse(
         &self,
         budget: &dyn Budget,

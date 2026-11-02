@@ -428,7 +428,14 @@ fn shape_matches<'candidate>(
         while !pending.is_empty() {
             let (candidate, expected) = pending.pop(budget)?.expect("a pending shape frame");
             match (candidate, expected) {
-                (Ty::Param(_) | Ty::Error, _) | (_, Ty::Param(_) | Ty::Error) => {}
+                (Ty::Param(_) | Ty::Error, _)
+                | (_, Ty::Param(_) | Ty::Error)
+                | (Ty::Int, Ty::Int)
+                | (Ty::Float, Ty::Float)
+                | (Ty::Bool, Ty::Bool)
+                | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
+                | (Ty::Never, Ty::Never) => {}
                 (Ty::List(candidate), Ty::List(expected))
                 | (Ty::Set(candidate), Ty::Set(expected))
                 | (Ty::Deque(candidate), Ty::Deque(expected))
@@ -480,12 +487,6 @@ fn shape_matches<'candidate>(
                 }
                 (Ty::Fixed(candidate), Ty::Fixed(expected)) if candidate == expected => {}
                 (Ty::Raw(candidate), Ty::Raw(expected)) if candidate == expected => {}
-                (Ty::Int, Ty::Int)
-                | (Ty::Float, Ty::Float)
-                | (Ty::Bool, Ty::Bool)
-                | (Ty::Str, Ty::Str)
-                | (Ty::Bytes, Ty::Bytes)
-                | (Ty::Never, Ty::Never) => {}
                 (Ty::Var(candidate), Ty::Var(expected)) if candidate == expected => {}
                 _ => return Ok(false),
             }

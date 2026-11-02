@@ -457,6 +457,10 @@ impl<T> Journal<T> {
         Ok(work)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "closing a transaction uses up its checkpoint"
+    )]
     pub(super) fn restore(&mut self, saved: JournalCheckpoint) {
         assert_eq!(self.depth, saved.depth, "inference transactions must nest");
         while self.undo.len() > saved.entries {
@@ -469,6 +473,10 @@ impl<T> Journal<T> {
         debug_assert!(self.active() || self.undo.is_empty());
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "closing a transaction uses up its checkpoint"
+    )]
     pub(super) fn commit(&mut self, saved: JournalCheckpoint) {
         assert_eq!(self.depth, saved.depth, "inference transactions must nest");
         self.depth -= 1;

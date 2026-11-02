@@ -1030,43 +1030,87 @@ impl StableLookup {
             Ok(true)
         };
         Ok(match (self, other) {
-            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d })
+            (
+                Self::Value {
+                    module: left_module,
+                    name: left_name,
+                },
+                Self::Value {
+                    module: right_module,
+                    name: right_name,
+                },
+            )
             | (
-                Self::PatternName { module: a, name: b },
-                Self::PatternName { module: c, name: d },
-            ) => text_eq(budget, a, c)? && text_eq(budget, b, d)?,
-            (
-                Self::Qualifier {
-                    module: a,
-                    name: b,
-                    member: c,
+                Self::PatternName {
+                    module: left_module,
+                    name: left_name,
                 },
-                Self::Qualifier {
-                    module: d,
-                    name: e,
-                    member: f,
+                Self::PatternName {
+                    module: right_module,
+                    name: right_name,
                 },
-            ) => text_eq(budget, a, d)? && text_eq(budget, b, e)? && text_eq(budget, c, f)?,
-            (
-                Self::Receiver {
-                    module: a,
-                    name: b,
-                    receiver_use: c,
-                },
-                Self::Receiver {
-                    module: d,
-                    name: e,
-                    receiver_use: f,
-                },
-            ) => c == f && text_eq(budget, a, d)? && text_eq(budget, b, e)?,
-            (Self::Type { module: a, path: b }, Self::Type { module: c, path: d })
-            | (Self::Effect { module: a, path: b }, Self::Effect { module: c, path: d }) => {
-                text_eq(budget, a, c)? && path_same(b, d)?
+            ) => {
+                text_eq(budget, left_module, right_module)?
+                    && text_eq(budget, left_name, right_name)?
             }
-            (Self::Interface(a), Self::Interface(b))
-            | (Self::ConstantSignature(a), Self::ConstantSignature(b)) => a.same(budget, b)?,
-            (Self::Suggestions { module: a }, Self::Suggestions { module: b }) => {
-                text_eq(budget, a, b)?
+            (
+                Self::Qualifier {
+                    module: left_module,
+                    name: left_name,
+                    member: left_member,
+                },
+                Self::Qualifier {
+                    module: right_module,
+                    name: right_name,
+                    member: right_member,
+                },
+            ) => {
+                text_eq(budget, left_module, right_module)?
+                    && text_eq(budget, left_name, right_name)?
+                    && text_eq(budget, left_member, right_member)?
+            }
+            (
+                Self::Receiver {
+                    module: left_module,
+                    name: left_name,
+                    receiver_use: left_use,
+                },
+                Self::Receiver {
+                    module: right_module,
+                    name: right_name,
+                    receiver_use: right_use,
+                },
+            ) => {
+                left_use == right_use
+                    && text_eq(budget, left_module, right_module)?
+                    && text_eq(budget, left_name, right_name)?
+            }
+            (
+                Self::Type {
+                    module: left_module,
+                    path: left_path,
+                },
+                Self::Type {
+                    module: right_module,
+                    path: right_path,
+                },
+            )
+            | (
+                Self::Effect {
+                    module: left_module,
+                    path: left_path,
+                },
+                Self::Effect {
+                    module: right_module,
+                    path: right_path,
+                },
+            ) => text_eq(budget, left_module, right_module)? && path_same(left_path, right_path)?,
+            (Self::Interface(left), Self::Interface(right))
+            | (Self::ConstantSignature(left), Self::ConstantSignature(right)) => {
+                left.same(budget, right)?
+            }
+            (Self::Suggestions { module: left }, Self::Suggestions { module: right }) => {
+                text_eq(budget, left, right)?
             }
             _ => false,
         })

@@ -208,11 +208,11 @@ pub(in crate::check::world) fn limited(work: u64, storage: u64) -> CompilerContr
 pub(in crate::check::world) fn exact<T: std::fmt::Debug + PartialEq>(
     work: u64,
     storage: u64,
-    expected: T,
+    expected: &T,
     run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
 ) {
     let budget = limited(work, storage);
-    assert_eq!(run(&budget).unwrap(), expected);
+    assert_eq!(&run(&budget).unwrap(), expected);
     assert_eq!(
         budget.usage(),
         CompilerUsage {
@@ -320,7 +320,7 @@ fn scalar_and_moved_children_have_exact_cleanup_bills() {
         (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 54, 896),
     ] {
         let before = ty.clone();
-        exact(work, storage, Vec::<FnId>::new(), |budget| {
+        exact(work, storage, &Vec::<FnId>::new(), |budget| {
             world.cleanup_fns_in(budget, &ty)
         });
         assert_eq!(ty, before);
@@ -331,12 +331,12 @@ fn scalar_and_moved_children_have_exact_cleanup_bills() {
         .structs
         .push(structure(Vec::new(), true, Some(FnId(7))));
     let resource = Ty::Struct(StructId(0), Vec::new());
-    exact(37, 864, vec![FnId(7)], |budget| {
+    exact(37, 864, &vec![FnId(7)], |budget| {
         world.cleanup_fns_in(budget, &resource)
     });
     world.structs[0].resource = false;
     world.structs[0].close = None;
-    exact(49, 864, Vec::<FnId>::new(), |budget| {
+    exact(49, 864, &Vec::<FnId>::new(), |budget| {
         world.cleanup_fns_in(budget, &resource)
     });
 }

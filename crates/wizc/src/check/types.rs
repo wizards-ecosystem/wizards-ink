@@ -388,6 +388,10 @@ impl Unifier {
         settlement::work(self, checkpoint, rollback, budget)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "closing a transaction uses up its checkpoint"
+    )]
     pub(super) fn rollback(&mut self, checkpoint: UnifierCheckpoint) {
         assert_eq!(
             self.transactions, checkpoint.depth,
@@ -429,6 +433,10 @@ impl Unifier {
         debug_assert!(self.transactions > 0 || self.row_trail.is_empty());
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "closing a transaction uses up its checkpoint"
+    )]
     pub(super) fn commit(&mut self, checkpoint: UnifierCheckpoint) {
         assert_eq!(
             self.transactions, checkpoint.depth,

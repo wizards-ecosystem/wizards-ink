@@ -764,20 +764,24 @@ pub(super) fn execution_modules(
 
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
-    targets: ExecutionTargets<'_>,
+    ExecutionTargets {
+        modules,
+        replacement_plan: replacement_target,
+        copy_plan: copy_target,
+    }: ExecutionTargets<'_>,
     execution: Transferred<Vec<ExecutionModule>>,
     replacement_plan: Transferred<replacement::Plan>,
     copy_plan: Transferred<copy_variants::Plan>,
 ) -> Result<(), CompilerError> {
     let prepared = (|| {
         budget.work(1)?;
-        if let Some(previous) = targets.modules.as_ref() {
+        if let Some(previous) = modules.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = targets.replacement_plan.as_ref() {
+        if let Some(previous) = replacement_target.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = targets.copy_plan.as_ref() {
+        if let Some(previous) = copy_target.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
         budget.poll()
@@ -787,9 +791,9 @@ pub(super) fn replace_execution_modules(
         let error = execution.reject_in(budget, error);
         return Err(replacement_plan.reject_in(budget, error));
     }
-    *targets.modules = Some(execution.into_inner());
-    *targets.replacement_plan = Some(replacement_plan.into_inner());
-    *targets.copy_plan = Some(copy_plan.into_inner());
+    *modules = Some(execution.into_inner());
+    *replacement_target = Some(replacement_plan.into_inner());
+    *copy_target = Some(copy_plan.into_inner());
     Ok(())
 }
 

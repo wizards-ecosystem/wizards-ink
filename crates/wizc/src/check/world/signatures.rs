@@ -111,6 +111,10 @@ impl World {
         })
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "validation retires the checks, whose drop it prepays"
+    )]
     pub(super) fn validate_signature_types_with(
         &self,
         meter: &Controlled<'_>,

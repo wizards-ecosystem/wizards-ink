@@ -927,7 +927,7 @@ fn retain_candidates<T>(
     keep: impl Fn(&T) -> bool,
 ) -> Result<(), CompilerError> {
     let mut removed = 0u64;
-    for value in values.iter() {
+    for value in &*values {
         budget.work(1)?;
         if !keep(value) {
             removed = removed
