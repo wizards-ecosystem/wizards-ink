@@ -150,6 +150,29 @@ impl<'budget> Checker<'budget, '_> {
         pending.finish(self.budget, result)
     }
 
+    fn project_recursive(
+        &mut self,
+        step: ProjectStep<'budget>,
+        purpose: Purpose,
+        value: &mut ValueBuild,
+    ) -> Result<(), CompilerError> {
+        let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
+        match purpose {
+            Purpose::External(_) => {
+                let may_hold = {
+                    let ty = self.workspace.type_ref(step.ty);
+                    may_hold(self.budget, self.workspace, ty)?
+                };
+                if may_hold {
+                    self.workspace
+                        .value_push_unknown_path(self.budget, value, path)?;
+                }
+                Ok(())
+            }
+            Purpose::Cleanup => self.push_imprecise_cleanup(step.ty, path),
+        }
+    }
+
     fn project_step(
         &mut self,
         step: ProjectStep<'budget>,
@@ -205,6 +228,19 @@ impl<'budget> Checker<'budget, '_> {
             TypeKind::Other => {}
         }
         Ok(())
+    }
+
+    fn push_imprecise_cleanup(
+        &mut self,
+        ty: TypeRef<'budget>,
+        path: PathId,
+    ) -> Result<(), CompilerError> {
+        let closes = {
+            let ty = self.workspace.type_ref(ty);
+            self.world.cleanup_fns_in(self.budget, ty)?
+        };
+        let result = self.push_imprecise_leaves(&closes, path);
+        retire::finish(self.budget, closes, result)
     }
 
     fn push_child(
@@ -332,42 +368,6 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         Ok(())
-    }
-
-    fn project_recursive(
-        &mut self,
-        step: ProjectStep<'budget>,
-        purpose: Purpose,
-        value: &mut ValueBuild,
-    ) -> Result<(), CompilerError> {
-        let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
-        match purpose {
-            Purpose::External(_) => {
-                let may_hold = {
-                    let ty = self.workspace.type_ref(step.ty);
-                    may_hold(self.budget, self.workspace, ty)?
-                };
-                if may_hold {
-                    self.workspace
-                        .value_push_unknown_path(self.budget, value, path)?;
-                }
-                Ok(())
-            }
-            Purpose::Cleanup => self.push_imprecise_cleanup(step.ty, path),
-        }
-    }
-
-    fn push_imprecise_cleanup(
-        &mut self,
-        ty: TypeRef<'budget>,
-        path: PathId,
-    ) -> Result<(), CompilerError> {
-        let closes = {
-            let ty = self.workspace.type_ref(ty);
-            self.world.cleanup_fns_in(self.budget, ty)?
-        };
-        let result = self.push_imprecise_leaves(&closes, path);
-        retire::finish(self.budget, closes, result)
     }
 
     fn push_imprecise_leaves(

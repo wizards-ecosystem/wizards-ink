@@ -57,14 +57,14 @@ fn fixed(source: &str) -> String {
         .flat_map(|fixit| fixit.edits.iter().cloned())
         .collect();
     edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
-    let mut out = source.to_string();
+    let mut edited = source.to_string();
     for edit in edits.iter().rev() {
-        out.replace_range(
+        edited.replace_range(
             edit.span.start as usize..edit.span.end as usize,
             &edit.replacement,
         );
     }
-    out
+    edited
 }
 
 fn checked_group(main: &str, modules: &[(&str, &str)]) -> Checked {

@@ -248,13 +248,19 @@ fn run(options: &Options) -> Value {
     report
 }
 
-// A coordinator snapshots the input after the exit, so under a checkpoint the project is its to remove.
-fn retire_project(project: &Project, options: &Options) {
-    if !options.input_checkpoint
-        && let Err(error) = std::fs::remove_dir_all(&project.root)
-    {
-        eprintln!("cannot remove {}: {error}", project.root.display());
+fn write_project(options: &Options) -> std::io::Result<Project> {
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("wizzy-scale-{}-{created}", std::process::id()));
+    if root.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "scratch path already exists",
+        ));
     }
+    write_project_at(options, root)
 }
 
 fn measure_project(project: &Project, options: &Options) -> Value {
@@ -320,19 +326,13 @@ fn measure_project(project: &Project, options: &Options) -> Value {
     report
 }
 
-fn write_project(options: &Options) -> std::io::Result<Project> {
-    let created = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(std::io::Error::other)?
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("wizzy-scale-{}-{created}", std::process::id()));
-    if root.exists() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "scratch path already exists",
-        ));
+// A coordinator snapshots the input after the exit, so under a checkpoint the project is its to remove.
+fn retire_project(project: &Project, options: &Options) {
+    if !options.input_checkpoint
+        && let Err(error) = std::fs::remove_dir_all(&project.root)
+    {
+        eprintln!("cannot remove {}: {error}", project.root.display());
     }
-    write_project_at(options, root)
 }
 
 fn write_project_at(options: &Options, root: PathBuf) -> std::io::Result<Project> {
@@ -347,24 +347,6 @@ fn write_project_at(options: &Options, root: PathBuf) -> std::io::Result<Project
             Err(error)
         }
     }
-}
-
-fn write_sources(options: &Options, root: &Path) -> std::io::Result<()> {
-    if options.shape == Shape::Selfhost {
-        copy_tree(&options.repository.join("generated/selfhost"), root)?;
-    } else {
-        let sources = root.join("src");
-        std::fs::create_dir_all(&sources)?;
-        let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
-        for module in 0..modules {
-            std::fs::write(
-                sources.join(format!("lib{module}.wzi")),
-                generated_module(options.shape, module),
-            )?;
-        }
-        std::fs::write(sources.join("main.wzi"), entry(modules))?;
-    }
-    Ok(())
 }
 
 fn new_request() -> CompilerRequest {
@@ -515,95 +497,22 @@ fn measure_session(report: &mut Value, session: &mut Session, options: &Options)
     report["retained_owners"] = json!(format!("{:?}", session.retained()));
 }
 
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for item in std::fs::read_dir(from)? {
-        let item = item?;
-        if item.file_type()?.is_dir() {
-            copy_tree(&item.path(), &to.join(item.file_name()))?;
-        } else {
-            std::fs::copy(item.path(), to.join(item.file_name()))?;
+fn write_sources(options: &Options, root: &Path) -> std::io::Result<()> {
+    if options.shape == Shape::Selfhost {
+        copy_tree(&options.repository.join("generated/selfhost"), root)?;
+    } else {
+        let sources = root.join("src");
+        std::fs::create_dir_all(&sources)?;
+        let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
+        for module in 0..modules {
+            std::fs::write(
+                sources.join(format!("lib{module}.wzi")),
+                generated_module(options.shape, module),
+            )?;
         }
+        std::fs::write(sources.join("main.wzi"), entry(modules))?;
     }
     Ok(())
-}
-
-fn library(index: usize) -> String {
-    let mut source = String::new();
-    for group in 0..GROUPS_PER_MODULE {
-        let _ = writeln!(source, "pub struct Rec{group} {{");
-        let _ = writeln!(source, "    id: Int");
-        let _ = writeln!(source, "    label: String");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn make{group}(id: Int) -> Rec{group} {{");
-        let _ = writeln!(source, "    Rec{group}(id: id, label: \"record\")");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn step{group}(x: Int) -> Int {{");
-        let _ = writeln!(source, "    let y = x + {}", group + index);
-        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn chain{group}(x: Int) -> Int {{");
-        match group.checked_sub(1) {
-            Some(previous) => {
-                let _ = writeln!(source, "    step{group}(chain{previous}(x))");
-            }
-            None => {
-                let _ = writeln!(source, "    step{group}(make{group}(x).id)");
-            }
-        }
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-    }
-    source.pop();
-    source
-}
-
-fn generated_module(shape: Shape, module: usize) -> String {
-    let mut source = library(module);
-    if shape == Shape::Irregular {
-        let mut imports = String::new();
-        for dependency in
-            (0..module).filter(|index| *index == 0 || *index + 1 == module || index % 7 == 0)
-        {
-            let _ = writeln!(imports, "import lib{dependency} as dep{dependency}");
-        }
-        if module > 0 {
-            let _ = writeln!(
-                source,
-                "\npub fn fan_in(x: Int) -> Int {{ dep0.step0(x) + dep{} .step0(x) }}",
-                module - 1
-            );
-        }
-        source = imports + "\n" + &source;
-        let _ = writeln!(
-            source,
-            "\npub fn even(n: Int) -> Bool {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}\npub fn odd(n: Int) -> Bool {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}"
-        );
-    }
-    if shape == Shape::Holes {
-        let _ = writeln!(source, "\npub fn unfinished(x: Int) -> Int {{ ??? }}");
-    }
-    source
-}
-
-fn entry(modules: usize) -> String {
-    let mut source = String::new();
-    for module in 0..modules {
-        let _ = writeln!(source, "import lib{module}");
-    }
-    let _ = writeln!(source);
-    let _ = writeln!(source, "fn main() uses io {{");
-    let _ = writeln!(source, "    var total = 0");
-    for module in 0..modules {
-        let last = GROUPS_PER_MODULE - 1;
-        let _ = writeln!(source, "    total += lib{module}.chain{last}({module})");
-    }
-    let _ = writeln!(source, "    print(\"{{total}}\")");
-    let _ = writeln!(source, "}}");
-    source
 }
 
 fn source_totals(root: &Path) -> std::io::Result<SourceTotals> {
@@ -633,6 +542,23 @@ fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
     let started = Instant::now();
     let value = work();
     (value, started.elapsed().as_nanos())
+}
+
+fn entry(modules: usize) -> String {
+    let mut source = String::new();
+    for module in 0..modules {
+        let _ = writeln!(source, "import lib{module}");
+    }
+    let _ = writeln!(source);
+    let _ = writeln!(source, "fn main() uses io {{");
+    let _ = writeln!(source, "    var total = 0");
+    for module in 0..modules {
+        let last = GROUPS_PER_MODULE - 1;
+        let _ = writeln!(source, "    total += lib{module}.chain{last}({module})");
+    }
+    let _ = writeln!(source, "    print(\"{{total}}\")");
+    let _ = writeln!(source, "}}");
+    source
 }
 
 fn file_ending(session: &Session, ending: &str) -> Option<String> {
@@ -966,6 +892,80 @@ fn measure_structural_edits(report: &mut Value, session: &mut Session, file: &st
         .join("\n")
         + "\n";
     report["import_graph"] = edit_sample(session, &main, &changed);
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for item in std::fs::read_dir(from)? {
+        let item = item?;
+        if item.file_type()?.is_dir() {
+            copy_tree(&item.path(), &to.join(item.file_name()))?;
+        } else {
+            std::fs::copy(item.path(), to.join(item.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn library(index: usize) -> String {
+    let mut source = String::new();
+    for group in 0..GROUPS_PER_MODULE {
+        let _ = writeln!(source, "pub struct Rec{group} {{");
+        let _ = writeln!(source, "    id: Int");
+        let _ = writeln!(source, "    label: String");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn make{group}(id: Int) -> Rec{group} {{");
+        let _ = writeln!(source, "    Rec{group}(id: id, label: \"record\")");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn step{group}(x: Int) -> Int {{");
+        let _ = writeln!(source, "    let y = x + {}", group + index);
+        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn chain{group}(x: Int) -> Int {{");
+        match group.checked_sub(1) {
+            Some(previous) => {
+                let _ = writeln!(source, "    step{group}(chain{previous}(x))");
+            }
+            None => {
+                let _ = writeln!(source, "    step{group}(make{group}(x).id)");
+            }
+        }
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+    }
+    source.pop();
+    source
+}
+
+fn generated_module(shape: Shape, module: usize) -> String {
+    let mut source = library(module);
+    if shape == Shape::Irregular {
+        let mut imports = String::new();
+        for dependency in
+            (0..module).filter(|index| *index == 0 || *index + 1 == module || index % 7 == 0)
+        {
+            let _ = writeln!(imports, "import lib{dependency} as dep{dependency}");
+        }
+        if module > 0 {
+            let _ = writeln!(
+                source,
+                "\npub fn fan_in(x: Int) -> Int {{ dep0.step0(x) + dep{} .step0(x) }}",
+                module - 1
+            );
+        }
+        source = imports + "\n" + &source;
+        let _ = writeln!(
+            source,
+            "\npub fn even(n: Int) -> Bool {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}\npub fn odd(n: Int) -> Bool {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}"
+        );
+    }
+    if shape == Shape::Holes {
+        let _ = writeln!(source, "\npub fn unfinished(x: Int) -> Int {{ ??? }}");
+    }
+    source
 }
 
 fn identities(session: &Session) -> Result<(Vec<InferenceResult>, Value), CompilerError> {

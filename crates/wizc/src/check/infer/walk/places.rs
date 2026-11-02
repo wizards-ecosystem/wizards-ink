@@ -168,12 +168,6 @@ impl<'input> Walk<'input> {
         Ok(())
     }
 
-    fn unindexed(&mut self, index: ExprId, ty: Ty) -> CheckResult<()> {
-        self.result(ty)?;
-        self.discard()?;
-        self.argument(index, None, false)
-    }
-
     fn sequence_index(
         &mut self,
         checker: &mut Checker<'input>,
@@ -244,5 +238,11 @@ impl<'input> Walk<'input> {
             )?;
         }
         self.result(materialize::error_type(checker.budget)?)
+    }
+
+    fn unindexed(&mut self, index: ExprId, ty: Ty) -> CheckResult<()> {
+        self.result(ty)?;
+        self.discard()?;
+        self.argument(index, None, false)
     }
 }

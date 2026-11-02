@@ -6,11 +6,11 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{PositionColumns, SourceIndex};
 use crate::project::{self, ModuleData};
 
 use super::positions::SourcePositions;
 use super::{At, FileDiagnostic};
-use crate::diagnostics::{PositionColumns, SourceIndex};
 
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy, Debug)]

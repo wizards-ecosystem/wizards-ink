@@ -39,13 +39,13 @@ fn population() -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(&root) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = entries
+    let mut programs: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
-    out.sort();
-    out
+    programs.sort();
+    programs
 }
 
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {

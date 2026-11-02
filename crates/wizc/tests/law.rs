@@ -41,7 +41,7 @@ fn root() -> PathBuf {
 /// Root pages, everything under `docs/` except raw artifacts, and the authored site; staged copies are generated from these and skipped.
 fn reference_surfaces() -> Vec<PathBuf> {
     let root = root();
-    let mut out: Vec<PathBuf> = [
+    let mut found: Vec<PathBuf> = [
         "README.md",
         "STATUS.md",
         "ROADMAP.md",
@@ -70,12 +70,12 @@ fn reference_surfaces() -> Vec<PathBuf> {
                 .extension()
                 .is_some_and(|extension| extension == "md" || extension == "mdx")
             {
-                out.push(path);
+                found.push(path);
             }
         }
     }
-    out.sort();
-    out
+    found.sort();
+    found
 }
 
 /// Each record filename's claimed number with the filename; the index and any other file are ignored.

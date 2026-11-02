@@ -31,7 +31,7 @@ pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
         let lex = lex(db, file)?;
         let parse = parse(db, file)?;
         let text = meter.source_text(source)?;
-        let value = lower::lower_with_meter(&text, lexed(&lex), &parsed(&parse).tree, meter)?;
+        let value = lower::lower_with(&text, lexed(&lex), &parsed(&parse).tree, meter)?;
         Ok((
             PhaseValue::Lower(Arc::new(value)),
             PhaseDependencies::Lower { lex, parse },
@@ -44,7 +44,7 @@ pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
     phase::phase(db, PhaseKey::Parse(source), |meter| {
         let lex = lex(db, file)?;
         let text = meter.source_text(source)?;
-        let value = parser::parse_with_meter(&text, lexed(&lex), meter)?;
+        let value = parser::parse_with(&text, lexed(&lex), meter)?;
         Ok((
             PhaseValue::Parse(Arc::new(value)),
             PhaseDependencies::Parse { lex },
@@ -56,7 +56,7 @@ pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, 
     let source = operation::seeded_source(db, file)?;
     phase::phase(db, PhaseKey::Lex(source), |meter| {
         let text = meter.source_text(source)?;
-        let value = lexer::lex_with_meter(&text, meter)?;
+        let value = lexer::lex_with(&text, meter)?;
         Ok((PhaseValue::Lex(Arc::new(value)), PhaseDependencies::Lex))
     })
 }

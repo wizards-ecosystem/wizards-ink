@@ -191,25 +191,6 @@ fn with_merged_clauses(
     Ok(Outcome::Merged(merged))
 }
 
-/// Whether `text` parses as well as ours did and holds exactly the merged clauses.
-fn holds_clauses(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    text: &str,
-    ours_diagnostics: usize,
-    expected: &[BTreeSet<String>],
-) -> Result<bool, CompilerError> {
-    let (lexed, parsed) = analyze(request, db, text)?;
-    let found = clauses(text, &lexed, &parsed.tree);
-    Ok(lexed.diagnostics.is_empty()
-        && parsed.diagnostics.len() <= ours_diagnostics
-        && found.len() == expected.len()
-        && found
-            .iter()
-            .zip(expected)
-            .all(|(clause, effects)| effect_set(clause) == *effects))
-}
-
 /// A function with no clause gets the empty run where one would go, so the sides still line up.
 fn clause_site(
     source: &str,
@@ -310,6 +291,25 @@ fn clause_text(lead: &str, bare: &str, effects: &BTreeSet<String>) -> String {
                 .join(", ")
         )
     }
+}
+
+/// Whether `text` parses as well as ours did and holds exactly the merged clauses.
+fn holds_clauses(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    text: &str,
+    ours_diagnostics: usize,
+    expected: &[BTreeSet<String>],
+) -> Result<bool, CompilerError> {
+    let (lexed, parsed) = analyze(request, db, text)?;
+    let found = clauses(text, &lexed, &parsed.tree);
+    Ok(lexed.diagnostics.is_empty()
+        && parsed.diagnostics.len() <= ours_diagnostics
+        && found.len() == expected.len()
+        && found
+            .iter()
+            .zip(expected)
+            .all(|(clause, effects)| effect_set(clause) == *effects))
 }
 
 /// Just after the signature's last token, and where its body opens.

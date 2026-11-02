@@ -164,12 +164,6 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         Ok(modules)
     }
 
-    fn read_source(&self, path: &Path) -> Result<String, CompilerError> {
-        self.read_with(path, || {
-            self.access.read_source(self.request, path, self.failure)
-        })
-    }
-
     fn read_with(
         &self,
         path: &Path,
@@ -354,6 +348,12 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             }
         }
         Ok(None)
+    }
+
+    fn read_source(&self, path: &Path) -> Result<String, CompilerError> {
+        self.read_with(path, || {
+            self.access.read_source(self.request, path, self.failure)
+        })
     }
 
     fn load_project(
@@ -675,6 +675,51 @@ pub(crate) fn local_imports(
     Ok(imports)
 }
 
+/// Whether two versions of a module import the same standard modules, in the same order.
+pub(crate) fn same_standard_imports(
+    request: &CompilerRequest,
+    before: &ast::Module,
+    after: &ast::Module,
+) -> Result<bool, CompilerError> {
+    let before = standard_imports(request, before)?;
+    let after = standard_imports(request, after)?;
+    request.work(u64_len(request.control(), before.len())?)?;
+    Ok(before.len() == after.len()
+        && before
+            .iter()
+            .zip(&after)
+            .all(|(before, after)| std::ptr::eq(*before, *after)))
+}
+
+/// The standard modules written in Wizzy that `module` imports, by module or by a type inside one.
+pub(crate) fn standard_imports(
+    request: &CompilerRequest,
+    module: &ast::Module,
+) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
+    let meter = request.control();
+    let mut found = Vec::new();
+    let mut capacity = 0;
+    for item in &module.items {
+        meter.charge_work(1)?;
+        let ast::Item::Import(import) = item else {
+            continue;
+        };
+        let [root, name, ..] = import.path.as_slice() else {
+            continue;
+        };
+        if !text_eq(meter, &root.text, "std")? {
+            continue;
+        }
+        let Some(source) = crate::standard::imported(meter, &name.text)? else {
+            continue;
+        };
+        let required = next_len(meter, found.len())?;
+        meter.reserve_vec(&mut found, &mut capacity, required)?;
+        found.push(source);
+    }
+    Ok(found)
+}
+
 /// The entry first, followed by its discovered local imports and prelude.
 pub fn load_program(entry: &Path) -> Result<Vec<ModuleData>, CompilerError> {
     load_program_with_sources(entry, &[])
@@ -761,51 +806,6 @@ fn has_standard(
         }
     }
     Ok(false)
-}
-
-/// Whether two versions of a module import the same standard modules, in the same order.
-pub(crate) fn same_standard_imports(
-    request: &CompilerRequest,
-    before: &ast::Module,
-    after: &ast::Module,
-) -> Result<bool, CompilerError> {
-    let before = standard_imports(request, before)?;
-    let after = standard_imports(request, after)?;
-    request.work(u64_len(request.control(), before.len())?)?;
-    Ok(before.len() == after.len()
-        && before
-            .iter()
-            .zip(&after)
-            .all(|(before, after)| std::ptr::eq(*before, *after)))
-}
-
-/// The standard modules written in Wizzy that `module` imports, by module or by a type inside one.
-pub(crate) fn standard_imports(
-    request: &CompilerRequest,
-    module: &ast::Module,
-) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {
-    let meter = request.control();
-    let mut found = Vec::new();
-    let mut capacity = 0;
-    for item in &module.items {
-        meter.charge_work(1)?;
-        let ast::Item::Import(import) = item else {
-            continue;
-        };
-        let [root, name, ..] = import.path.as_slice() else {
-            continue;
-        };
-        if !text_eq(meter, &root.text, "std")? {
-            continue;
-        }
-        let Some(source) = crate::standard::imported(meter, &name.text)? else {
-            continue;
-        };
-        let required = next_len(meter, found.len())?;
-        meter.reserve_vec(&mut found, &mut capacity, required)?;
-        found.push(source);
-    }
-    Ok(found)
 }
 
 fn new_module_collection(

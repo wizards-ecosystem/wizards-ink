@@ -42,7 +42,7 @@ fn eof_and_scalar_token_have_exact_work_and_record_costs() {
                 ..CompilerLimits::V1
             };
             let (result, usage) =
-                with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+                with_test_meter(limits, source, |meter, _| lex_with(source, meter));
             let result = result.unwrap();
             assert!(result.diagnostics.is_empty());
             assert_eq!(
@@ -62,7 +62,7 @@ fn eof_and_scalar_token_have_exact_work_and_record_costs() {
                 ..CompilerLimits::V1
             };
             let (result, usage) =
-                with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+                with_test_meter(limits, source, |meter, _| lex_with(source, meter));
             assert_eq!(result.unwrap_err(), budget(limits));
             assert!(usage.work <= work);
             assert!(usage.storage <= storage);
@@ -101,7 +101,7 @@ fn fresh_string_frames_are_charged_even_when_the_stack_reuses_slots() {
         storage: 992,
         ..CompilerLimits::V1
     };
-    let (result, usage) = with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+    let (result, usage) = with_test_meter(limits, source, |meter, _| lex_with(source, meter));
     let result = result.unwrap();
     assert!(result.diagnostics.is_empty());
     assert_eq!(result.tokens.len(), 9);
@@ -111,7 +111,7 @@ fn fresh_string_frames_are_charged_even_when_the_stack_reuses_slots() {
         storage: 991,
         ..limits
     };
-    let (result, _) = with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+    let (result, _) = with_test_meter(limits, source, |meter, _| lex_with(source, meter));
     assert_eq!(result.unwrap_err(), budget(limits));
 }
 
@@ -184,7 +184,7 @@ fn diagnostic_refusal_is_a_control_error_before_message_or_fixit_creation() {
         diagnostics: 0,
         ..CompilerLimits::V1
     };
-    let (result, usage) = with_test_meter(limits, ";", |meter, _| lex_with_meter(";", meter));
+    let (result, usage) = with_test_meter(limits, ";", |meter, _| lex_with(";", meter));
     assert_eq!(result.unwrap_err(), budget(limits));
     assert_eq!(usage.work, 3);
     assert_eq!(usage.storage, 0);
@@ -194,7 +194,7 @@ fn diagnostic_refusal_is_a_control_error_before_message_or_fixit_creation() {
         diagnostics: 1,
         ..limits
     };
-    let (result, usage) = with_test_meter(limits, ";", |meter, _| lex_with_meter(";", meter));
+    let (result, usage) = with_test_meter(limits, ";", |meter, _| lex_with(";", meter));
     let result = result.unwrap();
     assert_eq!(usage.diagnostics, 1);
     let diagnostic = &result.diagnostics[0];
@@ -241,8 +241,7 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
         "\"{(\"broken",
         "\"{n:.2\"\nlet next = 1\n",
     ] {
-        let run =
-            |limits| with_test_meter(limits, source, |meter, _| lex_with_meter(source, meter));
+        let run = |limits| with_test_meter(limits, source, |meter, _| lex_with(source, meter));
         let (result, usage) = run(CompilerLimits::V1);
         let lexed = result.unwrap();
         assert!(

@@ -600,7 +600,7 @@ impl<'source> Parser<'source, '_, '_> {
     }
 }
 
-pub(crate) fn parse_with_meter(
+pub(crate) fn parse_with(
     source: &str,
     lexed: &Lexed,
     meter: &PhaseMeter<'_>,

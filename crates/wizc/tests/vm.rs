@@ -1318,30 +1318,30 @@ fn callable_fields_and_optional_short_circuit_agree() {
 
 #[test]
 fn value_semantics_agree() {
-    let out = agree_ok(
+    let output = agree_ok(
         "deep value semantics",
         include_str!("fixtures/embedded/programs/vm/value_semantics_agree-01.wzi"),
     );
-    assert_eq!(out, "[99, 2]\n[1, 2]\n");
+    assert_eq!(output, "[99, 2]\n[1, 2]\n");
 }
 
 #[test]
 fn inout_place_paths_agree() {
-    let out = agree_ok(
+    let output = agree_ok(
         "inout paths",
         include_str!("fixtures/embedded/programs/vm/inout_place_paths_agree-01.wzi"),
     );
-    assert_eq!(out, "2 [1, 4, 4, 2, 5] 6\n");
+    assert_eq!(output, "2 [1, 4, 4, 2, 5] 6\n");
 }
 
 /// A panic in an argument leaves the place untaken; a place an argument invalidated fails when access begins.
 #[test]
 fn two_phase_calls_agree() {
-    let out = agree(
+    let output = agree(
         "two-phase calls",
         include_str!("fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi"),
     );
-    assert_eq!(out, "[9, 2, 3, 3, 1, 50, 60, 7]\n");
+    assert_eq!(output, "[9, 2, 3, 3, 1, 50, 60, 7]\n");
     for (label, source, printed, failure) in [
         (
             "a panicking argument",
@@ -1381,39 +1381,39 @@ fn two_phase_calls_agree() {
 /// Any label order evaluates as written, patterns bind by label, and a stored constructor is positional.
 #[test]
 fn labeled_variants_agree() {
-    let out = agree(
+    let output = agree(
         "labeled variants",
         include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "evaluated bad\nevaluated b.toml\nNotFound(path: \"a.txt\") missing a.txt\n\
          InvalidConfig(path: \"b.toml\", reason: \"bad\") invalid: bad\nRetry(3) retry 3\n\
          Cancelled cancelled\n[NotFound(path: \"x\"), NotFound(path: \"y\")]\ntrue\nSome(1)\n"
     );
-    let out = agree(
+    let output = agree(
         "labeled resource payloads",
         include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "ada releases\nclosed audit\nnothing held\nclosed kept\nbob keeps it\n"
     );
-    let out = agree(
+    let output = agree(
         "labeled variants through interfaces and derived traits",
         include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-03.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "[Circle(radius: 5), Rect(width: 1, height: 9), Rect(width: 3, height: 2)]\n\
          circle 5\nrect 1x9\nrect 3x2\nSome(1) true true\n"
     );
-    let out = agree(
+    let output = agree(
         "labeled variants in conditional patterns",
         include_str!("fixtures/embedded/programs/vm/labeled_variants_agree-04.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "invalid: bad\nother NotFound(path: \"b\")\nmissing y\nmissing x\n"
     );
 }
@@ -1421,12 +1421,12 @@ fn labeled_variants_agree() {
 /// The base evaluates first and once, replacements left to right; a panic in one closes the base already taken.
 #[test]
 fn struct_updates_agree() {
-    let out = agree(
+    let output = agree(
         "struct updates",
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "Point(x: 1, y: 2, label: \"p\") Point(x: 10, y: 2, label: \"p\")\n\
          evaluated base\nevaluated x\nPoint(x: 7, y: 5, label: \"p\")\n\
          Pair(first: 1, second: 3)\n\
@@ -1444,77 +1444,77 @@ fn struct_updates_agree() {
     assert_eq!(walked.0, "renamed\nclosed b [1]\n");
     assert!(walked.1.starts_with("panic: stop"), "{}", walked.1);
     // Fields have no defaults; an update builds a constant and a parameter default from a constant base.
-    let out = agree(
+    let output = agree(
         "struct updates in constants and parameter defaults",
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-03.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "Point(x: 0, y: 0) Point(x: 1, y: 0)\n\
          Point(x: 2, y: 2) Point(x: 6, y: 2) Point(x: 1, y: 0)\n"
     );
     // A moved linear field restored by assignment makes the base whole again.
-    let out = agree(
+    let output = agree(
         "struct update of a restored base",
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-04.wzi"),
     );
-    assert_eq!(out, "closed old\nretired bob\nclosed new\n");
+    assert_eq!(output, "closed old\nretired bob\nclosed new\n");
 }
 
 #[test]
 fn mutating_iteration_agrees() {
-    let out = agree(
+    let output = agree(
         "mutating iteration",
         include_str!("fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "[10, 20, 30, 4] [1, 2, 3, 4]\n[[1, 2], [4]] 1\n3 [[2, 3, 7], [3]]\nErr(\"stop\") [9, 5]\n[]\n"
     );
 }
 
 #[test]
 fn public_fs_error_variants_agree() {
-    let out = agree(
+    let output = agree(
         "public filesystem errors",
         include_str!("fixtures/embedded/programs/vm/public_fs_error_variants_agree-01.wzi"),
     );
-    assert_eq!(out, "missing:a denied:b other:c\n");
+    assert_eq!(output, "missing:a denied:b other:c\n");
 }
 
 #[test]
 fn list_and_string_slices_agree() {
-    let out = agree_ok(
+    let output = agree_ok(
         "slices",
         include_str!("fixtures/embedded/programs/vm/list_and_string_slices_agree-01.wzi"),
     );
-    assert_eq!(out, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
+    assert_eq!(output, "[2, 3, 4] [9, 3, 4, 5]\nwiz\n");
 }
 
 #[test]
 fn list_slice_windows_copy_only_when_mutated_and_write_back_once() {
-    let out = agree(
+    let output = agree(
         "List slice COW windows",
         include_str!(
             "fixtures/embedded/programs/vm/list_slice_windows_copy_only_when_mutated_and_write_back_once-01.wzi"
         ),
     );
     assert_eq!(
-        out,
+        output,
         "[1, 2, 3] [2, 3, 4] [10, 2, 3]\n[2, 3, 8, 6, 7, 2, 3, 4, 5]\n"
     );
 }
 
 #[test]
 fn named_returned_and_stored_ranges_slice_everywhere() {
-    let out = agree(
+    let output = agree(
         "computed Range slices",
         include_str!(
             "fixtures/embedded/programs/vm/named_returned_and_stored_ranges_slice_everywhere-01.wzi"
         ),
     );
     assert_eq!(
-        out,
+        output,
         "[1, 2, 3] [2, 3] [0, 1]\n\
          [1, 2, 3] \u{e9}\u{754c}\u{1f642} a\u{e9} \u{754c}\u{1f642} \u{e9}\n\
          5 5 11 <>\n\
@@ -1893,31 +1893,31 @@ fn closures_and_their_captures_agree() {
 
 #[test]
 fn optional_chains_agree_on_short_circuits() {
-    let out = agree_ok(
+    let output = agree_ok(
         "optional chains short-circuit",
         include_str!(
             "fixtures/embedded/programs/vm/optional_chains_agree_on_short_circuits-01.wzi"
         ),
     );
-    assert_eq!(out, "true\n");
+    assert_eq!(output, "true\n");
 }
 
 #[test]
 fn optional_field_chains_agree() {
-    let out = agree(
+    let output = agree(
         "optional field chains",
         include_str!("fixtures/embedded/programs/vm/optional_field_chains_agree-01.wzi"),
     );
-    assert_eq!(out, "A\nnone\n3\n");
+    assert_eq!(output, "A\nnone\n3\n");
 }
 
 #[test]
 fn tuple_assignment_swaps_agree() {
-    let out = agree_ok(
+    let output = agree_ok(
         "tuple assignment",
         include_str!("fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"),
     );
-    assert_eq!(out, "2 1\n");
+    assert_eq!(output, "2 1\n");
 }
 
 #[test]
@@ -1968,88 +1968,88 @@ fn traps_agree_including_their_stacks() {
 
 #[test]
 fn generics_and_traits_agree() {
-    let out = agree(
+    let output = agree(
         "generics, sorting, hashable keys",
         include_str!("fixtures/embedded/programs/vm/generics_and_traits_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "[Cell(row: 1, col: 9), Cell(row: 2, col: 1)]\n2\n[-2.0, -0.0, 1.5]\n"
     );
 }
 
 #[test]
 fn defaults_labels_and_writebacks_agree() {
-    let out = agree(
+    let output = agree(
         "defaults, labels, inout writeback",
         include_str!("fixtures/embedded/programs/vm/defaults_labels_and_writebacks_agree-01.wzi"),
     );
-    assert_eq!(out, "0 10 5\n[1, 1, 7, 9]\n");
+    assert_eq!(output, "0 10 5\n[1, 1, 7, 9]\n");
 }
 
 #[test]
 fn loops_with_break_and_continue_agree() {
-    let out = agree(
+    let output = agree(
         "loops with break and continue",
         include_str!("fixtures/embedded/programs/vm/loops_with_break_and_continue_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "a\nb\n[0, 2, 3, 4, 5, 6, 10, 30, 100, 200, 1002, 2002, 1, 2]\n"
     );
 }
 
 #[test]
 fn variant_range_struct_and_tuple_patterns_agree() {
-    let out = agree(
+    let output = agree(
         "variant, range, struct and tuple patterns",
         include_str!(
             "fixtures/embedded/programs/vm/variant_range_struct_and_tuple_patterns_agree-01.wzi"
         ),
     );
     assert_eq!(
-        out,
+        output,
         "circle 2.0\n1.0x2.0\nnothing\nlow mid high huge\n7\n1x\n"
     );
 }
 
 #[test]
 fn bare_variants_and_struct_collisions_agree() {
-    let out = agree(
+    let output = agree(
         "bare variants and struct collisions",
         include_str!(
             "fixtures/embedded/programs/vm/bare_variants_and_struct_collisions_agree-01.wzi"
         ),
     );
-    assert_eq!(out, "red\nshade 4\nshade 5\nstruct 6\nstruct 7\n");
+    assert_eq!(output, "red\nshade 4\nshade 5\nstruct 6\nstruct 7\n");
 }
 
 #[test]
 fn try_error_propagation_agrees() {
-    let out = agree(
+    let output = agree(
         "try",
         include_str!("fixtures/embedded/programs/vm/try_error_propagation_agrees-01.wzi"),
     );
-    assert_eq!(out, "Ok(3)\nErr(Bad(\"z\"))\n");
+    assert_eq!(output, "Ok(3)\nErr(Bad(\"z\"))\n");
 }
 
 #[test]
 fn string_format_specs_agree() {
-    let out = agree(
+    let output = agree(
         "format specs",
         include_str!("fixtures/embedded/programs/vm/string_format_specs_agree-01.wzi"),
     );
-    assert!(out.contains("Wizzy     |"), "{out}");
+    assert!(output.contains("Wizzy     |"), "{output}");
 }
 
 #[test]
 fn finite_percent_formatting_agrees() {
-    let out = agree(
+    let output = agree(
         "finite percent formatting",
         include_str!("fixtures/embedded/programs/vm/finite_percent_formatting_agrees-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "1.7976931348623157e310%|-1.7976931348623157e310%\n\
          5e-322%|-0.0%|-0.00%\n\
          0.0001%|1e-5%|1000000000000000.0%|1e16%\n\
@@ -2060,22 +2060,22 @@ fn finite_percent_formatting_agrees() {
 
 #[test]
 fn direct_and_mutual_recursion_agree() {
-    let out = agree(
+    let output = agree(
         "recursion and mutual recursion",
         include_str!("fixtures/embedded/programs/vm/direct_and_mutual_recursion_agree-01.wzi"),
     );
-    assert_eq!(out, "true true 6765\n");
+    assert_eq!(output, "true true 6765\n");
 }
 
 #[test]
 fn constants_that_depend_on_each_other_agree() {
-    let out = agree(
+    let output = agree(
         "constants that depend on each other",
         include_str!(
             "fixtures/embedded/programs/vm/constants_that_depend_on_each_other_agree-01.wzi"
         ),
     );
-    assert_eq!(out, "base 10, doubled 20\n20\n");
+    assert_eq!(output, "base 10, doubled 20\n20\n");
 }
 
 #[test]
@@ -2095,12 +2095,12 @@ fn modules_agree() {
 
 #[test]
 fn first_class_functions_agree() {
-    let out = agree(
+    let output = agree(
         "first-class functions",
         include_str!("fixtures/embedded/programs/vm/first_class_functions_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "20\n14\n[Wrap(value: 1), Wrap(value: 2)]\n[Some(1), Some(2)]\n"
     );
 }
@@ -2174,12 +2174,12 @@ fn audited_divergences_stay_fixed() {
 #[test]
 fn ownership_threading_leaves_no_hole() {
     // Every route back fills the hole: return, early `return`, failing `try`, its cleanup ([docs/design/memory.md]).
-    let out = agree(
+    let output = agree(
         "ownership threading",
         include_str!("fixtures/embedded/programs/vm/ownership_threading_leaves_no_hole-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "[3]\nclosed 7 with 1\nok 3\nclosed 7 with 0\nerr negative\n"
     );
 }
@@ -2187,14 +2187,14 @@ fn ownership_threading_leaves_no_hole() {
 #[test]
 fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
     // A shared value's copy does not follow a move out of its place.
-    let out = agree(
+    let output = agree(
         "threading keeps value semantics",
         include_str!(
             "fixtures/embedded/programs/vm/a_place_taken_from_is_still_a_copy_of_what_shares_it-01.wzi"
         ),
     );
     assert_eq!(
-        out,
+        output,
         "[1, 2, 3] [1, 2]\n[\"a\": [1, 2]] [\"a\": [1]]\n[[1], [2, 7]] [[1], [2]]\n"
     );
 }
@@ -2203,13 +2203,13 @@ fn a_place_taken_from_is_still_a_copy_of_what_shares_it() {
 fn a_list_built_by_thousands_of_pushes_accepts_index_writes() {
     // Quick when `inout` accumulation is linear and far too slow when each `push` copies the list.
     // VM only: ownership threading is an IR-level optimisation the tree walker lacks ([docs/design/memory.md]).
-    let out = vm_output(
+    let output = vm_output(
         "accumulation",
         include_str!(
             "fixtures/embedded/programs/vm/a_list_built_by_thousands_of_pushes_accepts_index_writes-01.wzi"
         ),
     );
-    assert_eq!(out, "6000 6000\n");
+    assert_eq!(output, "6000 6000\n");
 }
 
 #[test]
@@ -2282,33 +2282,33 @@ fn a_runaway_stack_trace_counts_its_middle() {
 #[test]
 fn one_order_for_the_whole_language() {
     // `Show` preserves zero's sign, so the stable-sort assertion also proves ties keep their source order.
-    let out = agree(
+    let output = agree(
         "float order",
         include_str!("fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi"),
     );
-    let lines: Vec<&str> = out.lines().collect();
+    let lines: Vec<&str> = output.lines().collect();
     assert_eq!(
         lines[0], "true false false true true",
-        "scalar Float equality and order disagree: {out}"
+        "scalar Float equality and order disagree: {output}"
     );
     assert_eq!(
         lines[1], "true false false true",
-        "aggregate Float equality and order disagree: {out}"
+        "aggregate Float equality and order disagree: {output}"
     );
     assert_eq!(
         lines[2], "[-1.0, 0.0, -0.0, 1.0]",
-        "stable sorting must preserve signed-zero ties: {out}"
+        "stable sorting must preserve signed-zero ties: {output}"
     );
 }
 
 #[test]
 fn sort_by_key_and_desc_agree() {
-    let out = agree(
+    let output = agree(
         "sort_by_key and Desc",
         include_str!("fixtures/embedded/programs/vm/sort_by_key_and_desc_agree-01.wzi"),
     );
     assert_eq!(
-        out,
+        output,
         "key Ada\nkey Lin\nkey Bea\n[Player(name: \"Lin\", score: 12), Player(name: \"Bea\", score: 12), Player(name: \"Ada\", score: 9)]\n[Player(name: \"Bea\", score: 12), Player(name: \"Lin\", score: 12), Player(name: \"Ada\", score: 9)]\n[\"c\", \"b\", \"a\"]\n[(1, 3), (1, 2), (0, 9)]\n[1, 2, 3]\nordinary enum\none\nnegative\npositive\n[1, 2]\n"
     );
 }
@@ -2344,9 +2344,9 @@ fn an_inclusive_range_reaches_its_last_element() {
 fn min_and_max_agree_with_less_than() {
     let source =
         include_str!("fixtures/embedded/programs/vm/min_and_max_agree_with_less_than-01.wzi");
-    let out = agree("float order", source);
+    let output = agree("float order", source);
     assert_eq!(
-        out,
+        output,
         "false -0.0 -0.0\n\
          0.0 0.0\n\
          [-1.0, 0.0, -0.0, 1.0]\n\

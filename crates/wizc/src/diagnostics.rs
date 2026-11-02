@@ -3,8 +3,9 @@ use std::ops::Range;
 
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    Prepaid, PrepaidTextBuffer, RetirementPermit, admit_aggregate_owner, push_admitting_shell,
-    retire_aggregate_owner, retire_collection, retire_owned_text, retire_text,
+    Prepaid, PrepaidTextBuffer, RetirementPermit, admit_aggregate_owner, next_len,
+    push_admitting_shell, retire_aggregate_owner, retire_collection, retire_owned_text,
+    retire_text,
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
@@ -49,11 +50,7 @@ impl<'values> EditSelection<'values> {
             self.owner = Some(RetirementPermit::new(request.control(), 1)?.create(|| ()));
         }
         request.work(1)?;
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        let required = next_len(request.control(), self.values.len())?;
         request.reserve_vec(&mut self.values, &mut self.capacity, required)?;
         let edit = RetirementPermit::new(request.control(), 1)?
             .create(|| edit)

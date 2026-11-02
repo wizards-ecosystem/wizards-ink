@@ -4,7 +4,7 @@ use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage}
 use crate::db::phase::with_test_meter;
 use crate::diagnostics::Applicability;
 use crate::syntax::kind::NodeKind::*;
-use crate::syntax::parser::{Parser, T, parse_with_meter};
+use crate::syntax::parser::{Parser, T, parse_with};
 
 fn limits(work: u64, storage: u64) -> CompilerLimits {
     CompilerLimits {
@@ -86,11 +86,8 @@ fn old_span(lexed: &Lexed, nodes: &[Node], children: &[Child]) -> Span {
 
 fn assert_refusal_budgets(source: &str, expected: &[&str]) {
     let lexed = crate::syntax::lex(source).unwrap();
-    let run = |limits| {
-        with_test_meter(limits, source, |meter, _| {
-            parse_with_meter(source, &lexed, meter)
-        })
-    };
+    let run =
+        |limits| with_test_meter(limits, source, |meter, _| parse_with(source, &lexed, meter));
     let (result, usage) = run(CompilerLimits::V1);
     let parsed = result.unwrap();
     assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
@@ -118,7 +115,7 @@ fn assert_refusal_budgets(source: &str, expected: &[&str]) {
     }
     let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
         control.cancel_handle().cancel();
-        parse_with_meter(source, &lexed, meter)
+        parse_with(source, &lexed, meter)
     });
     assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
 }
@@ -145,8 +142,7 @@ fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
         limits(expected.work, expected.storage),
         limits(expected.work + 1, expected.storage + 1),
     ] {
-        let (result, usage) =
-            with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
+        let (result, usage) = with_test_meter(limits, "", |meter, _| parse_with("", &lexed, meter));
         let parsed = result.unwrap();
         assert_eq!(usage, expected);
         assert!(parsed.diagnostics.is_empty());
@@ -161,8 +157,7 @@ fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
         limits(expected.work - 1, expected.storage),
         limits(expected.work, expected.storage - 1),
     ] {
-        let (result, _) =
-            with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
+        let (result, _) = with_test_meter(limits, "", |meter, _| parse_with("", &lexed, meter));
         assert_eq!(result.unwrap_err(), budget(limits));
     }
 }
@@ -334,7 +329,7 @@ fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
     let source = "fn main() { \"{hello world}\" }\n";
     let lexed = crate::syntax::lex(source).unwrap();
     let (result, usage) = with_test_meter(CompilerLimits::default(), source, |meter, _| {
-        parse_with_meter(source, &lexed, meter)
+        parse_with(source, &lexed, meter)
     });
     let parsed = result.unwrap();
     assert_eq!(usage.diagnostics, 1);
@@ -362,7 +357,7 @@ fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
         ..CompilerLimits::default()
     };
     let (result, _) = with_test_meter(limited, source, |meter, _| {
-        parse_with_meter(source, &lexed, meter)
+        parse_with(source, &lexed, meter)
     });
     assert_eq!(result.unwrap_err(), budget(limited));
 }
@@ -381,7 +376,7 @@ fn accumulated_spans_match_the_old_scan_for_real_recovered_and_wrapped_trees() {
     ] {
         let lexed = crate::syntax::lex(source).unwrap();
         let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
-            parse_with_meter(source, &lexed, meter)
+            parse_with(source, &lexed, meter)
         });
         let parsed = result.unwrap();
         for node in &parsed.tree.nodes {

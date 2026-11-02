@@ -1414,7 +1414,7 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 }
 
-pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
+pub(crate) fn lex_with(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
     meter.poll()?;
     u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
     let lexed = Lexer {

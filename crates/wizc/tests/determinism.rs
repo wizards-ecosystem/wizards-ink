@@ -1389,11 +1389,17 @@ fn iteration_order_never_depends_on_a_hash() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/iteration_order_never_depends_on_a_hash-01.wzi"
     );
-    let out = run(source);
-    assert!(out.starts_with("[\"key-0\", \"key-1\", \"key-2\""), "{out}");
-    assert!(out.ends_with("[97, 3, 55]\n"), "insertion order: {out}");
+    let output = run(source);
+    assert!(
+        output.starts_with("[\"key-0\", \"key-1\", \"key-2\""),
+        "{output}"
+    );
+    assert!(
+        output.ends_with("[97, 3, 55]\n"),
+        "insertion order: {output}"
+    );
     for seed in [1u64, 7, 12345] {
-        assert_eq!(run_with(source, seed), out);
+        assert_eq!(run_with(source, seed), output);
     }
 }
 

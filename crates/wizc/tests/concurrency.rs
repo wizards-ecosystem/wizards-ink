@@ -65,9 +65,9 @@ fn run_on(source: &str, run_main: RunMain) -> (String, String) {
 }
 
 fn output(source: &str) -> String {
-    let (out, panic) = run(source);
+    let (output, panic) = run(source);
     assert!(panic.is_empty(), "unexpected panic:\n{panic}");
-    out
+    output
 }
 
 fn diagnostics(source: &str) -> Vec<String> {
@@ -172,66 +172,66 @@ fn depth_profile(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
 
 #[test]
 fn a_scope_joins_every_task_it_started() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_scope_joins_every_task_it_started-01.wzi"
     ));
-    assert_eq!(out, "child ran\nscope closed\n");
+    assert_eq!(output, "child ran\nscope closed\n");
 }
 
 #[test]
 fn tasks_start_parked_and_run_in_spawn_order() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/tasks_start_parked_and_run_in_spawn_order-01.wzi"
     ));
-    assert_eq!(out, "parent first\na\nb\n");
+    assert_eq!(output, "parent first\na\nb\n");
 }
 
 #[test]
 fn join_returns_a_finished_task_without_parking() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/join_returns_a_finished_task_without_parking-01.wzi"
     ));
-    assert_eq!(out, "42 42\n");
+    assert_eq!(output, "42 42\n");
 }
 
 #[test]
 fn a_scope_returns_the_value_of_its_block() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_scope_returns_the_value_of_its_block-01.wzi"
     ));
-    assert_eq!(out, "42\n");
+    assert_eq!(output, "42\n");
 }
 
 #[test]
 fn a_return_out_of_a_scope_still_waits() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_return_out_of_a_scope_still_waits-01.wzi"
     ));
-    assert_eq!(out, "slow finished\n1\n");
+    assert_eq!(output, "slow finished\n1\n");
 }
 
 #[test]
 fn a_break_out_of_a_scope_still_waits() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_break_out_of_a_scope_still_waits-01.wzi"
     ));
-    assert_eq!(out, "round 1\nround 2\ndone\n");
+    assert_eq!(output, "round 1\nround 2\ndone\n");
 }
 
 #[test]
 fn threads_are_preempted_by_fuel_not_by_yielding() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
     ));
-    assert_eq!(out, "a 1\nb 1\na 2\nb 2\n");
+    assert_eq!(output, "a 1\nb 1\na 2\nb 2\n");
 }
 
 #[test]
 fn a_failing_child_cancels_its_siblings_and_re_raises() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_failing_child_cancels_its_siblings_and_re_raises-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: child failed"), "{panic}");
     // The child's trace runs through the spawn site.
     assert!(panic.contains("in boom at"), "{panic}");
@@ -240,67 +240,67 @@ fn a_failing_child_cancels_its_siblings_and_re_raises() {
 
 #[test]
 fn a_spawned_constant_trap_unwinds_the_task() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_spawned_constant_trap_unwinds_the_task-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: division by zero"), "{panic}");
     assert!(panic.contains("main.wzi:1"), "{panic}");
 }
 
 #[test]
 fn cancellation_reaches_a_thread_that_never_blocks() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 /// Cancellation inside an argument arrives before exclusive access begins.
 #[test]
 fn cancellation_during_argument_evaluation_writes_nothing_back() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_during_argument_evaluation_writes_nothing_back-01.wzi"
     ));
-    assert_eq!(out, "closed task [1]\n");
+    assert_eq!(output, "closed task [1]\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
 fn cancellation_during_an_update_closes_its_base() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_during_an_update_closes_its_base-01.wzi"
     ));
-    assert_eq!(out, "closed task\n");
+    assert_eq!(output, "closed task\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
 fn cancellation_during_a_json_read_closes_what_its_task_held() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_during_a_json_read_closes_what_its_task_held-01.wzi"
     ));
-    assert_eq!(out, "closed task\n");
+    assert_eq!(output, "closed task\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 /// [ADR-0136].
 #[test]
 fn a_while_let_drain_cleans_up_and_cancels_like_a_loop() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi"
     ));
-    assert_eq!(out, "received 1\nreceived 3\ntotal 4\nreleased turn 1\n");
+    assert_eq!(output, "received 1\nreceived 3\ntotal 4\nreleased turn 1\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
 fn cancellation_after_a_wildcard_keeps_the_early_close() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/cancellation_after_a_wildcard_keeps_the_early_close-01.wzi"
     ));
-    assert_eq!(out, "closed early\ntask in arm\n");
+    assert_eq!(output, "closed early\ntask in arm\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
@@ -314,27 +314,27 @@ fn a_failure_reaches_a_parent_that_is_only_computing() {
 
 #[test]
 fn a_nested_scope_fails_outward() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_nested_scope_fails_outward-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: deep"), "{panic}");
 }
 
 #[test]
 fn one_local_passed_twice_keeps_its_borrowed_argument_alive() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/one_local_passed_twice_keeps_its_borrowed_argument_alive-01.wzi"
     ));
-    assert_eq!(out, "got 7\n");
+    assert_eq!(output, "got 7\n");
 }
 
 #[test]
 fn a_scope_failure_supersedes_a_delivered_channel_wake() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_scope_failure_supersedes_a_delivered_channel_wake-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: boom"), "{panic}");
 }
 
@@ -368,19 +368,19 @@ fn a_failing_close_under_an_unwind_cancels_the_children_of_its_scope() {
 
 #[test]
 fn a_rendezvous_send_waits_for_a_receiver() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
     ));
-    assert_eq!(out, "sent 1\ngot 1\nsent 2\ngot 2\nsent 3\ngot 3\n");
+    assert_eq!(output, "sent 1\ngot 1\nsent 2\ngot 2\nsent 3\ngot 3\n");
 }
 
 #[test]
 fn a_buffered_channel_takes_its_capacity_before_parking() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_buffered_channel_takes_its_capacity_before_parking-01.wzi"
     ));
     assert_eq!(
-        out,
+        output,
         "parent runs first
 buffered 1
 buffered 2
@@ -392,10 +392,10 @@ buffered 3
 
 #[test]
 fn a_closed_channel_drains_then_reads_none() {
-    let out = output(include_str!(
+    let output = output(include_str!(
         "fixtures/embedded/programs/concurrency/a_closed_channel_drains_then_reads_none-01.wzi"
     ));
-    assert_eq!(out, "Some(1) Some(2) None\n");
+    assert_eq!(output, "Some(1) Some(2) None\n");
 }
 
 #[test]
@@ -431,12 +431,12 @@ fn a_program_that_cannot_progress_says_so() {
 #[test]
 fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
     // `map` is a prelude function, so its callback runs on the Wizzy stack.
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_callback_may_block_because_it_runs_on_the_wizzy_stack-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
-        out,
+        output,
         "[6]
 "
     );
@@ -444,21 +444,21 @@ fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
 
 #[test]
 fn sort_by_key_callbacks_may_suspend() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/sort_by_key_callbacks_may_suspend-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
-    assert_eq!(out, "key 2 after 20\nkey 1 after 10\n[1, 2]\n");
+    assert_eq!(output, "key 2 after 20\nkey 1 after 10\n[1, 2]\n");
 }
 
 #[test]
 fn no_builtin_calls_back_into_wizzy_any_more() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/no_builtin_calls_back_into_wizzy_any_more-01.wzi"
     ));
     assert!(panic.is_empty(), "{panic}");
     assert_eq!(
-        out,
+        output,
         "Some(6)
 "
     );
@@ -532,10 +532,10 @@ fn a_task_is_not_a_constant() {
 
 #[test]
 fn a_failing_task_cancels_what_it_started_itself() {
-    let (out, panic) = run(include_str!(
+    let (output, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_failing_task_cancels_what_it_started_itself-01.wzi"
     ));
-    assert_eq!(out, "");
+    assert_eq!(output, "");
     assert!(panic.starts_with("panic: boom"), "{panic}");
 }
 
@@ -891,8 +891,8 @@ fn handoffs_follow_the_ownership_model() {
         }
     }
     for (index, (source, handoff, events)) in FIXTURES.into_iter().enumerate() {
-        let (out, failure) = run(source);
-        let seen: Vec<Seen> = out
+        let (output, failure) = run(source);
+        let seen: Vec<Seen> = output
             .lines()
             .filter_map(|line| match line {
                 "sender owns a" => Some(Seen::SenderOwns),
@@ -915,7 +915,7 @@ fn handoffs_follow_the_ownership_model() {
         assert_eq!(
             (seen, outcome),
             Machine::observable(handoff, events),
-            "fixture {:02}: {out}{failure}",
+            "fixture {:02}: {output}{failure}",
             index + 1
         );
     }
@@ -1179,8 +1179,8 @@ fn a_failing_scope_closes_its_unjoined_results_in_its_own_task() {
             "fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi"
         ),
     ] {
-        let (out, failure) = run(source);
-        assert_eq!(out, "sender owns a\nretired a\n");
+        let (output, failure) = run(source);
+        assert_eq!(output, "sender owns a\nretired a\n");
         assert!(failure.starts_with("panic: boom"), "{failure}");
     }
 }
@@ -1244,8 +1244,8 @@ fn a_scope_closes_its_leftover_results_in_spawn_order() {
         ),
     ];
     for (source, expected, failure) in cases {
-        let (out, panic) = run(source);
-        assert_eq!(out, expected);
+        let (output, panic) = run(source);
+        assert_eq!(output, expected);
         match failure {
             Some(failure) => assert!(panic.starts_with(failure), "{panic}"),
             None => assert!(panic.is_empty(), "{panic}"),
@@ -1260,10 +1260,10 @@ fn a_scope_closes_its_leftover_results_in_spawn_order() {
 
 #[test]
 fn a_join_after_its_scope_exits_fails() {
-    let (out, failure) = run(include_str!(
+    let (output, failure) = run(include_str!(
         "fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi"
     ));
-    assert_eq!(out, "kept 1\n");
+    assert_eq!(output, "kept 1\n");
     assert!(
         failure.starts_with("panic: joined a task after the scope that started it exited"),
         "{failure}"

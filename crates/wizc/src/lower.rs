@@ -333,7 +333,7 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     }
 }
 
-pub(super) fn lower_with_meter(
+pub(super) fn lower_with(
     source: &str,
     lexed: &Lexed,
     tree: &SyntaxTree,

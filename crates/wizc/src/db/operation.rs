@@ -158,10 +158,7 @@ impl Request {
         value: T,
     ) -> Result<(), CompilerError> {
         self.control.charge_work(1)?;
-        let required = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.control.stop_error(CompilerError::AllocationFailed))?;
+        let required = next_len(&self.control, values.len())?;
         self.control
             .reserve_vec(values, logical_capacity, required)?;
         values.push(value);

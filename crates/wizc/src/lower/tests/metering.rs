@@ -2,7 +2,7 @@ use crate::ast::{BinOp, ClosureId, ExprId, ExprKind, Item, ItemId};
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
 use crate::lower::build::push;
-use crate::lower::{Lowerer, lower_with_meter, text, walk};
+use crate::lower::{Lowerer, lower_with, text, walk};
 use crate::span::Span;
 use crate::syntax::tree::Child;
 
@@ -52,7 +52,7 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
             ..CompilerLimits::V1
         };
         let (result, usage) = with_test_meter(limits, "", |meter, _| {
-            lower_with_meter("", &lexed, &parsed.tree, meter)
+            lower_with("", &lexed, &parsed.tree, meter)
         });
         let result = result.unwrap();
         assert!(result.module.items.is_empty());
@@ -82,7 +82,7 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
         },
     ] {
         let (result, _) = with_test_meter(limits, "", |meter, _| {
-            lower_with_meter("", &lexed, &parsed.tree, meter)
+            lower_with("", &lexed, &parsed.tree, meter)
         });
         assert_eq!(result.unwrap_err(), budget(limits));
     }
@@ -95,7 +95,7 @@ fn interface_and_conformance_lowering_has_exact_boundaries() {
     let parsed = crate::syntax::parse(source).unwrap();
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let (result, usage) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
-        lower_with_meter(source, &lexed, &parsed.tree, meter)
+        lower_with(source, &lexed, &parsed.tree, meter)
     });
     let lowered = result.unwrap();
     assert!(matches!(
@@ -113,7 +113,7 @@ fn interface_and_conformance_lowering_has_exact_boundaries() {
             ..CompilerLimits::V1
         };
         let (result, exact) = with_test_meter(limits, source, |meter, _| {
-            lower_with_meter(source, &lexed, &parsed.tree, meter)
+            lower_with(source, &lexed, &parsed.tree, meter)
         });
         if success {
             result.unwrap();
@@ -256,7 +256,7 @@ fn a_lowering_diagnostic_never_turns_a_quota_stop_into_source_recovery() {
         ..CompilerLimits::V1
     };
     let (result, usage) = with_test_meter(limits, source, |meter, _| {
-        lower_with_meter(source, &lexed, &parsed.tree, meter)
+        lower_with(source, &lexed, &parsed.tree, meter)
     });
     assert_eq!(result.unwrap_err(), budget(limits));
     assert_eq!(usage.diagnostics, 0);
@@ -265,7 +265,7 @@ fn a_lowering_diagnostic_never_turns_a_quota_stop_into_source_recovery() {
         ..limits
     };
     let (result, usage) = with_test_meter(limits, source, |meter, _| {
-        lower_with_meter(source, &lexed, &parsed.tree, meter)
+        lower_with(source, &lexed, &parsed.tree, meter)
     });
     let result = result.unwrap();
     assert_eq!(usage.diagnostics, 1);
@@ -481,7 +481,7 @@ fn nonempty_dependency_lowering_has_exact_work_and_storage_boundaries() {
         let parsed = crate::syntax::parse(source).unwrap();
         let run = |limits| {
             with_test_meter(limits, source, |meter, _| {
-                lower_with_meter(source, &lexed, &parsed.tree, meter)
+                lower_with(source, &lexed, &parsed.tree, meter)
             })
         };
         let (result, usage) = run(CompilerLimits::V1);
@@ -583,7 +583,7 @@ fn refused_operands_are_retained_with_exact_lowering_budget_boundaries() {
         let parsed = crate::syntax::parse(source).unwrap();
         let run = |limits| {
             with_test_meter(limits, source, |meter, _| {
-                lower_with_meter(source, &lexed, &parsed.tree, meter)
+                lower_with(source, &lexed, &parsed.tree, meter)
             })
         };
         let (result, usage) = run(CompilerLimits::V1);
@@ -642,7 +642,7 @@ fn refused_operands_are_retained_with_exact_lowering_budget_boundaries() {
         }
         let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
             control.cancel_handle().cancel();
-            lower_with_meter(source, &lexed, &parsed.tree, meter)
+            lower_with(source, &lexed, &parsed.tree, meter)
         });
         assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
     }

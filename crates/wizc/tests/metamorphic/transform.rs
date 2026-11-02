@@ -313,9 +313,9 @@ pub(super) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     let mut taken = vec![function.clone()];
     let mut outs = Vec::new();
     for _ in &returned {
-        let out = fresh(pieces, "out", &taken);
-        taken.push(out.clone());
-        outs.push(out);
+        let out_name = fresh(pieces, "out", &taken);
+        taken.push(out_name.clone());
+        outs.push(out_name);
     }
     let prints = moved.iter().any(|piece| piece.prints);
 
@@ -326,10 +326,10 @@ pub(super) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
             vec![Code::local(name, *ty), Code::text(ty.name())],
         ));
     }
-    for (out, (_, ty)) in outs.iter().zip(&returned) {
+    for (out_name, (_, ty)) in outs.iter().zip(&returned) {
         declared.push(fill(
             "{}: inout {}",
-            vec![Code::local(out, *ty), Code::text(ty.name())],
+            vec![Code::local(out_name, *ty), Code::text(ty.name())],
         ));
     }
     let mut body = fill("fn {}({})", vec![Code::function(&function), list(declared)]);
@@ -337,10 +337,10 @@ pub(super) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     for piece in &moved {
         body.push(piece.code.clone());
     }
-    for (out, (name, ty)) in outs.iter().zip(&returned) {
+    for (out_name, (name, ty)) in outs.iter().zip(&returned) {
         body.push(fill(
             "    {} = {}\n",
-            vec![Code::local(out, *ty), Code::local(name, *ty)],
+            vec![Code::local(out_name, *ty), Code::local(name, *ty)],
         ));
     }
     body.push(Code::text("}\n"));

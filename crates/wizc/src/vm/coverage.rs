@@ -881,6 +881,12 @@ fn failure_sites(body_index: u32, body: &Body) -> Vec<SemanticSite> {
         .collect()
 }
 
+fn declared_sites(body: &Body) -> &[FailureDeclaration] {
+    body.failure_metadata
+        .as_ref()
+        .map_or(&[], |metadata| metadata.sites.as_slice())
+}
+
 /// A Copy instruction or site pairs with the general one of the same span and kind, in order.
 fn homes(program: &Program) -> Vec<Option<Home>> {
     let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
@@ -919,12 +925,6 @@ fn pair_sites(from: &[FailureDeclaration], to: &[FailureDeclaration]) -> Vec<Opt
             Some(target as u32)
         })
         .collect()
-}
-
-fn declared_sites(body: &Body) -> &[FailureDeclaration] {
-    body.failure_metadata
-        .as_ref()
-        .map_or(&[], |metadata| metadata.sites.as_slice())
 }
 
 #[cfg(test)]

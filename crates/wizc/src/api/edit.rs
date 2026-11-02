@@ -294,27 +294,65 @@ impl Session {
         }))
     }
 
-    fn program_with_file(
-        &self,
+    /// Prepares a rebuilt graph while retaining the published revision history.
+    pub fn prepare_refresh(
+        &mut self,
+        next: Self,
+    ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let prepared = self.prepare_refresh_with_request(&request, next)?;
+        request.try_publish()?;
+        Ok(prepared)
+    }
+
+    pub fn prepare_refresh_with_request(
+        &mut self,
         request: &CompilerRequest,
-        index: usize,
-        module_file: ModuleFile,
-    ) -> Result<Program, CompilerError> {
-        request.work(1)?;
-        let mut files = Vec::new();
-        let mut capacity = 0;
-        request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-        for (candidate, &active) in self.module_files.iter().enumerate() {
-            request.control().charge_work(1)?;
-            let file = if candidate == index {
-                module_file
-            } else {
-                active
-            };
-            request.push_vec(&mut files, &mut capacity, file)?;
+        mut next: Self,
+    ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
+        request.poll()?;
+        request.work(3)?;
+        next.db.with_database(|db| {
+            let program = Program::new(request, db, &next.module_files, next.entry)?;
+            request.check_program_for_role(db, program, &next.role)
+        })?;
+        let mut revisions = Vec::new();
+        let mut revisions_capacity = 0;
+        request.reserve_vec(&mut revisions, &mut revisions_capacity, next.modules.len())?;
+        for module in &next.modules {
+            request.work(1)?;
+            let mut revision = 0;
+            for (index, old) in self.modules.iter().enumerate() {
+                request.work(1)?;
+                if !project::same_file_with_request(request, &old.path, &module.path)? {
+                    continue;
+                }
+                request.work(1)?;
+                let previous = self
+                    .revisions
+                    .get(index)
+                    .copied()
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+                let changed = u64::from(!text_eq(request.control(), &old.source, &module.source)?);
+                revision = previous
+                    .checked_add(changed)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+                break;
+            }
+            request.push_vec(&mut revisions, &mut revisions_capacity, revision)?;
         }
+        let revisions_retirement = scalar_vec_retirement_work(request, &next.revisions)?;
+        request.work(add_work(request, revisions_retirement, 1)?)?;
+        next.revisions = revisions;
+        request.nodes(1)?;
         request.work(1)?;
-        Program::new(request, self.db.database(), &files, self.entry)
+        let publication = refreshed_publication_work(request, self, &next)?;
+        request.work(publication)?;
+        request.poll()?;
+        Ok(PreparedSessionEdit {
+            session: self,
+            change: Change::Refreshed(Box::new(next)),
+        })
     }
 
     /// The loader's rule over the edited source: the program's own modules and the prelude keep
@@ -385,65 +423,27 @@ impl Session {
         })
     }
 
-    /// Prepares a rebuilt graph while retaining the published revision history.
-    pub fn prepare_refresh(
-        &mut self,
-        next: Self,
-    ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = self.prepare_refresh_with_request(&request, next)?;
-        request.try_publish()?;
-        Ok(prepared)
-    }
-
-    pub fn prepare_refresh_with_request(
-        &mut self,
+    fn program_with_file(
+        &self,
         request: &CompilerRequest,
-        mut next: Self,
-    ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
-        request.poll()?;
-        request.work(3)?;
-        next.db.with_database(|db| {
-            let program = Program::new(request, db, &next.module_files, next.entry)?;
-            request.check_program_for_role(db, program, &next.role)
-        })?;
-        let mut revisions = Vec::new();
-        let mut revisions_capacity = 0;
-        request.reserve_vec(&mut revisions, &mut revisions_capacity, next.modules.len())?;
-        for module in &next.modules {
-            request.work(1)?;
-            let mut revision = 0;
-            for (index, old) in self.modules.iter().enumerate() {
-                request.work(1)?;
-                if !project::same_file_with_request(request, &old.path, &module.path)? {
-                    continue;
-                }
-                request.work(1)?;
-                let previous = self
-                    .revisions
-                    .get(index)
-                    .copied()
-                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-                let changed = u64::from(!text_eq(request.control(), &old.source, &module.source)?);
-                revision = previous
-                    .checked_add(changed)
-                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-                break;
-            }
-            request.push_vec(&mut revisions, &mut revisions_capacity, revision)?;
-        }
-        let revisions_retirement = scalar_vec_retirement_work(request, &next.revisions)?;
-        request.work(add_work(request, revisions_retirement, 1)?)?;
-        next.revisions = revisions;
-        request.nodes(1)?;
+        index: usize,
+        module_file: ModuleFile,
+    ) -> Result<Program, CompilerError> {
         request.work(1)?;
-        let publication = refreshed_publication_work(request, self, &next)?;
-        request.work(publication)?;
-        request.poll()?;
-        Ok(PreparedSessionEdit {
-            session: self,
-            change: Change::Refreshed(Box::new(next)),
-        })
+        let mut files = Vec::new();
+        let mut capacity = 0;
+        request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+        for (candidate, &active) in self.module_files.iter().enumerate() {
+            request.control().charge_work(1)?;
+            let file = if candidate == index {
+                module_file
+            } else {
+                active
+            };
+            request.push_vec(&mut files, &mut capacity, file)?;
+        }
+        request.work(1)?;
+        Program::new(request, self.db.database(), &files, self.entry)
     }
 }
 
@@ -532,6 +532,11 @@ fn edited_publication_work(
     Ok(committed.max(abandoned))
 }
 
+fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.control().overflow_error())
+}
+
 fn scalar_vec_retirement_work<T>(
     request: &CompilerRequest,
     values: &[T],
@@ -542,11 +547,6 @@ fn scalar_vec_retirement_work<T>(
         work = add_work(request, work, scalar_retirement_work(request)?)?;
     }
     Ok(work)
-}
-
-fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.control().overflow_error())
 }
 
 fn refreshed_publication_work(

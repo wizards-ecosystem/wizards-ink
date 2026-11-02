@@ -849,7 +849,7 @@ fn a_serializer_and_decoder_conform_explicitly() {
 /// Compares a derived codec's output with a handwritten document, then reads it back to the same value ([ADR-0159]).
 #[test]
 fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
-    let out = agreed_output(
+    let output = agreed_output(
         include_str!(
             "fixtures/embedded/programs/json/a_derived_codec_writes_one_encoding_and_reads_it_back-01.wzi"
         ),
@@ -872,13 +872,13 @@ fn a_derived_codec_writes_one_encoding_and_reads_it_back() {
         r#"bytes: {"header":[0,137,255]}"#,
         r#"text: "quote \" slash \\ line \n tab \t bell \u0007 accent é""#,
     ];
-    assert_eq!(out.lines().collect::<Vec<_>>(), expected);
+    assert_eq!(output.lines().collect::<Vec<_>>(), expected);
 }
 
 /// A path for a value, a line and column for malformed text; unknown fields are ignored, a missing optional is `None`.
 #[test]
 fn a_document_that_does_not_fit_is_refused_at_its_path() {
-    let out = agreed_output(
+    let output = agreed_output(
         include_str!(
             "fixtures/embedded/programs/json/a_document_that_does_not_fit_is_refused_at_its_path-01.wzi"
         ),
@@ -918,7 +918,7 @@ fn a_document_that_does_not_fit_is_refused_at_its_path() {
         "byte range: header[1]: 256 does not fit in Uint8",
         "byte element: header[1]: expected Uint8, found String",
     ];
-    assert_eq!(out.lines().collect::<Vec<_>>(), expected);
+    assert_eq!(output.lines().collect::<Vec<_>>(), expected);
 }
 
 /// No program writes a `Json` conformance, external names are plain and distinct, only `std.json` calls the requirements.

@@ -13,7 +13,7 @@ use crate::syntax::tree::{Child, Node};
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
     crate::db::phase::with_test_meter(CompilerLimits::default(), source, |meter, _| {
-        lower_with_meter(source, lexed, tree, meter)
+        lower_with(source, lexed, tree, meter)
     })
     .0
     .unwrap()

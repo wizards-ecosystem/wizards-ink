@@ -324,8 +324,8 @@ pub(super) fn codecs(
     meter.append_text(&mut combined, &mut capacity, source)?;
     meter.append_text(&mut combined, &mut capacity, "\n")?;
     meter.append_text(&mut combined, &mut capacity, &text)?;
-    let mut lexed = crate::syntax::lexer::lex_with_meter(&text, meter)?;
-    let mut parsed = crate::syntax::parser::parse_with_meter(&text, &lexed, meter)?;
+    let mut lexed = crate::syntax::lexer::lex_with(&text, meter)?;
+    let mut parsed = crate::syntax::parser::parse_with(&text, &lexed, meter)?;
     for token in &mut lexed.tokens {
         meter.work(1)?;
         token.span = shifted(meter, token.span, base)?;

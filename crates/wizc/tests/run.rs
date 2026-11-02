@@ -85,18 +85,18 @@ fn outcome(source: &str) -> (Result<(), String>, String) {
 }
 
 fn ok_output(source: &str) -> String {
-    let (result, out) = outcome(source);
+    let (result, output) = outcome(source);
     if let Err(panic) = result {
-        panic!("unexpected panic:\n{panic}\n--- output so far:\n{out}");
+        panic!("unexpected panic:\n{panic}\n--- output so far:\n{output}");
     }
-    out
+    output
 }
 
 fn panic_text(source: &str) -> String {
-    let (result, out) = outcome(source);
+    let (result, output) = outcome(source);
     match result {
         Err(panic) => panic,
-        Ok(()) => panic!("expected a panic, got output:\n{out}"),
+        Ok(()) => panic!("expected a panic, got output:\n{output}"),
     }
 }
 
@@ -128,16 +128,16 @@ fn assert_matches_golden(version: &str, golden_subdir: &str) {
 
         let sources = vec![(stem.clone(), source)];
         let args = vec![format!("{stem}.wzi")];
-        let (result, out) = modules_outcome(sources.clone(), args.clone());
+        let (result, output) = modules_outcome(sources.clone(), args.clone());
         // The tree walker is v0.1's reference backend: where it says a program needs the VM, the VM decides.
-        let (result, out) = match &result {
+        let (result, output) = match &result {
             Err(panic) if panic.contains(interp::VM_ONLY) => vm_outcome(sources, args),
-            _ => (result, out),
+            _ => (result, output),
         };
         if let Err(panic) = result {
             panic!("{stem} panicked:\n{panic}");
         }
-        assert_eq!(out, golden, "{stem}: output diverged from golden file");
+        assert_eq!(output, golden, "{stem}: output diverged from golden file");
     }
 }
 
@@ -248,18 +248,18 @@ fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
 
 #[test]
 fn constants_evaluate_in_dependency_order() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/constants_evaluate_in_dependency_order-01.wzi"
     ));
-    assert_eq!(out, "42\n");
+    assert_eq!(output, "42\n");
 }
 
 #[test]
 fn generic_functions_run_type_erased() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/generic_functions_run_type_erased-01.wzi"
     ));
-    assert_eq!(out, "a 1\n");
+    assert_eq!(output, "a 1\n");
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn project_modules_run_qualified() {
     let geometry =
         include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-01.wzi");
     let main = include_str!("fixtures/embedded/programs/run/project_modules_run_qualified-02.wzi");
-    let (result, out) = modules_outcome(
+    let (result, output) = modules_outcome(
         vec![
             ("main".to_string(), main.to_string()),
             ("geometry".to_string(), geometry.to_string()),
@@ -275,7 +275,7 @@ fn project_modules_run_qualified() {
         vec!["main".to_string()],
     );
     result.expect("runs clean");
-    assert_eq!(out, "5.0 0.0\n");
+    assert_eq!(output, "5.0 0.0\n");
 }
 
 #[test]
@@ -342,45 +342,45 @@ fn an_assert_message_interpolates_its_values() {
 
 #[test]
 fn finite_float_arithmetic_and_numeric_order_are_consistent() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/finite_float_arithmetic_and_numeric_order_are_consistent-01.wzi"
     ));
-    assert_eq!(out, "0.30000000000000004 true false\n");
+    assert_eq!(output, "0.30000000000000004 true false\n");
 }
 
 #[test]
 fn integer_division_truncates_toward_zero() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/integer_division_truncates_toward_zero-01.wzi"
     ));
-    assert_eq!(out, "-3 -1\n");
+    assert_eq!(output, "-3 -1\n");
 }
 
 #[test]
 fn map_iteration_is_insertion_ordered() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/map_iteration_is_insertion_ordered-01.wzi"
     ));
-    assert_eq!(out, "bca\n");
+    assert_eq!(output, "bca\n");
 }
 
 /// [spec/05](../../../docs/spec/05-functions.md): the copy goes back however the callee returned.
 #[test]
 fn inout_writes_back_on_every_way_out() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/inout_writes_back_on_every_way_out-01.wzi"
     ));
-    assert_eq!(out, "1 Err(\"no\") 2 7 3\n");
+    assert_eq!(output, "1 Err(\"no\") 2 7 3\n");
 }
 
 /// [spec/08](../../../docs/spec/08-strings.md): negative hex is sign-magnitude, as `Int` states no width.
 #[test]
 fn every_format_spec_renders_what_the_table_says() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/run/every_format_spec_renders_what_the_table_says-01.wzi"
     ));
     assert_eq!(
-        out,
+        output,
         "1,234,567|+1234567|01234567|12d687|12D687|100101101011010000111|+1,234,567|   1234567|  1234567  \n\
          -42|-0000042|-42|-ff|-11111111|0\n\
          3.14|3|    3.14|3.14    |  3.14  |+3.14|3.14159e0|314.2%|00003.14\n\
@@ -391,8 +391,11 @@ fn every_format_spec_renders_what_the_table_says() {
 
 #[test]
 fn interpolation_holes_hold_whole_expressions_and_nested_strings() {
-    let out = ok_output(include_str!(
+    let output = ok_output(include_str!(
         "fixtures/embedded/programs/resilience/interpolation_holes_hold_whole_expressions_and_nested_strings-01.wzi"
     ));
-    assert_eq!(out, "wizzy {literal} nested wizzy 3\nmulti wizzy\nyes\n\n");
+    assert_eq!(
+        output,
+        "wizzy {literal} nested wizzy 3\nmulti wizzy\nyes\n\n"
+    );
 }

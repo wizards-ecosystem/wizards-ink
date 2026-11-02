@@ -215,7 +215,7 @@ fn run_through_vm(source: &str, profile: ExecutionProfile, native_tier: bool) ->
     }
 }
 
-/// Runs natively and on the VM, which must agree, and returns the native run.
+/// The native run of a program whose VM run must agree with it.
 fn agreed(source: &str, profile: ExecutionProfile) -> Run {
     let native = run_through_vm(source, profile, true);
     let vm = run_through_vm(source, profile, false);
