@@ -83,11 +83,14 @@ the planning document's owner decisions, D01 to D18, into law. The owner declare
 
 ### M1: Foundation repair and the final pre-baseline surface
 
-M1 repaired the compiler and landed the final pre-baseline surface. G-046 was declared held
-only after G-020 through G-028, as
+M1 repaired the compiler and landed the final pre-baseline surface.
 [ADR-0133's migration sequence](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md#migration-status)
-requires, and the batch rows and G-031 started on the implemented interface and query
-contracts ([ADR-0162](docs/decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md)).
+requires G-020 through G-028 to hold before explicit interfaces (G-046). G-020, G-021, G-022 and
+G-027 were held on 2026-09-06 and G-025 on 2026-09-22; G-023, G-024, G-026, G-028 and G-046 were
+declared together on 2026-10-29. Read as (the release delegate's reading): the order held in the
+checking, since each of those four was checked against its own clauses at `80cf76c` before G-046.
+The batch rows and G-031 started on the implemented interface and query contracts
+([ADR-0162](docs/decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md)).
 
 After interfaces, the accepted surface comprises D17's six forms
 ([ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)),

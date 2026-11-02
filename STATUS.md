@@ -56,7 +56,7 @@ runners and start only on a public repository, and the nightly jobs run on reque
 [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
 Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
 which `scripts/nightly.py` runs unattended outside Actions; those manifests, not the hosted
-scheduled jobs, are the nightly evidence. macOS has never been exercised, no hosted runner has
+scheduled jobs, are the nightly evidence. No Actions run is bound to `80cf76c`. macOS has never been exercised, no hosted runner has
 executed a job, and hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
@@ -252,20 +252,23 @@ At `80cf76c` the memory gate was measured twice on the laptop reference machine
 (Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time,
 and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both
 samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-No M1 row or stage takes the gate as acceptance. An owner's-desktop run (Intel Core i7-13700KF)
-held all seven workloads at `bd730d6`, and that is not a general claim that Wizzy is faster than
-Go: it says nothing about variance across machines. Every retained run is at the
+No M1 row or stage takes the gate as acceptance. The owner's desktop (Intel Core i7-13700KF) missed
+the gate on four rows at `b3a2f79` (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and
+held all seven workloads at `bd730d6`, in a record whose `green_fanout` was flattered by a CPU pin:
+unpinned, it measures 1.023 there, not 0.757. That is not a general claim that Wizzy is faster than
+Go, and it says nothing about variance across machines. Every retained run is at the
 [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
 
 ## Release readiness
 
 All four crate names are reserved on crates.io as version `0.0.0` by `limbwizard`: `wzi`
-and `wizc`, `wizrt` and `wizrun`. These placeholder
+and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. These placeholder
 reservations are not released toolchains; the
 [official wzi record](https://crates.io/api/v1/crates/wzi),
 [official wizc record](https://crates.io/api/v1/crates/wizc),
 [official wizrt record](https://crates.io/api/v1/crates/wizrt) and
-[official wizrun record](https://crates.io/api/v1/crates/wizrun) name them.
+[official wizrun record](https://crates.io/api/v1/crates/wizrun) were checked on
+2026-09-06.
 There is no supported toolchain release, deployed site or released editor integration.
 The private [2026-10-11 progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under
