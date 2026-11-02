@@ -337,6 +337,10 @@ fn aggregate_equality_never_compares_native_handles() {
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+#[expect(
+    clippy::float_cmp,
+    reason = "a fallback hands back the exact float it was given"
+)]
 fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
     let mut program = program(
         vec![

@@ -308,6 +308,10 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::JumpIfTrue(reg, _)
         | Op::IncrementInt(reg, _)
         | Op::Return(reg) => vec![reg],
+        #[expect(
+            clippy::unnested_or_patterns,
+            reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
+        )]
         unary!(dst, src)
         | Op::Spawn(dst, src)
         | Op::IterLen(dst, src)

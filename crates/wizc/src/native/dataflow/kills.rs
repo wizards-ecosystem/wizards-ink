@@ -11,6 +11,7 @@ pub(in crate::native) fn kills(op: Op, program: &Program) -> Vec<Reg> {
     killed
 }
 
+#[expect(clippy::too_many_lines, reason = "one exhaustive match over Op")]
 pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
     match op {
         Op::Decompose(dst, operand!(root, _, _), _) => {
@@ -27,6 +28,10 @@ pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             }
             kill(dst);
         }
+        #[expect(
+            clippy::unnested_or_patterns,
+            reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
+        )]
         constant!(dst)
         | Op::Assign(dst, local_operand!(_, OperandMode::Copy))
         | Op::ConstRef(dst, _)

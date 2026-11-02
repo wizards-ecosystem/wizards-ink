@@ -1043,7 +1043,7 @@ fn prepare_body(
         &native,
         &retained_linear_calls,
         capture_preloads.as_deref(),
-        EntryDemands {
+        &EntryDemands {
             at_start: complete || closure_complete || direct_bodies[index],
             after_captures: closure_complete,
         },
@@ -1287,7 +1287,7 @@ fn body_entries(
     native: &[bool],
     retained_linear_calls: &[bool],
     capture_preloads: Option<&[(Reg, usize)]>,
-    demands: EntryDemands,
+    demands: &EntryDemands,
 ) -> Result<Vec<bool>, String> {
     let mut entries = native_cycle_entries(body, native);
     if let Some(preloads) = capture_preloads {

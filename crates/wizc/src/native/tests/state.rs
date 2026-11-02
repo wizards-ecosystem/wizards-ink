@@ -46,7 +46,7 @@ fn call_tree_helper(
 fn borrow_owner_does_not_confuse_object_and_tree_handles() {
     let mut state = materialized_tree_state();
     state.registers.resize(6, 0);
-    for slot in state.registers.as_chunks_mut::<2>().0.iter_mut() {
+    for slot in state.registers.as_chunks_mut::<2>().0 {
         slot[1] = SLOT_UNINIT;
     }
     state.write_object(

@@ -232,6 +232,10 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
             vec![pc + 1, target as usize]
         }
         Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
+        #[expect(
+            clippy::unnested_or_patterns,
+            reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
+        )]
         constant!(_)
         | Op::Assign(..)
         | Op::Release(..)
@@ -417,6 +421,10 @@ fn join_entry<D: Clone + PartialEq>(
 
 fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
     match op {
+        #[expect(
+            clippy::unnested_or_patterns,
+            reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
+        )]
         Op::Int(..)
         | Op::Float(..)
         | Op::Bool(..)

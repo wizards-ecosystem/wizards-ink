@@ -706,7 +706,7 @@ impl NativeState {
         let borrowed_tag = borrowed[usize::from(!unique)];
         let view = std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64;
         let retag = |registers: &mut [i64]| {
-            for slot in registers.as_chunks_mut::<2>().0.iter_mut() {
+            for slot in registers.as_chunks_mut::<2>().0 {
                 if slot[0] != view {
                     continue;
                 }
