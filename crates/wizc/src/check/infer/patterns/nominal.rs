@@ -315,6 +315,20 @@ impl Patterns<'_, '_> {
                 retire::finish(budget, type_args, result)?;
             }
             Ty::Error => self.mark_input(&input)?,
+            Ty::Var(_) => {
+                let wanted = copy_text(
+                    self.checker.budget,
+                    &self.checker.world.enum_info(enumeration).name,
+                )?;
+                self.pattern_type_error(
+                    variant.span,
+                    format_args!(
+                        "`{wanted}.{}` matches `{wanted}`, but the value's type is not known here",
+                        variant.text
+                    ),
+                )?;
+                self.mark_input(&input)?;
+            }
             other => {
                 let wanted = copy_text(
                     self.checker.budget,
@@ -385,6 +399,19 @@ impl Patterns<'_, '_> {
                 retire::finish(budget, type_args, result)?;
             }
             Ty::Error => self.mark_input(&input)?,
+            Ty::Var(_) => {
+                let wanted = copy_text(
+                    self.checker.budget,
+                    &self.checker.world.struct_info(structure).name,
+                )?;
+                self.pattern_type_error(
+                    span,
+                    format_args!(
+                        "`{wanted}(...)` matches `{wanted}`, but the value's type is not known here"
+                    ),
+                )?;
+                self.mark_input(&input)?;
+            }
             other => {
                 let wanted = copy_text(
                     self.checker.budget,

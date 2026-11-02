@@ -1973,6 +1973,23 @@ fn a_refused_index_is_still_checked() {
 }
 
 #[test]
+fn a_pattern_on_an_unknown_value_says_so() {
+    let messages = checked_messages(include_str!(
+        "fixtures/embedded/programs/check/a_pattern_on_an_unknown_value_says_so-01.wzi"
+    ));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("the value's type is not known here")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().all(|message| !message.contains("{error}")),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn one_binder_is_refutable_once() {
     assert_eq!(
         checked_codes(include_str!(
