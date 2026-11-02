@@ -69,6 +69,11 @@ A labeled variant's pattern takes the same labels, shorthand, and terminal `..` 
 struct pattern. A positional variant's pattern lists every payload in order and takes no
 labels (`label-in-variant`) and no `..` (`rest-in-variant`).
 
+A variant or struct pattern needs the value's type to be known already. Over a closure parameter
+that nothing has given a type yet, it is refused (`pattern-type`) with the message
+`` `Point(...)` matches `Point`, but the value's type is not known here ``; annotate the parameter. A
+literal pattern is accepted there, because the literal gives the parameter its type.
+
 ## Guards
 
 ```wzi
@@ -98,6 +103,9 @@ Exhaustiveness looks at patterns, not at whether a type has values. An empty `en
 inside a tuple, is matched by an arm like any other: the first `_` or `Ok(_)` over it is reachable and a second
 is not, and `Err(_)` alone on a `Result<Empty, E>` still reports `Ok(_)` as missing. The one exception is a
 scrutinee that is itself `Never`, such as `match return { ... }`: its arms are not checked at all.
+
+A `match` with no arms is refused (`empty-match`), whatever the scrutinee: `match e {}` over a type with no
+values is refused too, and is written with an arm.
 
 Unreachable arms (already fully covered above) are compile errors rather than warnings, because dead
 patterns are bugs.
