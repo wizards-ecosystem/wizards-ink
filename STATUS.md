@@ -51,8 +51,8 @@ and a row or milestone is held when its acceptance has been declared met.
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
-site build select the laptop runner; Windows, macOS, coverage and scheduled nightly jobs
-select GitHub-hosted runners. The laptop has passed an Actions prerequisite check for
+site build select the laptop runner; Windows, macOS and coverage select GitHub-hosted
+runners and start only on a public repository, and the nightly jobs run on request. The laptop has passed an Actions prerequisite check for
 Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
 `80cf76c` was pushed together with its declaration commit, so no Actions run is bound to it. At
 `076dd04`, two commits later, the ordinary Linux compiler jobs of the CI run and the site build

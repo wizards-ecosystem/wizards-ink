@@ -90,9 +90,10 @@ the release `wzi` build, the site's example verification, and the
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
 acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
-The test matrix names this member `linux-x64`; Windows and macOS use GitHub-hosted
-runners. Coverage and the scheduled nightly jobs in `ci.yml` select GitHub-hosted Linux
-runners. No hosted runner has executed the nightly jobs, so they supply no evidence
+The test matrix names this member `linux-x64`. Windows and macOS tests and coverage use
+GitHub-hosted runners and run only on a public repository, so this private repository does
+not start them. The nightly jobs in `ci.yml` run on request, and the laptop runner runs the
+same jobs for each new `main`. No hosted runner has executed them, so they supply no evidence
 ([M1 declaration](docs/research/milestone-declarations-2026-10-29.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 

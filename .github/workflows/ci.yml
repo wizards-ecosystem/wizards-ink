@@ -11,9 +11,6 @@ on:
         required: false
         type: boolean
         default: false
-  schedule:
-    # The randomised gates get a nightly run rather than a slice of every push.
-    - cron: "0 4 * * *"
 
 env:
   CARGO_TERM_COLOR: always
@@ -70,13 +67,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: linux-x64
-            runner: [self-hosted, Linux, X64, wizzy-ci]
-          - os: windows-latest
-            runner: windows-latest
-          - os: macos-latest
-            runner: macos-latest
+        # GitHub-hosted runners only run for this repository once it is public.
+        include: ${{ fromJSON(github.event.repository.visibility == 'public' && '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]},{"os":"windows-latest","runner":"windows-latest"},{"os":"macos-latest","runner":"macos-latest"}]' || '[{"os":"linux-x64","runner":["self-hosted","Linux","X64","wizzy-ci"]}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -226,6 +218,7 @@ jobs:
   # lines that are easy to reach, which is the opposite of what the number is
   # for; this reports it and leaves the judgement to a reader.
   coverage:
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -274,7 +267,7 @@ jobs:
   # Hostile compiler inputs run under an operating-system address-space ceiling.
   # The report binds the generated workloads, compiler, source tree and raw logs.
   compiler-memory:
-    if: github.event_name == 'schedule' || inputs.run_soak
+    if: inputs.run_soak
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -299,7 +292,7 @@ jobs:
   # One job per target keeps the nightly wall time bounded while the shared runner
   # enforces the same build, replay, minimization, process-control and evidence contract.
   fuzz:
-    if: github.event_name == 'schedule' || inputs.run_soak
+    if: inputs.run_soak
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -346,7 +339,7 @@ jobs:
   # reaches every unsafe block in the gated files except the ones only compiled
   # code reaches.
   miri:
-    if: github.event_name == 'schedule' || inputs.run_soak
+    if: inputs.run_soak
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -387,7 +380,7 @@ jobs:
   # local off the thread's stack, where native code makes no direct call, so the
   # native step turns it off; the interpreter's step keeps the defaults.
   asan:
-    if: github.event_name == 'schedule' || inputs.run_soak
+    if: inputs.run_soak
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -Zsanitizer=address
@@ -417,7 +410,7 @@ jobs:
   # long soak, and the self-hosting rehearsal on both backends. Time spent here
   # finds more than a fixed budget on every push would.
   soak:
-    if: github.event_name == 'schedule' || inputs.run_soak
+    if: inputs.run_soak
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

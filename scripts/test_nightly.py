@@ -205,7 +205,7 @@ class NightlyTests(unittest.TestCase):
                 self.assertEqual(env, environment(argv), job)
 
     def assert_scheduled_jobs_run(self, jobs):
-        """Every job ci.yml runs only on its schedule or on request is a nightly job."""
+        """Every job ci.yml runs only on request is a nightly job."""
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         for job in scheduled_jobs(workflow):
             self.assertIn(job, jobs)
@@ -277,11 +277,11 @@ class NightlyTests(unittest.TestCase):
 
 
 SETUP = ("cargo install ", "cargo fetch ")
-SCHEDULED = "    if: github.event_name == 'schedule' || inputs.run_soak"
+SCHEDULED = "    if: inputs.run_soak"
 
 
 def scheduled_jobs(workflow: str) -> list[str]:
-    """The ci.yml jobs that run only on the schedule or on request, in order."""
+    """The ci.yml jobs that run only on request, in order."""
     lines = workflow.splitlines()
     return [
         lines[at - 1].strip().rstrip(":")

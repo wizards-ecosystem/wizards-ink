@@ -1,6 +1,6 @@
 """Run the nightly tier unattended and retain its evidence (ADR-0148).
 
-Runs every scheduled job of `.github/workflows/ci.yml` at the clean HEAD, one after
+Runs every nightly job of `.github/workflows/ci.yml` at the clean HEAD, one after
 another, each command under a deadline, and writes `<out>/<revision>/manifest.json`:
 the revision, host, toolchain, each command's exit and time, and the SHA-256 of every
 retained file. A job's own reports are deleted before it runs and copied beside its logs
