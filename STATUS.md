@@ -9,7 +9,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held on 2026-09-06 ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held at `57a1d77` ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
@@ -46,24 +46,18 @@ and a row or milestone is held when its acceptance has been declared met.
 | Serialization | Derived JSON over an ordinary `std.json` loaded from the embedded standard-source registry: one encoding per type, exact integers, byte arrays, labeled variants, external names and path-aware errors | A type has an encoding only when its module imports `std.json`; map values and reused generic values need `Copy` |
 | Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | A diagnostic-free published program can supply a one-check prefix witness; fallback search may use up to three checks. Paired 10K and 100K latency qualified at `80cf76c` on one machine, the laptop reference machine [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)) |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; the [retention soak](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c) and the nightly compiler-memory job qualify them at `80cf76c`, within one release run on one machine, the laptop runner |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-six semantic and thirty-eight ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity, effect, reach and determinism result, with flat byte and owner floors across seven workloads; the [retention soak](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c) and the nightly compiler-memory job qualify them at `80cf76c`, within one release run on one machine, the laptop runner |
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar procedure](docs/os-userland.md#scalar-compiler-handoff) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
 site build select the laptop runner; Windows, macOS and coverage select GitHub-hosted
-runners and start only on a public repository, and the nightly jobs run on request. The laptop has passed an Actions prerequisite check for
-Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
-`80cf76c` was pushed together with its declaration commit, so no Actions run is bound to it. At
-`076dd04`, two commits later, the ordinary Linux compiler jobs of the CI run and the site build
-passed on the laptop, and its Windows, macOS and coverage jobs ended with no step run. The
-[declaration's gate](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-10-29.md#the-gate)
-passes at `80cf76c`: the merge tier on Windows 11, and the laptop Linux runner's compiler-memory,
-AddressSanitizer, soak, coverage, fuzz and Miri jobs, which `scripts/nightly.py` runs unattended
-outside Actions; those manifests, not the hosted scheduled jobs, are the nightly evidence. The [earlier local gate](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-09-06.md#the-gate)
-passed on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
-hosted jobs were refused before any step ran because of account payment/spending
-restrictions; hosted platform qualification remains open.
+runners and start only on a public repository, and the nightly jobs run on request. The
+[M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
+Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
+which `scripts/nightly.py` runs unattended outside Actions; those manifests, not the hosted
+scheduled jobs, are the nightly evidence. macOS has never been exercised, no hosted runner has
+executed a job, and hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
@@ -71,29 +65,24 @@ M1 and every M1 row except the four that continue past it are held at `80cf76c`
 ([declaration](docs/declarations/m1.md)); each entry below states where
 its behavior stops. WZA numbers name findings of the
 [audit suite](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md), which runs a catalogue of algorithm tasks through the
-compiler. Implemented and passing the merge tier at `80cf76c`: the `read` parameter mode and its
-cleanup/default argument checks, the WZA-010 indexed and keyed place repair, the WZA-014
-tree-walker replacement transfer, recovery for malformed interpolation and rejected nested
-function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the approved
-`List.any` helper, and the Miri fixture-embedding repair. The
-[audit qualification](evals/leetcode/qualification.json) was rebuilt at `80cf76c`: all ten
-comparison families and the full catalogue ran again, and 130 of 150 tasks are qualified.
-WZA-011 is repaired: a direct call whose type arguments are all `Copy` runs
-the callee's Copy plan, so a shared list passes and slices there without a copy; the
-calls that still run the general plan are the [cost model's](docs/design/memory.md#cost-model),
-and `wzi explain-memory` names each with its reason. That residual disagrees with spec/03's O(1)
-slice law and is recorded for the owner. Catalogue task LC271 is a premium LeetCode problem; it passes and stays
-unqualified in the requalification at `80cf76c`. G-029, G-092, G-110 and G-120 keep their
-later delivery stages open. G-030's acceptance is the study's executable answer keys; the six-reader
-study is G-136, a Gate 2 item ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no predictability result is claimed
-until it holds.
+compiler. The [audit qualification](evals/leetcode/qualification.json) was rebuilt at `80cf76c`:
+all ten comparison families and the full catalogue ran, and 130 of 150 tasks are qualified.
+Catalogue task LC271 is a premium LeetCode problem; it passes and stays unqualified.
+A direct call whose type arguments are all `Copy` runs the callee's Copy plan, so a shared list
+passes and slices there without a copy (WZA-011); the calls that still run the general plan are the
+[cost model's](docs/design/memory.md#cost-model), and `wzi explain-memory` names each with its
+reason. That residual disagrees with spec/03's O(1) slice law and is recorded for the owner.
+G-029, G-092, G-110 and G-120 keep their later delivery stages open. G-030's acceptance is the
+study's executable answer keys; the six-reader study is G-136, a Gate 2 item
+([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no
+predictability result is claimed until it holds.
 
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service run on the compiler-owned query
   spine ([ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md)): the
   inputs, the phase and whole-program results and a session's versions are records in
-  generational arenas under roots, and Salsa is no longer a dependency. Dependency-validated
+  generational arenas under roots. Dependency-validated
   reuse of constant, function, test, linearity, cleanup, effect, reachability, determinism
   and channel-shape results is `implemented` and `tested`, with fresh-check comparisons and
   retained result identities ([spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md));
@@ -163,17 +152,11 @@ until it holds.
   held on that evidence ([declaration](docs/declarations/m1.md));
   Tier B qualification remains due for its separate Foundation bounds.
 
-- **Guest-call budget.** G-027 implements validated
-  default/explicit profiles, per-task admission, typed host failures, CLI controls,
-  profile-bound replay and native continuations. Scoped tests pass, including one fixed
-  lawful countdown through 65,536 simultaneous calls on eight backend/profile paths on
-  Windows. [The implementation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md)
-  retains independent reference comparisons, call-transfer controls, and the passing
-  combined Windows Rust gate. Feature/MSRV/target checks, fresh CLI corpus and site
-  examples, and local package verification also pass.
-  G-027 is held on local Windows GNU and Linux gates
-  ([declaration](docs/declarations/m0.md)); hosted platform
-  qualification remains open.
+- **Guest-call budget.** G-027 implements validated default and explicit profiles, per-task
+  admission, typed host failures, CLI controls, profile-bound replay and native continuations.
+  One fixed lawful countdown runs through 65,536 simultaneous calls on eight backend/profile
+  paths on Windows. G-027 is held on local Windows GNU and Linux gates
+  ([declaration](docs/declarations/m0.md)); hosted platform qualification remains open.
 
 ## Specified but not implemented
 
@@ -199,8 +182,7 @@ the compiler. The gate it waits on is Gate 1, the Foundation and Bootstrap Basel
 [ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md),
 [readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)), and that
 gate is not declared: the owner declares it when every Gate 1 item holds, and no commit
-creates it by the passage of time. ADR-0126 replaced the old one-version interval with
-this declared baseline.
+creates it by the passage of time.
 
 ## Accepted and not yet specified
 
@@ -258,39 +240,32 @@ ergonomic forms, are implemented and listed above.
   reproducible self-hosting fixed point remains M4 work in the
   [program map](ROADMAP.md#program-map). Runtime behavior varies through declared host
   effects and through concurrency.
-- Everything under [docs/research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) is evidence, not law: dated passes and
-  ledgers kept so a conclusion can be traced to what justified it. Accepted ADRs and the
-  spec override all of it.
+- Evidence is not law. Studies and raw records live outside the tree at the
+  [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11)
+  ([ADR-0174](docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)),
+  and accepted ADRs and the spec override all of it.
 
 ## Performance evidence
 
-One retained record is
-[benchmarks/memory/gate-2026-09-02.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-02.json), measured
-2026-09-02: five samples over seven workloads, all within the project's 1.5× Go gate at
-0.226× to 1.284×, with matching checksums, balanced counters, and `tested` native hot
-paths. It is bound to clean commit `12e1564` and its tree, on one Windows machine (Intel Core
-i7-13700KF) with `rustc 1.97.1` and Go 1.27.0. It is not a general claim that Wizzy is faster than Go, and it says
-nothing about variance across machines. The same machine missed the gate on four rows on
-2026-09-23 at `b3a2f79` (`alloc_churn`, `cow_unique`, `green_fanout` and `frame_reuse`) and held all seven
-again on 2026-09-27 and on 2026-09-28, the last at `bd730d6`. At `80cf76c` the gate was measured twice on the
-laptop reference machine
+At `80cf76c` the memory gate was measured twice on the laptop reference machine
 [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names
 (Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time,
 and it is not held there: `cow_unique` and `green_fanout` exceed 1.5 times Go in both
 samples ([results](benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-No M1 row or stage takes the gate as acceptance. Full method and every retained run are in
-[benchmarks/memory/RESULTS.md](benchmarks/memory/RESULTS.md).
+No M1 row or stage takes the gate as acceptance. An owner's-desktop run (Intel Core i7-13700KF)
+held all seven workloads at `bd730d6`, and that is not a general claim that Wizzy is faster than
+Go: it says nothing about variance across machines. Every retained run is at the
+[evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/RESULTS.md).
 
 ## Release readiness
 
 All four crate names are reserved on crates.io as version `0.0.0` by `limbwizard`: `wzi`
-and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. These placeholder
+and `wizc`, `wizrt` and `wizrun`. These placeholder
 reservations are not released toolchains; the
 [official wzi record](https://crates.io/api/v1/crates/wzi),
 [official wizc record](https://crates.io/api/v1/crates/wizc),
 [official wizrt record](https://crates.io/api/v1/crates/wizrt) and
-[official wizrun record](https://crates.io/api/v1/crates/wizrun) were checked on
-2026-09-06.
+[official wizrun record](https://crates.io/api/v1/crates/wizrun) name them.
 There is no supported toolchain release, deployed site or released editor integration.
 The private [2026-10-11 progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under
