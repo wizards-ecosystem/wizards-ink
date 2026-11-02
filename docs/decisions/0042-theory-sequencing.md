@@ -3,6 +3,7 @@
 - Status: accepted; calculus completeness threshold amended by
   [ADR-0085](0085-the-core-gate-is-an-executable-relation.md)
 - Date: 2026-08-24
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
 - Supersedes: [ADR-0023](0023-theory-first.md) §3's data-race-freedom gate
 - Amends: [design/formal.md](../design/formal.md)
 - Extended by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (section 3: six evidence classes, canonical in

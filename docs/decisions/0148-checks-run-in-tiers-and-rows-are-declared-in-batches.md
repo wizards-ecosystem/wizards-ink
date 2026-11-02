@@ -2,6 +2,7 @@
 
 - Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the merge tier runs)
 - Date: 2026-09-27
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in how a declaration is made, and the
   commit rule in `AGENTS.md`
 - Reaffirms: [ADR-0144](0144-concurrent-work-is-partitioned-by-lane.md) in keeping task

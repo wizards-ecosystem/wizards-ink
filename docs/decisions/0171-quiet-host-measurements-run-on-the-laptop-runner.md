@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-10-25
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
 - Amends: [benchmarks/scale/README.md](../../benchmarks/scale/README.md) (the reference
   machine of the thresholds), [ADR-0163](0163-a-scope-owns-its-childrens-leftover-results.md)
   (where its memory gate is measured)

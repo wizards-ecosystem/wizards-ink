@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-08-27
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
 - Amends: [ADR-0042](0042-theory-sequencing.md)
 
 ## Problem
