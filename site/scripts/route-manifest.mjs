@@ -157,7 +157,6 @@ const excludedPrefixes = [
     "evals/leetcode/comparisons/",
     "comparison programs; any Markdown here is ignored output",
   ],
-  ["generated/runs/", "generated run logs remain repository evidence"],
   [
     "inbox_notes/",
     "git-excluded maintainer prompt inputs are not project documentation",

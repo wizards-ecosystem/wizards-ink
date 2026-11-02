@@ -50,3 +50,4 @@ desktop.ini
 /evals/leetcode/comparisons/*/*.md
 /benchmarks/*/gate-*.json
 /benchmarks/*/soak-*.json
+/generated/runs/

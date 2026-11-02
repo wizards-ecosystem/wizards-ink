@@ -31,8 +31,8 @@ and the restriction is the experiment:
 
 ## Recording a run
 
-`runs/` holds one file per run, and it *is* checked in: the findings are the point, and
-they must survive the population that produced them.
+A run's record stays outside the tree: the findings are the point, so file each one against
+its roadmap row, and keep the record with the evidence bundle.
 
 ```
 # 2026-08-24-<model>
