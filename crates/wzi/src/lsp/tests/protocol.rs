@@ -371,7 +371,10 @@ fn a_failed_first_publication_leaves_the_session_usable() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("project source directory");
     let entry = root.join("src/main.wzi");
-    let broken = format!("fn main() {{\n{}}}\n", "    print(\"hi\")\n".repeat(300));
+    let broken = (0..300)
+        .map(|index| format!("fn broken{index}() {{\n    print(\"hi\")\n}}\n"))
+        .collect::<Vec<_>>()
+        .concat();
     std::fs::write(&entry, broken).expect("broken project entry");
     let uri = to_uri(&entry.to_string_lossy());
     let initialize = json!({
@@ -439,4 +442,5 @@ fn a_failed_first_publication_leaves_the_session_usable() {
         json!([])
     );
     assert!(reply(&replies, 2).get("error").is_none(), "{replies:?}");
+    std::fs::remove_dir_all(root).expect("remove scratch project");
 }
