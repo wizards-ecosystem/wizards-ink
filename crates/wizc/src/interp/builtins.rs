@@ -311,6 +311,7 @@ impl dyn Host + '_ {
         outcome
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per builtin")]
     fn evaluate_builtin(
         &mut self,
         kind: Builtin,

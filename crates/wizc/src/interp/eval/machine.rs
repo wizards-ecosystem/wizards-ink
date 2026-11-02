@@ -777,6 +777,10 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         Action::Eval(expr)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per continuation on the hot path"
+    )]
     fn resume(&mut self, cont: Cont, value: Value) -> Action {
         match cont {
             Cont::FinishExpr { expr, mark, own } => self.finish_expr(expr, mark, own, value),
@@ -824,7 +828,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 lhs,
                 module,
                 span,
-            } => flow_action(self.interp.apply_binop(op, lhs, value, module, span)),
+            } => flow_action(self.interp.apply_binop(op, &lhs, &value, module, span)),
             Cont::Chain(state) => self.resume_chain(state, value),
             Cont::If { yes, no } => {
                 if matches!(value, Value::Bool(true)) {
@@ -864,7 +868,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             } => match kind {
                 IndexKind::ListIndex => self.index_list(base, &value, module, span),
                 IndexKind::MapKey => self.index_map(base, &value),
-                IndexKind::ListSlice => self.index_slice(expr, base, value, module, span),
+                IndexKind::ListSlice => self.index_slice(expr, base, &value, module, span),
             },
             Cont::RangeStart { end, inclusive } => {
                 let Value::Int(start) = value else {
@@ -913,7 +917,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 lhs,
                 module,
                 span,
-            } => self.resume_assert_right(op, lhs, value, module, span),
+            } => self.resume_assert_right(op, &lhs, &value, module, span),
             Cont::AssertCond {
                 message,
                 module,
@@ -1309,8 +1313,8 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         if let Some(left) = state.left.take() {
             match self.interp.apply_binop(
                 state.ops[state.next - 1],
-                left,
-                value.clone(),
+                &left,
+                &value,
                 state.module,
                 state.span,
             ) {
@@ -1388,7 +1392,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         &mut self,
         expr: ExprId,
         base: Value,
-        value: Value,
+        value: &Value,
         module: ModuleId,
         span: Span,
     ) -> Action {
@@ -1405,12 +1409,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             let frame = self.frames.last_mut().expect("slice owner frame");
             let range = self.interp.world().range;
             match &mut frame.slots[slot as usize] {
-                Slot::Direct(source) => take_list_slice(source, &value, range),
-                Slot::Cell(cell) => take_list_slice(&mut cell.borrow_mut(), &value, range),
+                Slot::Direct(source) => take_list_slice(source, value, range),
+                Slot::Cell(cell) => take_list_slice(&mut cell.borrow_mut(), value, range),
                 Slot::Uninit => unreachable!("slice base temporary is initialized"),
             }
         } else {
-            slice_sequence(&base, &value, self.interp.world().range)
+            slice_sequence(&base, value, self.interp.world().range)
         };
         flow_action(result.map_err(|message| self.interp.panic_at(module, span, message)))
     }
@@ -1425,7 +1429,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         span: Span,
     ) -> Action {
         let value = match held {
-            Some((op, lhs)) => match self.interp.apply_binop(op, lhs, value, module, span) {
+            Some((op, lhs)) => match self.interp.apply_binop(op, &lhs, &value, module, span) {
                 Ok(value) => value,
                 Err(signal) => return Action::Signal(*signal),
             },
@@ -1475,15 +1479,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     fn resume_assert_right(
         &mut self,
         op: BinOp,
-        lhs: Value,
-        value: Value,
+        lhs: &Value,
+        value: &Value,
         module: ModuleId,
         span: Span,
     ) -> Action {
-        let outcome = match self
-            .interp
-            .apply_binop(op, lhs.clone(), value.clone(), module, span)
-        {
+        let outcome = match self.interp.apply_binop(op, lhs, value, module, span) {
             Ok(value) => value,
             Err(signal) => return Action::Signal(*signal),
         };
@@ -1495,9 +1496,9 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 span,
                 format!(
                     "assertion failed: {} {} {}",
-                    render_display(&lhs, self.interp.world()),
+                    render_display(lhs, self.interp.world()),
                     op.spelling(),
-                    render_display(&value, self.interp.world())
+                    render_display(value, self.interp.world())
                 ),
             )
         }

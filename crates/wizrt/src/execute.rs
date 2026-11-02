@@ -292,6 +292,7 @@ fn entry_state<E>(
     Ok((frames, budget))
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm per instruction")]
 fn dispatch<P: Platform>(
     image: &Image,
     platform: &mut P,

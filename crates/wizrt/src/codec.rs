@@ -377,7 +377,6 @@ const fn instruction_length(instruction: Instruction) -> usize {
     use Instruction as I;
     match instruction {
         I::Nop => 1,
-        I::Int { .. } => 13,
         I::Bool { .. } => 6,
         I::String { .. }
         | I::Copy { .. }
@@ -397,7 +396,8 @@ const fn instruction_length(instruction: Instruction) -> usize {
         | I::Less { .. }
         | I::LessEqual { .. }
         | I::Greater { .. }
-        | I::GreaterEqual { .. } => 13,
+        | I::GreaterEqual { .. }
+        | I::Int { .. } => 13,
         I::AddIntImmediate { .. }
         | I::SubIntImmediate { .. }
         | I::MulIntImmediate { .. }

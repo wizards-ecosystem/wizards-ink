@@ -142,7 +142,7 @@ fn function(checked: &Checked, name: &str) -> FnId {
     )
 }
 
-/// Runs `name` on a fresh machine, returning its value and this thread's counters afterwards.
+/// The value of `name` run on a fresh machine, and this thread's counters afterwards.
 fn run(checked: &Checked, program: &Program, name: &str) -> (Option<Value>, RuntimeCounters) {
     let mut output = Vec::new();
     let mut stderr = Vec::new();

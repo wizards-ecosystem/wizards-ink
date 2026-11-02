@@ -417,22 +417,21 @@ impl<'checked> Interp<'checked> {
     fn apply_binop(
         &self,
         op: BinOp,
-        l: Value,
-        r: Value,
+        l: &Value,
+        r: &Value,
         module: ModuleId,
         span: Span,
     ) -> Flow<Value> {
         use BinOp::{
             Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
         };
-        Ok(match (op, &l, &r) {
-            (Eq, ..) => Value::Bool(values_equal(&l, &r)),
-            (Ne, ..) => Value::Bool(!values_equal(&l, &r)),
+        Ok(match (op, l, r) {
+            (Eq, ..) => Value::Bool(values_equal(l, r)),
+            (Ne, ..) => Value::Bool(!values_equal(l, r)),
             (BitAnd | BitOr | BitXor | Shl | Shr, ..)
             | (Add | Sub | Mul | Div | Rem, Value::Fixed(_) | Value::Raw(_), _) => {
                 let op = op.numeric().expect("an arithmetic or bit operator");
-                numeric_binary(op, &l, &r)
-                    .map_err(|message| self.panic_at(module, span, message))?
+                numeric_binary(op, l, r).map_err(|message| self.panic_at(module, span, message))?
             }
             (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {

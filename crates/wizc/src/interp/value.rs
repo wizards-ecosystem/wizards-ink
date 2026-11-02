@@ -1072,6 +1072,7 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
     while let Some((left, right)) = work.pop() {
         let same = match (left, right) {
             (Value::Int(left), Value::Int(right)) => left == right,
+            #[expect(clippy::float_cmp, reason = "`Float` equality is exact and numeric")]
             (Value::Float(left), Value::Float(right)) => left == right,
             (Value::Fixed(left), Value::Fixed(right)) => left == right,
             (Value::Raw(left), Value::Raw(right)) => left == right,
@@ -1174,7 +1175,6 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
                     left.total_key().compare(right.total_key())
                 }
                 (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
-                (Value::Unit, Value::Unit) => Ordering::Equal,
                 (Value::Str(left), Value::Str(right)) => left.as_ref().cmp(right.as_ref()),
                 (Value::Bytes(left), Value::Bytes(right)) => left.cmp(right),
                 (Value::Tuple(left), Value::Tuple(right))
