@@ -23,6 +23,8 @@ struct Clause {
     lead: String,
     /// What the run leaves with no effects: a comment's line break when something follows on its line.
     bare: String,
+    /// With no clause: just after the signature's last token, ahead of any comment.
+    code_end: Option<u32>,
     effects: Vec<String>,
 }
 
@@ -164,9 +166,15 @@ fn with_merged_clauses(
             Ok(effects) => effects,
             Err(reason) => return Ok(Err(reason)),
         };
+        // A clause only their side has keeps its place relative to the comment.
+        let (span, lead) = match our_clause.code_end {
+            Some(code_end) if their_clause.lead == " " => (Span::new(code_end, code_end), " "),
+            Some(_) => (our_clause.span, their_clause.lead.as_str()),
+            None => (our_clause.span, our_clause.lead.as_str()),
+        };
         merged.replace_range(
-            our_clause.span.start as usize..our_clause.span.end as usize,
-            &clause_text(&our_clause.lead, &our_clause.bare, &effects),
+            span.start as usize..span.end as usize,
+            &clause_text(lead, &our_clause.bare, &effects),
         );
         expected.push(effects);
     }
@@ -203,13 +211,15 @@ fn clause_site(
     public: bool,
 ) -> Option<Clause> {
     let Some(clause) = tree.nodes_of(item, NodeKind::UsesClause).next() else {
-        let at = signature_end(lexed, tree, item)?;
+        let (code_end, body) = signature_end(lexed, tree, item)?;
+        let at = source[..body as usize].trim_end().len() as u32;
         return Some(Clause {
             name,
             public,
             span: Span::new(at, at),
             lead: " ".to_string(),
             bare: String::new(),
+            code_end: Some(code_end),
             effects: Vec::new(),
         });
     };
@@ -241,6 +251,7 @@ fn clause_site(
         span: Span::new(start, span.end),
         lead,
         bare,
+        code_end: None,
         effects: effect_paths(source, tree, clause),
     })
 }
@@ -292,8 +303,8 @@ fn clause_text(lead: &str, bare: &str, effects: &BTreeSet<String>) -> String {
     }
 }
 
-/// Just after the signature's last token; none past a comment, which would swallow the clause.
-fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> {
+/// Just after the signature's last token, and where its body opens.
+fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<(u32, u32)> {
     let body = tree
         .nodes_of(item, NodeKind::Block)
         .next()
@@ -307,17 +318,14 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
         if token.span.end > body {
             break;
         }
-        match token.kind {
-            TokenKind::Whitespace | TokenKind::Newline => {}
-            TokenKind::Comment | TokenKind::DocComment => {
-                if end.is_some() {
-                    return None;
-                }
-            }
-            _ => end = Some(token.span.end),
+        if !matches!(
+            token.kind,
+            TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
+        ) {
+            end = Some(token.span.end);
         }
     }
-    end
+    Some((end?, body))
 }
 
 /// Whether a comment touches `start..end`, counting one that ends exactly at `start`.

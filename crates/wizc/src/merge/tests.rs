@@ -219,3 +219,44 @@ fn a_brace_in_a_parameter_default_is_not_the_body() {
         base.replace("a, b", "c")
     );
 }
+
+#[test]
+fn a_comment_before_the_brace_lines_up_with_the_clause_rule() {
+    for (base, run) in [
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/layout-inputs/merge/a_comment_before_the_brace_lines_up_with_the_clause_rule-01.wzi"
+            ),
+            " uses a, b",
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/layout-inputs/merge/a_comment_before_the_brace_lines_up_with_the_clause_rule-02.wzi"
+            ),
+            "\n    uses a, b",
+        ),
+        (
+            include_str!(
+                "../../tests/fixtures/embedded/layout-inputs/merge/a_comment_before_the_brace_lines_up_with_the_clause_rule-03.wzi"
+            ),
+            " uses a, b",
+        ),
+    ] {
+        let bare = base.replace(run, "");
+        let added = base.replace("a, b", "a, b, c");
+        let only_added = base.replace("a, b", "c");
+        assert_eq!(merged(base, &bare, &added), only_added);
+        assert_eq!(merged(base, &added, &bare), only_added);
+        assert_eq!(merged(base, &base.replace("a, b", "a"), &bare), bare);
+        assert_eq!(merged(&bare, &bare, base), base);
+        assert_eq!(merged(&bare, base, &bare), base);
+        assert_eq!(
+            merged(
+                &bare,
+                &base.replace("a, b", "a"),
+                &base.replace("a, b", "b")
+            ),
+            base
+        );
+    }
+}

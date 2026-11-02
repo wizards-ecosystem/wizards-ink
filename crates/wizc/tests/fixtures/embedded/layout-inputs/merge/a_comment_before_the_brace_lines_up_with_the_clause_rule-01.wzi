@@ -1,0 +1,4 @@
+fn f() -> Int uses a, b // c
+{
+    1
+}

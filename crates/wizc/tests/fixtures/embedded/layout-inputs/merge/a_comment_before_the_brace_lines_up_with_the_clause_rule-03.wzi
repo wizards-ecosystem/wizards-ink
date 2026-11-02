@@ -1,0 +1,3 @@
+fn f(x: Int, // c
+    y: Int) uses a, b {
+}
