@@ -10,7 +10,7 @@ The current record, measured at `80cf76c` on the laptop reference machine, is in
 October 10 record is inside them on the desktop. The laptop runner has been the reference
 machine since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-and on it Tier A's cold-open value is 7.41 s
+and G-028's declaration there read Tier A's cold open against 7.41 s
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
 A complete current 1M-line record still awaits an uncontended host; the October 9 record at
 the tag retains its edit, completion and rename results above Tier B's values. No measurement declares

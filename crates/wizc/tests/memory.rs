@@ -532,7 +532,7 @@ fn an_abandoned_owner_moves_into_its_cleanup() {
     assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
-/// The one shape the benchmark gate does not exercise.
+/// The one shape the memory benchmarks do not exercise.
 #[test]
 fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     let counters = vm_counters(include_str!(
@@ -642,7 +642,7 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
     );
 }
 
-/// One region start, one export (the fallback that prints) and no tree copied; wall-clock linearity belongs to the benchmark gate.
+/// One region start, one export (the fallback that prints) and no tree copied; wall-clock linearity belongs to the memory benchmarks.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {

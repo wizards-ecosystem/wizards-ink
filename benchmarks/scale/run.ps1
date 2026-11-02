@@ -314,14 +314,13 @@ function Check-Readiness-Count([string]$Path) {
     }
     if ($count -ne 1) { throw "missing or duplicate readiness descriptor" }
 }
-function Thresholds($record, [string]$tier) {
-    $limits = if ($tier -eq "A") { [ordered]@{cold_open_ns=7410000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=5000000000;rename_ns=5000000000} } else { [ordered]@{cold_open_ns=60000000000;warm_noop_edit_ns=10000000;function_edit_ns=1000000000;type_at_ns=10000000;fits_ns=2000000000;rename_ns=5000000000} }
-    $failures = @(); $operations = @{cold_open_ns="cold_open";warm_noop_edit_ns="no_op";function_edit_ns="implementation_edit";type_at_ns="hover";fits_ns="completion";rename_ns="rename"}
-    if ($record.input_binding.status -cne "verified" -or -not $record.input_binding.acknowledged) { $failures += "input_binding" }
-    foreach ($name in $limits.Keys) {
+function Evidence-Gaps($record, [long]$size) {
+    $gaps = @(); $operations = [ordered]@{cold_open_ns="cold_open";warm_noop_edit_ns="no_op";function_edit_ns="implementation_edit";type_at_ns="hover";fits_ns="completion";rename_ns="rename"}
+    if ($record.input_binding.status -cne "verified" -or -not $record.input_binding.acknowledged) { $gaps += "input_binding" }
+    foreach ($name in $operations.Keys) {
         $operation = $record.($operations[$name])
         if ($name -in @("warm_noop_edit_ns", "function_edit_ns")) { $operation = $operation.outcome }
-        if ($null -eq $record.$name -or $operation.status -ne "completed" -or ($null -ne $operation.errors -and $operation.errors -ne 0) -or [decimal]$record.$name -ge $limits[$name]) { $failures += $name }
+        if ($null -eq $record.$name -or $operation.status -ne "completed" -or ($null -ne $operation.errors -and $operation.errors -ne 0)) { $gaps += $name }
     }
     $semantic = $record.implementation_edit.semantic_query_counts
     $identity = $record.implementation_edit.result_identities
@@ -334,15 +333,15 @@ function Thresholds($record, [string]$tier) {
             if ($null -eq $owners.$field -or $owners.$field -lt 0) { $complete = $false }
         }
         $changed = if ($phase -eq "channel_shape") { $executions -eq 0 -and $owners.unmatched_after -eq 0 -and $owners.unmatched_before -eq 0 } else { $executions -gt 0 -and $owners.unmatched_after -gt 0 }
-        if ($null -eq $executions -or $null -eq $reuses -or -not $changed -or $reuses -le 0 -or $identity.status -ne "completed" -or $owners.status -ne "completed" -or -not $complete -or $owners.before -le 0 -or $owners.after -le 0 -or $owners.same_immutable_result -le 0 -or $owners.before -ne ($owners.same_immutable_result + $owners.unmatched_before) -or $owners.after -ne ($owners.same_immutable_result + $owners.unmatched_after)) { $failures += "semantic_reuse_evidence_$phase" }
+        if ($null -eq $executions -or $null -eq $reuses -or -not $changed -or $reuses -le 0 -or $identity.status -ne "completed" -or $owners.status -ne "completed" -or -not $complete -or $owners.before -le 0 -or $owners.after -le 0 -or $owners.same_immutable_result -le 0 -or $owners.before -ne ($owners.same_immutable_result + $owners.unmatched_before) -or $owners.after -ne ($owners.same_immutable_result + $owners.unmatched_after)) { $gaps += "semantic_reuse_evidence_$phase" }
     }
     $shapeChanged = $record.exported_type.edit
     $shapeOwners = $shapeChanged.result_identities.phases.channel_shape
-    if ($null -eq $shapeChanged.semantic_query_counts.channel_shape_executions -or $shapeChanged.semantic_query_counts.channel_shape_executions -le 0 -or $shapeChanged.result_identities.status -ne "completed" -or $shapeOwners.status -ne "completed" -or $null -eq $shapeOwners.unmatched_after -or $shapeOwners.unmatched_after -le 0 -or $null -eq $shapeOwners.after -or $null -eq $shapeOwners.same_immutable_result -or $shapeOwners.same_immutable_result -lt 0 -or $shapeOwners.after -ne ($shapeOwners.same_immutable_result + $shapeOwners.unmatched_after)) { $failures += "channel_shape_change_evidence" }
-    if ($null -eq $semantic.effect_iterations -or $null -eq $semantic.effect_component_solves -or $semantic.effect_component_solves -le 0 -or $semantic.effect_iterations -lt $semantic.effect_executions -or $semantic.effect_component_solves -gt $semantic.effect_iterations) { $failures += "effect_work_evidence" }
-    if ($record.cancellation.outcome -ne "compiler-cancelled" -or -not $record.cancellation.signalled -or $null -eq $record.cancellation.answer_after_cancel_ns -or [decimal]$record.cancellation.answer_after_cancel_ns -ge 5000000) { $failures += "cancellation" }
-    if ($tier -eq "B") {
-        if ($record.process.memory_status -ne "sampled" -or $record.process.memory_samples -le 0 -or $record.process.peak_working_set_bytes -le 0) { $failures += "resident_memory" }
+    if ($null -eq $shapeChanged.semantic_query_counts.channel_shape_executions -or $shapeChanged.semantic_query_counts.channel_shape_executions -le 0 -or $shapeChanged.result_identities.status -ne "completed" -or $shapeOwners.status -ne "completed" -or $null -eq $shapeOwners.unmatched_after -or $shapeOwners.unmatched_after -le 0 -or $null -eq $shapeOwners.after -or $null -eq $shapeOwners.same_immutable_result -or $shapeOwners.same_immutable_result -lt 0 -or $shapeOwners.after -ne ($shapeOwners.same_immutable_result + $shapeOwners.unmatched_after)) { $gaps += "channel_shape_change_evidence" }
+    if ($null -eq $semantic.effect_iterations -or $null -eq $semantic.effect_component_solves -or $semantic.effect_component_solves -le 0 -or $semantic.effect_iterations -lt $semantic.effect_executions -or $semantic.effect_component_solves -gt $semantic.effect_iterations) { $gaps += "effect_work_evidence" }
+    if ($record.cancellation.outcome -ne "compiler-cancelled" -or -not $record.cancellation.signalled -or $null -eq $record.cancellation.answer_after_cancel_ns) { $gaps += "cancellation" }
+    if ($size -eq 1000000) {
+        if ($record.process.memory_status -ne "sampled" -or $record.process.memory_samples -le 0 -or $record.process.peak_working_set_bytes -le 0) { $gaps += "resident_memory" }
         $clients = $record.concurrent_clients
         $complete = $clients.clients -gt 0 -and $clients.repeats -gt 0 -and @($clients.samples).Count -eq ($clients.clients * $clients.repeats)
         if ($complete) {
@@ -354,9 +353,9 @@ function Thresholds($record, [string]$tier) {
                 }
             }
         }
-        if (-not $complete) { $failures += "concurrent_clients" }
+        if (-not $complete) { $gaps += "concurrent_clients" }
     }
-    [ordered]@{tier=$tier;strict_bounds_ns=$limits;cancellation_strict_bound_ns=5000000;failures=$failures;met=($failures.Count -eq 0);row_declaration="owner only"}
+    ,$gaps
 }
 Push-Location $root
 try {
@@ -428,15 +427,14 @@ try {
             $binding.cleanup_errors = $cleanupErrors
             $record | Add-Member -NotePropertyName input_binding -NotePropertyValue $binding
             $record | Add-Member -NotePropertyName process -NotePropertyValue ([ordered]@{exit_code=$exitCode;timeout=$monitor.TimedOut;wall_seconds=$watch.Elapsed.TotalSeconds;command=(@($binary)+$arguments);stdout_sha256=if (Test-Path -LiteralPath $outPath -PathType Leaf) {(Get-FileHash -LiteralPath $outPath -Algorithm SHA256).Hash.ToLowerInvariant()} else {$null};stderr_sha256=if (Test-Path -LiteralPath $errPath -PathType Leaf) {(Get-FileHash -LiteralPath $errPath -Algorithm SHA256).Hash.ToLowerInvariant()} else {$null};peak_working_set_bytes=$monitor.Peak;sampled_working_set_peak_bytes=$monitor.SampledPeak;memory_samples=$monitor.Samples;memory_status=if ($monitor.Samples) {"sampled"} else {"missing"};poll_interval_ms=20;memory_scope="Whole benchmark process; OS working set, not compiler cumulative logical storage; polling can miss short peaks"})
-            if ($shape -eq "regular" -and $size -eq 100000) { $record | Add-Member -NotePropertyName tier_A -NotePropertyValue (Thresholds $record "A") }
-            if ($shape -eq "regular" -and $size -eq 1000000) { $record | Add-Member -NotePropertyName tier_B -NotePropertyValue (Thresholds $record "B") }
+            if ($shape -eq "regular" -and $size -in @(100000, 1000000)) { $record | Add-Member -NotePropertyName evidence_gaps -NotePropertyValue (Evidence-Gaps $record $size) }
             $runs += $record; Write-Host "$label : $($record.status), $($watch.Elapsed.TotalSeconds) s, peak working set $($monitor.Peak) bytes"; if ($process) { $process.Dispose() }
         }
     }
     $unchanged = (($inputHashes | ConvertTo-Json -Compress) -ceq ((Input-Hashes) | ConvertTo-Json -Compress))
-    $gate = [ordered]@{schema=2;commit=$commit;head_after=(Invoke-Native { git rev-parse HEAD }).Trim();tree=if ($tree) {"dirty"} else {"clean"};tree_porcelain_before=$tree;tree_porcelain_after=((Invoke-Native { git status --porcelain }) -join "`n");source_inputs_unchanged=$unchanged;source_sha256=$inputHashes;binary_sha256=$binaryHash;binary=$binary;build_profile="release";build_command=$buildCommand;rustc=(Invoke-Native { rustc --version }).Trim();os=[System.Environment]::OSVersion.VersionString;processors=[System.Environment]::ProcessorCount;recorded=(Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");artifacts=$recordDir;quiet_host="Not established by runner; coordinator retains host conditions";runs=$runs}
-    $json = $gate | ConvertTo-Json -Depth 32
+    $report = [ordered]@{schema=3;commit=$commit;head_after=(Invoke-Native { git rev-parse HEAD }).Trim();tree=if ($tree) {"dirty"} else {"clean"};tree_porcelain_before=$tree;tree_porcelain_after=((Invoke-Native { git status --porcelain }) -join "`n");source_inputs_unchanged=$unchanged;source_sha256=$inputHashes;binary_sha256=$binaryHash;binary=$binary;build_profile="release";build_command=$buildCommand;rustc=(Invoke-Native { rustc --version }).Trim();os=[System.Environment]::OSVersion.VersionString;processors=[System.Environment]::ProcessorCount;recorded=(Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ");artifacts=$recordDir;quiet_host="Not established by runner; coordinator retains host conditions";runs=$runs}
+    $json = $report | ConvertTo-Json -Depth 32
     if ($Out) { [System.IO.File]::WriteAllText([System.IO.Path]::GetFullPath($Out), $json + "`n", $utf8) } else { $json }
-    if (-not $unchanged -or $gate.head_after -ne $commit) { throw "compiler source changed during measurement; retained run is unqualified" }
+    if (-not $unchanged -or $report.head_after -ne $commit) { throw "compiler source changed during measurement; retained run is unqualified" }
     if (@($runs | Where-Object { $_.input_binding.status -cne "verified" }).Count) { throw "input binding refused; partial evidence retained" }
 } finally { Pop-Location }

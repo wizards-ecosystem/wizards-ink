@@ -722,7 +722,6 @@ fn prefix_pairing(session: &Session, probes: &Probes, repeats: usize) -> Value {
         (Some(expected), Some(prefix)) if expected > 0 => json!(prefix as f64 / expected as f64),
         _ => Value::Null,
     };
-    let within = ratio.as_f64().map(|ratio| ratio <= 2.0);
     json!({
         "status": if expected.len() == prefix.len() && !prefix.is_empty() { "completed" } else { "incomplete" },
         "file": file,
@@ -732,7 +731,6 @@ fn prefix_pairing(session: &Session, probes: &Probes, repeats: usize) -> Value {
         "expected_type": {"latency": expected_latency, "last": expected_answer},
         "prefix_typability": {"latency": prefix_latency, "last": prefix_answer},
         "p50_ratio": ratio,
-        "within_twice_expected_type": within,
     })
 }
 

@@ -150,8 +150,8 @@ predictability result is claimed until it holds.
   executed it. The retained-state plateau G-024 requires is `tested`, within one release
   run on one machine, by the
   [editor-retention soak at `80cf76c`](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c)
-  on the laptop runner, and the laptop's scale matrix qualifies inference reuse within every
-  Tier A bound at the same revision ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
+  on the laptop runner, and the laptop's scale matrix at the same revision records inference reuse
+  inside Tier A's values ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). G-024 is
   held on that evidence ([declaration](docs/declarations/m1.md));
   a current 1M-line measurement has yet to be reported.
 

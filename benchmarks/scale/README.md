@@ -3,14 +3,14 @@
 This directory measures compiler latency, query work, process resident memory and
 concurrent clients as projects grow, the evidence
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) asks for.
-The runner compares each record with the published values and reports the differences; it does
+The runner reports each record and judges none: it writes no bound and no verdict, and it does
 not declare a roadmap row held. A declaration made that judgment for G-028 from retained
 evidence: the owner's, or for M1 the release delegate's under
 [ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md).
 
 ## Thresholds
 
-These numbers are reference values a record compares with. They open and close no door
+These numbers are reference values a reader compares a record with. They open and close no door
 ([ADR-0176](../../docs/decisions/0176-performance-numbers-are-information-not-doors.md)).
 Two tiers, set by the owner on 2026-09-06. Tier A was G-028's acceptance and opened
 the M1 surface batch, and G-028's declaration at `80cf76c` stands as made under it; Tier B's
@@ -19,13 +19,14 @@ invalidation and the type interning ADR-0121 names are worth funding. Every numb
 on the machine of the retained record: the laptop runner since
 [ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
 the owner's desktop in the records before it. A result is stated only from a retained
-record, kept outside the tree. Tier A's cold-open value on the laptop is 7.41 s
-([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
+record, kept outside the tree. G-028's declaration read its laptop cold open against 7.41 s
+([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)),
+which is history and no reference value.
 
 | Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | 100K lines | under 5 s; under 7.41 s on the laptop | under 10 ms | under 1 s | under 10 ms | under 5 s | under 5 s | answered under 5 ms |
-| B | 1M lines | under 60 s | under 10 ms | under 1 s | under 10 ms | under 2 s | under 5 s | answered under 5 ms |
+| A | 100K lines | 5 s | 10 ms | 1 s | 10 ms | 5 s | 5 s | answered in 5 ms |
+| B | 1M lines | 60 s | 10 ms | 1 s | 10 ms | 2 s | 5 s | answered in 5 ms |
 
 A Tier B record also retains peak resident memory and a concurrent-client measurement; no
 reference value is published for either.
@@ -62,7 +63,7 @@ Each run reports the following operations and their outcomes:
 | `function_edit_ns` | a one-token edit inside one function body, then the diagnostics |
 | `type_at_ns` | the hover query at one expression |
 | `fits_ns` | the completion query at one argument position |
-| `prefix_pairing` | `expectedType` and `prefixTypability` sampled alternately, each `--repeats` times with a fresh request, at the same between-token argument position in the last function of `lib0` (the rehearsal uses `pipeline.transcript`); raw latencies, nearest-rank distributions, the last answers, and the ratio of the two p50s against the G-031 bound of twice `expectedType` |
+| `prefix_pairing` | `expectedType` and `prefixTypability` sampled alternately, each `--repeats` times with a fresh request, at the same between-token argument position in the last function of `lib0` (the rehearsal uses `pipeline.transcript`); raw latencies, nearest-rank distributions, the last answers, and the ratio of the two p50s |
 | `format_ns` | formatting one library module |
 | `rename_ns` | a project-wide rename of one function |
 | `cancellation` | opening the project again on a thread and withdrawing the request 25 ms in: whether the cancellation was signalled, how the open ended, and the time from the signal to its answer |
@@ -88,7 +89,7 @@ one match twice. Optional absent owners are counted separately from changed owne
 Identity snapshots have their own request usage and elapsed
 times, outside the edit latency, and are released before resident-memory observations.
 Channel-shape snapshots query actual struct and enum result owners separately from
-body results, with their own controlled requests. Both tiers refuse missing phase
+body results, with their own controlled requests. `evidence_gaps` names missing phase
 evidence. For each body-analysis phase, the known
 implementation edit must execute real work, reuse unchanged
 results, retain at least one actual owner and replace at least one body owner. Channel
@@ -123,12 +124,12 @@ are explicit outcomes. The submission-completed handshake separates channel back
 from the subsequent queue interval. No shared-state lock spans a compiler query.
 
 A refused cold open, diagnostic error, missing answer, process failure or timeout never
-becomes a passing latency. Later operations are absent when opening does not admit the
-project. Edit-class diagnostics remain beside their cost. Only successful operations
-with actual answers enter the strict regular-shape
-Tier A/B assessment; cancellation must actually return `compiler-cancelled`.
-Tier B also refuses a missing resident-memory sample or an incomplete, duplicated or
-unsuccessful client response set. The known completion site must return the expected
+becomes a latency. Later operations are absent when opening does not admit the
+project. Edit-class diagnostics remain beside their cost. A regular record at 100K or 1M lines
+carries `evidence_gaps`, which names any operation without a successful actual answer and a
+cancellation that did not return `compiler-cancelled`; it is about the measurement and
+compares no latency with any value. At 1M lines it also names a missing resident-memory
+sample or an incomplete, duplicated or unsuccessful client response set. The known completion site must return the expected
 type and candidates; the known rename target must return actual edits.
 
 ## Running
@@ -136,7 +137,7 @@ type and candidates; the known rename target must return actual edits.
 ```powershell
 ./benchmarks/scale/run.ps1
 ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
-pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/gate.json
+pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-record.json
 ./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 
