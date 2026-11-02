@@ -188,6 +188,7 @@ decision instead.
 | [0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md) | Evidence lives outside the tree; a declaration is one page in `docs/declarations/` plus an annotated tag that reaches its evidence |
 | [0176](0176-performance-numbers-are-information-not-doors.md) | A performance number is information: measured and reported as a comparison on a named machine, it opens and closes no door, and a declared row keeps its history |
 | [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
+| [0178](0178-standard-library-gaps-are-decided-per-gap.md) | Library gaps are decided per gap: `(a..b).reversed()` is an opaque `Stride`, G-083 owns the small gaps, map entries stay `insert_if_absent` plus the keyed place, builders need no feature, and graphs wait for a consumer |
 
 ## Researched and not taken
 
@@ -253,6 +254,14 @@ does not learn the rejection without its reversal.
   verified the adoption wall: abandoning git-native tooling is the cost.
   [ADR-0034](0034-effect-versioning.md) takes the derived `def_hash` *query*
   instead, which is the useful half without the wall.
+
+- **A per-definition compiler cost ceiling.** Not taken by
+  [ADR-0177](0177-three-kinds-of-compiler-limit.md). Kill reason: it makes a verdict from a meter, so verdicts would move with the
+  checker's costs. Reopen only if hostile input escapes the structural limits.
+- **Comprehensions, result builders and struct-field defaults.** Refused by
+  [ADR-0178](0178-standard-library-gaps-are-decided-per-gap.md). Kill reason: a builder is `var`, `for` and `push`, and a second spelling of a
+  loop has no program that needs it. Reopen if a crucible repeats expression-position collection
+  building and reads materially worse.
 
 ### Rejected on the research
 

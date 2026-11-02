@@ -2,6 +2,7 @@
 
 - Status: accepted; heap-ordering clause superseded by
   [ADR-0111](0111-a-heap-has-multiset-equality-but-no-language-order.md)
+- Amended by: [ADR-0178](0178-standard-library-gaps-are-decided-per-gap.md) (the map entry bullet: a grouped insert is `insert_if_absent` plus the keyed place)
 - Date: 2026-08-29
 - Extended by: [ADR-0165](0165-list-any-stops-at-the-first-match.md) (`List.any`)
 - Amends: [ADR-0067](0067-set-and-deque.md), [ADR-0028](0028-stdlib-scope.md),

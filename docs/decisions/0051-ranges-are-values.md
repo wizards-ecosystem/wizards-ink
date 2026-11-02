@@ -1,6 +1,7 @@
 # ADR-0051: Ranges Are Values
 
 - Status: accepted
+- Extended by: [ADR-0178](0178-standard-library-gaps-are-decided-per-gap.md) (`reversed()` returns a `Stride`; `Range` is unchanged)
 - Date: 2026-08-25
 
 ## Problem

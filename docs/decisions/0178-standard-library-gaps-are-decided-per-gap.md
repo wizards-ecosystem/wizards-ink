@@ -1,0 +1,116 @@
+# ADR-0178: Standard library gaps are decided per gap
+
+- Status: accepted
+- Date: 2026-11-02
+- Amends: [ADR-0094](0094-the-evidence-gated-collection-surface-lands.md) in its map entry bullet
+- Extends: [ADR-0051](0051-ranges-are-values.md) (a `Range` gains a descending companion, not a
+  direction)
+
+## Problem
+
+G-056 asked whether grammar should grow for ranges, entry APIs, builders and graph algorithms, and
+it held at `80cf76c` with those questions recorded but not all answered.
+[WZA-015](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/findings/WZA-015-remaining-library-gaps.md)
+still lists descending ranges as the open `Range` decision. ADR-0094 says of a map entry API that the
+recorded three lines stay and that the finding is left open, although `insert_if_absent` has since
+landed. Each of these invites a general mechanism. Each also has a small answer, and the general
+mechanisms have few programs behind them.
+
+## Program
+
+[LC10](../../evals/leetcode/problems/lc0010_regular_expression_matching.wzi) and
+[LC238](../../evals/leetcode/problems/lc0238_product_of_array_except_self.wzi) spell a descending
+loop as an ascending one plus a subtraction: `let i = text.len() - back_i`. A grouped insert is
+`groups.insert_if_absent(key, [])` followed by `groups[key].push(word)`
+([chapter 3](../spec/03-types.md#collections)). WZA-015's table names the programs behind `pow`,
+`List.remove(i)` and `Set.to_list()`.
+
+## Decision
+
+**Each gap gets the smallest answer its programs need, and none of them grows the grammar.**
+
+1. **Ranges.** `Range` stays as ADR-0051 defines it: ascending, a window, a slice bound.
+   `(a..b).reversed()` returns `Stride`, an opaque prelude type that `for` accepts and that a slice
+   does not, so `xs[r.reversed()]` is a type error. `for` keeps a closed iterable set and still does
+   not consume an iterator. `for` over `Iterator` conformers is added only when packages need it.
+   There is no `step_by` until a program asks for one.
+2. **Row G-083 owns the small gaps.** `Stride`, `map(Range, f)`, and WZA-015's small prelude gaps:
+   `pow`, `List.remove(i)` and `Set.to_list()`. It is an M2 row with no dependency, so it does not
+   delay the rows around it. An open-ended slice stays `xs[i..xs.len()]`.
+3. **Map entries.** A map entry stays `insert_if_absent` plus the keyed place. This replaces
+   ADR-0094's sentence that the finding is left open: it is answered, with those two statements.
+   Whether a call may yield a scoped place is a question for G-096's M3 design point, as one
+   mechanism for `Map` and `Arena`. It has no row now.
+4. **Builders.** No language feature. A builder is `var`, `for` and `push`, and construction is
+   labels, defaults, `Type(..base, field: v)` and constructor functions.
+5. **Graphs.** No module until G-112 has a consumer, and the first code is plain functions.
+
+## Rejected
+
+- **A direction bit on `Range`.** Every `Range` consumer, slices first, would have to handle a state
+  it never had, and a descending window would become a runtime refusal instead of a type error.
+- **`for` over `Iterator` conformers now.** The conformers that would use it live in packages, which
+  do not exist, and the prelude's own collections do not conform. It is the larger change, and
+  `Stride` needs none of it.
+- **A place-yielding call now, with `Map.entry` as its first use.** The mechanism fits the value
+  model: Swift's accepted yielding accessors lend a value "without requiring a copy", and a Hylo
+  subscript must reach exactly one `yield` on every path. But its demand here is one two-line idiom
+  and an unbuilt `Arena`, so it waits for the design that has both in front of it.
+- **Comprehensions, result builders and struct-field defaults.** A comprehension is a second spelling
+  of a loop, against [ADR-0117](0117-one-spelling-per-loop-intent.md). Swift's result builders make
+  `break`, `continue`, `return` and `defer` ill-formed in a transformed body, which is a rewrite the
+  reader has to predict. RFC 3681 says the need for the builder pattern "is greatly reduced with
+  `struct` field defaults"; labels and defaults already do that job here.
+- **A `std.graph` module over a small interface, now.** Neither `Graph` nor its consumer exists, and
+  an interface shaped before them is a guess. Paul Moore's warning on Python's `graphlib` applies: "the
+  stdlib is not the place for working out the best design for something like this."
+
+## Interactions
+
+- **Memory:** none. `Stride` is a plain value, and `for` over it allocates nothing, like a `Range`.
+- **Effects, authority, concurrency:** none. Nothing here calls back into user code that a loop does
+  not already call.
+- **Tooling:** G-083 adds prelude rows to the generated inventory when it lands. No page describes
+  `Stride` as shipped before then.
+- **Native and component boundaries:** `for` over `Stride` is implemented on every backend that
+  implements `for`, with G-083's acceptance.
+- **Self-hosting:** G-112 decides what its graph code needs. No temporary API is added for it.
+
+## Migration status
+
+Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). Everything is additive, and no
+existing program changes meaning. `Stride` is planned, not implemented.
+
+## Acceptance
+
+G-083's row: the spellings run on every backend, an empty range reversed runs zero times, a reversed
+inclusive range ending at `Int`'s maximum terminates, and `xs[r.reversed()]` is refused. Until it
+holds, `crates/wizc/tests/program.rs` and `scripts/lanes.py --check` hold the row's place in the
+plan.
+
+## Rationale
+
+The first three answers cost one type, three functions and two already shipped statements. The
+general mechanisms each cost a law, and each would be spent on a corpus that has not needed it yet.
+Stating the small answer now keeps the door open: every general mechanism here is additive, and the
+freeze covers what compiles ([ADR-0122](0122-the-freeze-covers-what-compiles.md)). A separate
+descending type follows Kotlin's model, where a progression has "the `first` element, the `last`
+element, and a non-zero `step`" (`cited`), and stopping on reaching `last` is what keeps the loop
+from overflowing.
+
+Sources read for this record: [Kotlin's ranges and progressions](https://kotlinlang.org/docs/ranges.html),
+which describes `downTo` and not `reversed()`;
+[SE-0474](https://raw.githubusercontent.com/swiftlang/swift-evolution/main/proposals/0474-yielding-accessors.md);
+[Hylo's subscripts](https://docs.hylo-lang.org/language-tour/subscripts), a language tour, so design
+precedent and not proof at scale; [SE-0289](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0289-result-builders.md);
+[RFC 3681](https://rust-lang.github.io/rfcs/3681-default-field-values.html); and
+[the `graphlib` thread](https://discuss.python.org/t/enhancements-to-graphlib/11067).
+
+## Revisit if
+
+- Packages arrive and a real collection needs `for`: add `for` over `Iterator` conformers, with what
+  that does to the iterable set and to `for does not consume` stated in the superseding record.
+- A program needs `step_by`, or a third descending spelling appears because `Stride` reads badly.
+- G-096's M3 design adopts a yielded place: a record then says what happens to `insert_if_absent`.
+- A crucible repeats expression-position collection building and reads materially worse.
+- G-112's compiler shares a graph routine across two representations.
