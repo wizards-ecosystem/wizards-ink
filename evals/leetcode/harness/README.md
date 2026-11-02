@@ -5,6 +5,14 @@
 The comparison tools read JSON kept at the evidence tag; [restore it](../README.md#retained-evidence)
 before running them.
 
+A comparison family's `contract.json`, `cases.json`, scorecards and README are evidence, not tree
+content: `.gitignore` keeps every `comparisons/<family>/*.json` and `*.md` out, and only the programs
+are tracked. To add or change a family, generate those files in place, add the bundle to a new
+annotated `evidence-*` tag on a commit outside `main`
+([ADR-0174](../../../docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)),
+and point `TAG` in `scripts/restore_evidence.py` at it in the same change, so CI restores what the
+family's tests read.
+
 The [eight-array comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/arrays/README.md) and
 [seventeen numeric sequence comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/numeric-sequences/README.md)
 and [seventeen text comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/text-algorithms/README.md), plus

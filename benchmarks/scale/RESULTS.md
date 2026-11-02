@@ -70,8 +70,8 @@ p50 within twice the `expectedType` p50.
 | regular | 100,885 | 1609.055 | 1788.375 | 1.111 | yes |
 | compiler rehearsal | 2,473 | 39.251 | 43.940 | 1.119 | yes |
 
-This establishes Tier A's seven bounds at regular 100K lines and G-031's pairing at the three
-workloads the M1 completion order named, on one
+This establishes Tier A's seven bounds at regular 100K lines and G-031's pairing at regular 10K,
+regular 100K and the compiler rehearsal, on one
 machine, from one sample each. It does not establish Tier B at 1M lines, which gates the
 Foundation Baseline, any other machine, or run-to-run variance. The earlier development
 pairings (`6fd674af`, `92df1e52`, `1836dc59`, `b378ffef`) are not evidence at this

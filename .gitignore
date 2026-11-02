@@ -48,6 +48,6 @@ desktop.ini
 /evals/leetcode/RESEARCH.md
 /evals/leetcode/comparisons/*/*.json
 /evals/leetcode/comparisons/*/*.md
-/benchmarks/*/gate-*.json
-/benchmarks/*/soak-*.json
+/benchmarks/*/gate-20[0-9][0-9]-*.json
+/benchmarks/*/soak-20[0-9][0-9]-*.json
 /generated/runs/
