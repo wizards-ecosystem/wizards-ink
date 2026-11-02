@@ -288,6 +288,17 @@ fn an_int_overflow_traps_at_its_line() {
 }
 
 #[test]
+fn a_panic_location_counts_every_line_terminator() {
+    let source = include_str!(
+        "fixtures/embedded/programs/run/a_panic_location_counts_every_line_terminator-01.wzi"
+    );
+    for terminator in ["\n", "\r\n", "\r"] {
+        let panic = panic_text(&source.replace('\n', terminator));
+        assert!(panic.contains("main.wzi:2:5"), "{terminator:?}: {panic}");
+    }
+}
+
+#[test]
 fn division_by_zero_traps() {
     let panic = panic_text(include_str!(
         "fixtures/embedded/programs/run/division_by_zero_traps-01.wzi"

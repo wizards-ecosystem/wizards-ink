@@ -601,10 +601,12 @@ fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
 
 fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
-    let span = unit.ast.shown_span(span);
-    let index = line_index::LineIndex::new(unit.source);
-    let position = index.line_col(line_index::TextSize::new(span.start));
-    format!("{}:{}:{}", unit.path, position.line + 1, position.col + 1)
+    let start = unit.ast.shown_span(span).start as usize;
+    let head = &unit.source[..start];
+    let line_ends =
+        head.matches('\n').count() + head.matches('\r').count() - head.matches("\r\n").count();
+    let line_start = head.rfind(['\n', '\r']).map_or(0, |end| end + 1);
+    format!("{}:{}:{}", unit.path, line_ends + 1, start - line_start + 1)
 }
 
 fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
