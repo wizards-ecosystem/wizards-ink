@@ -279,7 +279,7 @@ fn codes(source: &str) -> Vec<&'static str> {
 }
 
 /// The one diagnostic `source` draws, which has `code` and says `says`.
-fn refuses(source: &str, code: &str, says: &str) {
+fn rejects(source: &str, code: &str, says: &str) {
     let found = errors(&[("main", source)]);
     assert_eq!(
         found
@@ -332,7 +332,7 @@ fn main() uses io {
 
 #[test]
 fn a_requirement_takes_the_conforming_type_first() {
-    refuses(
+    rejects(
         "interface Count {
     fn count() -> Int
 }
@@ -340,7 +340,7 @@ fn a_requirement_takes_the_conforming_type_first() {
         "requirement-receiver",
         "`count` must take the conforming type first",
     );
-    refuses(
+    rejects(
         "interface Count {
     fn count(n: Int, value: Self) -> Int
 }
@@ -352,7 +352,7 @@ fn a_requirement_takes_the_conforming_type_first() {
 
 #[test]
 fn a_requirement_has_no_type_parameters_or_defaults() {
-    refuses(
+    rejects(
         "interface Decode {
     fn decode<T>(value: Self) -> T
 }
@@ -360,7 +360,7 @@ fn a_requirement_has_no_type_parameters_or_defaults() {
         "generic-requirement",
         "`interface Decode<T>`",
     );
-    refuses(
+    rejects(
         "interface Pad {
     fn pad(value: Self, width: Int = 4) -> String
 }
@@ -372,7 +372,7 @@ fn a_requirement_has_no_type_parameters_or_defaults() {
 
 #[test]
 fn an_interface_is_not_a_type() {
-    refuses(
+    rejects(
         &with_describe(
             "fn show(value: Describe) -> String {
     \"\"
@@ -386,12 +386,12 @@ fn an_interface_is_not_a_type() {
 
 #[test]
 fn a_bound_or_a_conformance_names_an_interface() {
-    refuses(
+    rejects(
         &with_describe("fn show<T: Point>(value: T) {}\n"),
         "not-an-interface",
         "`Point` is a type, not an interface",
     );
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Point {
 }
@@ -400,7 +400,7 @@ fn a_bound_or_a_conformance_names_an_interface() {
         "not-an-interface",
         "`conform` names an interface after `to`",
     );
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Show {
 }
@@ -409,12 +409,12 @@ fn a_bound_or_a_conformance_names_an_interface() {
         "not-an-interface",
         "`Show` is a derived trait",
     );
-    refuses(
+    rejects(
         &with_describe("fn show<T: Describ>(value: T) {}\n"),
         "unknown-trait",
         "no trait or interface `Describ`",
     );
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Describ {
 }
@@ -423,7 +423,7 @@ fn a_bound_or_a_conformance_names_an_interface() {
         "unknown-trait",
         "no interface `Describ`",
     );
-    refuses(
+    rejects(
         &with_describe("fn show<T: Ord<Int>>(value: T) {}\n"),
         "type-arity",
         "`Ord` is a derived trait and takes no type arguments",
@@ -432,7 +432,7 @@ fn a_bound_or_a_conformance_names_an_interface() {
 
 #[test]
 fn an_interface_takes_no_derived_trait_name() {
-    refuses(
+    rejects(
         "interface Hash {
 }
 ",
@@ -462,7 +462,7 @@ conform List<Int> to Total {
 
 #[test]
 fn a_block_supplies_each_requirement_once() {
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Describe {
 }
@@ -471,7 +471,7 @@ fn a_block_supplies_each_requirement_once() {
         "missing-requirement",
         "supplies no `describe`, which `Describe` requires",
     );
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Describe {
     fn describe(point: Point) -> String {
@@ -487,7 +487,7 @@ fn a_block_supplies_each_requirement_once() {
         "unknown-requirement",
         "`Describe` has no requirement `helper`",
     );
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Describe {
     fn describe(point: Point) -> String {
@@ -612,7 +612,7 @@ conform Console to Sink {{
         )),
         Vec::<&str>::new()
     );
-    refuses(
+    rejects(
         &format!(
             "{interface}
 conform Console to Quiet {{
@@ -630,7 +630,7 @@ conform Console to Quiet {{
 
 #[test]
 fn an_interface_bound_goes_where_a_call_can_go_through_it() {
-    refuses(
+    rejects(
         &with_describe(
             "struct Shown<T: Describe> {
     value: T
@@ -734,7 +734,7 @@ conform Point to Describe {{
 
 #[test]
 fn a_pub_interface_names_no_private_type() {
-    refuses(
+    rejects(
         "struct Secret {}
 
 pub interface Leak {
@@ -902,7 +902,7 @@ fn a_call_records_how_each_bound_is_met() {
 
 #[test]
 fn a_function_with_a_bound_is_called_not_passed() {
-    refuses(
+    rejects(
         &with_describe(
             "fn show<T: Describe>(value: T) -> String {
     value.describe()
@@ -984,7 +984,7 @@ fn main() uses io {{
 "
         ))
     };
-    refuses(
+    rejects(
         &source("first_of([Point(x: 1, y: 2)])"),
         "cannot-infer",
         "`first_of` needs it to choose a conformance to `Pick`",
@@ -1091,7 +1091,7 @@ fn subscribe(registry: inout Handlers<fn(Int) -> Int>) {
 }
 ";
     for source in [through_bound, direct] {
-        refuses(
+        rejects(
             source,
             "escaping-capture",
             "`seen` is captured by value in an escaping closure",
@@ -1120,7 +1120,7 @@ fn subscribe<R: Registry<fn(Int) -> Int>>(registry: inout R) {
 
 #[test]
 fn a_resource_close_takes_no_interface_bound() {
-    refuses(
+    rejects(
         &with_describe(
             "conform Point to Describe {
     fn describe(point: Point) -> String {
@@ -1147,7 +1147,7 @@ fn main() uses io {
         "bounded-close",
         "this `close` for `Holder` has an interface bound",
     );
-    refuses(
+    rejects(
         &with_describe(
             "interface Closer {
     fn close(holder: Self) uses io
@@ -1173,7 +1173,7 @@ conform Holder<T: Describe> to Closer {
 
 #[test]
 fn a_bound_met_by_a_type_that_holds_never_is_missing() {
-    refuses(
+    rejects(
         &with_describe(
             "conform Int to Describe {
     fn describe(n: Int) -> String {
@@ -1397,7 +1397,7 @@ fn main() {}
 
 #[test]
 fn an_interface_requires_each_name_once() {
-    refuses(
+    rejects(
         "interface Twice {
     fn name(value: Self) -> String
     fn name(value: Self) -> Int
