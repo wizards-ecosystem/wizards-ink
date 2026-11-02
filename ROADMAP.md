@@ -44,7 +44,7 @@ their own slices.
 
 A row is `held` when the owner, or for M1 the release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names, has declared its acceptance met, and its Acceptance links
-the declaration that binds the revision and the limitations; every other row is `open`.
+the declaration page, whose record binds the revision and the limitations; every other row is `open`.
 There is no third value. Blocked is not a status but a reading of two columns: a row is
 ready when it is `open` and every unmarked dependency is `held`, and blocked when it is
 `open` and one is not. A row may be declared `held` only when every dependency, marked or
@@ -147,8 +147,8 @@ records this boundary; it removes no acceptance clause and declares no row held.
 
 **Held at `80cf76c`.** The release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names
-declared M1 held, and the [declaration](docs/declarations/m1.md) binds that revision and lists
-the limitations. Every non-standing M1 row is `held`; G-029, G-092, G-110 and G-120 stay `open`
+declared M1 held, and the record the [declaration page](docs/declarations/m1.md) links binds that
+revision and states the limitations. Every non-standing M1 row is `held`; G-029, G-092, G-110 and G-120 stay `open`
 with their M1 stages qualified, and their later stages are the
 [later-stages table's](#later-stages-of-m1-obligations). The owner may reopen any delegated
 declaration.

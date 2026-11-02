@@ -12,9 +12,9 @@ to them instead of becoming another source of truth.
 | Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
 | Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |
-| Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [declaration](declarations/m1.md) and the evidence tag it names for implementation evidence |
+| Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [declaration page](declarations/m1.md) and the record it links for implementation evidence |
 | Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), declarations ([M0](declarations/m0.md), [M1](declarations/m1.md)), and [release gates](launch/readiness.md) |
-| Review evidence | [M1 declaration](declarations/m1.md) | Each page names its revision, its limitations and the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) that keeps the records |
+| Review evidence | [M1 declaration](declarations/m1.md) | Each page identifies a declaration and links its record at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) that keeps the records |
 | Write documentation or public copy | [Writing guide](writing.md) | [Claims matrix](launch/claims.md), [positioning](launch/positioning.md), then the canonical owner below |
 
 ## Why these files are separate
@@ -61,7 +61,7 @@ to it, or teaches around it without restating it.
 | What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The README and the site stage its status block; no other page restates a status |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
 | Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
-| What a milestone declaration bound | The milestone's page in [declarations/](declarations/m1.md) | The roadmap row's `Status` column carries the held marker and its Acceptance links the page |
+| What a milestone declaration bound | The record the milestone's page in [declarations/](declarations/m1.md) links at its tag | The roadmap row's `Status` column carries the held marker and its Acceptance links the page, which binds nothing itself |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
@@ -84,8 +84,8 @@ to it, or teaches around it without restating it.
 decision, never by drift.
 
 **Evidence.** Studies, measurements and raw runs live outside the tree and are reached by an
-annotated tag. A [declaration page](declarations/m1.md) keeps the source revision, the
-limitations and the tag of the evidence behind a held row. The tree keeps no log of work.
+annotated tag. A [declaration page](declarations/m1.md) identifies the revision, date, declarer and
+record behind a held row, and the record carries the limitations. The tree keeps no log of work.
 
 **View.** The site, the README's copied blocks, the agent skill's generated reference, and
 the machine-readable exports. Regenerated, never edited by hand.

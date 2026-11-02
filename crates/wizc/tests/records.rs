@@ -51,7 +51,7 @@ fn declaration_pages() -> BTreeSet<String> {
         .collect()
 }
 
-/// A section per revision: its full revision, digests, wording, evidence tag, rows and limitations, and each row held and linking this page.
+/// A page identifies: a section per revision with its full revision, date, record link and digest, and a plain list of held rows.
 fn declaration_page_defects(
     path: &str,
     text: &str,
@@ -59,6 +59,9 @@ fn declaration_page_defects(
 ) -> Vec<String> {
     let mut defects = Vec::new();
     let mut declared = BTreeSet::new();
+    if !text.contains("A row is held only as its") {
+        defects.push(format!("{path} does not send a reader to the record"));
+    }
     let sections: Vec<&str> = text.split("\n## Held at `").skip(1).collect();
     if sections.is_empty() {
         defects.push(format!("{path} declares no revision"));
@@ -72,34 +75,42 @@ fn declaration_page_defects(
         if revision.len() != 40 || !revision.starts_with(short) {
             defects.push(format!("{path}: `{short}` has no full source revision"));
         }
-        let tagged = section
+        let dated = section
             .lines()
-            .any(|line| line.starts_with("| Evidence tag |") && line.contains("evidence-"));
-        if !tagged {
-            defects.push(format!("{path}: `{short}` names no evidence tag"));
+            .find_map(|line| line.strip_prefix("| Declared | "))
+            .is_some_and(|rest| {
+                let date = rest.as_bytes();
+                date.len() > 10
+                    && date[4] == b'-'
+                    && date[7] == b'-'
+                    && date[..10]
+                        .iter()
+                        .enumerate()
+                        .all(|(at, byte)| at == 4 || at == 7 || byte.is_ascii_digit())
+            });
+        if !dated {
+            defects.push(format!("{path}: `{short}` has no declaration date"));
         }
-        let has_digest = section
-            .split('`')
-            .any(|code| code.len() == 64 && code.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        if !has_digest {
-            defects.push(format!("{path}: `{short}` binds no evidence digest"));
-        }
-        if !section
+        let recorded = section
             .lines()
-            .any(|line| line.starts_with("| Public wording | "))
-        {
-            defects.push(format!("{path}: `{short}` binds no public wording"));
+            .find(|line| line.starts_with("| Record | "))
+            .is_some_and(|line| {
+                line.contains("/blob/evidence-")
+                    && line.split('`').any(|code| {
+                        code.len() == 64 && code.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+            });
+        if !recorded {
+            defects.push(format!("{path}: `{short}` lacks its record link or digest"));
         }
-        if !section.contains("### Rows") || !section.contains("### Limitations\n\n- ") {
-            defects.push(format!("{path}: `{short}` lacks its rows or limitations"));
-        }
-        if section.contains("FILL") {
-            defects.push(format!("{path}: `{short}` is unfinished"));
-        }
-        for line in section.lines().filter(|line| line.starts_with("| G-")) {
-            let id = line.split(' ').nth(1).unwrap_or_default();
-            if line.split(" | ").count() < 2 || line.trim_end().ends_with("|  |") {
-                defects.push(format!("{path} states no limitation for {id}"));
+        let Some(rows) = section.lines().find_map(|line| line.strip_prefix("Rows: ")) else {
+            defects.push(format!("{path}: `{short}` lists no rows"));
+            continue;
+        };
+        for id in rows.split(", ") {
+            if id.len() != 5 || !id.starts_with("G-") {
+                defects.push(format!("{path}: `{short}` rows are not a plain list: {id}"));
+                continue;
             }
             declared.insert(id.to_owned());
             if !held.get(id).is_some_and(|acceptance| {
@@ -387,10 +398,10 @@ fn every_declaration_page_binds_its_rows() {
 fn the_declaration_checker_names_what_a_page_lacks() {
     let path = "docs/declarations/m9.md";
     let page = format!(
-        "# M9\n\n## Held at `abc1234`\n\n| Source revision | `abc1234{}` |\n\
-         | Evidence tag | `evidence-2026-11` |\n| Public wording | None |\n\
-         | Manifest | `{}` |\n\n### Rows\n\n| G-900 | None recorded |\n\n\
-         ### Limitations\n\n- One host.\n",
+        "# M9\n\nA row is held only as its record states.\n\n## Held at `abc1234`\n\n\
+         | Source revision | `abc1234{}` |\n| Declared | 2026-11-02 |\n\
+         | Record | [r](https://example.invalid/blob/evidence-2026-11/r.md), SHA-256 `{}` |\n\n\
+         Rows: G-900\n",
         "0".repeat(33),
         "a".repeat(64)
     );
@@ -403,17 +414,23 @@ fn the_declaration_checker_names_what_a_page_lacks() {
     assert!(declaration_page_defects(path, &page, &held("G-900")).is_empty());
     for (broken, wanted) in [
         (page.replace("`abc1234000", "`abc"), "full source revision"),
-        (page.replace("evidence-2026-11", "none"), "evidence tag"),
-        (page.replace("### Limitations", "### Notes"), "limitations"),
-        (page.replace("One host.", "FILL"), "unfinished"),
+        (page.replace("2026-11-02", "soon"), "declaration date"),
         (
-            page.replace("| Public wording | None |\n", ""),
-            "public wording",
+            page.replace("/blob/evidence-2026-11", "/blob/main"),
+            "record link",
         ),
-        (page.replace(&"a".repeat(64), "short"), "evidence digest"),
         (
-            page.replace("| G-900 | None recorded |", "| G-900 |  |"),
-            "no limitation",
+            page.replace(&"a".repeat(64), "short"),
+            "record link or digest",
+        ),
+        (page.replace("Rows: G-900", ""), "lists no rows"),
+        (
+            page.replace("Rows: G-900", "Rows: G-900 held on one host"),
+            "plain list",
+        ),
+        (
+            page.replace("A row is held only as its", "Each row is"),
+            "send a reader",
         ),
         ("# M9\n".to_owned(), "declares no revision"),
     ] {

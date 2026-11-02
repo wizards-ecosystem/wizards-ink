@@ -91,6 +91,9 @@ class DeclareTests(unittest.TestCase):
         self.assertEqual(self.pages(), before)
         self.assertFalse(self.bundle.exists())
 
+    def apply(self, record):
+        return declare_rows.apply(self.root, record, "evidence-2027-01")
+
     def fill(self, record):
         text = record.read_text(encoding="utf-8").replace("FILL", "stated")
         record.write_bytes(text.encode())
@@ -99,8 +102,8 @@ class DeclareTests(unittest.TestCase):
         record = self.draft("G-002")
         text = record.read_text(encoding="utf-8")
         self.assertIn(f"| Source revision | `{self.head}` |", text)
-        self.assertIn("](../../docs/decisions/0001-x.md)", text)
-        self.assertIn("](../../ROADMAP.md#stages)", text)
+        self.assertIn("](../docs/decisions/0001-x.md)", text)
+        self.assertIn("](../ROADMAP.md#stages)", text)
         self.assertIn("FILL", text)
         artifacts = self.bundle / f"nightly-fuzz-{self.head[:7]}"
         self.assertTrue((artifacts / "fuzz" / "execution.json").is_file())
@@ -111,7 +114,8 @@ class DeclareTests(unittest.TestCase):
         row = next(line for line in text.split("\n") if line.startswith("| G-002 "))
         self.assertTrue(row.endswith(" | FILL |"), row)
         self.assertIn("| Public wording | FILL", text)
-        self.assertEqual(self.pages(), ["m0.md", "m1.md"])
+        self.assertEqual(record.parent, self.bundle)
+        self.assertEqual(self.pages(), ["m0.md"])
 
     def test_a_bundle_inside_the_tree_is_refused(self):
         with self.assertRaises(declare_rows.DeclareError) as refused:
@@ -147,7 +151,6 @@ class DeclareTests(unittest.TestCase):
     def test_the_record_names_its_declarer(self):
         text = self.draft("G-002").read_text(encoding="utf-8")
         self.assertIn("The owner declared G-002 held", text)
-        (self.root / "docs" / "declarations" / "m1.md").unlink()
         shutil.rmtree(self.bundle)
         record = declare_rows.draft(
             self.root, ["G-002"], "HEAD", [self.evidence], DAY, "m1", self.bundle, "release-delegate"
@@ -158,7 +161,10 @@ class DeclareTests(unittest.TestCase):
         self.assertIn("The delegate accepts responsibility for it", text)
         self.assertNotIn("The owner declared", text)
         self.fill(record)
-        self.assertEqual(declare_rows.apply(self.root, record), ["G-002"])
+        self.assertEqual(self.apply(record), ["G-002"])
+        page = (self.root / "docs" / "declarations" / "m1.md").read_text(encoding="utf-8")
+        self.assertIn("| Declarer | The release delegate named under", page)
+        self.assertIn("(../decisions/0167-", page)
 
     def test_the_release_delegate_declares_only_m1_rows(self):
         before = self.pages()
@@ -196,40 +202,57 @@ class DeclareTests(unittest.TestCase):
     def test_apply_refuses_an_unfinished_record(self):
         record = self.draft("G-002")
         with self.assertRaises(declare_rows.DeclareError):
-            declare_rows.apply(self.root, record)
+            self.apply(record)
         self.assertEqual((self.root / "ROADMAP.md").read_bytes(), ROADMAP.encode())
+        self.assertEqual(self.pages(), ["m0.md"])
 
-    def test_apply_holds_the_rows_and_links_the_page(self):
+    def test_apply_refuses_a_tag_that_is_not_an_evidence_tag(self):
+        record = self.draft("G-002")
+        self.fill(record)
+        with self.assertRaises(declare_rows.DeclareError):
+            declare_rows.apply(self.root, record, "v1.0.0")
+        self.assertEqual(self.pages(), ["m0.md"])
+
+    def test_apply_holds_the_rows_and_writes_only_a_pointer_to_the_page(self):
         record = self.draft("G-002", "G-003")
         self.fill(record)
-        self.assertEqual(declare_rows.apply(self.root, record), ["G-002", "G-003"])
+        self.assertEqual(self.apply(record), ["G-002", "G-003"])
         roadmap = (self.root / "ROADMAP.md").read_text(encoding="utf-8")
-        cell = f"Held at `{self.head[:7]}` ([declaration](docs/declarations/{record.name}))"
+        short = self.head[:7]
+        cell = f"Held at `{short}` ([declaration](docs/declarations/m1.md))"
         for row in ("G-002", "G-003"):
             line = next(line for line in roadmap.split("\n") if line.startswith(f"| {row} "))
             self.assertIn(" | held | ", line)
             self.assertTrue(line.endswith(f"| {cell} |"), line)
         self.assertNotIn("\r", roadmap)
+        page = (self.root / "docs" / "declarations" / "m1.md").read_text(encoding="utf-8")
+        digest = hashlib.sha256(record.read_bytes()).hexdigest()
+        self.assertIn("A row is held only as its record states", page)
+        self.assertIn(f"| Source revision | `{self.head}` |", page)
+        self.assertIn(f"| Declared | {DAY} |", page)
+        self.assertIn(f"/blob/evidence-2027-01/evidence/{record.name}), SHA-256 `{digest}` |", page)
+        self.assertIn("Rows: G-002, G-003\n", page)
+        for bound_in_the_record in ("Limitation", "Public wording", "Acceptance", "stated"):
+            self.assertNotIn(bound_in_the_record, page.replace("acceptance and limitations", ""))
 
     def test_a_later_batch_adds_a_section_and_applies_only_that_section(self):
         record = self.draft("G-002")
         self.fill(record)
-        declare_rows.apply(self.root, record)
+        self.apply(record)
         git(self.root, "add", "-A")
         git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "held")
         head = git(self.root, "rev-parse", "HEAD")
         later = self.evidence.parent / "later"
         self.make_evidence(head, "pass", directory=later)
         again = declare_rows.draft(self.root, ["G-003"], "HEAD", [later], DAY, "m1", self.bundle)
-        self.assertEqual(again, record)
-        text = record.read_text(encoding="utf-8")
-        self.assertEqual(text.count("\n## Held at `"), 2)
-        self.fill(record)
-        self.assertEqual(declare_rows.apply(self.root, record), ["G-003"])
+        self.assertNotEqual(again, record)
+        self.fill(again)
+        self.assertEqual(self.apply(again), ["G-003"])
+        page = (self.root / "docs" / "declarations" / "m1.md").read_text(encoding="utf-8")
+        self.assertEqual(page.count("\n## Held at `"), 2)
 
     def test_a_second_draft_of_one_revision_is_refused(self):
-        record = self.draft("G-002")
-        self.fill(record)
+        self.draft("G-002")
         with self.assertRaises(declare_rows.DeclareError):
             self.draft("G-003")
 
@@ -239,7 +262,7 @@ class DeclareTests(unittest.TestCase):
         text = record.read_text(encoding="utf-8").replace(self.head, "f" * 40)
         record.write_bytes(text.encode())
         with self.assertRaises(declare_rows.DeclareError):
-            declare_rows.apply(self.root, record)
+            self.apply(record)
         self.assertEqual((self.root / "ROADMAP.md").read_bytes(), ROADMAP.encode())
 
 

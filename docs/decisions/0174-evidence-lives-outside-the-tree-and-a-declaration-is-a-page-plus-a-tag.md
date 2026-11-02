@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-11-02
-- Amends: [ADR-0085](0085-the-core-gate-is-an-executable-relation.md) in what checks the gate,
+- Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in where a declaration's record lives,
+  [ADR-0085](0085-the-core-gate-is-an-executable-relation.md) in what checks the gate,
   [ADR-0042](0042-theory-sequencing.md) in its exemption for `docs/research/`, and
   [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) in where a declaration
   and its evidence live, [ADR-0167](0167-the-integrator-declares-m1-rows-as-release-delegate.md) in
@@ -16,38 +17,41 @@ A checkout carried 228 MB, and 201 MB of it was logs and evidence: `docs/researc
 suite's results, comparison inputs and dated benchmark records. More than half of the Markdown was
 the same material. The compiler reads almost none of it, and most of what depended on it was tests
 that policed the logs themselves. A contributor searching the tree met dated records before the
-law, and every declaration added to the pile: the M1 record alone is 140 KB with 293 links. The
+law, and every declaration added to the pile: the M1 record alone is 140 KB with 299 Markdown links, 219 of them into raw artifacts. The
 existing rule that a change needs no new audit or plan file did not stop the growth, because
 nothing failed when one was added. The owner decided on 2026-11-02 that the logs leave the tree.
 
 ## Program
 
 The gate is the program, as it is for the other process records. The worked cases are the M0 and
-M1 declarations, which [docs/declarations/](../declarations/m1.md) holds as one page each, and the
-G-023 row, whose evidence that page finds at the tag.
+M1 declarations, which [docs/declarations/](../declarations/m1.md) identifies with one page each, and
+the G-023 row, whose record that page finds at the tag.
 
 ## Decision
 
 **Evidence lives outside the tree, and a declaration is one page in `docs/declarations/` plus an
-annotated tag that reaches the evidence.**
+annotated tag that reaches its record and evidence. The page identifies; the record binds.**
 
 1. The tree holds law, teaching, test inputs and the current status and plan. Studies, audits,
    implementation records, run logs, dated measurements and raw results are not tracked on `main`.
    What happened is in git, the commit and the pull request.
-2. A declaration page is `docs/declarations/mN.md`, one per milestone. For each revision declared
-   it states the full source revision, the rows with each row's limitation, the limitations of the
-   whole declaration, the public wording it binds, the evidence tag, and the SHA-256 of each evidence
-   manifest it relies on. A held roadmap row carries its decision and a link to that page. An
-   `apply` of `declare_rows.py` sets the rows and links the page; there is no index to update.
-   Quiet-host records such as ADR-0171's gate files are retained outside the tree and cited by
-   SHA-256.
+2. A declaration page is `docs/declarations/mN.md`, one per milestone. For each revision declared it
+   makes one claim: these rows were declared held at this revision, on this date, by this declarer,
+   under this record. It states those identifying facts, the record's link at the tag with its
+   SHA-256, and the row ids as a plain list, and it tells a reader that a row is held only as its
+   record states. The record carries what ADR-0148 and [GOVERNANCE.md](../../GOVERNANCE.md) require a
+   declaration to bind, row by row: the required tests, retained evidence, limitations, compatibility
+   promise, artifacts and public wording. A page never summarizes them, because a summary cannot carry
+   a caveat faithfully, and [STATUS.md](../../STATUS.md) states current limitations. A held roadmap row
+   carries its decision and a link to the page, and there is no index to update. Quiet-host records
+   such as ADR-0171's gate files are retained outside the tree and cited by SHA-256 in the record.
 3. Everything that left the tree on this record stays reachable at the annotated tag
    `evidence-2026-11`, on the last commit that tracked it, through links of the form
    `https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/<path>`. History is not
    rewritten, and no release asset is attached.
-4. A later declaration writes its bundle outside the tree. To publish that bundle the declarer
-   places a new annotated `evidence-*` tag on a commit outside `main` whose tree adds the bundle,
-   and the page names that tag. An evidence tag is never a `v*` tag, which would start the release
+4. A later declaration writes its record and bundle outside the tree. To publish them the declarer
+   places a new annotated `evidence-*` tag on a commit outside `main` whose tree adds the bundle
+   under `evidence/`, and the page links the record at that tag. An evidence tag is never a `v*` tag, which would start the release
    workflow.
 5. ADR-0085's gate is checked by `crates/wizc/tests/core_law.rs` alone. The foundation law matrix
    is frozen at the tag and no longer has to index each decision. ADR-0042's exemption for
@@ -73,8 +77,8 @@ annotated tag that reaches the evidence.**
 ## Interactions
 
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
-- **Tooling:** `scripts/declare_rows.py` writes its bundle to a directory outside the tree and its
-  page to `docs/declarations/`. The audit harness reads retained JSON restored from the tag by
+- **Tooling:** `scripts/declare_rows.py` writes the record and reports to a directory outside the tree
+  and only the identifying section to the page in `docs/declarations/`. The audit harness reads retained JSON restored from the tag by
   `scripts/restore_evidence.py`, and the removed paths are ignored so a restored copy leaves a clean
   tree. CI and the merge tier restore first and fail if the tag cannot be fetched; on a developer's
   machine without the data, the tests that read it skip and name the command. The document tests and
@@ -96,10 +100,10 @@ path that left, an unlisted `docs/` directory or root page, a date in a path und
 `benchmarks/` or `evals/`, and a tracked `.log`, `.lcov` or `.gz`.
 `every_roadmap_row_is_well_formed_and_acyclic` and `every_declaration_page_binds_its_rows` in
 `crates/wizc/tests/records.rs` hold every ledger item to a row, a held row to its page, and a page to
-its revision, digests, rows, limitations, wording and tag. `scripts/test_declare_rows.py` holds the
-tool to writing outside the tree and asking for a limitation per row, and
-`scripts/test_restore_evidence.py` holds the restore to failing rather than skipping when the tag
-cannot be fetched. `core_law.rs` keeps ADR-0085's gate.
+its revision, date, record link and digest, and row ids. `scripts/test_declare_rows.py` holds the tool
+to writing the record outside the tree, asking for a limitation per row there, and writing only a
+pointer to the page. `scripts/test_restore_evidence.py` holds the restore to failing rather than
+skipping when the tag cannot be fetched or lacks the data. `core_law.rs` keeps ADR-0085's gate.
 
 ## Rationale
 
