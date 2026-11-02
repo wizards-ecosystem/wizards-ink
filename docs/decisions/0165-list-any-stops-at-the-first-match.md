@@ -15,7 +15,7 @@ approved the ordinary `List.any` function and the contract below on 2026-10-23.
 
 ## Program
 
-The [predicate fixture](../../crates/wizc/tests/fixtures/embedded/programs/list_any/visits-01.wzi)
+The [predicate fixture](../../crates/wizc/tests/fixtures/embedded/programs/list_any/any_visits_in_order_stops_at_the_first_match_and_preserves_snapshots-01.wzi)
 checks first, middle, last and absent matches, and retains a snapshot while the callback
 mutates the caller's list. The approved spelling is:
 

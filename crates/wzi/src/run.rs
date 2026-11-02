@@ -35,7 +35,7 @@ pub(super) fn run(
         Ok(profile) => profile,
         Err(error) => return fail(Format::Human, error),
     };
-    // [ADR-0030]: every run has a seed.
+    // Every run has a seed ([ADR-0030]).
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let analyzed = match analyze(file, Format::Human) {
         Ok(analyzed) => analyzed,

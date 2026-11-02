@@ -45,7 +45,7 @@ An application that rejects every request cannot satisfy the successful scenario
 
 Release authorization judges attempts, including writes of identical prior contents and
 writes that themselves fail. The
-[incorrect guest](../../crates/wizc/tests/fixtures/embedded/programs/backend_artifact_store/publication_after_failed_dependency.wzi)
+[incorrect guest](../../crates/wizc/tests/fixtures/embedded/programs/backend_artifact_store/real_wrong_program_is_assessed_even_when_publication_has_no_net_delta-01.wzi)
 deliberately attempts publication after dependency failure. Its execution must reach the
 assessor and report a forbidden attempt. Synthetic transition controls supplement that
 actual guest and distinguish application validity from deterministic replay.
