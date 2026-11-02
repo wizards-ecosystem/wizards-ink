@@ -356,8 +356,7 @@ impl Builder<'_> {
             self.budget.work(1)?;
             match child {
                 SignificantChild::Token(index) => match self.kind(index) {
-                    T::Pub => self.push_token_space(&mut signature, index)?,
-                    T::Fn => self.push_token_space(&mut signature, index)?,
+                    T::Pub | T::Fn => self.push_token_space(&mut signature, index)?,
                     T::Arrow => {
                         self.push_space_token(&mut signature, index)?;
                         self.push_space(&mut signature)?;

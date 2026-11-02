@@ -176,6 +176,10 @@ impl<'source> Parser<'source, '_, '_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taking the mark is what stops it closing twice"
+    )]
     fn close(&mut self, mark: MarkOpened, kind: NodeKind) -> Result<MarkClosed, CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;

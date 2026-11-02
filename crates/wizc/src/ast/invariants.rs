@@ -3,8 +3,9 @@ use crate::compiler_control::budget::Budget;
 use crate::span::Span;
 
 use super::{
-    Arg, Block, Expr, ExprId, ExprKind, GenericParam, Item, ItemId, LoopKind, Module, Name, Param,
-    Pat, PatId, PatKind, StmtKind, TypeId, TypeRef, TypeRefKind, UsesClause,
+    Arg, Block, EnumDef, Expr, ExprId, ExprKind, GenericParam, InterfaceDef, Item, ItemId,
+    LoopKind, Module, Name, Param, Pat, PatId, PatKind, StmtKind, StructDef, TypeId, TypeRef,
+    TypeRefKind, UsesClause,
 };
 
 struct ArenaCheck<'source> {
@@ -121,48 +122,8 @@ impl ArenaCheck<'_> {
                         None => true,
                     }
             }
-            Item::Struct(item) => {
-                if !self.span(item.span)?
-                    || !self.name(&item.name)?
-                    || !self.generics(&item.generics)?
-                {
-                    return Ok(false);
-                }
-                for field in &item.fields {
-                    if !self.name(&field.name)?
-                        || !self.type_in_bounds(field.ty)?
-                        || !self.external(field.external.as_ref())?
-                    {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
-            Item::Enum(item) => {
-                if !self.span(item.span)?
-                    || !self.name(&item.name)?
-                    || !self.generics(&item.generics)?
-                {
-                    return Ok(false);
-                }
-                for variant in &item.variants {
-                    if !self.name(&variant.name)?
-                        || !self.types(&variant.payload)?
-                        || !self.names(&variant.labels)?
-                        || variant.externals.len() != variant.labels.len()
-                        || !(variant.labels.is_empty()
-                            || variant.labels.len() == variant.payload.len())
-                    {
-                        return Ok(false);
-                    }
-                    for external in &variant.externals {
-                        if !self.external(external.as_ref())? {
-                            return Ok(false);
-                        }
-                    }
-                }
-                true
-            }
+            Item::Struct(item) => self.struct_item(item)?,
+            Item::Enum(item) => self.enum_item(item)?,
             Item::Fn(item) => {
                 self.span(item.span)?
                     && self.name(&item.name)?
@@ -193,27 +154,63 @@ impl ArenaCheck<'_> {
                     && self.generics(&item.generics)?
                     && self.type_in_bounds(item.interface)?
             }
-            Item::Interface(item) => {
-                if !self.span(item.span)?
-                    || !self.name(&item.name)?
-                    || !self.generics(&item.generics)?
-                {
+            Item::Interface(item) => self.interface_item(item)?,
+        })
+    }
+
+    fn struct_item(&self, item: &StructDef) -> Result<bool, CompilerError> {
+        if !self.span(item.span)? || !self.name(&item.name)? || !self.generics(&item.generics)? {
+            return Ok(false);
+        }
+        for field in &item.fields {
+            if !self.name(&field.name)?
+                || !self.type_in_bounds(field.ty)?
+                || !self.external(field.external.as_ref())?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn enum_item(&self, item: &EnumDef) -> Result<bool, CompilerError> {
+        if !self.span(item.span)? || !self.name(&item.name)? || !self.generics(&item.generics)? {
+            return Ok(false);
+        }
+        for variant in &item.variants {
+            if !self.name(&variant.name)?
+                || !self.types(&variant.payload)?
+                || !self.names(&variant.labels)?
+                || variant.externals.len() != variant.labels.len()
+                || !(variant.labels.is_empty() || variant.labels.len() == variant.payload.len())
+            {
+                return Ok(false);
+            }
+            for external in &variant.externals {
+                if !self.external(external.as_ref())? {
                     return Ok(false);
                 }
-                for requirement in &item.requirements {
-                    if !self.span(requirement.span)?
-                        || !self.name(&requirement.name)?
-                        || !self.generics(&requirement.generics)?
-                        || !self.params(&requirement.params)?
-                        || !self.optional_type(requirement.return_type)?
-                        || !self.uses(requirement.uses.as_ref())?
-                    {
-                        return Ok(false);
-                    }
-                }
-                true
             }
-        })
+        }
+        Ok(true)
+    }
+
+    fn interface_item(&self, item: &InterfaceDef) -> Result<bool, CompilerError> {
+        if !self.span(item.span)? || !self.name(&item.name)? || !self.generics(&item.generics)? {
+            return Ok(false);
+        }
+        for requirement in &item.requirements {
+            if !self.span(requirement.span)?
+                || !self.name(&requirement.name)?
+                || !self.generics(&requirement.generics)?
+                || !self.params(&requirement.params)?
+                || !self.optional_type(requirement.return_type)?
+                || !self.uses(requirement.uses.as_ref())?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn pattern_expression_bounds(&self) -> Result<Vec<Option<u32>>, CompilerError> {

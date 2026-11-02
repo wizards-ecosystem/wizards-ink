@@ -207,7 +207,6 @@ impl<'builder> Builder<'builder> {
         match emit {
             Emit::Expr => self.emit_expr(node, false),
             Emit::StatementExpr => self.emit_expr(node, true),
-            Emit::Type => self.emit_type(node),
             Emit::Pattern => self.emit_pattern(node),
             Emit::Block {
                 inline,
@@ -247,7 +246,7 @@ impl<'builder> Builder<'builder> {
                 let doc = self.field_def(node)?;
                 self.complete(doc)
             }
-            Emit::Payload => self.emit_type(node),
+            Emit::Type | Emit::Payload => self.emit_type(node),
             Emit::Requirement => {
                 let doc = self.fn_item(node)?;
                 self.complete(doc)
@@ -318,7 +317,6 @@ impl<'builder> Builder<'builder> {
             Flat::Flush(emit) | Flat::Spaced(emit) | Flat::Labeled(emit) => {
                 (emit, ChildFinish::Plain)
             }
-            Flat::OrPattern => (Emit::Pattern, ChildFinish::Plain),
             Flat::KeywordStmt | Flat::Assert | Flat::Guard => {
                 self.push_space(&mut parts)?;
                 (Emit::Expr, ChildFinish::Plain)
@@ -327,11 +325,13 @@ impl<'builder> Builder<'builder> {
                 (Emit::Expr, ChildFinish::Assigned)
             }
             Flat::Let { equal: false } if is_type(kind) => (Emit::Type, ChildFinish::Plain),
-            Flat::Let { equal: false } => (Emit::Pattern, ChildFinish::Plain),
-            Flat::Assign { equal: false } => (Emit::Expr, ChildFinish::Plain),
-            Flat::Param { equal: true, .. } => (Emit::Expr, ChildFinish::Plain),
+            Flat::Assign { equal: false } | Flat::Param { equal: true, .. } => {
+                (Emit::Expr, ChildFinish::Plain)
+            }
             Flat::Param { colon: true, .. } => (Emit::Type, ChildFinish::Plain),
-            Flat::Param { .. } => (Emit::Pattern, ChildFinish::Plain),
+            Flat::OrPattern | Flat::Let { equal: false } | Flat::Param { .. } => {
+                (Emit::Pattern, ChildFinish::Plain)
+            }
             Flat::Closure if kind == N::ParamList => {
                 self.resume_flat(children, parts, style)?;
                 return self.emit_delimited(child, Emit::Param);
