@@ -82,17 +82,15 @@ pub(super) fn merge_with_request(
             "the two sides declare different functions",
         ));
     }
-    let (text, expected) =
-        match with_merged_clauses(request, ours, &base_clauses, &ours_clauses, &theirs_clauses)? {
-            Ok(merged) => merged,
-            Err(reason) => return Ok(Outcome::Conflict(reason)),
-        };
-    if !holds_clauses(request, db, &text, ours_parsed.diagnostics.len(), &expected)? {
-        return Ok(Outcome::Conflict(
-            "the merged file would not hold its clauses",
-        ));
-    }
-    Ok(Outcome::Merged(text))
+    with_merged_clauses(
+        request,
+        db,
+        ours,
+        ours_parsed.diagnostics.len(),
+        &base_clauses,
+        &ours_clauses,
+        &theirs_clauses,
+    )
 }
 
 fn analyze(
@@ -147,24 +145,30 @@ fn skeleton(source: &str, clauses: &[Clause]) -> String {
 
 fn with_merged_clauses(
     request: &CompilerRequest,
+    db: &RootDatabase,
     ours: &str,
+    ours_diagnostics: usize,
     base_clauses: &[Clause],
     ours_clauses: &[Clause],
     theirs_clauses: &[Clause],
-) -> Result<Result<(String, Vec<BTreeSet<String>>), &'static str>, CompilerError> {
+) -> Result<Outcome, CompilerError> {
     let mut merged = request.control().copy_text(ours)?;
     let mut expected = Vec::new();
     // Back to front, so earlier spans stay valid.
     for (our_clause, their_clause) in ours_clauses.iter().zip(theirs_clauses).rev() {
         if our_clause.name != their_clause.name || our_clause.public != their_clause.public {
-            return Ok(Err("the two sides declare different functions"));
+            return Ok(Outcome::Conflict(
+                "the two sides declare different functions",
+            ));
         }
         let Some(base_clause) = unique_clause(base_clauses, &our_clause.name) else {
-            return Ok(Err("the base does not declare the same functions"));
+            return Ok(Outcome::Conflict(
+                "the base does not declare the same functions",
+            ));
         };
         let effects = match merge_effects(base_clause, our_clause, their_clause) {
             Ok(effects) => effects,
-            Err(reason) => return Ok(Err(reason)),
+            Err(reason) => return Ok(Outcome::Conflict(reason)),
         };
         // A clause only their side has keeps its place relative to the comment.
         let (span, lead) = match our_clause.code_end {
@@ -179,7 +183,12 @@ fn with_merged_clauses(
         expected.push(effects);
     }
     expected.reverse();
-    Ok(Ok((merged, expected)))
+    if !holds_clauses(request, db, &merged, ours_diagnostics, &expected)? {
+        return Ok(Outcome::Conflict(
+            "the merged file would not hold its clauses",
+        ));
+    }
+    Ok(Outcome::Merged(merged))
 }
 
 /// Whether `text` parses as well as ours did and holds exactly the merged clauses.
