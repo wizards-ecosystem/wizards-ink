@@ -611,12 +611,12 @@ impl Projection<'_, '_> {
         let meter = self.request.control();
         let world = &self.view.checked.world;
         let found = world.ufcs_candidates_for_use_in(
+            meter,
             module,
             name,
             receiver.ty,
             receiver.usage,
             caller_bounds,
-            meter,
         )?;
         found.use_in(meter, |found| {
             if !found.functions().is_empty() {

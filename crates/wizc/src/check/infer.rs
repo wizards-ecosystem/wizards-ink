@@ -50,7 +50,7 @@ use resources::{InferenceResources, ScopeBindings};
 macro_rules! settlement_field {
     (probes, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
         probes::Probed::settlement_work_with_candidate(
-            $value, $saved, $rollback, $budget, $enclosing,
+            $budget, $value, $saved, $rollback, $enclosing,
         )
     };
     ($field:ident, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
@@ -656,12 +656,12 @@ impl<'input> Checker<'input> {
         let found = self
             .world
             .ufcs_candidates_for_use_in(
+                self.budget,
                 module,
                 name,
                 &receiver,
                 receiver_use,
                 &self.param_bounds,
-                self.budget,
             )?
             .for_checking();
         walk::calls::call_targets(self.budget, found)

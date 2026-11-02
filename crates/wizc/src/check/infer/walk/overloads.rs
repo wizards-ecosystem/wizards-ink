@@ -201,13 +201,7 @@ impl<'input> Walk<'input> {
                 copy_text(checker.budget, &state.name)?;
             let found = checker
                 .world
-                .direct_receiver_candidates_in(
-                    checker.module_id,
-                    &state.name,
-                    &known,
-                    &checker.param_bounds,
-                    checker.budget,
-                )?
+                .direct_receiver_candidates_in(checker.budget, checker.module_id, &state.name, &known, &checker.param_bounds)?
                 .for_checking();
             let budget = checker.budget;
             found.use_in(budget, |found| {
@@ -269,11 +263,11 @@ impl<'input> Walk<'input> {
             let found = checker
                 .world
                 .function_candidates_in(
+                    checker.budget,
                     checker.module_id,
                     &label_fits,
                     &known,
                     &checker.param_bounds,
-                    checker.budget,
                 )?
                 .for_checking();
             let result = (|| {

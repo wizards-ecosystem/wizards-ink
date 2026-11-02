@@ -153,11 +153,11 @@ impl<'input> Walk<'input> {
         let hidden = checker
             .world
             .shadowed_direct_candidates_in(
+                checker.budget,
                 checker.module_id,
                 name,
                 known_first,
                 &checker.param_bounds,
-                checker.budget,
             )?
             .for_checking();
         if hidden.is_empty() {
@@ -227,7 +227,7 @@ impl<'input> Walk<'input> {
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
-        let prepared = PreparedTransaction::prepare_in(checker, checker.budget, enabled)?;
+        let prepared = PreparedTransaction::prepare_in(checker.budget, checker, enabled)?;
         let finish =
             self.prepare_next(move |checker, walk| walk.end_transaction(checker, scope))?;
         self.transactions.push(prepared.open(checker));
@@ -241,7 +241,7 @@ impl<'input> Walk<'input> {
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
-        let prepared = PreparedTransaction::prepare_in(checker, checker.budget, enabled)?;
+        let prepared = PreparedTransaction::prepare_in(checker.budget, checker, enabled)?;
         self.transactions.push(prepared.open(checker));
         Ok(scope)
     }
@@ -285,7 +285,7 @@ impl<'input> Walk<'input> {
         self.next(move |checker, walk| {
             let scope = walk.reserve_transaction()?;
             let context = checker.begin_probe()?;
-            let prepared = PreparedTransaction::candidate_in(checker, checker.budget)?;
+            let prepared = PreparedTransaction::candidate_in(checker.budget, checker)?;
             let complete = walk.prepare_next(move |checker, walk| {
                 let result = checker.finish_probe(context)?;
                 walk.end_transaction(checker, scope)?;

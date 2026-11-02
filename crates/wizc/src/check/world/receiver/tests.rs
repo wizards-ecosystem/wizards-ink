@@ -238,22 +238,23 @@ fn run_receiver_case(
 ) -> Result<ReceiverViability, CompilerError> {
     match case {
         ReceiverCase::Viable => world.receiver_viability(
+            budget,
             ModuleId(0),
             &Ty::Tuple(vec![Ty::Var(7), Ty::Int]),
             &Ty::Tuple(vec![Ty::Int, Ty::Param(0)]),
             &[TraitSet::from([Trait::Hash])],
             &[],
-            budget,
         ),
         ReceiverCase::Mismatch => world.receiver_viability(
+            budget,
             ModuleId(0),
             &Ty::Tuple(vec![Ty::Var(7), Ty::Var(7)]),
             &Ty::Tuple(vec![Ty::Int, Ty::Bool]),
             &[],
             &[],
-            budget,
         ),
         ReceiverCase::MissingBound => world.receiver_viability(
+            budget,
             ModuleId(0),
             &Ty::Fn(
                 Vec::new(),
@@ -263,7 +264,6 @@ fn run_receiver_case(
             &Ty::Param(0),
             &[TraitSet::from([Trait::Hash])],
             &[],
-            budget,
         ),
     }
 }
@@ -629,13 +629,13 @@ fn receiver_probes_preserve_variable_aliases_and_use_distinct_scratch_state() {
     for _ in 0..2 {
         assert!(matches!(
             world
-                .receiver_viability(ModuleId(0), &shared, &candidate, &[], &[], &budget)
+                .receiver_viability(&budget, ModuleId(0), &shared, &candidate, &[], &[])
                 .unwrap(),
             ReceiverViability::Mismatch
         ));
         assert!(matches!(
             world
-                .receiver_viability(ModuleId(0), &distinct, &candidate, &[], &[], &budget)
+                .receiver_viability(&budget, ModuleId(0), &distinct, &candidate, &[], &[])
                 .unwrap(),
             ReceiverViability::Viable
         ));
@@ -644,7 +644,7 @@ fn receiver_probes_preserve_variable_aliases_and_use_distinct_scratch_state() {
     let before = budget.usage();
     budget.cancel_handle().cancel();
     assert!(matches!(
-        world.receiver_viability(ModuleId(0), &distinct, &candidate, &[], &[], &budget),
+        world.receiver_viability(&budget, ModuleId(0), &distinct, &candidate, &[], &[]),
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(budget.usage(), before);
@@ -656,7 +656,7 @@ fn receiver_semantic_mismatch_is_distinct_from_the_callers_budget_stop() {
     let budget = CompilerControl::new(CompilerProfile::default());
     assert!(matches!(
         world
-            .receiver_viability(ModuleId(0), &Ty::Int, &Ty::Bool, &[], &[], &budget)
+            .receiver_viability(&budget, ModuleId(0), &Ty::Int, &Ty::Bool, &[], &[])
             .unwrap(),
         ReceiverViability::Mismatch
     ));
@@ -669,17 +669,17 @@ fn receiver_semantic_mismatch_is_distinct_from_the_callers_budget_stop() {
         .unwrap(),
     );
     assert!(matches!(
-        world.receiver_viability(ModuleId(0), &Ty::Int, &Ty::Bool, &[], &[], &limited),
+        world.receiver_viability(&limited, ModuleId(0), &Ty::Int, &Ty::Bool, &[], &[]),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(matches!(
-        world.receiver_viability(ModuleId(0), &Ty::Int, &Ty::Int, &[], &[], &limited),
+        world.receiver_viability(&limited, ModuleId(0), &Ty::Int, &Ty::Int, &[], &[]),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     let fresh = CompilerControl::new(CompilerProfile::default());
     assert!(matches!(
         world
-            .receiver_viability(ModuleId(0), &Ty::Int, &Ty::Int, &[], &[], &fresh)
+            .receiver_viability(&fresh, ModuleId(0), &Ty::Int, &Ty::Int, &[], &[])
             .unwrap(),
         ReceiverViability::Viable
     ));

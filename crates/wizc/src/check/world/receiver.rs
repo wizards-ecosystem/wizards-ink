@@ -367,13 +367,14 @@ struct ReceiverQuery<'query> {
 impl World {
     pub(in crate::check) fn ufcs_candidates_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         self.receiver_candidates(
+            budget,
             ReceiverQuery {
                 module,
                 name,
@@ -381,19 +382,19 @@ impl World {
                 caller_bounds,
                 scope: ReceiverCandidateScope::Dot,
             },
-            budget,
         )
     }
 
     pub(in crate::check) fn direct_receiver_candidates_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         self.receiver_candidates(
+            budget,
             ReceiverQuery {
                 module,
                 name,
@@ -401,20 +402,20 @@ impl World {
                 caller_bounds,
                 scope: ReceiverCandidateScope::Direct,
             },
-            budget,
         )
     }
 
     pub(in crate::check) fn shadowed_dot_candidates_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         receiver_use: ReceiverUse,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         self.shadowed_candidates(
+            budget,
             ReceiverQuery {
                 module,
                 name,
@@ -423,19 +424,19 @@ impl World {
                 scope: ReceiverCandidateScope::Dot,
             },
             receiver_use,
-            budget,
         )
     }
 
     pub(in crate::check) fn shadowed_direct_candidates_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         self.shadowed_candidates(
+            budget,
             ReceiverQuery {
                 module,
                 name,
@@ -444,28 +445,27 @@ impl World {
                 scope: ReceiverCandidateScope::Direct,
             },
             ReceiverUse::Any,
-            budget,
         )
     }
 
     pub(crate) fn ufcs_candidates_for_use_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         receiver_use: ReceiverUse,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
-        let found = self.ufcs_candidates_in(module, name, receiver, caller_bounds, budget)?;
-        self.restrict_to_use(found, receiver_use, budget)
+        let found = self.ufcs_candidates_in(budget, module, name, receiver, caller_bounds)?;
+        self.restrict_to_use(budget, found, receiver_use)
     }
 
     pub(in crate::check) fn ufcs_candidate_pool_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         let mut found = UfcsCandidates::new_in(budget)?;
         let result = (|| {
@@ -503,11 +503,11 @@ impl World {
 
     pub(in crate::check) fn function_candidates_in(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         set: &[FnId],
         receiver: &Ty,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
         budget.work(1)?;
         let mut candidates = UfcsCandidates::new_in(budget)?;
@@ -522,12 +522,12 @@ impl World {
                     continue;
                 };
                 match self.receiver_viability(
+                    budget,
                     module,
                     receiver,
                     &first.ty,
                     &info.bounds,
                     caller_bounds,
-                    budget,
                 )? {
                     ReceiverViability::Mismatch => {}
                     ReceiverViability::MissingBound => candidates.function(budget, *id, true)?,
@@ -541,10 +541,10 @@ impl World {
 
     fn receiver_candidates(
         &self,
-        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
-        let mut tiers = self.receiver_candidate_tiers(query, budget)?;
+        let mut tiers = self.receiver_candidate_tiers(budget, query)?;
         let result = (|| {
             let mut selected = None;
             for (index, tier) in tiers.iter().enumerate() {
@@ -564,11 +564,11 @@ impl World {
 
     fn shadowed_candidates(
         &self,
+        budget: &dyn Budget,
         query: ReceiverQuery<'_>,
         receiver_use: ReceiverUse,
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
-        let tiers = self.receiver_candidate_tiers(query, budget)?;
+        let tiers = self.receiver_candidate_tiers(budget, query)?;
         let mut shadowed = match UfcsCandidates::new_in(budget) {
             Ok(shadowed) => shadowed,
             Err(error) => return finish_error(budget, tiers, error),
@@ -586,7 +586,7 @@ impl World {
             Ok(winner == Some(true))
         })();
         let result = match selected {
-            Ok(true) => self.restrict_to_use(shadowed, receiver_use, budget),
+            Ok(true) => self.restrict_to_use(budget, shadowed, receiver_use),
             Ok(false) => shadowed
                 .retire_in(budget)
                 .and_then(|()| UfcsCandidates::new_in(budget)),
@@ -597,22 +597,22 @@ impl World {
 
     fn restrict_to_use(
         &self,
+        budget: &dyn Budget,
         mut found: UfcsCandidates,
         receiver_use: ReceiverUse,
-        budget: &dyn Budget,
     ) -> Result<UfcsCandidates, CompilerError> {
-        let result = self.restrict_candidates_to_use(&mut found, receiver_use, budget);
+        let result = self.restrict_candidates_to_use(budget, &mut found, receiver_use);
         found.finish_build_in(budget, result)
     }
 
     fn receiver_viability(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         receiver: &Ty,
         candidate: &Ty,
         bounds: &[TraitSet],
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<ReceiverViability, CompilerError> {
         Unifier::with_temporary_in(budget, |probe, storage| {
             let args = probe.fresh_many_in(bounds.len(), budget, storage)?;
@@ -652,7 +652,7 @@ impl World {
                 for (arg, wanted) in args.iter().zip(bounds) {
                     budget.work(1)?;
                     let arg = probe.known_in(arg, budget)?;
-                    let holds = self.holds_every_bound(module, &arg, wanted, caller_bounds, budget);
+                    let holds = self.holds_every_bound(budget, module, &arg, wanted, caller_bounds);
                     if !retire::finish(budget, arg, holds)? {
                         return Ok(ReceiverViability::MissingBound);
                     }
@@ -668,8 +668,8 @@ impl World {
 
     fn receiver_candidate_tiers(
         &self,
-        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
     ) -> Result<CandidateTiers, CompilerError> {
         budget.work(1)?;
         let mut tiers = CandidateTiers::new_in(budget)?;
@@ -677,9 +677,9 @@ impl World {
             return Ok(tiers);
         }
         let result = (|| {
-            tiers.push(budget, self.local_receiver_tier(query, budget)?)?;
-            tiers.push(budget, self.outer_receiver_tier(query, budget)?)?;
-            tiers.push(budget, self.builtin_receiver_tier(query, budget)?)?;
+            tiers.push(budget, self.local_receiver_tier(budget, query)?)?;
+            tiers.push(budget, self.outer_receiver_tier(budget, query)?)?;
+            tiers.push(budget, self.builtin_receiver_tier(budget, query)?)?;
             Ok(())
         })();
         match result {
@@ -690,9 +690,9 @@ impl World {
 
     fn restrict_candidates_to_use(
         &self,
+        budget: &dyn Budget,
         found: &mut UfcsCandidates,
         receiver_use: ReceiverUse,
-        budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         for functions in [&mut found.functions, &mut found.rejected_functions] {
             retain_candidates(budget, functions, |id| {
@@ -714,11 +714,11 @@ impl World {
 
     fn holds_every_bound(
         &self,
+        budget: &dyn Budget,
         module: ModuleId,
         arg: &Ty,
         wanted: &TraitSet,
         caller_bounds: &[TraitSet],
-        budget: &dyn Budget,
     ) -> Result<bool, CompilerError> {
         for wanted in wanted {
             budget.work(1)?;
@@ -731,17 +731,17 @@ impl World {
 
     fn local_receiver_tier(
         &self,
-        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
         budget.lookup(query.name.len() as u64)?;
         match self.module(query.module).values.get(query.name) {
             Some(definition) => self.function_candidates_in(
+                budget,
                 query.module,
                 definition.fns(),
                 query.receiver,
                 query.caller_bounds,
-                budget,
             ),
             None => UfcsCandidates::new_in(budget),
         }
@@ -749,8 +749,8 @@ impl World {
 
     fn outer_receiver_tier(
         &self,
-        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
         let ReceiverQuery {
             module,
@@ -784,15 +784,15 @@ impl World {
                     }
                 }
             }
-            self.function_candidates_in(module, outer.functions(), receiver, caller_bounds, budget)
+            self.function_candidates_in(budget, module, outer.functions(), receiver, caller_bounds)
         })();
         outer.finish(budget, outer_result)
     }
 
     fn builtin_receiver_tier(
         &self,
-        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
+        query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
         let mut builtins = UfcsCandidates::new_in(budget)?;
         let builtins_result = (|| {
@@ -808,12 +808,12 @@ impl World {
                 };
                 let bounds = self.builtin_param_bounds_in(*id, budget)?;
                 let viability = self.receiver_viability(
+                    budget,
                     query.module,
                     query.receiver,
                     first,
                     &bounds,
                     query.caller_bounds,
-                    budget,
                 );
                 match retire::finish(budget, bounds, viability)? {
                     ReceiverViability::Mismatch => {}

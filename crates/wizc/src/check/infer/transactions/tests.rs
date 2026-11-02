@@ -34,7 +34,7 @@ fn a_late_snapshot_copy_refusal_leaves_all_journals_unopened() {
         .validate()
         .unwrap(),
     );
-    let result = PreparedTransaction::prepare_in(&checker, &budget, true);
+    let result = PreparedTransaction::prepare_in(&budget, &checker, true);
     assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
     checker.assert_settled();
     assert_eq!(checker.generic_names, ["Name"]);
@@ -61,7 +61,7 @@ fn prepared_candidate_opens_all_owners_only_after_preparation_succeeds() {
         param_bounds: Vec::new(),
     })
     .unwrap();
-    let prepared = PreparedTransaction::candidate_in(&mut checker, &budget).unwrap();
+    let prepared = PreparedTransaction::candidate_in(&budget, &mut checker).unwrap();
     checker.assert_settled();
     assert!(checker.probes.test_candidate().is_none());
     let mut transaction = prepared.open(&mut checker);
@@ -100,7 +100,7 @@ fn abandoning_a_prepared_checkpoint_never_requires_rollback() {
     })
     .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
-    let prepared = PreparedTransaction::prepare_in(&checker, &budget, true).unwrap();
+    let prepared = PreparedTransaction::prepare_in(&budget, &checker, true).unwrap();
     drop(prepared);
     checker.assert_settled();
     assert_eq!(checker.generic_names, ["T"]);

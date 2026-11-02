@@ -702,7 +702,7 @@ impl StableLookup {
                 ReceiverUse::Inout => 2,
             },
         )?;
-        let candidates = world.ufcs_candidate_pool_in(module, name, budget)?;
+        let candidates = world.ufcs_candidate_pool_in(budget, module, name)?;
         let outcome = (|| {
             output.scalar(
                 budget,

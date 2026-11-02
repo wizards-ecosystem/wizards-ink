@@ -568,11 +568,11 @@ fn selected_candidate_settlement_inspects_the_suspended_owner_before_mutation() 
     for rollback in [false, true] {
         assert_eq!(
             Probed::settlement_work_with_candidate(
+                &meter,
                 &probes,
                 &saved,
                 rollback,
-                &meter,
-                Some(&enclosing),
+                Some(&enclosing)
             )
             .unwrap(),
             16,
@@ -581,7 +581,7 @@ fn selected_candidate_settlement_inspects_the_suspended_owner_before_mutation() 
     let stopped = control();
     assert!(stopped.cancel_handle().cancel());
     assert!(matches!(
-        Probed::settlement_work_with_candidate(&probes, &saved, true, &stopped, Some(&enclosing),),
+        Probed::settlement_work_with_candidate(&stopped, &probes, &saved, true, Some(&enclosing)),
         Err(CompilerError::Cancelled),
     ));
     assert_eq!(probes.candidate.as_ref().unwrap().tainted_audit, [2, 3]);

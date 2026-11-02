@@ -75,9 +75,9 @@ impl<'input> Walk<'input> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let pool = checker.world.ufcs_candidate_pool_in(
+                checker.budget,
                 checker.module_id,
                 &input.name.text,
-                checker.budget,
             )?;
             let targets = calls::call_targets(checker.budget, pool)?;
             checker.budget.work(1)?;
@@ -108,12 +108,12 @@ impl<'input> Walk<'input> {
             let hidden = checker
                 .world
                 .shadowed_dot_candidates_in(
+                    checker.budget,
                     checker.module_id,
                     &name,
                     &checker.known(&receiver_ty)?,
                     ReceiverUse::Any,
                     &checker.param_bounds,
-                    checker.budget,
                 )?
                 .for_checking();
             if hidden.is_empty() {
@@ -233,11 +233,11 @@ fn reject_receiver_mismatch(
     let found = checker
         .world
         .ufcs_candidates_in(
+            checker.budget,
             checker.module_id,
             name,
             &receiver,
             &checker.param_bounds,
-            checker.budget,
         )?
         .for_checking();
     let result = (|| {

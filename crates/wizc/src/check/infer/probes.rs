@@ -551,10 +551,10 @@ pub(super) struct Probed;
 
 impl Probed {
     pub(super) fn settlement_work_with_candidate(
+        budget: &dyn Budget,
         value: &Probes,
         saved: &ProbeCheckpoint,
         rollback: bool,
-        budget: &dyn Budget,
         enclosing: Option<&SuspendedCandidate>,
     ) -> Result<u64, CompilerError> {
         budget.work(1)?;
@@ -694,7 +694,7 @@ impl ControlledSnapshot<Probes> for Probed {
         saved: &ProbeCheckpoint,
         rollback: bool,
     ) -> Result<u64, CompilerError> {
-        Self::settlement_work_with_candidate(value, saved, rollback, budget, None)
+        Self::settlement_work_with_candidate(budget, value, saved, rollback, None)
     }
 }
 

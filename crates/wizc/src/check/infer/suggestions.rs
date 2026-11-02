@@ -375,11 +375,11 @@ impl Checker<'_> {
             self.budget.work(1)?;
             if eligible && let Some(distance) = near_in(self.budget, candidate, name)? {
                 let found = self.world.ufcs_candidates_in(
+                    self.budget,
                     self.module_id,
                     candidate,
                     receiver,
                     &self.param_bounds,
-                    self.budget,
                 )?;
                 let fits = !found.is_empty();
                 found.retire_in(self.budget)?;

@@ -9,8 +9,8 @@ pub(super) struct PreparedTransaction<'input> {
 
 impl<'input> PreparedTransaction<'input> {
     pub(super) fn prepare_in(
-        checker: &Checker<'input>,
         budget: &dyn Budget,
+        checker: &Checker<'input>,
         enabled: bool,
     ) -> CheckResult<Self> {
         budget.work(1)?;
@@ -24,10 +24,10 @@ impl<'input> PreparedTransaction<'input> {
     }
 
     pub(super) fn candidate_in(
-        checker: &mut Checker<'input>,
         budget: &dyn Budget,
+        checker: &mut Checker<'input>,
     ) -> CheckResult<Self> {
-        let mut prepared = Self::prepare_in(checker, budget, true)?;
+        let mut prepared = Self::prepare_in(budget, checker, true)?;
         prepared.candidate = Some(probes::Probes::prepare_candidate(
             budget,
             &mut checker.resources.probes,
@@ -57,13 +57,13 @@ pub(super) struct Transaction<'input> {
 impl<'input> Transaction<'input> {
     #[cfg(test)]
     pub(super) fn new(checker: &mut Checker<'input>, enabled: bool) -> CheckResult<Self> {
-        let prepared = PreparedTransaction::prepare_in(checker, checker.budget, enabled)?;
+        let prepared = PreparedTransaction::prepare_in(checker.budget, checker, enabled)?;
         Ok(prepared.open(checker))
     }
 
     #[cfg(test)]
     pub(super) fn candidate(checker: &mut Checker<'input>) -> CheckResult<Self> {
-        let prepared = PreparedTransaction::candidate_in(checker, checker.budget)?;
+        let prepared = PreparedTransaction::candidate_in(checker.budget, checker)?;
         Ok(prepared.open(checker))
     }
 
