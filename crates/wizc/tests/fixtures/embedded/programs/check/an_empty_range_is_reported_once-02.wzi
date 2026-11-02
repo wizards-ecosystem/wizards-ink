@@ -1,0 +1,7 @@
+fn j(x: Int) -> Int {
+    match x {
+        5..5 => 3
+    }
+}
+
+fn main() {}

@@ -198,6 +198,7 @@ impl<'world> Context<'world> {
                     (false, Some(last)) => (*lo, last),
                     (false, None) => (Exact::new(false, 1), Exact::new(false, 0)),
                 };
+                workspace.undecided |= range.0 > range.1;
                 workspace.push_leaf(budget, Constructor::Range(range.0, range.1))
             }
             PatKind::Tuple(elements) => {

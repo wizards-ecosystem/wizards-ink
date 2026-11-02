@@ -2610,3 +2610,13 @@ fn integer_matches_are_exhaustive_over_their_own_domain() {
         assert_code(source, "non-exhaustive");
     }
 }
+
+#[test]
+fn an_empty_range_is_reported_once() {
+    for source in [
+        include_str!("fixtures/embedded/programs/check/an_empty_range_is_reported_once-01.wzi"),
+        include_str!("fixtures/embedded/programs/check/an_empty_range_is_reported_once-02.wzi"),
+    ] {
+        assert_eq!(checked_codes(source), ["empty-range-pattern"]);
+    }
+}
