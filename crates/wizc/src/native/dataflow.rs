@@ -139,6 +139,13 @@ pub(super) fn initialized_registers(body: &Body, program: &Program) -> Vec<Optio
         if let Some(dst) = op.assigned_reg() {
             output[dst as usize] = true;
         }
+        if let Op::Call(_, _, _, _, writebacks) = op {
+            for writeback in &program.writebacks[writebacks as usize] {
+                if let Root::Local(root) = writeback.source.place.root {
+                    output[root as usize] = true;
+                }
+            }
+        }
         output
     };
     let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {

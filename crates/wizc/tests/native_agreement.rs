@@ -1232,6 +1232,18 @@ fn copy_calls_agree_with_the_native_tier() {
     }
 }
 
+/// `bump` writes `next` back through the VM and the construction falls back after it, so the VM returning from `build` still reads `next`.
+#[test]
+fn an_inout_scalar_survives_a_fallback_after_its_writeback() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/an_inout_scalar_survives_a_fallback_after_its_writeback-01.wzi"
+        ),
+        "build",
+        "1 true\n",
+    );
+}
+
 #[test]
 fn a_shared_empty_list_takes_a_task_like_the_vm() {
     agree(
