@@ -427,4 +427,32 @@ fn known_completion_and_rename_sites_return_real_answers() {
             .sum::<usize>(),
         2
     );
+    drop(session);
+    std::fs::remove_dir_all(&project.root).unwrap();
+}
+
+#[test]
+fn only_a_direct_run_removes_its_scratch_project() {
+    let mut config = options(std::iter::empty()).unwrap();
+    config.lines = 1;
+    let report = run(&config);
+    assert_eq!(report["status"], "measured", "{report}");
+    assert!(!Path::new(report["root"].as_str().unwrap()).exists());
+
+    let kept = write_project(&config).unwrap();
+    config.input_checkpoint = true;
+    retire_project(&kept, &config);
+    assert!(kept.root.join("src/main.wzi").exists());
+    std::fs::remove_dir_all(&kept.root).unwrap();
+}
+
+#[test]
+fn a_failed_write_leaves_no_partial_project() {
+    let mut config = options(std::iter::empty()).unwrap();
+    config.shape = Shape::Selfhost;
+    let scratch = std::env::temp_dir().join(format!("wizzy-scale-partial-{}", std::process::id()));
+    std::fs::create_dir_all(scratch.join("stale")).unwrap();
+    config.repository = scratch.join("absent");
+    assert!(write_project_at(&config, scratch.clone()).is_err());
+    assert!(!scratch.exists());
 }

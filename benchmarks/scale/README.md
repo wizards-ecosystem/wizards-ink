@@ -42,8 +42,9 @@ public `Session` API. Four shapes keep their outcomes separate:
 | `holes` | The regular declarations plus one typed `???` function per library. These are checked and queried; guest code never executes. |
 | `selfhost` | An unchanged copy of the real `generated/selfhost` rehearsal. Its source determines its size; requested generated line counts do not resize it. |
 
-The record includes actual source lines, bytes and file count. Source files and scratch
-projects remain available for hashing and inspection. The generated edit changes the
+The record includes actual source lines, bytes and file count. A direct example run removes
+its scratch project when it exits; under `--input-checkpoint` the project stays for the
+coordinator to hash. The generated edit changes the
 first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
 change with an unchanged signature. The historical runner inserted `+ 0` at the same
 site. The rehearsal changes one string literal in `samples.all` instead.

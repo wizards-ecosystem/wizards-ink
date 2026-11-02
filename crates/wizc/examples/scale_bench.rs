@@ -243,9 +243,24 @@ fn run(options: &Options) -> Value {
         Ok(value) => value,
         Err(error) => return json!({"status":"harness-io-error","message":error.to_string()}),
     };
+    let report = measure_project(&project, options);
+    retire_project(&project, options);
+    report
+}
+
+// A coordinator snapshots the input after the exit, so under a checkpoint the project is its to remove.
+fn retire_project(project: &Project, options: &Options) {
+    if !options.input_checkpoint
+        && let Err(error) = std::fs::remove_dir_all(&project.root)
+    {
+        eprintln!("cannot remove {}: {error}", project.root.display());
+    }
+}
+
+fn measure_project(project: &Project, options: &Options) -> Value {
     if options.input_checkpoint
         && let Err(error) = input_checkpoint(
-            &project,
+            project,
             options,
             &mut std::io::stderr(),
             &mut std::io::stdin(),
@@ -317,8 +332,26 @@ fn write_project(options: &Options) -> std::io::Result<Project> {
             "scratch path already exists",
         ));
     }
+    write_project_at(options, root)
+}
+
+fn write_project_at(options: &Options, root: PathBuf) -> std::io::Result<Project> {
+    match write_sources(options, &root).and_then(|()| source_totals(&root)) {
+        Ok(sources) => Ok(Project { root, sources }),
+        Err(error) => {
+            if let Err(cleanup) = std::fs::remove_dir_all(&root)
+                && cleanup.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("cannot remove {}: {cleanup}", root.display());
+            }
+            Err(error)
+        }
+    }
+}
+
+fn write_sources(options: &Options, root: &Path) -> std::io::Result<()> {
     if options.shape == Shape::Selfhost {
-        copy_tree(&options.repository.join("generated/selfhost"), &root)?;
+        copy_tree(&options.repository.join("generated/selfhost"), root)?;
     } else {
         let sources = root.join("src");
         std::fs::create_dir_all(&sources)?;
@@ -331,8 +364,7 @@ fn write_project(options: &Options) -> std::io::Result<Project> {
         }
         std::fs::write(sources.join("main.wzi"), entry(modules))?;
     }
-    let sources = source_totals(&root)?;
-    Ok(Project { root, sources })
+    Ok(())
 }
 
 fn new_request() -> CompilerRequest {
