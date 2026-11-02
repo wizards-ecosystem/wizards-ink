@@ -314,7 +314,6 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
                     return None;
                 }
             }
-            TokenKind::LBrace => break,
             _ => end = Some(token.span.end),
         }
     }

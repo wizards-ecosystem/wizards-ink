@@ -204,3 +204,18 @@ fn a_merged_result_that_loses_its_clauses_goes_to_git() {
     assert!(holds(side));
     assert!(!holds(&swallowed));
 }
+
+#[test]
+fn a_brace_in_a_parameter_default_is_not_the_body() {
+    let base = include_str!(
+        "../../tests/fixtures/embedded/layout-inputs/merge/a_brace_in_a_parameter_default_is_not_the_body-01.wzi"
+    );
+    assert_eq!(
+        merged(
+            base,
+            &base.replace(" uses a, b", ""),
+            &base.replace("a, b", "a, b, c")
+        ),
+        base.replace("a, b", "c")
+    );
+}
