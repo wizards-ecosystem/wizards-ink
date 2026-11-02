@@ -124,8 +124,9 @@ The [report](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026
 comparison tools or the harness tests that read them, restore the JSON from the repository root:
 
 ```sh
-git restore --source=evidence-2026-11 -- ':(glob)evals/leetcode/results/**/*.json' ':(glob)evals/leetcode/comparisons/*/*.json'
+python scripts/restore_evidence.py
 ```
 
-The restored paths are ignored, so the tree stays clean. Without them the tests that read this
-data skip and name this command, and `crates/wizc/tests/leetcode.rs` passes.
+The restored paths are ignored, so the tree stays clean. CI and the merge tier run it before the
+harness tests and fail if the tag cannot be fetched. Without the data on a developer's machine, the
+tests that read it skip and name this command, and `crates/wizc/tests/leetcode.rs` passes.

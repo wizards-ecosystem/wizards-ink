@@ -3,9 +3,6 @@ import unittest
 
 from evidence import SUITE
 
-RESTORE = "git restore --source=evidence-2026-11 -- ':(glob)evals/leetcode/results/**/*.json' ':(glob)evals/leetcode/comparisons/*/*.json'"
+PRESENT = (SUITE / "comparisons/arrays/cases.json").is_file() and (SUITE / "results/scope-review-2026-09-05.json").is_file()
 
-needs_retained = unittest.skipUnless(
-    (SUITE / "comparisons/arrays/cases.json").is_file() and (SUITE / "results/scope-review-2026-09-05.json").is_file(),
-    f"reads evidence kept at the tag; restore it with: {RESTORE}",
-)
+needs_retained = unittest.skipUnless(PRESENT, "reads evidence kept at the tag; restore it with: python scripts/restore_evidence.py")

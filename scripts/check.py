@@ -47,6 +47,8 @@ LANE_FILES = ("ROADMAP.md", "docs/lanes.md")
 AUDIT_HARNESS = "evals/leetcode/harness"
 
 SCRIPT_TESTS = (PY, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
+RESTORE_EVIDENCE = (PY, "scripts/restore_evidence.py")
+AUDIT_TESTS = (PY, "-m", "unittest", "discover", "-s", AUDIT_HARNESS, "-p", "test_*.py")
 LANE_CHECK = (PY, "scripts/lanes.py", "--check")
 AGENT_REFERENCE_CHECK = ("node", "scripts/generate_agent_reference.mjs", "--check")
 FULL_TEST = ("cargo", "test", "--locked")
@@ -80,6 +82,8 @@ MERGE = (
     ),
     FULL_TEST,
     SCRIPT_TESTS,
+    RESTORE_EVIDENCE,
+    AUDIT_TESTS,
     LANE_CHECK,
     AGENT_REFERENCE_CHECK,
     RELEASE_WZI,
@@ -204,7 +208,7 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
     for test in sorted(scripts):
         plan.append((PY, "-m", "unittest", "discover", "-s", "scripts", "-p", test))
     if audit:
-        plan.append((PY, "-m", "unittest", "discover", "-s", AUDIT_HARNESS, "-p", "test_*.py"))
+        plan.append(AUDIT_TESTS)
     if lanes:
         plan.append((PY, "scripts/lanes.py", "--check"))
     return plan

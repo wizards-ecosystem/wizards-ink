@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import compare_arrays as comparison
 import numeric_sequence_oracles as oracle
+import retained
 from retained import needs_retained
 
 
@@ -87,13 +88,14 @@ def exhaustive_answer(problem, values, parameter):
     raise AssertionError(problem)
 
 
-@needs_retained
 class NumericOracles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.contract, cls.selected = comparison.inventory("numeric-sequences")
-        cls.document = json.loads((comparison.NUMERIC_SEQUENCES / "cases.json").read_text(encoding="utf-8"))
+        if retained.PRESENT:
+            cls.contract, cls.selected = comparison.inventory("numeric-sequences")
+            cls.document = json.loads((comparison.NUMERIC_SEQUENCES / "cases.json").read_text(encoding="utf-8"))
 
+    @needs_retained
     def test_every_generated_domain_matches_independent_enumeration(self):
         checked = set()
         for row in self.selected:
@@ -104,6 +106,7 @@ class NumericOracles(unittest.TestCase):
                 checked.add(row["problem"])
         self.assertEqual(checked, set(oracle.IDS))
 
+    @needs_retained
     def test_source_helpers_and_original_history_are_exactly_preserved(self):
         bindings = comparison.check_drivers(self.contract, "numeric-sequences")
         self.assertEqual(len(bindings), 69)
@@ -117,6 +120,7 @@ class NumericOracles(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "declaration"):
                     comparison.check_drivers({"problems": [row]}, "numeric-sequences")
 
+    @needs_retained
     def test_actual_inventory_keeps_original_maxima_and_bounded_native_population(self):
         for problem in oracle.IDS:
             original = [x for x in self.selected if x["problem"] == problem and x["domain"] == "original"]
@@ -189,6 +193,7 @@ class NumericOracles(unittest.TestCase):
         with self.assertRaises(ValueError):
             comparison.assess([row], "R -0\n", "numeric-sequences")
 
+    @needs_retained
     def test_strict_case_shapes_domains_and_native_selection(self):
         changes = (lambda x: x.update(schema=True), lambda x: x.update(family="arrays"),
                    lambda x: x.update(ignored=True), lambda x: x["small_domains"].pop(),

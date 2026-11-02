@@ -146,6 +146,7 @@ class MergePlanTests(unittest.TestCase):
         self.assertEqual(full[0], check.SITE_INSTALL)
         self.assertLess(full.index(check.RELEASE_WZI), full.index(check.EXAMPLES_VERIFY))
         self.assertEqual(check.merge_plan([]), full)
+        self.assertLess(full.index(check.RESTORE_EVIDENCE), full.index(check.AUDIT_TESTS))
         self.assertEqual(check.merge_plan(["examples/site/authority.wzi"]), full)
         self.assertEqual(check.merge_plan(["crates/wizc/tests/fixtures/embedded/notes.md"]), full)
         mixed = check.merge_plan(["docs/writing.md", "crates/wizc/src/lib.rs"])
@@ -158,6 +159,11 @@ class MergePlanTests(unittest.TestCase):
         scripts = check.merge_plan(["scripts/lanes.py"])
         self.assertIn(check.SCRIPT_TESTS, scripts)
         self.assertNotIn(build, scripts)
+
+    def test_ci_restores_the_evidence_before_the_harness_tests(self):
+        ci = (self.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        restore = "- run: python scripts/restore_evidence.py\n"
+        self.assertLess(ci.index(restore), ci.index("discover -s evals/leetcode/harness"))
 
     def test_the_toolchain_installs_the_target_the_merge_plan_needs(self):
         toolchain = tomllib.loads((self.ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
