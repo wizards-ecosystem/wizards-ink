@@ -7,9 +7,11 @@ contributor, human or AI. Design docs are law:
   (process in `CONTRIBUTING.md`).
 - `docs/spec/`: the v0.1 language spec. `docs/design/`: decided architecture.
 - `examples/v0.1/` is the acceptance corpus: every program there must work.
-- `docs/research/`: prior investigation and handoffs. Before deciding how to implement a
-  phase or chunk, read the ADRs, spec, and research that cover it; when the work lands,
-  update the docs it changed before calling it done.
+- `docs/declarations/`: one page per milestone, naming the revision, rows, record and
+  evidence tag; evidence lives outside the tree
+  ([ADR-0174](docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)).
+  Before deciding how to implement a phase or chunk, read the ADRs and spec that cover it;
+  when the work lands, update the docs it changed before calling it done.
 
 ## Absolutes
 
