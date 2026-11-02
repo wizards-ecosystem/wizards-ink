@@ -13,7 +13,7 @@ use crate::check::{Checked, PreparedTemporaryChecked};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
-    text_eq,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
@@ -21,6 +21,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::execution::ExecutionProfile;
 use crate::interp::{ExecutionError, ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
+use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind};
 use crate::vm::code::{Body as CompiledBody, BodyId};
 use crate::vm::{self, Program, exec::MainState};
@@ -455,7 +456,11 @@ impl Repl {
             } else {
                 None
             };
-            return Err(Rejection::new(lead.code, text, taken).into());
+            return Err(Rejection {
+                taken_at: lead.span,
+                ..Rejection::new(lead.code, text, taken)
+            }
+            .into());
         }
         let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let withheld = self.allowance.missing(&inferred.world, ground);
@@ -496,7 +501,7 @@ impl Repl {
         renamed: Option<&Renamed>,
         kept_statements: usize,
         clause: &str,
-        spans: &[crate::span::Span],
+        spans: &[Span],
         request: &CompilerRequest,
     ) -> Result<Option<usize>, CompilerError> {
         let (items, statements) = renamed.map_or((&self.items, &self.statements), |renamed| {
@@ -545,6 +550,9 @@ impl Repl {
                 rejection.retire_taken_with_request(request)?;
                 replacement?.ok_or(CompileError::Rejected(rejection))
             }
+            Ok(built) if kept_items < self.items.len() => {
+                self.take_from_locals(built, kept_items, request, db)
+            }
             result => result,
         }
     }
@@ -588,26 +596,71 @@ impl Repl {
                 .iter_mut()
                 .chain(renamed_statements[..kept_statements].iter_mut())
             {
-                *text = rename(text, taken, &fresh, request, db)?;
+                *text = rename(text, taken, &fresh, None, request, db)?;
             }
-            let mut built =
-                match self.compile_with(&renamed_items, &renamed_statements, request, db) {
-                    Ok(built) => built,
-                    Err(CompileError::Rejected(mut rejection)) => {
-                        rejection.retire_taken_with_request(request)?;
-                        return Ok(None);
-                    }
-                    Err(CompileError::Compiler(error)) => return Err(error),
-                };
-            built.renamed = Some(Renamed {
-                items: renamed_items,
-                statements: renamed_statements,
-            });
-            Ok(Some(built))
+            match self.compile_with(&renamed_items, &renamed_statements, request, db) {
+                Ok(built) => return Ok(Some(built.renaming(renamed_items, renamed_statements))),
+                Err(CompileError::Rejected(mut rejection)) => {
+                    rejection.retire_taken_with_request(request)?;
+                }
+                Err(CompileError::Compiler(error)) => return Err(error),
+            }
+            if kept_items < self.items.len() || kept_statements >= self.statements.len() {
+                return Ok(None);
+            }
+            // `let x = x + 1`: only the binder takes the name, so every other spelling reads what held it.
+            let start = Self::offset_of_with_request(
+                &self.items,
+                &self.statements,
+                kept_statements,
+                "",
+                request,
+            )?;
+            let binder = rejection.taken_at.start.checked_sub(start);
+            renamed_statements[kept_statements] = rename(
+                &self.statements[kept_statements],
+                taken,
+                &fresh,
+                binder,
+                request,
+                db,
+            )?;
+            match self.compile_with(&renamed_items, &renamed_statements, request, db) {
+                Ok(built) => Ok(Some(built.renaming(renamed_items, renamed_statements))),
+                Err(CompileError::Rejected(mut rejection)) => {
+                    rejection.retire_taken_with_request(request)?;
+                    Ok(None)
+                }
+                Err(CompileError::Compiler(error)) => Err(error),
+            }
         })();
         finish_owned(request.control(), fresh, result, |meter, fresh| {
             retire_text(meter, fresh)
         })
+    }
+
+    /// A local may shadow a function, so nothing refuses `fn y()` beside `let y`: the local is renamed to give the name up.
+    fn take_from_locals(
+        &self,
+        built: Built,
+        kept_items: usize,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Built, CompileError> {
+        let held = names_locals_hold(request, &built, &self.items[..kept_items])?;
+        if held.is_empty() {
+            return Ok(built);
+        }
+        let mut renamed_statements = self.statements.clone();
+        for name in &held {
+            let fresh = self.fresh_name(name, request, db)?;
+            for text in &mut renamed_statements {
+                *text = rename(text, name, &fresh, None, request, db)?;
+            }
+        }
+        drop(built);
+        let built = self.compile_with(&self.items, &renamed_statements, request, db)?;
+        Ok(built.renaming(self.items.clone(), renamed_statements))
     }
 }
 
@@ -654,6 +707,8 @@ pub struct Rejection {
     pub text: String,
     /// The name the entry could not have, when the session already holds it.
     taken: Option<String>,
+    /// Where the entry wrote that name.
+    taken_at: Span,
 }
 
 impl Rejection {
@@ -662,6 +717,7 @@ impl Rejection {
             code: Some(code),
             text,
             taken,
+            taken_at: Span::new(0, 0),
         }
     }
 
@@ -671,6 +727,7 @@ impl Rejection {
             code: None,
             text,
             taken: None,
+            taken_at: Span::new(0, 0),
         }
     }
 
@@ -791,15 +848,22 @@ struct Built {
     program: Program,
     main: FnId,
     /// One span per instruction, so the next entry can find where it begins.
-    spans: Vec<crate::span::Span>,
+    spans: Vec<Span>,
     clause: String,
     renamed: Option<Renamed>,
+}
+
+impl Built {
+    fn renaming(mut self, items: Vec<String>, statements: Vec<String>) -> Self {
+        self.renamed = Some(Renamed { items, statements });
+        self
+    }
 }
 
 struct CompiledMain {
     program: Program,
     main: FnId,
-    spans: Vec<crate::span::Span>,
+    spans: Vec<Span>,
 }
 
 struct Renamed {
@@ -952,6 +1016,48 @@ fn is_item(entry: &str) -> bool {
     ]
     .iter()
     .any(|keyword| head.starts_with(keyword))
+}
+
+/// The functions after `kept_items` whose names a local still answers to at the end of `main`.
+fn names_locals_hold(
+    request: &CompilerRequest,
+    built: &Built,
+    kept_items: &[String],
+) -> Result<Vec<String>, CompilerError> {
+    let entry_start: usize = kept_items.iter().map(|item| item.len() + 2).sum();
+    request.work(u64_len(request.control(), kept_items.len())?)?;
+    let module = built.modules[0].ast();
+    let mut main_end = 0;
+    for item in module.written_items() {
+        request.work(1)?;
+        if let crate::ast::Item::Fn(def) = item
+            && def.name.text == "main"
+        {
+            main_end = module.expr(def.body).span.end.saturating_sub(1);
+        }
+    }
+    let mut held = Vec::new();
+    for item in module.written_items() {
+        request.work(1)?;
+        let crate::ast::Item::Fn(def) = item else {
+            continue;
+        };
+        if (def.name.span.start as usize) < entry_start || def.name.text == "main" {
+            continue;
+        }
+        for binding in &built.checked.module_tables[0].bindings {
+            request.work(1)?;
+            if binding.visible_from <= main_end
+                && binding.over.start <= main_end
+                && main_end < binding.over.end
+                && text_eq(request.control(), &binding.name, &def.name.text)?
+            {
+                held.push(request.control().copy_text(&def.name.text)?);
+                break;
+            }
+        }
+    }
+    Ok(held)
 }
 
 fn repl_modules(
@@ -1186,11 +1292,12 @@ fn prepare_closure_declarations(
     Ok(declarations.into_inner())
 }
 
-/// `entry` with every identifier spelled `from` rewritten, holes included; coarser than resolution, and `fresh_name` keeps it safe.
+/// `entry` with every identifier spelled `from`, but the one at `except`, rewritten, holes included; coarser than resolution, and `fresh_name` keeps it safe.
 fn rename(
     entry: &str,
     from: &str,
     to: &str,
+    except: Option<u32>,
     request: &CompilerRequest,
     db: &RootDatabase,
 ) -> Result<String, CompilerError> {
@@ -1200,6 +1307,7 @@ fn rename(
         request.work(1)?;
         if token.kind != TokenKind::Ident
             || !text_eq(request.control(), token.span.text(entry), from)?
+            || except == Some(token.span.start)
         {
             continue;
         }

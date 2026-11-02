@@ -1319,6 +1319,49 @@ fn a_failed_entry_gives_back_the_name_it_took() {
 }
 
 #[test]
+fn a_name_written_again_reads_what_held_it() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "let x = 1");
+    printed(&mut repl, "let x = x + 1");
+    assert_eq!(printed(&mut repl, "x"), "2\n");
+    let source = repl.source().unwrap();
+    assert!(source.contains("let x1 = 1"), "{source}");
+    assert!(source.contains("let x = x1 + 1"), "{source}");
+
+    let report = rejected(&mut repl, "let x = x + nowhere");
+    assert!(report.contains("unknown-name"), "{report}");
+    let report = panicked(&mut repl, "let x = x / 0");
+    assert!(report.contains("division by zero"), "{report}");
+    assert_eq!(printed(&mut repl, "x"), "2\n");
+    assert!(repl.source().unwrap().contains("let x = x1 + 1\n"));
+}
+
+#[test]
+fn a_function_takes_the_name_from_a_local() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "let y = 1");
+    printed(&mut repl, "print(\"{y}\")");
+    let report = rejected(&mut repl, "fn y() -> Int { nowhere }");
+    assert!(report.contains("unknown-name"), "{report}");
+    assert_eq!(printed(&mut repl, "y"), "1\n");
+
+    printed(&mut repl, "fn y() -> Int { 7 }");
+    assert_eq!(printed(&mut repl, "y()"), "7\n");
+    let source = repl.source().unwrap();
+    assert!(source.contains("let y1 = 1"), "{source}");
+    assert!(source.contains("{y1}"), "{source}");
+    assert_eq!(printed(&mut repl, "y1"), "1\n");
+
+    printed(
+        &mut repl,
+        "if true {\n    let inner = 1\n    print(\"{inner}\")\n}",
+    );
+    printed(&mut repl, "fn inner() -> Int { 3 }");
+    assert_eq!(printed(&mut repl, "inner()"), "3\n");
+    assert!(repl.source().unwrap().contains("let inner = 1"));
+}
+
+#[test]
 fn a_shown_value_leaves_a_binding_of_the_generated_name_alone() {
     let mut repl = Repl::new();
     printed(&mut repl, "let _result1 = 5");
