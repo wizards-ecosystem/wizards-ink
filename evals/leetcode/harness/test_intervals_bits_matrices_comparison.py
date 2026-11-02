@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 import interval_bit_matrix_oracles as oracle
+from retained import needs_retained
 
 
 class TransportTests(unittest.TestCase):
@@ -150,6 +151,7 @@ class InventoryTests(unittest.TestCase):
         return json.loads((Path(__file__).resolve().parents[1] /
                            "comparisons/intervals-bits-matrices/cases.json").read_bytes())
 
+    @needs_retained
     def test_inventory_covers_every_problem_with_small_maximum_and_native_cases(self):
         rows = oracle.cases(self.document())
         self.assertEqual({row["problem"] for row in rows}, set(oracle.IDS))
@@ -159,6 +161,7 @@ class InventoryTests(unittest.TestCase):
                 with self.subTest(problem=problem, prefix=prefix):
                     self.assertTrue(any(row["name"].startswith(f"{prefix}-{problem}-") for row in rows))
 
+    @needs_retained
     def test_unknown_inventory_fields_and_altered_native_payloads_are_refused(self):
         for mutation in (lambda d: d.update(ignored=True), lambda d: d.update(schema=True),
                          lambda d: d["small_domains"].pop(), lambda d: d["maximum_domains"].reverse(),

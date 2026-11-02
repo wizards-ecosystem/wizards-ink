@@ -2,6 +2,9 @@
 
 # Running and reconciling the recovered suite
 
+The comparison tools read JSON kept at the evidence tag; [restore it](../README.md#retained-evidence)
+before running them.
+
 The [eight-array comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/arrays/README.md) and
 [seventeen numeric sequence comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/numeric-sequences/README.md)
 and [seventeen text comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/text-algorithms/README.md), plus

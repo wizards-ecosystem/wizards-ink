@@ -21,6 +21,8 @@ test("the route manifest covers every audited Markdown source", async () => {
   assert.ok(audited.includes("site/README.md"));
   assert.match(exclusionReason("site/README.md"), /loaded directly/);
   assert.match(exclusionReason("inbox_notes/batch5-website.md"), /prompt/);
+  assert.match(exclusionReason("evals/leetcode/README.md"), /evaluation/);
+  assert.equal(exclusionReason("evals/leetcode/REPORT.md"), undefined);
   assert.ok(
     routes.some(
       (entry) =>

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import array_oracles as oracle
 import compare_arrays as comparison
+from retained import needs_retained
 
 
 class ArrayOracles(unittest.TestCase):
@@ -34,6 +35,7 @@ class ArrayOracles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 oracle.validate_input(problem, numbers, parameter, original=False)
 
+    @needs_retained
     def test_cases_reject_missing_domains_and_unknown_schema_fields(self):
         document = json.loads((comparison.ARRAYS / "cases.json").read_text(encoding="utf-8"))
         for change in (lambda x: x.update(schema=True),
@@ -89,6 +91,7 @@ class ArrayOracles(unittest.TestCase):
         with self.assertRaises(ValueError):
             oracle.materialize({"kind": "future"})
 
+    @needs_retained
     def test_inventory_preserves_every_original_maximum(self):
         contract, selected = comparison.inventory()
         self.assertEqual(contract["denominator"], 150)
@@ -97,6 +100,7 @@ class ArrayOracles(unittest.TestCase):
             self.assertTrue(any(x["problem"] == problem and len(x["numbers"]) == bounds[1]
                                 and x["domain"] == "original" for x in selected))
 
+    @needs_retained
     def test_top_k_covers_absolute_distinct_and_result_maximum(self):
         _, selected = comparison.inventory()
         maximum = next(x for x in selected if x["name"] == "top-k-full-absolute-cardinality")

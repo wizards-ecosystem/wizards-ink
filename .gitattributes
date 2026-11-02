@@ -7,7 +7,6 @@
 
 # Retained evidence keeps the exact bytes addressed by its recorded hashes.
 evals/agents/retained/** -text
-evals/leetcode/results/** -text
 evals/leetcode/problems/catalog.json -text
 evals/leetcode/problems/manifest.json -text
 benchmarks/scale/gate-2026-10-10.json -text

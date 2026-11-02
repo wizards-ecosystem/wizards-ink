@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import compare_arrays as comparison
 import text_algorithm_oracles as oracle
+from retained import needs_retained
 
 
 class ScalarWireTests(unittest.TestCase):
@@ -272,6 +273,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
                         comparison.load_builds(path, {}, "text-algorithms")
                     execution.assert_not_called()
 
+    @needs_retained
     def test_original_function_and_enum_regions_are_bound(self):
         contract = comparison.load_contract(family="text-algorithms")
         bindings = comparison.check_drivers(contract, "text-algorithms")
@@ -293,6 +295,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comparison.assess(selected, text, "text-algorithms")
 
+    @needs_retained
     def test_text_case_schema_and_recipe_fields_are_closed(self):
         document = json.loads((comparison.TEXT_ALGORITHMS / "cases.json").read_text())
         for mutate in (lambda x: x.update(schema=True), lambda x: x.update(unknown=True),
@@ -302,6 +305,7 @@ class RunnerTextBoundaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 oracle.cases(bad)
 
+    @needs_retained
     def test_native_diagnostic_population_is_fixed_and_not_a_full_native_pass(self):
         document = json.loads((comparison.TEXT_ALGORITHMS / "cases.json").read_text())
         bad = copy.deepcopy(document)

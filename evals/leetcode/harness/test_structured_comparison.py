@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 
 import structured_oracles as oracle
+from retained import needs_retained
 
 
 class DomainAndRepresentationTests(unittest.TestCase):
@@ -124,6 +125,7 @@ class InventoryTests(unittest.TestCase):
         return json.loads((Path(__file__).resolve().parents[1] /
                            "comparisons/structured-algorithms/cases.json").read_bytes())
 
+    @needs_retained
     def test_compact_inventory_consumes_full_maxima_and_fixed_native_inputs(self):
         rows = oracle.cases(self.document())
         self.assertEqual({row["problem"] for row in rows}, set(oracle.IDS))
@@ -131,6 +133,7 @@ class InventoryTests(unittest.TestCase):
         self.assertTrue(all(any(row["name"].startswith(f"maximum-{problem}-") for row in rows)
                             for problem in oracle.IDS))
 
+    @needs_retained
     def test_unknown_inventory_fields_and_altered_native_payloads_are_refused(self):
         for mutation in (lambda d: d.update(ignored=True), lambda d: d.update(schema=True),
                          lambda d: d["small_domains"].pop(),

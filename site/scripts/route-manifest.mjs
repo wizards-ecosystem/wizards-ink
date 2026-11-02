@@ -150,8 +150,12 @@ const excludedExact = new Map([
 const excludedPrefixes = [
   ["crates/", "crate-local package documentation remains on GitHub"],
   [
-    "evals/",
-    "retained release-evaluation inputs and evidence stay in the repository",
+    "evals/leetcode/results/",
+    "ignored runner output and evidence restored from its tag",
+  ],
+  [
+    "evals/leetcode/comparisons/",
+    "comparison programs; any Markdown here is ignored output",
   ],
   ["generated/runs/", "generated run logs remain repository evidence"],
   [
@@ -179,6 +183,20 @@ const auditSkippedPrefixes = [
   "site/src/content/docs/canonical/",
   "site/src/generated/",
 ];
+
+for (const name of [
+  "evals/agents/README.md",
+  "evals/backend-artifact-store/README.md",
+  "evals/leetcode/AUTHORING.md",
+  "evals/leetcode/README.md",
+  "evals/leetcode/harness/README.md",
+  "evals/predictability/README.md",
+  "evals/predictability/answer-key.md",
+  "evals/predictability/protocol.md",
+  "evals/predictability/reader-sheet.md",
+]) {
+  excludedExact.set(name, "evaluation instructions stay with their inputs");
+}
 
 const basePathSegment = /^[A-Za-z0-9._~-]+$/;
 

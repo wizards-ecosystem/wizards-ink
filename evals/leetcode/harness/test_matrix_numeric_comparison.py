@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import compare_arrays as comparison
 import matrix_numeric_oracles as oracle
+from retained import needs_retained
 
 
 class FixedInventoryTests(unittest.TestCase):
@@ -17,11 +18,13 @@ class FixedInventoryTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "comparisons/matrix-numeric-algorithms/cases.json"
         return json.loads(path.read_bytes())
 
+    @needs_retained
     def test_actual_compact_inventory_admits_all_domains_and_fixed_diagnostics(self):
         selected = oracle.cases(self.document())
         self.assertEqual({v["problem"] for v in selected}, set(oracle.IDS))
         self.assertEqual(len([v for v in selected if v["native_diagnostic"]]), 17)
 
+    @needs_retained
     def test_altered_lawful_native_input_is_refused(self):
         document = self.document()
         changed = next(v for v in document["cases"] if v["name"] == "lc136-native-primary-example")
@@ -29,6 +32,7 @@ class FixedInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             oracle.cases(document)
 
+    @needs_retained
     def test_inventory_unknown_fields_schema_and_nonprimary_cases_are_refused(self):
         for mutate in (lambda d: d.update(ignored=True), lambda d: d.update(schema=True),
                        lambda d: d["cases"][0].update(domain="extension"),
@@ -42,6 +46,7 @@ class FixedInventoryTests(unittest.TestCase):
 
 
 class RunnerBoundaries(unittest.TestCase):
+    @needs_retained
     def test_real_family_dispatch_consumes_the_selected_inventory(self):
         with patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(comparison.main(["--inventory", "--family", "matrix-numeric-algorithms"]), 0)
@@ -50,6 +55,7 @@ class RunnerBoundaries(unittest.TestCase):
         self.assertEqual(document["denominator"], 150)
         self.assertEqual(document["selected"], 17)
 
+    @needs_retained
     def test_all_original_solver_and_helper_regions_are_preserved(self):
         contract = comparison.load_contract(family="matrix-numeric-algorithms")
         self.assertEqual(len(comparison.check_drivers(contract, "matrix-numeric-algorithms")), 69)
@@ -62,6 +68,7 @@ class RunnerBoundaries(unittest.TestCase):
                 count += 1
         self.assertEqual(count, 25)
 
+    @needs_retained
     def test_stale_contract_helper_and_full_region_hashes_are_refused(self):
         document = comparison.load_contract(family="matrix-numeric-algorithms")
         for mutate in (lambda d: d.update(family="text-algorithms"),
@@ -109,6 +116,7 @@ class RunnerBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comparison.assess(selected, text, "matrix-numeric-algorithms")
 
+    @needs_retained
     def test_negative_happy_input_is_refused_before_any_driver_dispatch(self):
         contract = comparison.load_contract(family="matrix-numeric-algorithms")
         document = json.loads((comparison.MATRIX_NUMERIC / "cases.json").read_bytes())

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import build_manifest
 import evidence
+from retained import needs_retained
 
 
 class ReviewTests(unittest.TestCase):
@@ -159,6 +160,7 @@ class ReviewTests(unittest.TestCase):
 
 
 class ScopeIdentityTests(unittest.TestCase):
+    @needs_retained
     def test_all_150_catalog_identities_and_original_predictions_remain_joined(self):
         suite = evidence.SUITE
         catalog_path = suite / "problems" / "catalog.json"

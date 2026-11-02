@@ -41,3 +41,10 @@ desktop.ini
 
 # Evidence kept at the tag evidence-2026-11 (ADR-0174), so a restored copy leaves a clean tree
 /docs/research/
+/evals/leetcode/results/
+/evals/leetcode/findings/
+/evals/leetcode/REPORT.md
+/evals/leetcode/FINDINGS.md
+/evals/leetcode/RESEARCH.md
+/evals/leetcode/comparisons/*/*.json
+/evals/leetcode/comparisons/*/*.md

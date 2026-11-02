@@ -19,7 +19,7 @@ take precedence over an old symptom or an archived author status claim.
    only a `fn main() uses io` that prints does, and `main` is optional.
 3. Read the law before calling something a bug: `docs/spec/*.md` and `wzi explain <code>`.
    A spelling the spec answers is your mistake; fix it and move on.
-4. Do not describe a known finding again. Cite its ID (see `FINDINGS.md`) in the header.
+4. Do not describe a known finding again. Cite its ID (see the [findings index](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md)) in the header.
 5. Preserve required original constraints, assertions and existing workloads. If a
    compiler limitation prevents completion, record the incomplete result and its finding;
    do not reduce the input, omit the assertion or claim that a commented test was run.

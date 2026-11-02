@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import compare_arrays as comparison
 import numeric_sequence_oracles as oracle
+from retained import needs_retained
 
 
 def interval_products(values):
@@ -86,6 +87,7 @@ def exhaustive_answer(problem, values, parameter):
     raise AssertionError(problem)
 
 
+@needs_retained
 class NumericOracles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -274,6 +276,7 @@ class RunnerBoundaries(unittest.TestCase):
                 self.assertEqual(Path(observer["binary"]).name, name)
                 self.assertTrue(observer["pass"])
 
+    @needs_retained
     def test_matrix_family_keeps_numeric_inputs_and_native_boundary(self):
         comparison.family_oracle("matrix-numeric-algorithms")
         contract, selected = comparison.inventory("numeric-sequences")
@@ -284,6 +287,7 @@ class RunnerBoundaries(unittest.TestCase):
         self.assertNotIn("evals/leetcode/harness/matrix_numeric_oracles.py", bindings)
         self.assertEqual(comparison.family_directory("arrays"), comparison.ARRAYS)
 
+    @needs_retained
     def test_text_family_does_not_replace_numeric_inventory_or_diagnostic_population(self):
         comparison.family_oracle("text-algorithms")
         contract, selected = comparison.inventory("numeric-sequences")

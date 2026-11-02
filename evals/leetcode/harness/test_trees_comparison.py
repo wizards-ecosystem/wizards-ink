@@ -6,6 +6,7 @@ import unittest
 
 import tree_oracles as oracle
 from comparison_inputs import tree_wire
+from retained import needs_retained
 
 
 def wire(*trees):
@@ -258,6 +259,7 @@ class InventoryTests(unittest.TestCase):
     def document(self):
         return json.loads((Path(__file__).resolve().parents[1] / "comparisons/trees/cases.json").read_bytes())
 
+    @needs_retained
     def test_inventory_consumes_every_maximum_and_the_frozen_native_inputs(self):
         rows = oracle.cases(self.document())
         self.assertEqual({row["problem"] for row in rows}, set(oracle.IDS))
@@ -268,6 +270,7 @@ class InventoryTests(unittest.TestCase):
                 self.assertTrue(any(row["name"].startswith(f"maximum-{problem}-") for row in rows))
                 self.assertGreaterEqual(sum(row["name"].startswith(f"small-{problem}-") for row in rows), 100)
 
+    @needs_retained
     def test_unknown_fields_and_altered_native_payloads_are_refused(self):
         for mutation in (lambda d: d.update(ignored=True), lambda d: d.update(schema=True),
                          lambda d: d["small_domains"].pop(),
