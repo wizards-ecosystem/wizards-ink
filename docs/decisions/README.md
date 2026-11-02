@@ -2,10 +2,10 @@
 
 Every accepted design decision in Wizzy is recorded here. Format and rules:
 [CONTRIBUTING.md](../../CONTRIBUTING.md). A decision is revisited only by a superseding or
-amending ADR citing new evidence. The [foundation matrix](../research/foundation-law-matrix.md)
+amending ADR citing new evidence. The [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md)
 indexes every current/superseded edge and its implementation evidence; neither a newer
 date nor untracked prose silently wins. Records 0125 to 0136 reconcile the law with the
-owner-approved [source program](../research/archive/godfile-2026-09-03.md); where an old
+owner-approved [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md); where an old
 record's own revisit trigger did not fire, the new record says so and cites the owner
 decision instead.
 
@@ -295,7 +295,7 @@ does not learn the rejection without its reversal.
 
 ### Refused unless identity-level evidence changes
 
-The retired [source program](../research/archive/godfile-2026-09-03.md) section 8 closes these
+The retired [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) section 8 closes these
 outright. Each is bound to the record that refuses it. The only reopen condition any of
 them has is the one constitution item 16 of
 [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) allows: a

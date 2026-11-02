@@ -26,7 +26,7 @@ x + try parse(b) + c         // is x + try (parse(b) + c)
 
 [07 — Errors](../spec/07-errors.md) printed the first line as its worked example while the
 compiler rejected it, which is how the mismatch was found
-([the generated corpus](../../generated/runs/2026-08-24-opus-5.md)). The second shape was
+([the generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md)). The second shape was
 written down nowhere.
 
 The reach is entirely dead space. No binary operator in Wizzy accepts a `Result` on either

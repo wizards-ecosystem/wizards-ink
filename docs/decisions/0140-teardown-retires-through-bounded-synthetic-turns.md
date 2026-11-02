@@ -114,7 +114,7 @@ counter needs to record an exception.
 >   `unbudgeted_drained` and `max_deferred_batch` per workload; its 2026-09-23 run in
 >   [RESULTS.md](../../benchmarks/memory/RESULTS.md) shows `unbudgeted_drained` falling to 0
 >   in `alloc_churn`, `green_fanout` and `deep_drop` because of this record, and every counter
->   set in [gate-2026-09-27.json](../../benchmarks/memory/gate-2026-09-27.json) has it at 0.
+>   set in [gate-2026-09-27.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/memory/gate-2026-09-27.json) has it at 0.
 > - **Native and component boundaries:** native code runs inside the same machine, so its
 >   teardown is this one. A task parked at a yield keeps its native state resident on its
 >   frame ([ADR-0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md),
@@ -123,13 +123,13 @@ counter needs to record an exception.
 >   [`memory.rs`](../../crates/wizc/tests/memory.rs) drops a machine from a host panic while a
 >   child is resident, with and without direct calls in flight, and finds nothing live or
 >   deferred and the next run unaffected
->   ([native cost record](../research/native-cost-2026-09-27.md)). Nothing is deferred in
+>   ([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)). Nothing is deferred in
 >   that test's programs, so it holds the per-turn bound only trivially;
 >   `tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns`
 >   observes it: a resident child's 2,000-deep chain retires through synthetic turns with no
 >   batch above 256 and `unbudgeted_drained` at 0, and the test fails when teardown drains
 >   without the budget; the measured turn count and the budget-bypassed control are the test's
->   row in the [native cost record](../research/native-cost-2026-09-27.md) (note of 2026-10-01).
+>   row in the [native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md) (note of 2026-10-01).
 >   The portable format is unchanged.
 > - **Self-hosting:** none.
 

@@ -50,7 +50,7 @@ Owners are counted by task, not by site:
 - The precise long-term shape is to move send capability into the type system as a linear
   endpoint, letting the existing structural linearity checker enforce one-owner by
   construction and retiring most of the identity dataflow. That direction is researched in
-  [linear channel endpoints](../research/linear-channel-endpoints.md) and is a separate
+  [linear channel endpoints](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/linear-channel-endpoints.md) and is a separate
   decision.
 
 ## Revisit when

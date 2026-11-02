@@ -16,7 +16,7 @@ Rust's postfix `?` is not adopted; `?` stays reserved punctuation.
 Failure points scan down the left edge of a function — readability-first, matching the
 Python-feel goal. Chosen by the language owner after seeing both side by side. Panics
 remain the second channel for bugs, uncatchable and untracked (no `throw` effect — see
-[brief-audit](../research/archive/brief-audit.md) defect 11).
+[brief-audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md) defect 11).
 
 ## Revisit if
 Corpus evidence that long fallible call chains (`try a(try b(try c(x)))`) are common

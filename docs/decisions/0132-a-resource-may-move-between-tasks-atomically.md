@@ -16,7 +16,7 @@
 ## Problem
 
 This record is the transfer decision of the
-[source program](../research/archive/godfile-2026-09-03.md): owner decisions D10 ("Eligible
+[source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md): owner decisions D10 ("Eligible
 linear resources and exclusive capabilities may transfer between tasks atomically;
 ownership and cleanup move") and D11 ("Ordinary data preserves value semantics across
 task boundaries; physical move/copy is an optimization and expensive copies are
@@ -67,7 +67,7 @@ fn audit(name: String) -> Result<Int, String> uses io {
 }
 ```
 
-[docs/research/linear-channel-endpoints.md](../research/linear-channel-endpoints.md)
+[docs/research/linear-channel-endpoints.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/linear-channel-endpoints.md)
 records the alternative of making the channel itself linear, with the four questions it
 leaves open.
 
@@ -135,7 +135,7 @@ change is an edit and not a search:
   worker, so every service that owns a connection per request is written around the
   language instead of in it. The bound was doing a job ADR-0071 never asked of it.
 - Linear channel endpoints as the default surface: researched in
-  [linear-channel-endpoints.md](../research/linear-channel-endpoints.md) and rejected
+  [linear-channel-endpoints.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/linear-channel-endpoints.md) and rejected
   in the [decisions index](README.md) because the endpoint-transfer analysis did not
   ship, changed the specified shared-channel model, and would not close task-result
   identity cycles. It also makes the channel the linear thing when the payload is, which
@@ -205,7 +205,7 @@ already what the language means by a resource: ADR-0082 made linearity structura
 `Option<File>` needs no special case, and this record extends the same fold across the
 one boundary it stopped at. A task boundary is not a new kind of place; it is a place
 whose owner is another task. The literature route of moving ownership between concurrent
-parties is the same one the [endpoints research](../research/linear-channel-endpoints.md)
+parties is the same one the [endpoints research](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/linear-channel-endpoints.md)
 cites (linear pi-calculus, session types, Rust's move-only `oneshot::Sender`), and the
 industry route of Rust's `Send` is the closest prior art: a derived property that says
 what may cross, with the move already meaning what it means everywhere else. This record

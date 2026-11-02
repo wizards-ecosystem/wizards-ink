@@ -75,10 +75,10 @@ closed set. Self-hosting uses the same finite declarations and transfer rules.
 
 This representation correction is `implemented` for ADR-0145 migration step 5 in M1.
 Its focused producer, validator and runtime controls are `tested` in the
-[WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls).
+[WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-erased-dictionary-call-controls).
 Corrected corpus and portable checks, runtime-counter equality and measured
 declaration-pool and validator costs are `tested` in
-[the final semantic-oracle record](../research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
+[the final semantic-oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md#2026-10-09-corrected-stage-5-corpus-and-measured-costs).
 The documented revision's integration outcome is retained separately.
 Source syntax and accepted interface semantics do not change; pinned source projects
 keep their meanings. Bytecode consumers must handle the explicit callee before accepting

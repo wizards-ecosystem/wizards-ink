@@ -22,7 +22,7 @@
 > [ADR-0069](0069-float-order-agrees-with-equality.md).
 
 ## Problem
-A six-report adversarial research pass ([docs/research/](../research/README.md)) was run
+A six-report adversarial research pass ([docs/research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md)) was run
 over every decided pillar before implementation. It confirmed all core directions and
 surfaced specification gaps, superseded algorithms, and hidden contradictions. This ADR
 records the resulting amendments in one place; the normative text lives in the updated
@@ -70,7 +70,7 @@ backtraces. Wasm: RC-in-linear-memory always (WasmGC is the wrong model); VM-on-
 green threads need nothing from Wasm; AOT-Wasm gated on stack-switching.
 
 > **Correction, 2026-09-07:** the frame-limited reuse paper is ICFP 2022, not OOPSLA
-> 2022 ([frontier integration record](../research/frontier-review-integration-2026-09-07.md#source-verification));
+> 2022 ([frontier integration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/frontier-review-integration-2026-09-07.md#source-verification));
 > the amendment is unchanged.
 
 **Value semantics (amends ADR-0003)** — **Inout paths**: `&xs[i]`, `&p.pos.x`, `&m[k]`
@@ -136,7 +136,7 @@ fits → MCP server → allowed_effects → possible_tokens last.
 
 ## Rationale
 Every amendment traces to a specific finding with primary sources — see the six reports
-in [docs/research/](../research/README.md). Directions were confirmed; what changed is
+in [docs/research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md). Directions were confirmed; what changed is
 wording that was unsound (OS-thread confinement), algorithms that were superseded
 (original Perceus reuse), semantics that were undefined (cancellation, map order, NaN),
 and promises that needed honest boundaries (effect syntax at data boundaries; manifest

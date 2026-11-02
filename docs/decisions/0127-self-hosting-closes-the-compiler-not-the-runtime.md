@@ -6,7 +6,7 @@
 
 ## Problem
 
-Owner decision D04 in the [source program](../research/archive/godfile-2026-09-03.md) reads:
+Owner decision D04 in the [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) reads:
 "Progressive self-hosting: Rust stage 0; production compiler and tools in Wizzy; small
 foreign runtime substrate may remain." Constitution item 12 says the same thing with the
 substrate named: "A small Rust, assembly, platform, allocator, scheduler, or
@@ -55,7 +55,7 @@ repository. [crates/wizc/tests/selfhost.rs](../../crates/wizc/tests/selfhost.rs)
 checking clean and in canonical form on every run, and runs its own tests on both backends
 in the nightly gate.
 
-The [module ergonomics record](../research/module-ergonomics-at-scale-2026-09-02.md)
+The [module ergonomics record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/module-ergonomics-at-scale-2026-09-02.md)
 measured the rehearsal at that scale: 254 of 343 cross-module qualifications, 74 percent,
 were removable under [ADR-0093](0093-an-import-may-name-a-type.md), and nowhere in the
 program did the decided rules fail to express what a compiler needs. The

@@ -31,7 +31,7 @@ answers pull in different directions.
   literally beside the open default, a fresh `wzi add` may block a build while `wzi run`
   never asks anything, and no record says which is the rule and which is the example.
 - No document says whether a package may run code during a build. The godfile's
-  constitution ([research/godfile-2026-09-03.md](../research/archive/godfile-2026-09-03.md),
+  constitution ([research/godfile-2026-09-03.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md),
   non-goals) refuses "arbitrary package install scripts", and nothing in `docs/` did
   before it.
 - The 2026-09-02 capability-runtime assessment stated the constraint any answer has to
@@ -167,7 +167,7 @@ presented as answering "is it what it was".
 - Default deny with interactive prompts on `wzi run`. This is the permission ceremony
   beginners learn to click through: [design/authority.md](../design/authority.md) cites
   Android's measured grant rate of about 84% with nothing read, and
-  [research/authority.md](../research/authority.md) records Deno's users defaulting to
+  [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md) records Deno's users defaulting to
   `--allow-all` because nothing told them what a program needed. A prompt at launch
   teaches the reflex that makes every later diff worthless, and it makes the first
   impression of the language a dialog box. The checked need already tells the launch what
@@ -246,7 +246,7 @@ it has to be recorded because no later check can revoke what already ran. Open a
 sealed at build, is the same principle: authority is granted where the evidence for it
 exists.
 
-The prior art is the failure catalog in [research/authority.md](../research/authority.md).
+The prior art is the failure catalog in [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md).
 WASI's machine-derived import list is the model for the build-plugin declaration; Capsicum
 says entry-point provisioning has to be the native idiom, which is why the open mode is the
 one with no flags; Deno's `--allow-all` habit is what a prompt produces when the tool

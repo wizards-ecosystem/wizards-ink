@@ -16,7 +16,7 @@ Manifests are already derived per package ([design/authority.md](../design/autho
 which means Wizzy can answer a question no other ecosystem can: *a patch release that
 gains network access cannot be labelled a patch release.* Nothing decided that it should.
 
-A 2026-08 search found neither of two things ([review](../research/archive/review-2026-08-24.md) — a
+A 2026-08 search found neither of two things ([review](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/review-2026-08-24.md) — a
 search, not a proof of absence): published effect-aware or capability-aware semantic
 versioning — "a minor bump that silently gains network access is a breaking change"
 turned up in no paper and no tool — and any proof-carrying diff line. The rule below is

@@ -1,7 +1,7 @@
 # ADR-0136: Six ergonomic changes close the syntax faucet
 
 - Status: accepted
-- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms landed as one M1 package on the tree walker, VM and native tier, with the catalogue claim checks reconciled ([record](../research/m1-surface-completion-2026-10-15.md)); the rehearsal rewrote its one match-or-break loop with `while let`, since it had no queue or channel drains. `for` does not consume an `Iterator` conformer: the consuming form is `while let` over `next()`, and the faucet stays closed.
+- Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms landed as one M1 package on the tree walker, VM and native tier, with the catalogue claim checks reconciled ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)); the rehearsal rewrote its one match-or-break loop with `while let`, since it had no queue or channel drains. `for` does not consume an `Iterator` conformer: the consuming form is `while let` over `next()`, and the faucet stays closed.
 - Superseded in part on 2026-10-23 by [ADR-0164](0164-a-query-reads-its-receiver.md): the `read` parameter mode, the owner decision with an accepted program that G-055 requires of an exception
 - Date: 2026-09-04
 - Supersedes: [ADR-0052](0052-imports-name-their-binding.md) decision (mandatory `as`)
@@ -19,7 +19,7 @@
 
 ## Problem
 
-Owner decision D17 in the [source program](../research/archive/godfile-2026-09-03.md) lands
+Owner decision D17 in the [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) lands
 "one six-part pre-freeze ergonomics package: two-phase `inout` calls, optional import
 aliases, `if let`/`while let`, labeled enum payloads, struct copy-with-changes, and
 ordering chains", and G-055 closes the syntax faucet behind it. Each part collides with a
@@ -92,7 +92,7 @@ form needs its one layout stated, or the freeze covers a form with no canonical 
   candidates.pop_front() }`, twice in one function.
 - [generated/selfhost/](../../generated/selfhost/): three `import ast as ast` clauses beside
   twenty deliberate renames, measured in the
-  [module-ergonomics record](../research/module-ergonomics-at-scale-2026-09-02.md).
+  [module-ergonomics record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/module-ergonomics-at-scale-2026-09-02.md).
 - The channel drain [ADR-0061](0061-loops-and-matching-stand.md) itself records, five lines
   of `loop { match inbox.receive() { Some(msg) => handle(msg) None => break } }`.
 
@@ -235,7 +235,7 @@ touches no deliberate rename.
 ## Acceptance
 
 research gate: the per-item acceptance lists of G-040 through G-045 in the
-[source program](../research/archive/godfile-2026-09-03.md), landed as tests at M1: parser,
+[source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md), landed as tests at M1: parser,
 checker, Core, tree-walker, VM, native, formatter, and query tests for two-phase calls,
 including panic and cancellation during argument evaluation; the rename, hover,
 completion, module-file rename, case, collision, and rejected-import cases for aliases;

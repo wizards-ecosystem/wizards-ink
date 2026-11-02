@@ -9,7 +9,7 @@
   framing; decisions 2, 4, and 5 stand)
 
 ## Problem
-The 2026 alignment audit ([research/alignment.md](../research/archive/alignment.md)) framed
+The 2026 alignment audit ([research/alignment.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/alignment.md)) framed
 incumbent-following adoption risk as existential and left the strongest academic
 directions as "watch items." The language owner rejected that framing: **Wizzy is a
 state-of-the-art, theoretically grounded language built on current academic research,

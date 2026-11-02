@@ -6,7 +6,7 @@
   interface versus positional structural function values)
 
 ## Problem
-The research pass ([research/syntax-tooling.md](../research/syntax-tooling.md)) found a
+The research pass ([research/syntax-tooling.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/syntax-tooling.md)) found a
 real grammar defect the spec was silent on: with brace construction
 (`Point { x: 1, y: 2 }`), `if p { }` is ambiguous — is `{ }` the if-body or a struct
 literal completing the condition? Every brace-syntax language must resolve this (Rust

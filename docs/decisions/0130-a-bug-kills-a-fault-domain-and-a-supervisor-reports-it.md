@@ -21,7 +21,7 @@ panic, cancellation, and termination through one shielded unwind, and
 produces code 1."
 
 The line is right and the ending is wrong for one class of program. The godfile's owner
-decision D07 ([godfile](../research/archive/godfile-2026-09-03.md), section 4) reads: "Add
+decision D07 ([godfile](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md), section 4) reads: "Add
 explicit supervised fault domains; no general panic catching and no resuming a failed
 stack." Constitution item 9 states the identity commitment behind it: "Expected failure
 is data; bugs kill a fault domain. Recoverable failure uses `Result`. A panic never

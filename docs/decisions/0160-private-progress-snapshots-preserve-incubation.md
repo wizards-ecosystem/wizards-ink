@@ -15,7 +15,7 @@ as a baseline creator needs a precise exception for this limited distribution.
 
 ## Program
 
-The [progress record](../research/progress-release-2026-10-11.md) accompanies
+The [progress record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) accompanies
 `progress-2026-10-11`: consolidated Git source, retained qualification and an attached
 manifest naming the final commit and asset digests. It distributes no supported
 toolchain binary and introduces no language level or versioned acceptance contract.

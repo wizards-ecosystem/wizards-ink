@@ -10,7 +10,7 @@
 > binary heap over List with logarithmic push/pop. The costs are retained queue storage,
 > indirect set semantics, and user-maintained machinery—not inability to express the
 > bounds. Set and Deque remain accepted; whether Heap belongs in the prelude remains an
-> evidence question. See the [foundation audit](../research/archive/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
+> evidence question. See the [foundation audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
 
 ## Problem
 

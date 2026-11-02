@@ -25,9 +25,9 @@ measured.
 
 The regular 100K workload of [benchmarks/scale/run.ps1](../../benchmarks/scale/run.ps1),
 100,885 generated lines. Revision `0476ae39` opened it in 4.691174300 s on the desktop on
-2026-10-10 ([gate-2026-10-10.json](../../benchmarks/scale/gate-2026-10-10.json)) and in
+2026-10-10 ([gate-2026-10-10.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-10.json)) and in
 6.957065999 s on the laptop on 2026-10-29
-([gate-2026-10-29-0476ae39.json](../../benchmarks/scale/gate-2026-10-29-0476ae39.json)),
+([gate-2026-10-29-0476ae39.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-29-0476ae39.json)),
 each started from an idle host after a settle interval, with the release profile and
 `rustc 1.97.1`; RESULTS.md states the conditions of both runs. On 2026-10-25, asked how
 the quiet-host measurements should run, the owner chose the option "Move reference to

@@ -22,7 +22,7 @@ This is new evidence against the earlier combination of numeric equality and IEE
 `totalOrder`: the two rules were each specified, but their violation of Wizzy's recorded
 `Ord`-implies-`Eq` law had not been tested together. The reproducer and implementation
 finding are recorded in the
-[foundation audit](../research/archive/audit-2026-08-26-foundations.md#r04-floats-ord-and-eq-disagree);
+[foundation audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/audit-2026-08-26-foundations.md#r04-floats-ord-and-eq-disagree);
 the corresponding scalar, aggregate, stable-sort, and backend regression is
 [`one_order_for_the_whole_language-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi).
 

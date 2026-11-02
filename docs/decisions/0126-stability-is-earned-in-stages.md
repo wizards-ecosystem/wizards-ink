@@ -17,7 +17,7 @@
 
 ## Problem
 
-Owner decision D18 in the [source program](../research/archive/godfile-2026-09-03.md) is
+Owner decision D18 in the [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) is
 "Use staged stability. Keep the repository private through focused incubation; declare an
 internal Foundation Baseline; self-host; then open the repository and ship the first
 polished public preview together." Its section 3 opens with the sentence this record

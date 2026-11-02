@@ -12,7 +12,7 @@ parameters, and `resource` — and the four disagreed about what may appear ther
 
 [04](../spec/04-expressions-and-control-flow.md) specified `for` binder destructuring for
 `Map` only. The compiler destructures anything, and
-[the generated corpus](../../generated/runs/2026-08-24-opus-5.md) contains two programs
+[the generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md) contains two programs
 depending on that. Parameters were names only, so a closure receiving a tuple had to
 destructure on its first line. And nothing anywhere defined **irrefutable**, which is the
 word the whole rule turns on.

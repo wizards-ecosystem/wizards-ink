@@ -15,7 +15,7 @@
 
 ## Problem
 
-Owner decision D09 in the [godfile](../research/archive/godfile-2026-09-03.md) reads: "Ordinary
+Owner decision D09 in the [godfile](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) reads: "Ordinary
 heap remains acyclic; owned graph/arena domains with typed handles are a committed
 first-class model." Constitution item 6 states the same thing as law: "Ordinary Wizzy
 values remain a DAG reclaimed by optimized RC. Cyclic and identity-rich structures use a

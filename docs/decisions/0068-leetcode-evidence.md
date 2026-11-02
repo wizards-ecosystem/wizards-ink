@@ -8,7 +8,7 @@
 > over List can meet logarithmic push/pop bounds. The catalogue must distinguish a bound
 > that is inexpressible, a structure users can implement, and a structure frequent and
 > error-prone enough to standardize. The catalogue decision remains accepted. See the
-> [foundation audit](../research/archive/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
+> [foundation audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
 
 ## Problem
 
@@ -18,7 +18,7 @@ not teach, and *the language made this hard to say*. It also named a better sour
 ruled it out:
 
 > **An adversarial corpus written by a non-decider.** Closest to the method that produced
-> [research/](../research/) and effective for the same reason. It needs a second person, and
+> [research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) and effective for the same reason. It needs a second person, and
 > the project does not have one. If it acquires one, this is what they should do first.
 
 There is a second defect in the generated channel, unrelated to authorship. A model writing

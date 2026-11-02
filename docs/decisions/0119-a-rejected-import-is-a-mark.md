@@ -121,4 +121,4 @@ wrong `uses` clause does.
 `an_implicit_binding_answers_every_query_like_a_written_one` with the premise inverted: an
 implicit binding answers every query like a written one. A rejected import is one whose
 path does not resolve, and its mark covers the value and type namespaces alike
-([record](../research/m1-surface-completion-2026-10-15.md)).
+([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)).

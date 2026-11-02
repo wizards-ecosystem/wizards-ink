@@ -16,7 +16,7 @@ Err(e) => return Err(e)      // error[not-an-expression]
 Err(e) => { return Err(e) }  // required
 ```
 
-[The generated corpus](../../generated/runs/2026-08-24-opus-5.md) reported the braces as
+[The generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md) reported the braces as
 friction. The match arm is only where it is noticed; the cause is that three constructs
 which never produce a value are excluded from every position that wants one.
 

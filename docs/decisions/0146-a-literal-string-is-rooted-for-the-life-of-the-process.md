@@ -36,7 +36,7 @@ dropping an immortal handle is a no-op, so each node and its text buffer stay al
 with nothing pointing at them. The scheduled CI `miri` job in `.github/workflows/ci.yml`
 runs `cargo miri test -p wizc --lib --locked interp::` with no `MIRIFLAGS`, and Miri's leak
 check fails it at base `0f3049a` on exactly those two allocations. The
-[batch-6 gate record](../research/archive/batch-6-integration-gate-2026-09-01.md) shows the
+[batch-6 gate record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/batch-6-integration-gate-2026-09-01.md) shows the
 earlier local run passed only with `-Zmiri-ignore-leaks`. The owner has refused that flag and
 refused skipping the affected tests. Either one switches off leak detection for all
 interpreter code under the tool that
@@ -288,7 +288,7 @@ order:
 5. Rewrite the runtime-tcb immortal fault scenario as the Lanes interaction states.
 6. Update `docs/design/memory.md` in the two passages quoted above, add the record to the
    decision index, and add it to row F02 of the
-   [foundation law matrix](../research/foundation-law-matrix.md) as extending ADR-0018,
+   [foundation law matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md) as extending ADR-0018,
    ADR-0010 and ADR-0140.
 
 The CI `miri` job is unchanged.
@@ -296,7 +296,7 @@ The CI `miri` job is unchanged.
 > **Scope note, 2026-09-26.** The CI `miri` job has since changed: by the owner's decision of
 > 2026-09-22 it runs the scoped set that `scripts/miri_scope.py` names, which keeps this
 > record's literal tests, instead of every `interp::` test, for the reasons in the
-> [runtime TCB record](../research/runtime-tcb-sanitizers-2026-09-22.md). This note changes
+> [runtime TCB record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime-tcb-sanitizers-2026-09-22.md). This note changes
 > nothing this record decides.
 
 ## Acceptance

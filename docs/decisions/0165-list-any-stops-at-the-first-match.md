@@ -9,7 +9,7 @@
 
 Four recorded algorithm programs need to ask whether a list contains a value satisfying
 a predicate. LC73 needs it in the solver; LC210, LC211 and LC212 need it in their tests.
-[WZA-015](../../evals/leetcode/findings/WZA-015-remaining-library-gaps.md) records the
+[WZA-015](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/findings/WZA-015-remaining-library-gaps.md) records the
 double negation, full counting pass and chained comparisons used instead. The owner
 approved the ordinary `List.any` function and the contract below on 2026-10-23.
 
@@ -23,7 +23,7 @@ mutates the caller's list. The approved spelling is:
 let contains_zero = [3, 0, 7].any(fn(value) { value == 0 })
 ```
 
-The [recorded algorithm findings](../../evals/leetcode/findings/WZA-015-remaining-library-gaps.md)
+The [recorded algorithm findings](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/findings/WZA-015-remaining-library-gaps.md)
 supply the demand; the fixture specifies this addition's behavior.
 
 ## Decision

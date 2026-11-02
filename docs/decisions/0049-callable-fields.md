@@ -21,7 +21,7 @@ g(req)                      // works
 (router.on_get)(req)        // works
 ```
 
-[The generated corpus](../../generated/runs/2026-08-24-opus-5.md) reported it. The entry is
+[The generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md) reported it. The entry is
 the one most likely to get worse rather than stay flat: v0.3 adds effect rows in function
 types ([ADR-0037](0037-surface-forks.md) §4), whose whole purpose is to make stored and
 returned function values idiomatic. It is rare today only because storing functions is rare

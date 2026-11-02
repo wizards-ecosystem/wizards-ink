@@ -19,16 +19,16 @@ start, and kept every other batch row's edge on G-046 a start edge, because G-04
 was still being built. That condition ended when explicit interfaces landed through their
 third stage: declarations, conformance checking, dictionary passing on the tree walker,
 the VM and the native tier, and the eight crucibles as tests
-([record](../research/explicit-interfaces-2026-10-02.md)). What keeps G-046 open is its
+([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md)). What keeps G-046 open is its
 own hold edges, the qualification of G-023, G-024, G-026 and G-028, and the owner's
 declaration. The lane report at `8bcaed7b` listed fourteen rows that each waited on G-046
 and G-031 waiting on G-028, whose remaining acceptance is likewise qualification of an
-implemented spine ([record](../research/compiler-owned-spine-2026-10-02.md)). Read as
+implemented spine ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md)). Read as
 start edges, those edges serialized the whole surface batch behind evidence rows whose
 outcome cannot change the dependent designs. This was the pending owner decision on
 2026-10-11; the owner resolved it by directing that the remaining M1
 implementation proceed, and the
-[completion round](../research/m1-surface-completion-2026-10-15.md) implemented every
+[completion round](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md) implemented every
 dependent row as prototyping under the program map while this record was prepared.
 
 ## Program

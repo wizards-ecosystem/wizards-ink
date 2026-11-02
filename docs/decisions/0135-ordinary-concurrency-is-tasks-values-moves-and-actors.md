@@ -14,7 +14,7 @@
 
 ## Problem
 
-Owner decision D15 in [the godfile](../research/archive/godfile-2026-09-03.md) reads: "Ordinary
+Owner decision D15 in [the godfile](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) reads: "Ordinary
 concurrency is structured tasks + values + moved resources + actors; multicore and
 synchronization power live behind that model." Constitution item 7 fixes the first half
 (structured, colorless, suspension inferred) and item 8 the second: "Programmers spawn
@@ -215,14 +215,14 @@ an actor serializes its own state, so a call on it needs no lock the caller can 
 piece of that is either shipped or one record away, and none of it asks a programmer to
 learn the memory model first. Erlang and Pony show the actor form scaling to the services
 this language targets; Go shows that colorless green tasks over a work-stealing scheduler
-are what production wants ([research/runtime.md](../research/runtime.md)); Swift's actors
+are what production wants ([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)); Swift's actors
 show that ordinary-looking calls on isolated state are teachable. The expert module is
 where the rest goes because real programs do need a counter or a read-mostly index that a
 mailbox round trip makes too slow, and refusing them outright would send those programs to
 native code with no law at all.
 
 The schedule follows the evidence. The memory engine was specified for migration from the
-start ([research/memory.md](../research/memory.md)), which is why the confinement contract
+start ([research/memory.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/memory.md)), which is why the confinement contract
 and the delayed-free allocator are already in the design; what is missing is the scheduler
 that exercises them and the proofs that hold under it. Neither belongs before the preview,
 because the preview's job is a stable foundation and self-hosting, and a multicore

@@ -12,7 +12,7 @@
 ## Problem
 
 Two entries reached the syntax slate from
-[the generated corpus](../../generated/runs/2026-08-24-opus-5.md), both proposing to widen
+[the generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md), both proposing to widen
 control flow.
 
 **The infinite loop reads poorly in scanning code.** A hand-written tokenizer contained five

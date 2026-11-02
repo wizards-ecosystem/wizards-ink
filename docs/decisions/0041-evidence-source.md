@@ -72,7 +72,7 @@ generalizing one program's needs. Recorded as the right v0.3 exercise once the c
 runtime and the standard library's outer ring make a serious program expressible at all.
 
 **An adversarial corpus written by a non-decider.** Closest to the method that produced
-[research/](../research/) and effective for the same reason. It needs a second person, and
+[research/](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/README.md) and effective for the same reason. It needs a second person, and
 the project does not have one. If it acquires one, this is what they should do first.
 
 Generated volume is chosen because it is available now, repeatable, cheap enough to run

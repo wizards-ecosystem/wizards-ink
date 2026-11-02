@@ -1,7 +1,7 @@
 # ADR-0133: An interface is conformed to explicitly
 
 - Status: accepted
-- Amended on 2026-10-10 by [ADR-0158](0158-a-local-interface-argument-owns-its-conformance.md): local nominal interface arguments can establish conformance ownership; `ConvertsTo<Target>` remains the one authority-free error conversion, and `try` converts through it as G-057 ([record](../research/m1-surface-completion-2026-10-15.md)).
+- Amended on 2026-10-10 by [ADR-0158](0158-a-local-interface-argument-owns-its-conformance.md): local nominal interface arguments can establish conformance ownership; `ConvertsTo<Target>` remains the one authority-free error conversion, and `try` converts through it as G-057 ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)).
 - Date: 2026-09-04
 - Supersedes: [ADR-0024](0024-derived-traits.md) decision 4 (user-defined traits satisfied
   structurally by in-scope functions)
@@ -12,7 +12,7 @@
 
 ## Problem
 
-Owner decision D13 in the [source program](../research/archive/godfile-2026-09-03.md) reads:
+Owner decision D13 in the [source program](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) reads:
 "User interfaces use explicit conformance and ordinary UFCS functions; no scope-dependent
 accidental conformance and no Rust-style `impl` blocks." Its change items are G-046
 (explicit user interfaces with UFCS functions) and G-057 (interface-based error conversion),
@@ -53,7 +53,7 @@ that arrives is explicit conformance, and
 [generated/selfhost/](../../generated/selfhost/) is the largest accepted program in the
 tree. Its `checker.wzi` and `evaluator.wzi` dispatch over the same `Expr` and `Stmt` enums,
 which is the shape a trait-bearing language would write as a visitor.
-[The module-ergonomics record](../research/module-ergonomics-at-scale-2026-09-02.md) read
+[The module-ergonomics record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/module-ergonomics-at-scale-2026-09-02.md) read
 that program for abstraction pressure and found none: the two passes "share a subject, not a
 behavior, so a trait would abstract over nothing they actually have in common", and nowhere
 in the rehearsal did derived bounds, function values, `inout` threading, enums, and

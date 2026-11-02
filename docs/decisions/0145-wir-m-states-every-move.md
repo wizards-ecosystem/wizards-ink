@@ -90,7 +90,7 @@ retained state, closure values included, against it (`repl.rs:516-520`). Nothing
 the body found at a retained closure's site expects the captures that closure carries, and a
 missing site is a Rust index panic rather than a refusal.
 
-The [oracle record](../research/semantic-oracles-2026-09-05.md) already lists these as
+The [oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md) already lists these as
 outside the admitted validator properties: "Dynamic capture contents and arity, field or
 element initialization, borrowed-owner validity, owner disposition, scope balance, cleanup
 completeness ... remain outside it" (line 258). Place holes and capture-window containment
@@ -417,7 +417,7 @@ Implementation proceeds in dependency order, with the full gates at every step:
   portable artifact fixture encodes to the same bytes as at the base, and decoding and
   re-encoding each is the identity.
 - Costs are measured on the corpus at the base and after, and recorded in the
-  [oracle record](../research/semantic-oracles-2026-09-05.md): total instructions and
+  [oracle record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md): total instructions and
   interned plan entries (bytecode size); lowering plus ownership-pass time under the declared
   compiler profile (compile time); validator time and peak dataflow state (validation time);
   and VM instructions executed on the retained memory gate. No program in the retained memory

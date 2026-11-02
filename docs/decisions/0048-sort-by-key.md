@@ -9,7 +9,7 @@
 `sort` takes a list and nothing else. `ps.sort(fn(x, y) { ... })` is `error[arity]`, and
 there is no way to sort by a key.
 
-[The generated corpus](../../generated/runs/2026-08-24-opus-5.md) found this independently
+[The generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md) found this independently
 in both generators, and generator A called it *"the one task where the program I shipped is
 meaningfully worse than the program I wanted, and I never found an intended way"*. It is
 the first candidate [ADR-0016](0016-corpus-split-and-gates.md)'s evidence mechanism has

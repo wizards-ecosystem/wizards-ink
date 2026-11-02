@@ -10,7 +10,7 @@
 
 ADR-0147 gives an inserted Release the preceding instruction's resume plan unless the next instruction has a pending-call plan. A call's resume plan describes its caller after argument transfer, while its callee runs. Successful return can restore inout destinations and publish a new linear result. The next instruction's scope plan can therefore differ from that resume plan. Cancellation at the inserted Release needs the returned state.
 
-This is a concrete independent-validation failure, not an observed runtime leak. The unchanged [resources fixture](../../examples/v0.2/resources.wzi) compiles through source checking against frozen producer patch `54cffc717a2f37e7660832d6eab872923c15c0cb0412e6accb91120e979b941e`; the independent bytecode analysis then refuses its emitted plan. The retained diagnostic is `validator-try-scratch-source-diagnosis.log`; [the WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-07-inserted-instructions-after-successful-return) records its exact ownership disagreement.
+This is a concrete independent-validation failure, not an observed runtime leak. The unchanged [resources fixture](../../examples/v0.2/resources.wzi) compiles through source checking against frozen producer patch `54cffc717a2f37e7660832d6eab872923c15c0cb0412e6accb91120e979b941e`; the independent bytecode analysis then refuses its emitted plan. The retained diagnostic is `validator-try-scratch-source-diagnosis.log`; [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-07-inserted-instructions-after-successful-return) records its exact ownership disagreement.
 
 ## Program
 
@@ -52,7 +52,7 @@ Memory retains the existing counted-frame retirement rule. Release eligibility, 
 
 ## Migration status
 
-This corrective decision is **implemented** and **tested** for ADR-0145 step 5. Coupled continuation controls and the corrected corpus, portable, runtime-counter and measured-cost evidence are retained in [the final WIR-M record](../research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence). ADR-0147 step 1 remains a behavior-preserving historical representation step: its bytecode, lookup comparison, 38,107 lookups, 8,233 nonempty plans, 184 entry-parameter exits and realignment counts remain retained evidence of that step. They are not rewritten as evidence of the corrected step-5 rule.
+This corrective decision is **implemented** and **tested** for ADR-0145 step 5. Coupled continuation controls and the corrected corpus, portable, runtime-counter and measured-cost evidence are retained in [the final WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence). ADR-0147 step 1 remains a behavior-preserving historical representation step: its bytecode, lookup comparison, 38,107 lookups, 8,233 nonempty plans, 184 entry-parameter exits and realignment counts remain retained evidence of that step. They are not rewritten as evidence of the corrected step-5 rule.
 
 ## Acceptance
 

@@ -10,7 +10,7 @@
 
 A writeback-place plan describes the caller while its arguments are being evaluated.
 It can name an argument temporary that the callee has consumed by the time a writeback
-fails. The [retained reproduction](../research/wirm-plans-2026-09-22.md#a-retained-place-plan-that-names-a-consumed-temporary)
+fails. The [retained reproduction](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#a-retained-place-plan-that-names-a-consumed-temporary)
 observes exactly this: the return plan is `[3, 0]`, the call's resume plan is `[0]`,
 and register 3 is uninitialized when the VM tries to clean it. Both historical trees
 reach the materialization assertion. This fires ADR-0147's explicit revisit condition.
@@ -92,7 +92,7 @@ Greenfield incubation under ADR-0126. This is the explicit corrective stage at
 ADR-0145 step 5, after step 3's behavior-preserving representation roundtrip. It changes
 no source spelling and does not rewrite the historical step-1 identity evidence.
 The accepted contract is `specified` until its implementation and controls are retained
-in the [WIR-M record](../research/wirm-plans-2026-09-22.md). Acceptance is part of the
+in the [WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md). Acceptance is part of the
 three-stream implementation authorized on 2026-10-07, with the corrective design
 independently reviewed under delegated oversight.
 

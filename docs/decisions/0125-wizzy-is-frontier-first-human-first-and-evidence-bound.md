@@ -37,12 +37,12 @@ assistant with a formatter. Neither is the language being built.
 
 The third framing was an accident of timing. The 2026-08-23 alignment audit gave the
 AI-first compiler row the table's only top mark and said Wizzy had no competition in the
-two places practitioners were asking for. [alignment-2026-09-03.md](../research/alignment-2026-09-03.md)
+two places practitioners were asking for. [alignment-2026-09-03.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/alignment-2026-09-03.md)
 retracted both sentences ten days later, and the retraction was only possible because the
 design center had been stated as human-first all along. A stance that had leaned on the
 AI narrative would have lost its reason to exist with the retraction.
 
-The owner decided the fork in [the godfile](../research/archive/godfile-2026-09-03.md): D01
+The owner decided the fork in [the godfile](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md): D01
 replaces "theory-first, adoption-agnostic" with frontier-first, human-first,
 evidence-bound; D02 fixes the center of gravity in durable backend and userland software
 with the Wizard's OS userland first-class but not exclusive; D03 sells technical leverage,
@@ -65,7 +65,7 @@ front end written in Wizzy, with 47 tests, running on both backends. It exists t
 out whether the language can carry its own compiler, which is a question about power,
 modules at scale, and error handling, and only incidentally about readability.
 
-[alignment-2026-09-03.md](../research/alignment-2026-09-03.md) is the third exhibit: the
+[alignment-2026-09-03.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/alignment-2026-09-03.md) is the third exhibit: the
 document that withdrew the position claims and kept the design, which is exactly the
 behavior an evidence-bound stance requires and a positioning-led one cannot afford.
 
@@ -195,7 +195,7 @@ are the acceptance shape for the M1 and M2 work that carries this into manifests
   `mechanized` result that [ADR-0042](0042-theory-sequencing.md) had already removed from
   every gate, so the stance named a bar nothing waited on; and its position claims, the
   ones the 2026-08-23 audit built on it, were retracted by
-  [alignment-2026-09-03.md](../research/alignment-2026-09-03.md). A stance that has lost
+  [alignment-2026-09-03.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/alignment-2026-09-03.md). A stance that has lost
   both its measure and its market position is not a stance.
 - "AI-native" positioning. [docs/launch/claims.md](../launch/claims.md) forbids the phrase
   before a published eval set, and the 2026-09-03 audit found forty-one languages built

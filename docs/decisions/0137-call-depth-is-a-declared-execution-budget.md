@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-09-05
 - Authority: the owner accepted the complete [dated
-  proposal](../research/guest-depth-budget-2026-09-05.md), recorded separately from its
+  proposal](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-budget-2026-09-05.md), recorded separately from its
   original proposed status
 - Supersedes in part: [ADR-0090](0090-integer-arithmetic-answers-on-request.md), only the
   fixed 4,000-call panic paragraph; numeric operations are unchanged
@@ -16,7 +16,7 @@
 **Implementation status, 2026-09-05 follow-up:** the independent reference and transition
 controls and combined Windows Rust gate pass. Current implementation, validation and
 separate portable-depth evidence are recorded in the
-[runtime record](../research/guest-depth-runtime-2026-09-05.md); platform qualification
+[runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md); platform qualification
 and final integration remain open. Pending labels below belong to the accepted-law
 checkpoint. This status update changes no decision below and declares no G-027, Foundation
 or publication gate held.
@@ -292,7 +292,7 @@ Implementation then proceeds in dependency order:
 
 ## Acceptance
 
-The [retained acceptance plan](../research/guest-depth-budget-2026-09-05.md#acceptance-plan)
+The [retained acceptance plan](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-budget-2026-09-05.md#acceptance-plan)
 names all fourteen controls, exact limits and observations. They are pending, not test
 results: root entry 0/1; four-frame named calls; closures/function values; loops/sequential
 calls; synthetic lawful defaults/constants; transferred resource/inout refusal; saturated

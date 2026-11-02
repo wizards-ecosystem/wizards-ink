@@ -1,6 +1,6 @@
 # ADR-0156: Struct updates start with the base
 
-- Status: accepted; implemented as G-044 on the tree walker, VM and native tier, with the rehearsal witness in `generated/selfhost/src/fold.wzi` ([record](../research/m1-surface-completion-2026-10-15.md))
+- Status: accepted; implemented as G-044 on the tree walker, VM and native tier, with the rehearsal witness in `generated/selfhost/src/fold.wzi` ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) decision 5 and [ADR-0066](0066-one-symbol-one-job.md)
 - Supersedes: [ADR-0050](0050-construction-and-patterns.md), only its prohibition of `..` in construction

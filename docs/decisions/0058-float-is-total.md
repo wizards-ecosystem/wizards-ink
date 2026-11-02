@@ -12,7 +12,7 @@
 ## Problem
 
 `print("{2.0}")` emitted `2` while `0.25` emitted `0.25`, and it was specified nowhere.
-[The generated corpus](../../generated/runs/2026-08-24-opus-5.md) records a generator
+[The generated corpus](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/generated/runs/2026-08-24-opus-5.md) records a generator
 finding it in its own output and *"could not have predicted it"*. In a language where `Int`
 and `Float` never mix implicitly, printing a `Float` indistinguishably from an `Int` makes
 output quietly wrong.

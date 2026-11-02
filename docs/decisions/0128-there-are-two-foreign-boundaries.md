@@ -12,7 +12,7 @@
 
 ## Problem
 
-Owner decision D05 in the [godfile](../research/archive/godfile-2026-09-03.md) reads: "Two foreign
+Owner decision D05 in the [godfile](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) reads: "Two foreign
 boundaries: capability-enforced Wasm components and trusted generated native C-ABI
 bindings." Constitution item 11 states the same commitment as identity: "Wasm components
 provide portable, isolated, capability-enforced composition. A native C-ABI boundary
@@ -64,7 +64,7 @@ over the standard library's outer ring ([ADR-0028](0028-stdlib-scope.md)). The s
 stops at `std.http` and `std.json` because that is where the standard library stops. A
 service that stores anything needs SQLite; one that ships anything compressed needs zstd;
 one that runs on the Wizard's OS needs the platform's handle ABI, which
-[OS-userland study](../research/archive/os-userland-study-2026-09-04.md#1-why-this-is-a-candidate-at-all) section 1 describes.
+[OS-userland study](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/os-userland-study-2026-09-04.md#1-why-this-is-a-candidate-at-all) section 1 describes.
 Under ADR-0026 each of those is reachable only after being compiled to a component, and
 none of them ships that way.
 

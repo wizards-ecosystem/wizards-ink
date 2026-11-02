@@ -26,7 +26,7 @@ most frequent moment, and repeating a declaration's fixed cost once per row.
 ## Program
 
 The gate is the program, as it is for the other process records. The G-025 declaration,
-[milestone-declarations-2026-09-22.md](../research/milestone-declarations-2026-09-22.md),
+[milestone-declarations-2026-09-22.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-09-22.md),
 is the worked case above, and `the_check_tiers_agree_with_their_record` in
 `crates/wizc/tests/law.rs` holds `AGENTS.md` and `CONTRIBUTING.md` to this record.
 
@@ -50,7 +50,7 @@ owner declares rows in batches from runs already retained.** Four tiers, owned b
 > **Scope note, 2026-10-04.** The scheduled jobs include `ci.yml`'s AddressSanitizer job,
 > which the list above omitted. Since 2026-10-04 `scripts/nightly.py` runs it and
 > `scripts/test_nightly.py` holds it, and it covers the native tier's host-drivable paths
-> as well as the interpreter ([record](../research/native-heap-paths-2026-10-02.md)).
+> as well as the interpreter ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-heap-paths-2026-10-02.md)).
 > This note changes nothing this record decides.
 
 A check's result binds a revision, and a check that passed at a revision is not run again

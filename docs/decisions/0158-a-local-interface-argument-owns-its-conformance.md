@@ -1,6 +1,6 @@
 # ADR-0158: A local interface argument owns its conformance
 
-- Status: accepted; implemented as G-057: `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path, and a local nominal interface argument owns a conformance ([record](../research/m1-surface-completion-2026-10-15.md))
+- Status: accepted; implemented as G-057: `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path, and a local nominal interface argument owns a conformance ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md), its conformance ownership and standard error-conversion clauses
 
@@ -15,7 +15,7 @@ preserving unique resolution and overlap rejection.
 
 ## Program
 
-The [interface error-conversion crucible](../research/explicit-interfaces-2026-10-02.md)
+The [interface error-conversion crucible](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md)
 is extended at G-057 to propagate a filesystem error into a local `AppError`. The
 required use site stays ordinary `try`:
 

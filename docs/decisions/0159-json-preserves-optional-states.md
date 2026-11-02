@@ -1,6 +1,6 @@
 # ADR-0159: JSON preserves optional states
 
-- Status: accepted; implemented on the tree walker, VM and native tier: `std.json` loads from the embedded standard-source registry and codecs are derived for the structs and enums of a module that imports it ([ADR-0161](0161-json-encodings-are-derived-where-std-json-is-imported.md), [record](../research/m1-surface-completion-2026-10-15.md))
+- Status: accepted; implemented on the tree walker, VM and native tier: `std.json` loads from the embedded standard-source registry and codecs are derived for the structs and enums of a module that imports it ([ADR-0161](0161-json-encodings-are-derived-where-std-json-is-imported.md), [record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md))
 - Date: 2026-10-10
 - Amends: [ADR-0027](0027-serialization.md), its optional encoding and numeric admission
 - Extends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
@@ -15,7 +15,7 @@ owner's completion plan selects a type-directed optional rule and one encoding p
 
 ## Program
 
-The [serializer and decoder crucible](../research/explicit-interfaces-2026-10-02.md)
+The [serializer and decoder crucible](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md)
 must round-trip these distinct values of `Option<Option<Int>>`:
 
 | Value | JSON |

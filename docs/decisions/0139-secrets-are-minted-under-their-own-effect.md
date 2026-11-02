@@ -11,7 +11,7 @@
 
 `std.random` is replayable on purpose: under `--seed` every draw comes back, which is what
 deterministic simulation needs and the opposite of what a secret needs. The
-[2026-09-04 audit](../research/security-audit-ledger-2026-09-04.md) (F-07) found that the
+[2026-09-04 audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/security-audit-ledger-2026-09-04.md) (F-07) found that the
 replayable source looked suitable for secrets, and the fix was a documented boundary plus a
 promise: a separately named secure source, under its own effect, before `net`, because the
 first network service mints a session token. The promise left three things open.
@@ -126,9 +126,9 @@ first network service mints a session token. The promise left three things open.
 - G-049: `bytes` and `expose_bytes` follow `Bytes`.
 - [Gate 2](../launch/readiness.md): the preview service's session token comes from
   `std.secrets`.
-- The [consumer requirements](../research/consumer-foundation-acceptance.md) items
+- The [consumer requirements](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/consumer-foundation-acceptance.md) items
   WC-011 and WZ-020 are answered by this record.
-- The [OS userland study](../research/archive/os-userland-study-2026-09-04.md) left randomness
+- The [OS userland study](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/os-userland-study-2026-09-04.md) left randomness
   open for the operating system; this record decides the language's side and leaves the
   OS's own source to that project.
 
