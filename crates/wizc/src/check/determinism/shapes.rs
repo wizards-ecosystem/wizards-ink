@@ -15,6 +15,9 @@ use super::storage::{
 };
 use super::{Checker, Site};
 
+// Paths through a type can double per declaration; past this many a nominal is summarized as a recursive one is.
+const MAX_PROJECTED_STEPS: usize = 4096;
+
 #[must_use]
 struct FormulaScratch {
     always: bool,
@@ -121,12 +124,23 @@ impl<'budget> Checker<'budget, '_> {
         }
         let mut value = self.workspace.begin_value();
         let result = (|| {
+            let mut steps = 0_usize;
             while let Some(step) = pending.pop(self.budget)? {
                 self.budget.work(1)?;
                 if moved_exact(self.budget, self.workspace, moved, step)? {
                     continue;
                 }
-                self.project_step(step, purpose, &mut pending, &mut value)?;
+                steps += 1;
+                if steps > MAX_PROJECTED_STEPS
+                    && matches!(
+                        type_kind(self.workspace, step.ty),
+                        TypeKind::Struct(_) | TypeKind::Enum(_)
+                    )
+                {
+                    self.project_recursive(step, purpose, &mut value)?;
+                } else {
+                    self.project_step(step, purpose, &mut pending, &mut value)?;
+                }
             }
             let value = self.workspace.finish_value_build(self.budget, value)?;
             let leaves = self.workspace.cleanup_segment(self.budget, cleanup_start)?;

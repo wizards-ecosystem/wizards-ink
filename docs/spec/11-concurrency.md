@@ -229,7 +229,9 @@ its own recursion is refused. A call by the same task with equal arguments reuse
 that already finished, if that walk spawned nothing, was passed no closure, and yields no
 channel allocated in it or in a recursive walk it depends on. More than 16,384 walks of
 functions and closures in one scope or function scan make further calls unknown channels,
-and an unknown channel from a function scan can enter a later scope. A spawn
+and an unknown channel from a function scan can enter a later scope. A value's type is
+followed path by path for 4,096 steps; any struct or enum past that holds unknown channels,
+and each close it can reach runs with an unknown value. A spawn
 under a recursive call is one task per call: it conflicts with itself on a channel not
 allocated under that call, and inside a loop the channel must also be fresh for the loop.
 A channel a deeper level returned counts as allocated under the call. Its tasks retire with

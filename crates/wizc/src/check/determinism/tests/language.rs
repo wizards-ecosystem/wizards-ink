@@ -115,6 +115,38 @@ fn recursive_walks_are_bounded_across_the_call_path() {
 }
 
 #[test]
+fn a_type_with_many_paths_stops_at_the_projection_bound() {
+    const FIXTURES: [(&str, &[&str]); 3] = [
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/a_type_with_many_paths_stops_at_the_projection_bound-01.wzi"
+            ),
+            &[],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/a_type_with_many_paths_stops_at_the_projection_bound-02.wzi"
+            ),
+            &["nondeterministic-scope"],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/a_type_with_many_paths_stops_at_the_projection_bound-03.wzi"
+            ),
+            &["deterministic-channel-unknown"],
+        ),
+    ];
+    for (source, expected) in FIXTURES {
+        assert_eq!(codes(source), expected);
+        let measured = CompilerControl::new(CompilerProfile::default());
+        let mut fixture = Fixture::new(source);
+        fixture.run(&measured).unwrap();
+        let work = measured.usage().work;
+        assert!(work < 10_000_000, "{work}");
+    }
+}
+
+#[test]
 fn nested_map_entries_do_not_join_outer_duplicate_key_cleanup() {
     let source = r"
 resource Marker {

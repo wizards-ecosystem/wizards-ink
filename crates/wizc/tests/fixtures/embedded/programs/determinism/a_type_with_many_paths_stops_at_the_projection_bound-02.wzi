@@ -1,0 +1,229 @@
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print(name)
+    }
+}
+
+struct Leaf<T> {
+    value: T
+}
+
+struct Left0<T> {
+    next: Leaf<T>
+}
+
+struct Right0<T> {
+    next: Leaf<T>
+}
+
+struct Both0<T> {
+    left: Left0<T>
+    right: Right0<T>
+}
+
+struct Left1<T> {
+    next: Both0<T>
+}
+
+struct Right1<T> {
+    next: Both0<T>
+}
+
+struct Both1<T> {
+    left: Left1<T>
+    right: Right1<T>
+}
+
+struct Left2<T> {
+    next: Both1<T>
+}
+
+struct Right2<T> {
+    next: Both1<T>
+}
+
+struct Both2<T> {
+    left: Left2<T>
+    right: Right2<T>
+}
+
+struct Left3<T> {
+    next: Both2<T>
+}
+
+struct Right3<T> {
+    next: Both2<T>
+}
+
+struct Both3<T> {
+    left: Left3<T>
+    right: Right3<T>
+}
+
+struct Left4<T> {
+    next: Both3<T>
+}
+
+struct Right4<T> {
+    next: Both3<T>
+}
+
+struct Both4<T> {
+    left: Left4<T>
+    right: Right4<T>
+}
+
+struct Left5<T> {
+    next: Both4<T>
+}
+
+struct Right5<T> {
+    next: Both4<T>
+}
+
+struct Both5<T> {
+    left: Left5<T>
+    right: Right5<T>
+}
+
+struct Left6<T> {
+    next: Both5<T>
+}
+
+struct Right6<T> {
+    next: Both5<T>
+}
+
+struct Both6<T> {
+    left: Left6<T>
+    right: Right6<T>
+}
+
+struct Left7<T> {
+    next: Both6<T>
+}
+
+struct Right7<T> {
+    next: Both6<T>
+}
+
+struct Both7<T> {
+    left: Left7<T>
+    right: Right7<T>
+}
+
+struct Left8<T> {
+    next: Both7<T>
+}
+
+struct Right8<T> {
+    next: Both7<T>
+}
+
+struct Both8<T> {
+    left: Left8<T>
+    right: Right8<T>
+}
+
+struct Left9<T> {
+    next: Both8<T>
+}
+
+struct Right9<T> {
+    next: Both8<T>
+}
+
+struct Both9<T> {
+    left: Left9<T>
+    right: Right9<T>
+}
+
+struct Left10<T> {
+    next: Both9<T>
+}
+
+struct Right10<T> {
+    next: Both9<T>
+}
+
+struct Both10<T> {
+    left: Left10<T>
+    right: Right10<T>
+}
+
+struct Left11<T> {
+    next: Both10<T>
+}
+
+struct Right11<T> {
+    next: Both10<T>
+}
+
+struct Both11<T> {
+    left: Left11<T>
+    right: Right11<T>
+}
+
+struct Left12<T> {
+    next: Both11<T>
+}
+
+struct Right12<T> {
+    next: Both11<T>
+}
+
+struct Both12<T> {
+    left: Left12<T>
+    right: Right12<T>
+}
+
+struct Left13<T> {
+    next: Both12<T>
+}
+
+struct Right13<T> {
+    next: Both12<T>
+}
+
+struct Both13<T> {
+    left: Left13<T>
+    right: Right13<T>
+}
+
+struct Left14<T> {
+    next: Both13<T>
+}
+
+struct Right14<T> {
+    next: Both13<T>
+}
+
+struct Both14<T> {
+    left: Left14<T>
+    right: Right14<T>
+}
+
+struct Left15<T> {
+    next: Both14<T>
+}
+
+struct Right15<T> {
+    next: Both14<T>
+}
+
+struct Both15<T> {
+    left: Left15<T>
+    right: Right15<T>
+}
+
+fn send_one(sent: Both15<Marker>, to: Channel<Both15<Marker>>) uses io {
+    scope deterministic {
+        to.send(sent)
+    }
+}
+
+fn main() {}
