@@ -1,0 +1,10 @@
+import vault
+
+fn run(t: vault.Token, n: Int) -> Int {
+    n
+}
+
+fn main() {
+    let t = vault.token()
+    let _ = t.run(1)
+}

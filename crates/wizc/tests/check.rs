@@ -1911,6 +1911,31 @@ fn a_sealed_field_reports_once_under_any_projection() {
 }
 
 #[test]
+fn a_sealed_function_field_is_not_a_call() {
+    let vault = include_str!(
+        "fixtures/embedded/programs/check/a_sealed_function_field_is_not_a_call-01.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(
+            ("vault", vault),
+            include_str!(
+                "fixtures/embedded/programs/check/a_sealed_function_field_is_not_a_call-02.wzi"
+            )
+        ),
+        ["sealed-representation"]
+    );
+    assert_eq!(
+        imported_module_codes(
+            ("vault", vault),
+            include_str!(
+                "fixtures/embedded/programs/check/a_sealed_function_field_is_not_a_call-03.wzi"
+            )
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn one_binder_is_refutable_once() {
     assert_eq!(
         checked_codes(include_str!(

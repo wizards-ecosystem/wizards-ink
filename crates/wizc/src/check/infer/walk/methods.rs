@@ -1,5 +1,6 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::CallTarget;
+use crate::check::infer::bindings::FnField;
 use crate::check::infer::obligations::UnresolvedCall;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{
@@ -549,10 +550,21 @@ impl<'input> Walk<'input> {
             )?)?;
             return Ok(());
         }
-        let field = if state.field_allowed {
+        let found = if state.field_allowed {
             checker.fn_field(&state.receiver_ty, &state.input.name.text)?
         } else {
-            None
+            FnField::Absent
+        };
+        let field = match found {
+            FnField::Held(index, ty) => Some((index, ty)),
+            FnField::Sealed(id) if state.candidates.is_empty() => {
+                checker.sealed_struct(id, state.input.name.span)?;
+                return self.abandon_call(materialize::copy_args(
+                    checker.budget,
+                    &state.input.call.args,
+                )?);
+            }
+            FnField::Sealed(_) | FnField::Absent => None,
         };
         if field.is_some() && !state.candidates.is_empty() {
             if checker.probes.potential(checker.budget)? {

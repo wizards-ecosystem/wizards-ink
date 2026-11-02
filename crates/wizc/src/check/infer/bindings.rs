@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Retirement, add, finish};
-use crate::check::types::{PrepaidText, Ty, display_prepaid_in};
+use crate::check::types::{PrepaidText, StructId, Ty, display_prepaid_in};
 use crate::check::{
     Binding, BodyInfo, CaptureSource, ClosureInfo, MarkedName, NameRes, StorageRoot,
 };
@@ -37,6 +37,12 @@ impl BindingSpec<'_> {
             BindingTy::Transfer(ty) => finish(budget, ty, Err(error)),
         }
     }
+}
+
+pub(super) enum FnField {
+    Absent,
+    Held(u32, Ty),
+    Sealed(StructId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,20 +144,24 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn fn_field(&mut self, receiver: &Ty, name: &str) -> CheckResult<Option<(u32, Ty)>> {
+    pub(super) fn fn_field(&mut self, receiver: &Ty, name: &str) -> CheckResult<FnField> {
         let Ty::Struct(id, ref args) = self.shallow(receiver)? else {
-            return Ok(None);
+            return Ok(FnField::Absent);
         };
         for (index, (field_name, field)) in self.world.struct_info(id).fields.iter().enumerate() {
             self.budget.work(1)?;
             if text_eq(self.budget, field_name, name)? {
                 let field = self.instantiate_ty(field, args)?;
-                return Ok(
-                    matches!(self.shallow(&field)?, Ty::Fn(..)).then_some((index as u32, field))
-                );
+                return Ok(if !matches!(self.shallow(&field)?, Ty::Fn(..)) {
+                    FnField::Absent
+                } else if self.struct_is_sealed(id) {
+                    FnField::Sealed(id)
+                } else {
+                    FnField::Held(index as u32, field)
+                });
             }
         }
-        Ok(None)
+        Ok(FnField::Absent)
     }
 
     pub(super) fn error(
