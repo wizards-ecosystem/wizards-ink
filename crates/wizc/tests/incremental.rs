@@ -3,7 +3,7 @@
 
 use wizc::api::Session;
 use wizc::check::{InferenceKind, InferenceResult};
-use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Severity;
 use wizc::project::analyze_source;
 use wizc::{QueryCounts, SemanticQueryCounts};
@@ -1952,4 +1952,76 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
             &["ping", "touch", "caller"],
         ],
     );
+}
+
+#[test]
+fn an_edit_loads_and_drops_the_standard_modules_its_imports_name() {
+    let plain = include_str!(
+        "fixtures/embedded/programs/incremental/an_edit_loads_and_drops_the_standard_modules_its_imports_name-01.wzi"
+    );
+    let importing = include_str!(
+        "fixtures/embedded/programs/incremental/an_edit_loads_and_drops_the_standard_modules_its_imports_name-02.wzi"
+    );
+    let names = |session: &Session| {
+        session
+            .modules
+            .iter()
+            .map(|module| module.name.clone())
+            .collect::<Vec<_>>()
+    };
+    for (from, to) in [(plain, importing), (importing, plain)] {
+        let mut session = fresh_session(from);
+        assert!(session.edit("main.wzi", to).unwrap());
+        let fresh = fresh_session(to);
+        assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+        assert_eq!(names(&session), names(&fresh));
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert_summaries_match_fresh(&session, &fresh);
+        assert_eq!(session.revision("main.wzi").unwrap(), Some(1));
+        let later = format!(
+            "{to}
+// a later edit
+"
+        );
+        assert!(session.edit("main.wzi", &later).unwrap());
+        let fresh = fresh_session(&later);
+        assert_eq!(names(&session), names(&fresh));
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert_summaries_match_fresh(&session, &fresh);
+
+        let mut measured = fresh_session(from);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        measured
+            .prepare_edit_with_request(&request, "main.wzi", to)
+            .unwrap()
+            .unwrap()
+            .discard();
+        let bill = request.usage().work;
+        for work in [bill - 1, bill / 2] {
+            let mut refused = fresh_session(from);
+            let names_before = names(&refused);
+            let limited = CompilerRequest::new(
+                CompilerLimits {
+                    work,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            assert!(
+                refused
+                    .prepare_edit_with_request(&limited, "main.wzi", to)
+                    .is_err()
+            );
+            assert_eq!(names(&refused), names_before);
+            assert_eq!(refused.source("main.wzi").unwrap(), Some(from));
+            assert_eq!(refused.revision("main.wzi").unwrap(), Some(0));
+        }
+    }
 }

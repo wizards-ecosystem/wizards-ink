@@ -34,7 +34,7 @@ pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with
 pub(super) use loading::{
     ModuleOrigin, append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
     load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
-    local_imports,
+    local_imports, same_standard_imports, standard_imports,
 };
 #[doc(hidden)]
 pub use loading::{

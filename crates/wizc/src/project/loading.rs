@@ -7,9 +7,9 @@ use crate::RootDatabase;
 use crate::ast;
 use crate::compiler_control::CompilerControl;
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::next_len;
 use crate::compiler_control::materialize::{
-    admit_collection_shell, copy_prepaid_text, retire_collection, retire_text, text_eq,
+    admit_collection_shell, copy_prepaid_text, next_len, retire_collection, retire_text, text_eq,
+    u64_len,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, canonical_sort_work,
@@ -751,8 +751,24 @@ fn has_standard(
     Ok(false)
 }
 
+/// Whether two versions of a module import the same standard modules, in the same order.
+pub(crate) fn same_standard_imports(
+    request: &CompilerRequest,
+    before: &ast::Module,
+    after: &ast::Module,
+) -> Result<bool, CompilerError> {
+    let before = standard_imports(request, before)?;
+    let after = standard_imports(request, after)?;
+    request.work(u64_len(request.control(), before.len())?)?;
+    Ok(before.len() == after.len()
+        && before
+            .iter()
+            .zip(&after)
+            .all(|(before, after)| std::ptr::eq(*before, *after)))
+}
+
 /// The standard modules written in Wizzy that `module` imports, by module or by a type inside one.
-fn standard_imports(
+pub(crate) fn standard_imports(
     request: &CompilerRequest,
     module: &ast::Module,
 ) -> Result<Vec<&'static crate::standard::StandardSource>, CompilerError> {

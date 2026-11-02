@@ -6,6 +6,7 @@ use crate::compiler_control::materialize::{text_eq, u64_len};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
+use crate::standard::StandardSource;
 
 use super::{ProgramView, RetainedInputUsage, Session};
 
@@ -24,6 +25,16 @@ struct Edited {
     checked: Arc<Checked>,
     revision: u64,
     indices: super::positions::ProgramIndices,
+    graph: Option<Graph>,
+}
+
+/// The program an edit makes when its imports name other standard modules than before.
+#[derive(Debug)]
+struct Graph {
+    files: Vec<ModuleFile>,
+    revisions: Vec<u64>,
+    index: usize,
+    entry: usize,
 }
 
 /// A checked edit that publishes only when committed; dropped, its version stays the session's spare.
@@ -56,8 +67,20 @@ impl PreparedSessionEdit<'_> {
                     checked,
                     revision,
                     indices,
+                    graph,
                 } = *edited;
-                self.session.module_files[index] = module_file;
+                let index = match graph {
+                    Some(graph) => {
+                        self.session.module_files = graph.files;
+                        self.session.revisions = graph.revisions;
+                        self.session.entry = graph.entry;
+                        graph.index
+                    }
+                    None => {
+                        self.session.module_files[index] = module_file;
+                        index
+                    }
+                };
                 self.session.versions.publish();
                 self.session.modules = modules;
                 self.session.checked = checked;
@@ -205,25 +228,37 @@ impl Session {
         request.work(1)?;
         let db = self.db.database();
         let module_file = ModuleFile::new(request, db, &published.path, source, &published.name)?;
-        request.work(1)?;
-        let mut files = Vec::new();
-        let mut capacity = 0;
-        request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-        for (candidate, &active) in self.module_files.iter().enumerate() {
-            meter.charge_work(1)?;
-            let file = if candidate == index {
-                module_file
-            } else {
-                active
-            };
-            request.push_vec(&mut files, &mut capacity, file)?;
-        }
-        request.work(1)?;
-        let program = Program::new(request, db, &files, self.entry)?;
+        let analyzed = request.analyze_for_role(db, module_file, &self.role)?;
+        let graph = if project::same_standard_imports(request, published.ast(), analyzed.ast())? {
+            None
+        } else {
+            Some(self.graph_after_edit(request, index, module_file, &analyzed)?)
+        };
+        let program = match &graph {
+            Some(graph) => Program::new(request, db, &graph.files, graph.entry)?,
+            None => {
+                request.work(1)?;
+                let mut files = Vec::new();
+                let mut capacity = 0;
+                request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
+                for (candidate, &active) in self.module_files.iter().enumerate() {
+                    meter.charge_work(1)?;
+                    let file = if candidate == index {
+                        module_file
+                    } else {
+                        active
+                    };
+                    request.push_vec(&mut files, &mut capacity, file)?;
+                }
+                request.work(1)?;
+                Program::new(request, db, &files, self.entry)?
+            }
+        };
         request.work(1)?;
         let previous = self.versions.published(meter)?;
+        let reusable = graph.is_none().then_some(&*previous);
         let (pair, version) =
-            request.checked_program_reusing_for_role(db, program, &self.role, Some(&previous))?;
+            request.checked_program_reusing_for_role(db, program, &self.role, reusable)?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         meter.charge_work(1)?;
@@ -249,6 +284,19 @@ impl Session {
         indices.prepare_retirement(meter)?;
         let publication = edited_publication_work(request, self, &modules)?;
         request.work(publication)?;
+        if let Some(graph) = &graph {
+            let old = add_work(
+                request,
+                scalar_vec_retirement_work(request, &self.module_files)?,
+                scalar_vec_retirement_work(request, &self.revisions)?,
+            )?;
+            let new = add_work(
+                request,
+                scalar_vec_retirement_work(request, &graph.files)?,
+                scalar_vec_retirement_work(request, &graph.revisions)?,
+            )?;
+            request.work(old.max(new))?;
+        }
         self.versions.stage(meter, db, version)?;
         Ok(Some(PreparedSessionEdit {
             session: self,
@@ -259,8 +307,77 @@ impl Session {
                 checked,
                 revision,
                 indices,
+                graph,
             })),
         }))
+    }
+
+    /// The loader's rule over the edited source: the program's own modules and the prelude keep
+    /// their places, then each standard module any of them imports follows, once.
+    fn graph_after_edit(
+        &self,
+        request: &CompilerRequest,
+        edited: usize,
+        module_file: ModuleFile,
+        analyzed: &ModuleData,
+    ) -> Result<Graph, CompilerError> {
+        let db = self.db.database();
+        let mut files = Vec::new();
+        let mut capacity = 0;
+        request.reserve_vec(&mut files, &mut capacity, self.modules.len())?;
+        let mut revisions = Vec::new();
+        let mut revisions_capacity = 0;
+        request.reserve_vec(&mut revisions, &mut revisions_capacity, self.modules.len())?;
+        let mut imported: Vec<&'static StandardSource> = Vec::new();
+        let mut imported_capacity = 0;
+        let (mut index, mut entry) = (edited, self.entry);
+        for (position, module) in self.modules.iter().enumerate() {
+            request.work(1)?;
+            if position != edited && module.is_standard() && !module.is_prelude() {
+                index -= usize::from(position < edited);
+                entry -= usize::from(position < self.entry);
+                continue;
+            }
+            let (file, ast) = if position == edited {
+                (module_file, analyzed.ast())
+            } else {
+                (self.module_files[position], module.ast())
+            };
+            request.push_vec(&mut files, &mut capacity, file)?;
+            request.push_vec(
+                &mut revisions,
+                &mut revisions_capacity,
+                self.revisions[position],
+            )?;
+            for source in project::standard_imports(request, ast)? {
+                request.push_vec(&mut imported, &mut imported_capacity, source)?;
+            }
+        }
+        let mut next = 0;
+        while next < imported.len() {
+            let source = imported[next];
+            request.work(u64_len(request.control(), next + 1)?)?;
+            let seen = imported[..next]
+                .iter()
+                .any(|earlier| std::ptr::eq(*earlier, source));
+            next += 1;
+            if seen {
+                continue;
+            }
+            let file = ModuleFile::standard(request, db, source)?;
+            request.push_vec(&mut files, &mut capacity, file)?;
+            request.push_vec(&mut revisions, &mut revisions_capacity, 0)?;
+            let module = request.analyze_for_role(db, file, &self.role)?;
+            for source in project::standard_imports(request, module.ast())? {
+                request.push_vec(&mut imported, &mut imported_capacity, source)?;
+            }
+        }
+        Ok(Graph {
+            files,
+            revisions,
+            index,
+            entry,
+        })
     }
 
     /// Prepares a rebuilt graph while retaining the published revision history.
