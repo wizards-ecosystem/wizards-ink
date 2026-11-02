@@ -1,0 +1,9 @@
+import vault
+
+fn main() {
+    var t = vault.token()
+    t.raw[missing_under_seal] = 1
+    nope[missing_under_unknown] = 1
+    let n = 1
+    let _ = n[missing_under_scalar]
+}

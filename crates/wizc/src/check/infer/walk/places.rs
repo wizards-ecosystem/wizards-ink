@@ -148,24 +148,30 @@ impl<'input> Walk<'input> {
                 self.next(move |checker, walk| walk.string_index(checker, write, span))?;
                 self.infer(index, None)?;
             }
-            Ty::Never => self.result(materialize::never_type(checker.budget)?)?,
-            Ty::Error => self.result(materialize::error_type(checker.budget)?)?,
+            Ty::Never => self.unindexed(index, materialize::never_type(checker.budget)?)?,
+            Ty::Error => self.unindexed(index, materialize::error_type(checker.budget)?)?,
             Ty::Var(_) if open => {
-                self.result(checker.unreached(base_ty, span, UNKNOWN_HERE)?)?;
+                self.unindexed(index, checker.unreached(base_ty, span, UNKNOWN_HERE)?)?;
             }
             Ty::Var(_) => {
                 checker.error("cannot-infer", span, UNKNOWN_HERE)?;
-                self.result(materialize::error_type(checker.budget)?)?;
+                self.unindexed(index, materialize::error_type(checker.budget)?)?;
             }
             other => {
                 let shown = checker.show(other)?;
                 shown.retire_in(checker.budget, |shown| {
                     checker.error("bad-index", span, format_args!("{shown} is not indexable"))
                 })?;
-                self.result(materialize::error_type(checker.budget)?)?;
+                self.unindexed(index, materialize::error_type(checker.budget)?)?;
             }
         }
         Ok(())
+    }
+
+    fn unindexed(&mut self, index: ExprId, ty: Ty) -> CheckResult<()> {
+        self.result(ty)?;
+        self.discard()?;
+        self.argument(index, None, false)
     }
 
     fn sequence_index(

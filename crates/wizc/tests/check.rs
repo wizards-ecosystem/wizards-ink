@@ -1954,6 +1954,25 @@ fn a_failed_let_pattern_rebinds_its_names() {
 }
 
 #[test]
+fn a_refused_index_is_still_checked() {
+    let vault =
+        include_str!("fixtures/embedded/programs/check/a_refused_index_is_still_checked-01.wzi");
+    let main =
+        include_str!("fixtures/embedded/programs/check/a_refused_index_is_still_checked-02.wzi");
+    assert_eq!(
+        imported_module_codes(("vault", vault), main),
+        [
+            "sealed-representation",
+            "unknown-name",
+            "unknown-name",
+            "unknown-name",
+            "bad-index",
+            "unknown-name"
+        ]
+    );
+}
+
+#[test]
 fn one_binder_is_refutable_once() {
     assert_eq!(
         checked_codes(include_str!(
