@@ -1,0 +1,22 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+fn exits() -> Ledger uses io {
+    let held = Fragile(name: "k")
+    return Ledger(name: "returned")
+}
+
+fn main() uses io {
+    let kept = exits()
+    print("unreached")
+}

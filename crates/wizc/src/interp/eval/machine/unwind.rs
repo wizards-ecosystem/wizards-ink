@@ -101,7 +101,7 @@ impl Machine<'_, '_> {
             AfterCleanup::Signal(Signal::Panic(primary)) => {
                 primary.suppressed.push(failure);
             }
-            AfterCleanup::Value(_) => {
+            after => {
                 let ownership = self.ownership();
                 let frame = self.frames.last_mut().expect("cleanup owner frame");
                 let caller = frame.entry_drops.get_or_insert_with(|| {
@@ -114,17 +114,13 @@ impl Machine<'_, '_> {
                         .collect()
                 });
                 caller.retain(|drop| !state.drops.iter().any(|owned| owned.slot == drop.slot));
-                let after = std::mem::replace(
-                    &mut state.after,
-                    AfterCleanup::Signal(Signal::Panic(failure)),
-                );
-                let AfterCleanup::Value(value) = after else {
-                    unreachable!("the value matched above")
-                };
-                state.tail = cleanup_plan(value, self.interp.world(), &[]);
-            }
-            AfterCleanup::Signal(_) => {
-                state.after = AfterCleanup::Signal(Signal::Panic(failure));
+                let abandoned =
+                    std::mem::replace(after, AfterCleanup::Signal(Signal::Panic(failure)));
+                if let AfterCleanup::Value(value) | AfterCleanup::Signal(Signal::Return(value)) =
+                    abandoned
+                {
+                    state.tail = cleanup_plan(value, self.interp.world(), &[]);
+                }
             }
         }
         self.next_cleanup(state)

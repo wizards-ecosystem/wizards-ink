@@ -1474,6 +1474,53 @@ fn a_partial_map_literal_closes_every_linear_operand() {
 }
 
 #[test]
+fn a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic() {
+    let panic = Some("panic: close failed k");
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-01.wzi"
+        ),
+        "closing k\n",
+        panic,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-02.wzi"
+        ),
+        "closing k\nclosed outer\n",
+        panic,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-03.wzi"
+        ),
+        "0\nclosing k\nclosed outer\n",
+        panic,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-04.wzi"
+        ),
+        "closing k\nclosed first\nclosed item\n",
+        panic,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-05.wzi"
+        ),
+        "closing k\nclosed item\n",
+        panic,
+    );
+    everywhere(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_failed_close_on_an_early_exit_ends_the_exit_with_its_panic-06.wzi"
+        ),
+        "closing k\nclosed returned\n",
+        panic,
+    );
+}
+
+#[test]
 fn duplicate_map_key_cleanup_preserves_pending_values() {
     let (out, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/duplicate_map_key_cleanup_preserves_pending_values-01.wzi"

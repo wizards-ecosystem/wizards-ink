@@ -1,0 +1,21 @@
+resource Fragile {
+    name: String
+}
+
+fn close(value: Fragile) uses io {
+    match value {
+        Fragile(name: name) => {
+            print("closing {name}")
+            panic("close failed {name}")
+        }
+    }
+}
+
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    for i in 0..2 {
+        let held = Fragile(name: "k")
+        print("{i}")
+        continue
+    }
+}
