@@ -12,6 +12,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "evals" / "leetcode" / "harness"))
+
+import retained  # noqa: E402
+
 TAG = "evidence-2026-11"
 PATHS = (
     ":(glob)evals/leetcode/results/**/*.json",
@@ -50,6 +54,9 @@ def restore(root: Path = ROOT) -> int:
     done = git(root, "restore", f"--source={TAG}", "--", *PATHS)
     if done.returncode != 0:
         print(f"could not restore from {TAG}: {done.stderr.strip()}", file=sys.stderr)
+        return 1
+    if not retained.present(root / "evals" / "leetcode"):
+        print(f"{TAG} lacks the data the harness tests read", file=sys.stderr)
         return 1
     return 0
 
