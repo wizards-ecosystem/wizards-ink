@@ -418,6 +418,9 @@ try {
                     [ScaleMonitor]::StopProcess($process)
                     if (-not $process.WaitForExit(2000)) { $cleanupErrors += "child did not exit within cleanup bound" } else { $exitCode = $process.ExitCode }
                 }
+                if ($binding.root -and ([System.IO.Path]::GetFullPath($binding.root)).StartsWith([System.IO.Path]::GetTempPath(), [System.StringComparison]::OrdinalIgnoreCase)) {
+                    try { Remove-Item -LiteralPath $binding.root -Recurse -Force -ErrorAction Stop } catch { $cleanupErrors += $_.Exception.Message }
+                }
                 foreach ($pipe in @($stdout, $stderr)) { if ($pipe) { try { Await-Capture $pipe } catch { $cleanupErrors += $_.Exception.Message } } }
                 if ($monitor) { if (-not $monitor.Finish()) { $cleanupErrors += "process sampler did not finish within cleanup bound" } } else { $watch.Stop() }
                 if ($cleanupErrors.Count) { $binding.status = "refused"; $record = [pscustomobject]@{status="cleanup-refused"} }
