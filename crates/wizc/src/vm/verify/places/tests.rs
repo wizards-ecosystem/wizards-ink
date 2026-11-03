@@ -885,17 +885,9 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
 
 #[test]
 fn production_place_holes_are_refilled_before_they_are_read() {
-    let sources = [
-        include_str!(
-            "../../../../tests/fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi"
-        ),
-        include_str!(
-            "../../../../tests/fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi"
-        ),
-        include_str!(
-            "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
-        ),
-    ];
+    let sources = [include_str!(
+        "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
+    )];
     let mut takes = 0;
     let mut tuple_writes = 0;
     let mut consuming = 0;

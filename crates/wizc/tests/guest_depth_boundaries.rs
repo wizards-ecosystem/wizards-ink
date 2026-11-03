@@ -49,7 +49,7 @@ fn explicit_fifo_and_seeded_profiles_match_legal_depth_and_cleanup_schedules() {
 }
 
 #[test]
-fn mutating_iteration_at_typed_depth_refusal_keeps_binder_and_remaining_owners() {
+fn an_inout_element_at_typed_depth_refusal_keeps_its_owner_and_the_remaining_owners() {
     for (helper, source) in [
         (false, include_str!("fixtures/g023/mutating-depth.wzi")),
         (

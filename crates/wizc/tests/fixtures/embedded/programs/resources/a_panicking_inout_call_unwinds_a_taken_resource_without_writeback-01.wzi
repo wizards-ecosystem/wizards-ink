@@ -1,0 +1,9 @@
+fn stop(ledger: inout Ledger) uses io {
+    print(label(&ledger))
+    assert false, "stop"
+}
+
+fn main() uses io {
+    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
+    stop(&ledgers[0])
+}

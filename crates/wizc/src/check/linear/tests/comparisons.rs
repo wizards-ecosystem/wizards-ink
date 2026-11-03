@@ -159,7 +159,7 @@ x == { x.n = 1\nreturn false } }",
 }
 
 #[test]
-fn a_mutating_loop_cannot_reach_a_place_a_call_or_comparison_holds() {
+fn an_inout_call_cannot_reach_a_place_a_call_or_comparison_holds() {
     let declarations = "resource Meter { n: Int }
 fn close(m: Meter) {
 match m {
@@ -176,9 +176,7 @@ fn identity<T>(x: T) -> T { x }
         (
             "fn run(value: List<Meter>) -> List<Meter> { var ms = value
 let _ = look(ms, {
-for inout m in &ms {
-poke(&m)
-}
+poke(&ms[0])
 0
 })
 ms
@@ -188,9 +186,7 @@ ms
         (
             "fn run(value: Pair) -> Pair { var p = value
 let _ = look(p.left, {
-for inout m in &p.right {
-poke(&m)
-}
+poke(&p.right[0])
 0
 })
 p
@@ -200,9 +196,7 @@ p
         (
             "fn run<T: Eq>(value: List<T>) -> Bool { var xs = value
 xs == {
-for inout x in &xs {
-borrow(&x)
-}
+borrow(&xs[0])
 identity([])
 }
 }",

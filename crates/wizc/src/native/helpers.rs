@@ -13,12 +13,6 @@ use super::{
     SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarType,
 };
 
-#[cfg(test)]
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    pub(super) static RELEASE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 pub(super) unsafe extern "C" fn construct_tree_at(
     state: *mut NativeState,
     registers: *mut i64,
@@ -753,8 +747,6 @@ pub(super) unsafe extern "C" fn is_variant(
 }
 
 pub(super) unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
-    #[cfg(test)]
-    RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {

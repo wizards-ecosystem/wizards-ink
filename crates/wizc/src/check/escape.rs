@@ -81,7 +81,6 @@ impl Walk<'_> {
                         pat,
                         iterable,
                         body,
-                        ..
                     } => {
                         pending.push(|| Step::Expr(*body, boundary))?;
                         pending.push(|| Step::Bind(*pat))?;

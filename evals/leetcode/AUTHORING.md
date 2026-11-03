@@ -114,7 +114,7 @@ Their signatures remain governed by the current spec and prelude inventory.
 | Search | `xs.contains(v)`; `xs.index_of(v)`; `xs.insertion_point(v)` is the lower bound in a sorted list |
 | Min, max | `min(a, b)`, `max(a, b)`, `xs.min()`, `xs.max()` (both `Option`), `abs(x)`, `x.abs()` |
 | Swap | `xs.swap(i, j)`; `(a, b) = (b, a)` on two `var`s |
-| In-place loop | `for inout x in &xs { x *= 2 }` (List only, plain name binder) |
+| In-place loop | `for i in 0..xs.len() { xs[i] *= 2 }` |
 | Map | `var m = Map<String, Int>()`; `m[k] = v`; `m[k]` is `Option`; `m[k] ?? 0`; `m.remove(k)`; `m.contains_key(k)`; `m.keys()`; `m.values()`; `for (k, v) in m` in insertion order |
 | Map of lists | `m.insert_if_absent(k, [])` then `m[k].push(x)`, which updates the inner list in place |
 | Set | `var s = Set<(Int, Int)>()`; `s.add(p)`; `s.contains(p)`; `s.remove(p)`; iteration in insertion order |

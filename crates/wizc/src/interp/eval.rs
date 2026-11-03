@@ -12,8 +12,8 @@ use crate::execution::{
     FailureSite, TaskKey,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, cleanup_plan,
-    compare_values, float_binary, numeric_binary, range_slice_bounds, values_equal,
+    Capture, ClosureValue, Heap, MapKey, Value, WzBytes, WzList, cleanup_plan, compare_values,
+    float_binary, numeric_binary, range_slice_bounds, values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
@@ -894,36 +894,6 @@ impl<'checked> Interp<'checked> {
             me.swap_projected(root, &place.projs, &mut new, module, place.span)
         })?;
         Ok(taken.expect("a take moves a value out or panics"))
-    }
-
-    fn remove_vacancy(&mut self, frame: &mut Frame, place: &Place, index: usize) -> Flow<()> {
-        let module = frame.module;
-        self.at_root(frame, place.root, |me, root| {
-            let mut resolved = Vec::with_capacity(place.projs.len() + 1);
-            for projection in &place.projs {
-                resolved.push(match projection {
-                    Proj::Field(field) => ValueProjection::Field(*field as usize),
-                    Proj::ListIdx(index) => ValueProjection::Index(
-                        usize::try_from(*index)
-                            .map_err(|_| me.panic_at(module, place.span, "invalid list vacancy"))?,
-                    ),
-                    Proj::Key(key) => ValueProjection::Key(key.clone()),
-                    Proj::Slice(range) => {
-                        let len = root.selected_len(&resolved).ok_or_else(|| {
-                            me.panic_at(module, place.span, "invalid list vacancy")
-                        })?;
-                        let (start, end) = me.slice_bounds(range, len, module, place.span)?;
-                        ValueProjection::Slice(start, end)
-                    }
-                });
-            }
-            resolved.push(ValueProjection::Index(index));
-            if root.remove_selected_vacancy(&resolved) {
-                Ok(())
-            } else {
-                Err(me.panic_at(module, place.span, "invalid list vacancy"))
-            }
-        })
     }
 
     /// `act` on a place's root where it lives, since reading it out first would make the slot a

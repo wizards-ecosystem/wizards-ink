@@ -48,8 +48,8 @@ fn with_break(n: Int) -> Int {
 }
 
 fn double_all(xs: inout List<Int>) {
-    for inout x in &xs {
-        x *= 2
+    for i in 0..xs.len() {
+        xs[i] *= 2
     }
 }
 

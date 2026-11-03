@@ -16,7 +16,7 @@ impl Machine<'_, '_> {
             };
             match cont {
                 Cont::LoopBody(state) => {
-                    if let Some(action) = self.unwind_loop_body(state, &mut signal) {
+                    if let Some(action) = self.unwind_loop_body(state, &signal) {
                         return Ok(action);
                     }
                 }
@@ -70,29 +70,11 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn unwind_loop_body(&mut self, state: LoopState, signal: &mut Signal) -> Option<Action> {
+    fn unwind_loop_body(&mut self, state: LoopState, signal: &Signal) -> Option<Action> {
         match signal {
-            Signal::Break => Some(match self.commit_inout(&state) {
-                Ok(()) => Action::Value(Value::unit()),
-                Err(failure) => self.start_failed_write(failure),
-            }),
-            Signal::Continue => Some(match self.commit_inout(&state) {
-                Ok(()) => self.next_loop(state),
-                Err(failure) => self.start_failed_write(failure),
-            }),
-            Signal::Panic(primary) => {
-                if let LoopState::InoutItems { place, next, .. } = &state {
-                    let frame = self.frames.last_mut().expect("active frame");
-                    if let Err(failure) = self.interp.remove_vacancy(frame, place, next - 1) {
-                        let Signal::Panic(failure) = *failure else {
-                            unreachable!("a place write can only panic")
-                        };
-                        primary.suppressed.push(failure);
-                    }
-                }
-                None
-            }
-            Signal::Return(_) => None,
+            Signal::Break => Some(Action::Value(Value::unit())),
+            Signal::Continue => Some(self.next_loop(state)),
+            Signal::Panic(_) | Signal::Return(_) => None,
         }
     }
 

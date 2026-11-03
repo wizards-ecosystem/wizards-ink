@@ -214,12 +214,10 @@ pub(in crate::check::infer) fn copy_statement(
         }
         ast::StmtKind::Loop(kind) => ast::StmtKind::Loop(match kind {
             ast::LoopKind::Iter {
-                inout,
                 pat,
                 iterable,
                 body,
             } => ast::LoopKind::Iter {
-                inout: *inout,
                 pat: *pat,
                 iterable: *iterable,
                 body: *body,

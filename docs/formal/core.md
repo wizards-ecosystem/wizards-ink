@@ -200,7 +200,7 @@ e ::= v | read(p) | move(p) | mark(tau, e*)
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
 
-lk ::= iterate(q, e) | iterate_inout(x, p) | pretest(e) | infinite
+lk ::= iterate(q, e) | pretest(e) | infinite
 
 callee   ::= f | e
 read-arg ::= loan(p) | owned_read(e)
@@ -255,8 +255,7 @@ result  absent or {code, stdout, stderr, trace, entry-error?, typed-failure?, fa
 
 A task state is `<control, env, store, frames, calls, scopes, fuel, cancel-level,
 cleanup-shield, spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reason)`,
-`unwind(r, plan)`, or `retired(r)`. A frame is one of the evaluation contexts in section 5 or the internal
-`inout-loop(p, x, body, next, length, taken?)` frame defined by `[R-FOR-INOUT]`. A scope
+`unwind(r, plan)`, or `retired(r)`. A frame is one of the evaluation contexts in section 5. A scope
 records its owner, children in spawn order, live count, first child failure, and whether
 cancellation has begun. A channel is `<capacity, open, queue, send-waiters,
 receive-waiters>`; waiter lists are FIFO.
@@ -365,14 +364,6 @@ body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
 entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
-
-`[S-FOR-INOUT]` `loop(iterate_inout(x, p), body)` requires a mutable/inout place
-`p : List(tau)` and one fresh mutable binder `x : tau`. The collection value is borrowed,
-not consumed; a linear element is borrowed by `x` for normal ownership checking and owned
-by the active loop frame only for abnormal cleanup. Every place in `Reads(body)`, every
-assignment target, and every place captured or passed by the body must not overlap `p`;
-statically disjoint sibling fields remain independent. Every continuing back-edge and
-normal exit restores the outer ownership map.
 
 `[S-CLOSURE]` A closure captures `FV(body) - parameters`. A nonescaping closure may retain
 ordinary captured cells in the current task. A stored/returned closure requires every
@@ -725,12 +716,6 @@ The Core loop kind records control intent and does not retain the surface keywor
 `while let` evaluates `e` once per pass, its body follows the loop-body rules, and its
 pattern must be refutable, as for `if let`.
 
-`[E-FOR-INOUT]` Checked `for inout x in &p { body }` becomes
-`loop(iterate_inout(x, E-PLACE(p)), E(body))`. The surface binder is already proven to be
-one name.
-All index expressions in `p` retain their written left-to-right order and are evaluated
-once when the loop frame is initialized, not once per turn.
-
 `[E-SUGAR]` Collection literals/constructors, UFCS, constructor shorthand, bare variants,
 explicit type application, defaults, and formatting specs have no residual runtime
 choice: the checker records their resolved target/field/type/format data and elaboration
@@ -808,23 +793,6 @@ immediately; a body value or `continue` consumes that same fuel unit and starts 
 pass. In either kind, `break` returns `()` and other abrupt signals propagate. Cleanup of
 scopes left by any signal follows `[R-CLEAN]` and `[R-UNWIND]` before the signal reaches
 the enclosing loop frame.
-
-`[R-FOR-INOUT]` Initializing `loop(iterate_inout(x, p), body)` evaluates and fixes `p`
-once, reads its `List` length `n`, and pushes
-`inout-loop(p, x, body, 0, n, absent)`. When `next = n`, the frame returns `()`. Otherwise
-it takes `p.index(next)`, leaving a hole, binds the value to `x`, records `taken`, and
-evaluates `body`.
-
-- On body value or `continue`, take the final `x`, write it to the fixed element place,
-  clear `taken`, increment `next`, consume one loop-back-edge fuel unit, and repeat.
-- On `break`, perform the same writeback and return `()` without incrementing.
-- On `return(v)`, perform the same writeback and propagate `return(v)`.
-- On panic, resource-limit, cancel, or terminate, perform no writeback. The taken value remains owned by
-  the loop frame and enters `[R-UNWIND]`; the collection owns all untaken elements.
-
-The static exclusivity rule makes the element hole unobservable. A COW or reuse
-implementation may optimize these steps only when it preserves the semantic values of
-the collection and every pre-loop copy.
 
 ### 5.2 Calls, constants, and writeback
 
@@ -1123,8 +1091,8 @@ artifact in this repository.
 - **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
   Core observation: values contain no guest-observable mutable location.
 - **T4 Exclusivity.** A checked transition never reads the internal hole left by an
-  inout call or mutating-loop take; `[S-READS]`, `[S-OVERLAP]`, `[S-CALL]`, and
-  `[S-FOR-INOUT]` exclude every overlapping access in that window.
+  inout call's take; `[S-READS]`, `[S-OVERLAP]`, and `[S-CALL]` exclude every overlapping
+  access in that window.
 - **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
   access to the same mutable guest place: spawn copies `Copy` captures and moves `Transfer`
   linear ones, and identity-owned payloads require `Transfer`, so a moved value has one

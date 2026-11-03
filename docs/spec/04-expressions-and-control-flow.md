@@ -5,7 +5,7 @@ precedence.
 
 Decisions: [ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md),
 [ADR-0061](../decisions/0061-loops-and-matching-stand.md),
-[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md), and
+[ADR-0181](../decisions/0181-for-inout-leaves-the-language.md), and
 [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md).
 
 Wizzy is expression-oriented: `if`, `match`, and blocks are expressions. Loops are
@@ -129,50 +129,25 @@ for (n, name) in [(1, "one"), (2, "two")] {
 An irrefutable pattern only: the binder runs on every element, so there is nowhere for
 a non-match to go. `for (a, b) in pairs` and `for x in xs` are the same rule.
 
-### Mutating iteration
+### Updating elements in place
 
-`for inout x in &place` updates each element of a mutable `List` in place:
+`for` gives its binder a value, so assigning to the binder never changes the collection. To change
+a mutable `List`'s elements in place, loop over its indices and write each one:
 
 ```wzi
 fn double_all(xs: inout List<Int>) {
-    for inout x in &xs {
-        x *= 2
+    for i in 0..xs.len() {
+        xs[i] *= 2
     }
 }
 ```
 
-The binder is one plain name, not a destructuring pattern. It is a mutable place for the
-current element, not a reference value. The collection may be any mutable List place,
-including a field or indexed nested path. The path and its initial length are evaluated
-once before the first turn; the loop visits those positions front to back, and an empty
-List runs no body.
+The range is computed once, before the first pass. The body may read and write the list, and each
+access is bounds-checked where it happens, so a body that shrinks the list panics at the index that
+is now out of bounds. A copy of the list made before the loop stays unchanged.
 
-The collection place is exclusive for the whole loop. Its overlapping storage cannot be
-read, assigned, passed, or captured inside the body, even through another name that
-resolves to the same slot. A statically disjoint sibling field is independent:
-
-```wzi
-struct Batch { values: List<Int>, changed: Int }
-
-fn normalize(batch: inout Batch) {
-    for inout value in &batch.values {
-        value -= 1
-        batch.changed += 1       // disjoint from batch.values
-    }
-}
-```
-
-Each turn temporarily takes its element and writes the binder's final value back. Normal
-fallthrough, `continue`, `break`, and `return` all perform that writeback; the return made
-by a propagating `try` does too. Panic, cancellation, and termination do not write back a
-taken element. Structural unwind owns and cleans that element while the collection still
-owns every remaining one. A copy of the List made before the loop remains an unchanged
-COW snapshot.
-
-This form is List-only. Ordinary `for pattern in value` remains the one consuming/read-only
-iteration form for List, Map, Set, Deque, Bytes, and Range. Mutating iteration adds no reference
-or iterator type; it is the per-element ownership threading specified by
-[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md).
+`for inout x in &xs` is refused with `no-for-inout`
+([ADR-0181](../decisions/0181-for-inout-leaves-the-language.md)).
 
 ## `break` and `continue`
 

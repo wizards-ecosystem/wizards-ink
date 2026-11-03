@@ -901,7 +901,7 @@ fn a_one_element_tuple_its_paren_did_not_close_reports_only_the_syntax_error() {
 #[test]
 fn loop_forms_lower_to_one_neutral_model() {
     let module = lower_ok(
-        "fn f() {\n    for x in xs {\n    }\n    for inout x in &xs {\n    }\n    while i < 3 {\n    }\n    loop {\n        break\n    }\n}\n",
+        "fn f() {\n    for x in xs {\n    }\n    while i < 3 {\n    }\n    loop {\n        break\n    }\n}\n",
     );
     let Item::Fn(f) = &module.items[0] else {
         panic!()
@@ -911,18 +911,14 @@ fn loop_forms_lower_to_one_neutral_model() {
     };
     assert!(matches!(
         &block.statements[0].kind,
-        StmtKind::Loop(LoopKind::Iter { inout: false, .. })
+        StmtKind::Loop(LoopKind::Iter { .. })
     ));
     assert!(matches!(
         &block.statements[1].kind,
-        StmtKind::Loop(LoopKind::Iter { inout: true, .. })
-    ));
-    assert!(matches!(
-        &block.statements[2].kind,
         StmtKind::Loop(LoopKind::While { .. })
     ));
     assert!(matches!(
-        &block.statements[3].kind,
+        &block.statements[2].kind,
         StmtKind::Loop(LoopKind::Infinite { .. })
     ));
 }

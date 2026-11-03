@@ -95,46 +95,24 @@ touch one of them:
 
     call_it(&x, fn() { x + 1 })  // exclusivity
 
-Bind what the closure needs before the call and capture that instead. A mutating `for`
-holds its collection the same way for the whole loop body.
+Bind what the closure needs before the call and capture that instead.
 
 See docs/spec/05-functions.md.",
     ),
     (
-        "inout-for-list",
+        "no-for-inout",
         "\
-Mutating iteration needs a mutable `List` place.
+`for inout` is not part of Wizzy.
 
-Use `for inout x in &xs` when each turn must write its final `x` back to the same list
-element. The collection must be a `var` (or a mutable field/index below one), and `&` is
-part of the loop spelling:
+To change the elements of a list in place, loop over its indices and write each element:
 
     var xs = [1, 2, 3]
-    for inout x in &xs {
-        x *= 2
+    for i in 0..xs.len() {
+        xs[i] *= 2
     }
 
-Ordinary `for x in xs` remains the form for `List`, `Map`, `Set`, `Deque`, `Bytes`, and
-`Range`.
-Only `List` has mutating iteration because its stable integer positions identify the
-element that receives each writeback.
-
-See docs/spec/04-expressions-and-control-flow.md.",
-    ),
-    (
-        "inout-loop-pattern",
-        "\
-A mutating iteration binder must be one plain name.
-
-Ordinary iteration may destructure with a pattern. Mutating iteration instead gives one
-element one temporary mutable place and writes that whole place back after the turn, so
-there must be exactly one destination:
-
-    for inout point in &points {
-        point.y += 1
-    }
-
-If no writeback is needed, use ordinary `for` and destructure there.
+Ordinary `for x in xs` reads each element. A function that changes one element takes it
+`inout`, and the call names that element: `grow(&xs[i])`.
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),
@@ -1252,16 +1230,10 @@ An `inout` operation needs `&` where it names the caller's place.
 
     grow(&items)
 
-Mutating iteration uses the same visible writeback marker:
-
-    for inout item in &items {
-        item += 1
-    }
-
 Mutation is always visible at the use site. That is the whole point of `inout`:
 you never have to read a declaration to know whether your variable can change.
 
-See docs/spec/04-expressions-and-control-flow.md and docs/spec/05-functions.md.",
+See docs/spec/05-functions.md.",
     ),
     (
         "amp-spacing",
@@ -1269,13 +1241,10 @@ See docs/spec/04-expressions-and-control-flow.md and docs/spec/05-functions.md."
 The `&` writeback marker must touch the place to its right.
 
     grow(&items)
-    for inout item in &items {
-        item += 1
-    }
 
 Write `&items`, not `& items`. Wizzy has no reference value or standalone address-of
-operator; the flush spelling keeps `&` visibly attached to the place an `inout` call or
-mutating loop temporarily owns.
+operator; the flush spelling keeps `&` visibly attached to the place an `inout` call
+temporarily owns.
 
 See docs/spec/02-bindings-and-mutation.md.",
     ),

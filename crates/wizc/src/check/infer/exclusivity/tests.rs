@@ -495,35 +495,6 @@ fn storage_identity_includes_body_and_slot_instead_of_source_spelling() {
 }
 
 #[test]
-fn iteration_preserves_disjoint_siblings_and_reports_held_name_at_body_span() {
-    let mut fixture = Fixture::default();
-    let root = fixture.name("record", 0, 0);
-    let alias = fixture.name("captured", 0, 0);
-    let shadow = fixture.name("record", 1, 0);
-    let held = fixture.field(root, "rows");
-    let sibling = fixture.field(alias, "count");
-    let allowed = append_expr(&mut fixture.ast, ExprKind::Tuple(vec![sibling, shadow]));
-    let body = append_expr(
-        &mut fixture.ast,
-        ExprKind::Tuple(vec![allowed, alias, root]),
-    );
-    let owner = fixture.owner();
-    let held = owner.path(held).unwrap().unwrap();
-    let diagnostics = owner.iteration(allowed, &held).unwrap();
-    assert_diagnostics(&fixture.budget, diagnostics, &[]);
-    let diagnostics = owner.iteration(body, &held).unwrap();
-    assert_diagnostics(
-        &fixture.budget,
-        diagnostics,
-        &[Diagnostic::error(
-            "exclusivity",
-            fixture.ast.expr(body).span,
-            "`record` is held for mutating iteration, so its collection cannot be accessed inside the loop body",
-        )],
-    );
-}
-
-#[test]
 fn deep_access_and_projection_paths_use_an_ordinary_thread() {
     std::thread::spawn(|| {
         let mut fixture = Fixture::default();
@@ -543,9 +514,14 @@ fn deep_access_and_projection_paths_use_an_ordinary_thread() {
         let owner = fixture.owner();
         let held = owner.path(projection).unwrap().unwrap();
         assert_eq!(held.segments.len(), 20_000);
-        assert_eq!(owner.iteration(body, &held).unwrap().as_ref().len(), 1);
+        let span = Span::new(0, 0);
+        assert_eq!(owner.reads(body, &[&held], span).unwrap().as_ref().len(), 1);
         assert_eq!(
-            owner.iteration(projection, &held).unwrap().as_ref().len(),
+            owner
+                .reads(projection, &[&held], span)
+                .unwrap()
+                .as_ref()
+                .len(),
             1
         );
     })
@@ -596,14 +572,7 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     fresh.push_body(body, Ty::unit(), false).unwrap();
     let args = [arg(name, true), arg(deferred, false)];
     let span = Span::new(50, 70);
-    let held = Exclusivity::new(&budget, &fixture.ast, &checker.tables)
-        .path(name)
-        .unwrap()
-        .unwrap();
-    let check = |checker: &mut Checker<'_>| {
-        checker.check_exclusivity(&args, None, span)?;
-        checker.check_iteration_access(name, &held)
-    };
+    let check = |checker: &mut Checker<'_>| checker.check_exclusivity(&args, None, span);
     let outcome = checker.probe_call(check).unwrap();
     assert!(matches!(outcome.viability, ProbeViability::Invalid));
     checker.assert_same(&fresh);
@@ -622,7 +591,7 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     let tables = checker.finish().unwrap();
     let fresh_tables = fresh.finish().unwrap();
     assert_eq!(tables, fresh_tables);
-    assert_eq!(tables.diagnostics.len(), 2);
+    assert_eq!(tables.diagnostics.len(), 1);
     assert_eq!(tables.diagnostics[0], call_read("held", span));
 }
 

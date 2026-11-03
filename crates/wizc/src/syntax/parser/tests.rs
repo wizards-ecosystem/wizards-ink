@@ -569,19 +569,17 @@ fn statement_termination_and_continuation() {
 #[test]
 fn loop_forms_have_one_spelling_each() {
     parse_ok("fn f() {\n    for user in users {\n        print(user)\n    }\n}\n");
-    parse_ok("fn f() {\n    for inout user in &users {\n        user.active = true\n    }\n}\n");
     parse_ok("fn f() {\n    for i in 0..10 {\n        print(\"{i}\")\n    }\n}\n");
     parse_ok("fn f() {\n    while count < limit {\n        count += 1\n    }\n}\n");
     parse_ok("fn f() {\n    loop {\n        break\n    }\n}\n");
     parse_ok("fn f() {\n    for (k, v) in pairs {\n        continue\n    }\n}\n");
-    assert_eq!(
-        parse_codes("fn f() {\n    for inout x in xs {\n    }\n}\n"),
-        vec!["inout-needs-ref"]
-    );
-    assert_eq!(
-        parse_codes("fn f() {\n    for inout x in & xs {\n    }\n}\n"),
-        vec!["amp-spacing"]
-    );
+    for source in [
+        "fn f() {\n    for inout x in xs {\n    }\n}\n",
+        "fn f() {\n    for inout x in &xs {\n    }\n}\n",
+    ] {
+        assert_eq!(parse_codes(source), vec!["no-for-inout"]);
+        reconstructs(source);
+    }
 }
 
 #[test]

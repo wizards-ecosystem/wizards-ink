@@ -214,8 +214,7 @@ fn the_codes_that_matter_most_are_explained() {
         "ambiguous-variant",
         "inout-needs-ref",
         "amp-spacing",
-        "inout-for-list",
-        "inout-loop-pattern",
+        "no-for-inout",
         "hole",
         "opaque-copy-contract",
     ] {

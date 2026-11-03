@@ -22,10 +22,10 @@ fn transpose(matrix: inout List<List<Int>>) {
 }
 
 fn reverse_rows(matrix: inout List<List<Int>>) {
-    for inout row in &matrix {
-        let n = row.len()
+    for r in 0..matrix.len() {
+        let n = matrix[r].len()
         for k in 0..n / 2 {
-            row.swap(k, n - 1 - k)
+            matrix[r].swap(k, n - 1 - k)
         }
     }
 }

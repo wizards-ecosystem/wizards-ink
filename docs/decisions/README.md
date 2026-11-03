@@ -117,7 +117,7 @@ decision instead.
 | [0103](0103-uses-merge-is-base-aware.md) | `uses` merging is base-aware and never invents public headroom |
 | [0104](0104-unreleased-semantics-need-no-migration-epoch.md) | Unreleased semantics do not create a compatibility epoch; `String.len` now counts characters |
 | [0105](0105-entry-errors-are-host-outcomes.md) | A returned entry error is host outcome data, never hidden guest `io`/`proc` |
-| [0106](0106-mutating-iteration-is-an-exclusive-element-projection.md) | Mutating iteration exclusively takes and writes back each List element |
+| [0106](0106-mutating-iteration-is-an-exclusive-element-projection.md) | Mutating iteration exclusively takes and writes back each List element; superseded by ADR-0181 |
 | [0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md) | Native representation optimizations require pointwise proofs and ownership-ended arena reuse |
 | [0108](0108-a-conditional-has-one-layout.md) | One conditional chain makes one compact-or-multiline layout decision |
 | [0109](0109-editor-protocol-state-is-lossless-and-negotiated.md) | Editor protocol state preserves URI identity and negotiates encodings and edits |
@@ -191,6 +191,7 @@ decision instead.
 | [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
 | [0178](0178-standard-library-gaps-are-decided-per-gap.md) | Library gaps are decided per gap: `(a..b).reversed()` is an opaque `Stride`, G-083 owns the small gaps, map entries stay `insert_if_absent` plus the keyed place, builders need no feature, and graph algorithm helpers wait for a consumer |
 | [0180](0180-two-engines-with-separate-jobs.md) | Two engines with separate jobs: the VM runs `wzi run`, the REPL and `wzi test`, `wzi build` becomes ahead-of-time native under G-109, there is no tiered JIT, and the tree walker leaves the product and stays a test-only reference |
+| [0181](0181-for-inout-leaves-the-language.md) | `for inout` leaves the language: an index loop does its job, and a place-yielding mechanism stays G-096's question |
 | [0182](0182-scope-deterministic-leaves-the-language.md) | `scope deterministic` leaves the language and `deterministic` stops being a keyword; simulation, replay and behavior facets stay, and schedule independence under multicore is a decision point owned by M6's design |
 
 ## Researched and not taken

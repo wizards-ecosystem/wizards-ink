@@ -1,7 +1,6 @@
 use crate::ast::{self, ExprId, PatId};
 use crate::check::types::ModuleId;
-use crate::check::{NameRes, PatRes};
-use crate::interp::eval::{Place, PlaceValue, Proj, Signal, Slot};
+use crate::interp::eval::Slot;
 use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
 use crate::span::Span;
 
@@ -105,34 +104,6 @@ impl Machine<'_, '_> {
         })
     }
 
-    pub(super) fn commit_inout(&mut self, state: &LoopState) -> Result<(), (Box<Signal>, Value)> {
-        let LoopState::InoutItems {
-            place,
-            binder,
-            next,
-            ..
-        } = state
-        else {
-            return Ok(());
-        };
-        let index = next
-            .checked_sub(1)
-            .expect("an active mutating iteration has an element");
-        let mut element = place.clone();
-        element.projs.push(Proj::ListIdx(
-            i64::try_from(index).expect("a List index fits in Int"),
-        ));
-        let binding = Place {
-            root: NameRes::Local(*binder),
-            projs: Vec::new(),
-            span: place.span,
-        };
-        let Ok(value) = self.take_place(&binding) else {
-            unreachable!("a mutating iteration binder is a local place")
-        };
-        self.write_place(&element, value)
-    }
-
     pub(super) fn assertion_failed(
         &self,
         module: ModuleId,
@@ -140,33 +111,6 @@ impl Machine<'_, '_> {
         text: impl Into<String>,
     ) -> Action {
         Action::Signal(*self.interp.panic_at(module, span, text))
-    }
-
-    pub(super) fn start_inout_iter(&mut self, place: Place, pat: PatId, body: ExprId) -> Action {
-        let len = match self
-            .interp
-            .with_place(self.frame(), &place, |value| match value {
-                PlaceValue::Value(Value::List(items)) => items.len(),
-                PlaceValue::Window(_, start, end) => end - start,
-                _ => unreachable!("mutating iteration over a non-List survived checking"),
-            }) {
-            Ok(len) => len,
-            Err(signal) => return Action::Signal(*signal),
-        };
-        let module = self.module();
-        let Some(PatRes::Binding(binder)) =
-            self.interp.tables(module).pattern_resolutions.get(&pat)
-        else {
-            unreachable!("a mutating iteration binder survived checking without one slot")
-        };
-        self.next_loop(LoopState::InoutItems {
-            pat,
-            body,
-            place,
-            binder: *binder,
-            next: 0,
-            len,
-        })
     }
 
     pub(super) fn next_block(&mut self, block: ast::Block, next: usize, span: Span) -> Action {
@@ -190,32 +134,6 @@ impl Machine<'_, '_> {
 
     pub(super) fn next_loop(&mut self, mut state: LoopState) -> Action {
         match &mut state {
-            LoopState::InoutItems {
-                pat,
-                body,
-                place,
-                next,
-                len,
-                ..
-            } => {
-                if *next == *len {
-                    return Action::Value(Value::unit());
-                }
-                let mut element = place.clone();
-                element.projs.push(Proj::ListIdx(
-                    i64::try_from(*next).expect("a List index fits in Int"),
-                ));
-                let value = match self.take_place(&element) {
-                    Ok(value) => value,
-                    Err(signal) => return Action::Signal(*signal),
-                };
-                let (pat, body) = (*pat, *body);
-                *next += 1;
-                let frame = self.frames.last_mut().expect("active frame");
-                self.interp.bind_irrefutable(frame, pat, value);
-                self.conts.push(Cont::LoopBody(state));
-                self.scoped_expr(body)
-            }
             LoopState::Items {
                 pat,
                 body,
@@ -324,15 +242,10 @@ impl Machine<'_, '_> {
             }
             ast::StmtKind::Loop(loop_) => match loop_ {
                 ast::LoopKind::Iter {
-                    inout,
                     pat,
                     iterable,
                     body,
                 } => {
-                    if inout {
-                        self.conts.push(Cont::InoutIterStart { pat, body });
-                        return Action::EvalPlace(iterable);
-                    }
                     let slot = self.interp.tables(module).iter_slots[&iterable];
                     let linear = self.ownership().linear_expr(iterable);
                     self.conts.push(Cont::IterStart {

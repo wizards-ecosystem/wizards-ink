@@ -160,7 +160,6 @@ fn push_statement_children<'ast>(
                 iterable,
                 pat,
                 body,
-                ..
             } => {
                 push(budget, pending, Node::Expr(*body))?;
                 push(budget, pending, Node::Pat(*pat))?;

@@ -53,9 +53,9 @@ fn discarded_block_result_stays_owned_when_an_inner_close_fails() {
 }
 
 #[test]
-fn failed_mutating_turn_closes_its_linear_binder_before_the_collection() {
+fn failed_inout_call_closes_its_element_before_the_collection() {
     let source = include_str!(
-        "fixtures/embedded/programs/wirm_ownership/failed_mutating_turn_closes_its_linear_binder_before_the_collection-01.wzi"
+        "fixtures/embedded/programs/wirm_ownership/failed_inout_call_closes_its_element_before_the_collection-01.wzi"
     );
     let modules = modules(source.to_owned());
     let checked = project::check_modules(&modules, 0).unwrap();
@@ -74,42 +74,6 @@ fn failed_mutating_turn_closes_its_linear_binder_before_the_collection() {
             "closed 1\nclosed 2\n",
             "compiled={compiled}: {result:?}"
         );
-    }
-}
-
-#[test]
-fn mutating_iteration_holes_are_removed_before_nominal_cleanup() {
-    for (element, values, body, expected, trap) in [
-        ("Int", "[1, 2]", "n += 10", "closed [11, 12]\n", false),
-        (
-            "Int",
-            "[1, 2]",
-            "n += 10\n let _ = 1 / 0",
-            "closed [2]\n",
-            true,
-        ),
-        ("()", "[(), ()]", "let _ = 1 / 0", "closed [()]\n", true),
-    ] {
-        let source = format!(
-            include_str!(
-                "fixtures/embedded/templates/wirm_ownership/mutating_iteration_holes_are_removed_before_nominal_cleanup-01.wzi"
-            ),
-            element = element,
-            values = values,
-            body = body
-        );
-        let modules = modules(source);
-        let checked = project::check_modules(&modules, 0).unwrap();
-        assert!(
-            !checked.has_errors(),
-            "{:?}",
-            checked.module_tables()[0].diagnostics
-        );
-        let units = units(&modules);
-        let mut output = Vec::new();
-        let result = outcome(true, &checked, &units, &mut output);
-        assert_eq!(result.is_err(), trap, "{result:?}");
-        assert_eq!(String::from_utf8(output).unwrap(), expected, "{result:?}");
     }
 }
 
@@ -139,12 +103,12 @@ fn optional_linear_payloads_transfer_and_retire_their_wrappers() {
 }
 
 #[test]
-fn mutating_linear_iteration_resolves_its_dynamic_collection_once() {
+fn an_inout_place_resolves_its_dynamic_collection_once() {
     for (selected, expected, trap) in [
         ("0", "1\nclosed 12\nclosed 11\n", false),
         ("99", "closed 2\nclosed 1\n", true),
     ] {
-        let source = include_str!("fixtures/embedded/templates/wirm_ownership/mutating_linear_iteration_resolves_its_dynamic_collection_once-01.wzi")
+        let source = include_str!("fixtures/embedded/templates/wirm_ownership/an_inout_place_resolves_its_dynamic_collection_once-01.wzi")
         .replace("SELECTED_INDEX", selected);
         let modules = modules(source);
         let checked = project::check_modules(&modules, 0).unwrap();

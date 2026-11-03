@@ -498,9 +498,9 @@ fn native_enum_match_results_reach_typed_builtins() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
-fn native_mutating_iteration_stays_on_the_hot_tier() {
+fn native_index_writes_stay_on_the_hot_tier() {
     let source = include_str!(
-        "fixtures/embedded/programs/vm/native_mutating_iteration_stays_on_the_hot_tier-01.wzi"
+        "fixtures/embedded/programs/vm/native_index_writes_stay_on_the_hot_tier-01.wzi"
     );
     let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
@@ -1459,18 +1459,6 @@ fn struct_updates_agree() {
         include_str!("fixtures/embedded/programs/vm/struct_updates_agree-04.wzi"),
     );
     assert_eq!(output, "closed old\nretired bob\nclosed new\n");
-}
-
-#[test]
-fn mutating_iteration_agrees() {
-    let output = agree(
-        "mutating iteration",
-        include_str!("fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi"),
-    );
-    assert_eq!(
-        output,
-        "[10, 20, 30, 4] [1, 2, 3, 4]\n[[1, 2], [4]] 1\n3 [[2, 3, 7], [3]]\nErr(\"stop\") [9, 5]\n[]\n"
-    );
 }
 
 #[test]
@@ -2473,22 +2461,6 @@ fn showing_both_sides_evaluates_neither_twice() {
         "{walked:?}"
     );
     assert_eq!(vm, walked, "the backends disagree");
-}
-
-#[test]
-fn a_bad_mutating_iteration_place_panics_at_the_place() {
-    for source in [
-        include_str!(
-            "fixtures/embedded/programs/vm/a_bad_mutating_iteration_place_panics_at_the_place-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/vm/a_bad_mutating_iteration_place_panics_at_the_place-02.wzi"
-        ),
-    ] {
-        let (walked, vm) = both(main_module(source), vec!["main.wzi".to_string()]);
-        assert!(walked.1.contains("main.wzi:3:21"), "{walked:?}");
-        assert_eq!(vm, walked, "the backends disagree");
-    }
 }
 
 #[test]

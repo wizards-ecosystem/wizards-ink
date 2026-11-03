@@ -480,7 +480,6 @@ impl Compiler<'_> {
 
     fn return_expr(&mut self, value: Option<ExprId>, span: Span) {
         let finish = move |this: &mut Self, reg| {
-            this.commit_active_inout(span);
             this.leave_scopes(span, 0);
             this.emit(Op::Return(reg), span);
         };
@@ -514,7 +513,6 @@ impl Compiler<'_> {
             } else {
                 value
             };
-            this.commit_active_inout(span);
             this.leave_scopes(span, 0);
             let signal = this.emit(Op::Return(returned), span);
             this.failure_probe(signal, site, FailureProbePhase::Signal);

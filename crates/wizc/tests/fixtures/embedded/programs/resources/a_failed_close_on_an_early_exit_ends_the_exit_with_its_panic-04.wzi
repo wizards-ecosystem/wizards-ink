@@ -12,7 +12,7 @@ fn close(value: Fragile) uses io {
 }
 
 fn exits(ledgers: inout List<Ledger>) -> Int uses io {
-    for inout ledger in &ledgers {
+    for _ in 0..ledgers.len() {
         let first = Ledger(name: "first")
         let held = Fragile(name: "k")
         if true {

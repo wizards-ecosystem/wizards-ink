@@ -232,120 +232,7 @@ fn consuming_cursor_is_disposed_before_its_frame_retires() {
 }
 
 #[test]
-fn mutating_loop_try_return_commits_the_current_element() {
-    let source = r#"
-resource Row { xs: List<Int> }
-fn close(row: Row) uses io {
-    match row { Row(xs: xs) => print("remaining {xs}") }
-}
-fn fail() -> Result<(), String> { Err("stopped") }
-fn attempt() -> Result<(), String> uses io {
-    var row = Row(xs: [1, 2])
-    for inout item in &row.xs {
-        item += 10
-        try fail()
-    }
-    Ok(())
-}
-"#;
-    let (output, result) = run(source, 32, "attempt");
-    assert_eq!(output, "remaining [11, 2]\n");
-    assert!(result.is_ok());
-}
-
-#[test]
-fn exact_vacancy_removal_uses_direct_cell_and_capture_roots_without_copying() {
-    let (modules, checked) = load("fn main() {}");
-    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-    let mut output = Vec::new();
-    let mut err = Vec::new();
-    let mut driver =
-        crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut output, &mut err);
-    let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
-    for (root_kind, windowed) in (0..3).flat_map(|root| [false, true].map(|window| (root, window)))
-    {
-        let mut frame = Frame::for_constant(ModuleId(0));
-        let value = Value::List(WzList::new(vec![Value::List(WzList::new(vec![
-            Value::unit(),
-            Value::unit(),
-            Value::Int(2),
-        ]))]));
-        let root = match root_kind {
-            0 => {
-                frame.slots.push(Slot::Direct(value));
-                NameRes::Local(0)
-            }
-            1 => {
-                frame.slots.push(Slot::Cell(Heap::new(RefCell::new(value))));
-                NameRes::Local(0)
-            }
-            _ => {
-                frame
-                    .captures
-                    .push(Capture::Cell(Heap::new(RefCell::new(value))));
-                NameRes::Capture(0)
-            }
-        };
-        let place = Place {
-            root,
-            projs: vec![Proj::ListIdx(0)],
-            span: Span::new(0, 0),
-        };
-        let allocation = interp
-            .with_place(&frame, &place, |value| {
-                let PlaceValue::Value(Value::List(items)) = value else {
-                    unreachable!()
-                };
-                items.as_slice().as_ptr()
-            })
-            .unwrap_or_else(|_| panic!("valid injected place"));
-        let mut selected = place.clone();
-        if windowed {
-            let range = |start, end| Value::Struct {
-                id: interp.world().range,
-                fields: Heap::new(vec![Value::Int(start), Value::Int(end), Value::Bool(false)]),
-            };
-            selected.projs.push(Proj::Slice(range(0, 3)));
-            selected.projs.push(Proj::Slice(range(1, 3)));
-        }
-        let signal = interp
-            .remove_vacancy(&mut frame, &selected, if windowed { 1 } else { 2 })
-            .expect_err("a present value is not the transferred vacancy");
-        let Signal::Panic(panic) = *signal else {
-            panic!("an invalid vacancy raises a panic")
-        };
-        assert_eq!(panic.message, "invalid list vacancy");
-        interp
-            .with_place(&frame, &place, |value| {
-                let PlaceValue::Value(Value::List(items)) = value else {
-                    unreachable!()
-                };
-                assert!(matches!(
-                    items.as_slice(),
-                    [Value::Unit, Value::Unit, Value::Int(2)]
-                ));
-                assert_eq!(items.as_slice().as_ptr(), allocation);
-            })
-            .unwrap_or_else(|_| panic!("a failed vacancy removal restores the root"));
-        assert!(
-            interp
-                .remove_vacancy(&mut frame, &selected, usize::from(!windowed))
-                .is_ok()
-        );
-        interp
-            .with_place(&frame, &place, |value| {
-                let PlaceValue::Value(Value::List(items)) = value else {
-                    unreachable!()
-                };
-                assert!(matches!(items.as_slice(), [Value::Unit, Value::Int(2)]));
-                assert_eq!(items.as_slice().as_ptr(), allocation);
-            })
-            .unwrap_or_else(|_| panic!("valid injected place"));
-    }
-}
-
-#[test]
-fn mutating_loop_cleans_taken_and_unvisited_owners_after_close_failures() {
+fn a_stopped_inout_call_cleans_its_taken_and_untouched_owners_after_close_failures() {
     for closing in ["", "panic(\"close {n}\")"] {
         let source = format!(
             r#"
@@ -356,9 +243,10 @@ fn close(token: Token) uses io {{
         {closing}
     }} }}
 }}
+fn stop(item: inout Token) uses io {{ panic("loop stopped") }}
 fn main() uses io {{
     var items = [Token(n: 1), Token(n: 2), Token(n: 3)]
-    for inout item in &items {{ panic("loop stopped") }}
+    stop(&items[0])
 }}
 "#
         );
@@ -370,83 +258,6 @@ fn main() uses io {{
             panic.suppressed.len(),
             if closing.is_empty() { 0 } else { 3 }
         );
-    }
-}
-
-#[test]
-fn mutating_loop_vacancy_uses_captured_nested_indices_and_preserves_units() {
-    let source = r#"
-resource Row { xs: List<()> }
-fn close(row: Row) uses io {
-    match row { Row(xs: xs) => print("remaining {xs}") }
-}
-fn main() uses io {
-    var row = Row(xs: [(), (), ()])
-    for inout item in &row.xs { panic("loop stopped") }
-}
-"#;
-    for collection in ["row.xs", "row.xs[1..3]", "row.xs[0..3][1..3]"] {
-        let source = source.replace("&row.xs {", &format!("&{collection} {{"));
-        let (output, result) = run(&source, 32, "main");
-        assert_eq!(output, "remaining [(), ()]\n", "{collection}");
-        assert_eq!(failure(result).message, "loop stopped");
-    }
-    let source = source
-        .replace("List<()>", "List<Int>")
-        .replace("[(), (), ()]", "[9, 1, 2, 8]")
-        .replace("&row.xs {", "&row.xs[0..4][1..3] {");
-    let (output, result) = run(&source, 32, "main");
-    assert_eq!(output, "remaining [9, 2, 8]\n");
-    assert_eq!(failure(result).message, "loop stopped");
-    let source = r#"
-resource Row { xs: List<List<Int>> }
-fn close(row: Row) uses io {
-    match row { Row(xs: xs) => print("remaining {xs}") }
-}
-fn index() -> Int uses io {
-    print("index")
-    1
-}
-fn main() uses io {
-    var row = Row(xs: [[9], [1, 2], [8]])
-    for inout item in &row.xs[index()] { panic("loop stopped") }
-}
-"#;
-    let (output, result) = run(source, 32, "main");
-    assert_eq!(output, "index\nremaining [[9], [2], [8]]\n");
-    assert_eq!(failure(result).message, "loop stopped");
-}
-
-#[test]
-fn mutating_loop_hides_only_the_transferred_vacancy_on_abnormal_exit() {
-    for (body, limit, expected, failed) in [
-        ("item += 10", 32, "remaining [11, 12]\n", false),
-        ("item += 10; continue", 32, "remaining [11, 12]\n", false),
-        ("item += 10; break", 32, "remaining [11, 2]\n", false),
-        ("item += 10; return", 32, "remaining [11, 2]\n", false),
-        ("stop()", 32, "remaining [2]\n", true),
-        ("stop()", 2, "remaining [2]\n", true),
-        ("exit(4)", 32, "remaining [2]\n", true),
-    ] {
-        let effects = if body == "exit(4)" { "io, proc" } else { "io" };
-        let body = body.replace("; ", "\n");
-        let source = format!(
-            r#"
-resource Row {{ xs: List<Int> }}
-fn close(row: Row) uses io {{
-    match row {{ Row(xs: xs) => print("remaining {{xs}}") }}
-}}
-fn stop() {{ deeper() }}
-fn deeper() {{ panic("loop stopped") }}
-fn main() uses {effects} {{
-    var row = Row(xs: [1, 2])
-    for inout item in &row.xs {{ {body} }}
-}}
-"#
-        );
-        let (output, result) = run(&source, limit, "main");
-        assert_eq!(output, expected, "{body}/{limit}");
-        assert_eq!(result.is_err(), failed, "{body}/{limit}");
     }
 }
 

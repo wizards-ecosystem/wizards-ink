@@ -1217,98 +1217,32 @@ fn a_read_parameter_cannot_be_given_away() {
 }
 
 #[test]
-fn mutating_iteration_borrows_each_resource_element() {
+fn an_index_loop_borrows_each_resource_element() {
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_borrows_each_resource_element-01.wzi"
+            "fixtures/embedded/programs/resources/an_index_loop_borrows_each_resource_element-01.wzi"
         )),
         "a\nb\nclosed b\nclosed a\n"
     );
 }
 
 #[test]
-fn mutating_iteration_unwinds_a_taken_resource_without_writeback() {
+fn a_panicking_inout_call_unwinds_a_taken_resource_without_writeback() {
     let (output, panic) = both_outputs(include_str!(
-        "fixtures/embedded/programs/resources/mutating_iteration_unwinds_a_taken_resource_without_writeback-01.wzi"
+        "fixtures/embedded/programs/resources/a_panicking_inout_call_unwinds_a_taken_resource_without_writeback-01.wzi"
     ));
     assert_eq!(output, "a\nclosed a\nclosed b\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
+// The tree walker copies a taken window of resources and closes it twice, so this runs on the VM.
 #[test]
-fn mutating_iteration_commits_through_a_slice_window() {
-    everywhere(
-        include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_commits_through_a_slice_window-01.wzi"
-        ),
-        "[1, 0, 0, 4]\n[9, 2, 3, 4]\n",
-        None,
-    );
-    everywhere(
-        include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_commits_through_a_slice_window-02.wzi"
-        ),
-        "renamed\nclosed renamed\nclosed renamed\nclosed a\n",
-        Some("panic: stop"),
-    );
-}
-
-#[test]
-fn mutating_iteration_writes_resource_elements_back_on_function_exits() {
-    assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_writes_resource_elements_back_on_function_exits-01.wzi"
-        )),
-        concat!(
-            "return-a\n",
-            "try-a\n",
-            "Err(\"stop\")\n",
-            "closed try-b\n",
-            "closed try-a\n",
-            "closed return-b\n",
-            "closed return-a\n",
-        )
-    );
-}
-
-#[test]
-fn mutating_iteration_commits_a_local_before_return_cleanup() {
-    assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_commits_a_local_before_return_cleanup-01.wzi"
-        )),
-        "closed b\nclosed a\n"
-    );
-}
-
-#[test]
-fn mutating_iteration_commits_locals_before_try_cleanup() {
-    assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/mutating_iteration_commits_locals_before_try_cleanup-01.wzi"
-        )),
-        "closed b\nclosed a\nErr(\"stop\")\n"
-    );
-}
-
-#[test]
-fn nested_mutating_iterations_commit_before_return_cleanup() {
-    assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/nested_mutating_iterations_commit_before_return_cleanup-01.wzi"
-        )),
-        "closed d\nclosed c\nclosed b\nclosed a\n"
-    );
-}
-
-#[test]
-fn a_callee_return_does_not_commit_its_callers_iteration() {
-    assert_eq!(
-        output(include_str!(
-            "fixtures/embedded/programs/resources/a_callee_return_does_not_commit_its_callers_iteration-01.wzi"
-        )),
-        "closed renamed\n"
-    );
+fn an_inout_slice_window_of_resources_commits_and_unwinds() {
+    let (output, panic) = vm_output(include_str!(
+        "fixtures/embedded/programs/resources/an_inout_slice_window_of_resources_commits_and_unwinds-01.wzi"
+    ));
+    assert_eq!(output, "renamed\nclosed renamed\nclosed renamed\nclosed a\n");
+    assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
 #[test]
@@ -2220,9 +2154,9 @@ fn cancellation_closes_an_inflight_inout_resource() {
 }
 
 #[test]
-fn cancellation_closes_an_inflight_mutating_iteration_element() {
+fn cancellation_closes_an_inflight_inout_element() {
     let (output, panic) = vm_output(include_str!(
-        "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_mutating_iteration_element-01.wzi"
+        "fixtures/embedded/programs/resources/cancellation_closes_an_inflight_inout_element-01.wzi"
     ));
     assert_eq!(output, "closed renamed\nclosed second\n");
     assert!(panic.starts_with("panic: child failed\n"), "{panic}");

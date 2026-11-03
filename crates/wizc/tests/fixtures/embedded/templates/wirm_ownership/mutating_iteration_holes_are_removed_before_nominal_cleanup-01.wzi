@@ -1,7 +1,0 @@
-
-resource Row {{ xs: List<{element}> }}
-fn close(row: Row) uses io {{ match row {{ Row(xs: xs) => print("closed {{xs}}") }} }}
-fn main() uses io {{
- var row = Row(xs: {values})
- for inout n in &row.xs {{ {body} }}
-}}

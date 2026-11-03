@@ -1,6 +1,6 @@
 # ADR-0106: Mutating Iteration Is an Exclusive Element Projection
 
-- Status: accepted
+- Status: superseded by [ADR-0181](0181-for-inout-leaves-the-language.md)
 - Date: 2026-08-30
 - Amends: [ADR-0003](0003-value-semantics-inout.md) and
   [ADR-0018](0018-research-pass-refinements.md)

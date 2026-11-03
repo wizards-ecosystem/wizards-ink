@@ -309,28 +309,6 @@ fn field_rename_reaches_struct_update_replacements() {
 }
 
 #[test]
-fn mutating_iteration_binder_rename_keeps_collection_identity_separate() {
-    let root = scratch(
-        "mutating-iteration",
-        &[(
-            "main.wzi",
-            include_str!("fixtures/embedded/projects/rename/mutating_iteration/main.wzi"),
-        )],
-    );
-    let main = root.join("src/main.wzi");
-    let session = Session::open_project(&root).expect("project opens");
-    let at = offset(&session, &main, "value in &values");
-    let change = renamed(&session, &main, at, "element");
-    let changed = changed_source(&session, &change, &main);
-    assert!(
-        changed.contains("for inout element in &values"),
-        "{changed}"
-    );
-    assert!(changed.contains("element += 1"), "{changed}");
-    assert_eq!(changed.matches("values").count(), 2, "{changed}");
-}
-
-#[test]
 fn overload_rename_changes_only_calls_resolved_to_that_member() {
     let root = semantic_project();
     let models_path = root.join("src/models.wzi");

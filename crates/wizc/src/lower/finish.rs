@@ -328,7 +328,6 @@ impl Lowerer<'_, '_, '_> {
                 let pat = children.next().expect("a loop pattern").pat();
                 let iterable = children.next().expect("a loop iterable").expr();
                 Some(StmtKind::Loop(LoopKind::Iter {
-                    inout: self.has(node, T::Inout)?,
                     pat,
                     iterable,
                     body,

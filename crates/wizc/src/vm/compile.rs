@@ -24,7 +24,7 @@ use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
     BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, FailureMetadata,
-    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Root,
+    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Program, Proj, Reg, Root,
     ScalarType,
 };
 
@@ -33,14 +33,6 @@ struct LoopContext {
     scopes: u32,
     breaks: Vec<usize>,
     continues: Vec<usize>,
-    inout: Option<InoutCommit>,
-}
-
-#[derive(Clone, Copy)]
-struct InoutCommit {
-    root: Root,
-    path: u32,
-    binder: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -382,32 +374,6 @@ impl<'checked> Compiler<'checked> {
             self.emit(Op::Cleanup(scratch, cleanup), at);
         }
         self.release(mark);
-    }
-
-    fn emit_inout_commit(&mut self, commit: InoutCommit, span: Span) {
-        self.emit(
-            Op::WritePath(
-                Place {
-                    root: commit.root,
-                    path: commit.path,
-                },
-                Operand::new(Root::Local(commit.binder), OperandMode::Move),
-            ),
-            span,
-        );
-    }
-
-    fn commit_active_inout(&mut self, span: Span) {
-        let commits: Vec<InoutCommit> = self
-            .frame_mut()
-            .loops
-            .iter()
-            .rev()
-            .filter_map(|loop_| loop_.inout)
-            .collect();
-        for commit in commits {
-            self.emit_inout_commit(commit, span);
-        }
     }
 }
 

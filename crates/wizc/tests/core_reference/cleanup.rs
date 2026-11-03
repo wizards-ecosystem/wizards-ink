@@ -355,14 +355,14 @@ pub(crate) fn mutating_depth(maximum: u32, helper_on_close: bool) -> Observation
     };
     let mut remaining: Vec<Option<Owned>> = values.into_iter().map(Some).collect();
     for element in &mut remaining {
-        let mut binder = element.take().unwrap();
+        let mut taken = element.take().unwrap();
         if machine.admit("mutate") {
-            let Owned::Resource { name, helper, .. } = &mut binder else {
+            let Owned::Resource { name, helper, .. } = &mut taken else {
                 unreachable!()
             };
             *name = format!("touched {name}");
             *helper = helper_on_close;
-            let parameter = machine.own(binder);
+            let parameter = machine.own(taken);
             if machine.admit("leaf") {
                 machine.leave();
                 let delivered = machine.take(parameter);
@@ -372,7 +372,7 @@ pub(crate) fn mutating_depth(maximum: u32, helper_on_close: bool) -> Observation
                 machine.leave();
             }
         } else {
-            machine.close(binder);
+            machine.close(taken);
         }
         if machine.observation.failure.is_some() {
             break;
@@ -389,7 +389,7 @@ pub(crate) fn mutating_depth(maximum: u32, helper_on_close: bool) -> Observation
 }
 
 #[test]
-fn mutated_binders_stay_owned_at_refusal_and_cleanup_keeps_frame_depth() {
+fn mutated_elements_stay_owned_at_refusal_and_cleanup_keeps_frame_depth() {
     let refused = mutating_depth(2, true);
     assert_eq!(refused.stdout, "closed touched a\nclosed b\n");
     assert_eq!(

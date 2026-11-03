@@ -675,7 +675,6 @@ pub enum StmtKind {
 #[derive(Clone, Debug)]
 pub enum LoopKind {
     Iter {
-        inout: bool,
         pat: PatId,
         iterable: ExprId,
         body: ExprId,

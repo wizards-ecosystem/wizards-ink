@@ -332,31 +332,6 @@ impl<'budget> Walk<'budget> {
         retire::finish(self.budget, nodes, result)
     }
 
-    pub(super) fn bind_borrowed(&mut self, pat: ast::PatId) -> Result<()> {
-        self.budget.lookup(4)?;
-        let Some(ty) = self.linear_pat(pat)? else {
-            return Ok(());
-        };
-        self.budget.lookup(4)?;
-        let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat) else {
-            return Ok(());
-        };
-        let slot = *slot;
-        let status = Status::new(
-            self.budget,
-            self.ast.pat(pat).span,
-            ty,
-            Ownership::borrowed(self.budget)?,
-        )?;
-        self.state.insert(self.budget, slot, status)?;
-        push_scalar(
-            self.budget,
-            &mut self.block_slots,
-            &mut self.block_slot_capacity,
-            || slot,
-        )
-    }
-
     pub(super) fn rejoin(&mut self, entry: State<'budget>, flow: Flow) -> Result<()> {
         if flow.diverges() {
             return self.set_state(entry);

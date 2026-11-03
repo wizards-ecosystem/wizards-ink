@@ -213,7 +213,6 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
         ExprKind::Block(ast::Block {
             statements: vec![ast::Stmt {
                 kind: ast::StmtKind::Loop(ast::LoopKind::Iter {
-                    inout: false,
                     pat: iterator_pat,
                     iterable: read,
                     body: read,

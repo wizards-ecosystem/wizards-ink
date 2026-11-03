@@ -95,7 +95,6 @@ impl Machine<'_, '_> {
                 state.given_values[index] = Some(value);
                 self.next_arg(state)
             }
-            Cont::InoutIterStart { pat, body } => self.start_inout_iter(place, pat, body),
             _ => unreachable!("value continuation received a place"),
         }
     }

@@ -3,7 +3,6 @@ use crate::native::aggregates::collect_tree_schemas;
 use crate::native::eligibility::{
     DirectParameterKind, direct_body_candidates, direct_parameter_analysis, region_register_kinds,
 };
-use crate::native::helpers::RELEASE_CALLS;
 
 const TAGGED_INT: &str = "\
 struct Box<T> {
@@ -55,21 +54,6 @@ fn main() uses io {
         sum += weight(xs)
     }
     print(\"{sum}\")
-}
-";
-
-const INOUT_LOOP: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for i in 0..64 {
-        xs.push(i)
-    }
-    for _ in 0..20 {
-        for inout x in &xs {
-            x += 1
-        }
-    }
-    print(\"{xs[0]} {xs[63]}\")
 }
 ";
 
@@ -174,28 +158,4 @@ fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears
         let (_, transitions) = crate::native::tests::compare(&program, &checked, &native);
         assert_eq!(transitions.call_exits, call_exits, "{transitions:?}");
     }
-}
-
-/// Each step releases its `Int` and `Unit` hole inline; each of the 20 rounds calls the helper once.
-#[test]
-#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
-fn an_inout_loop_releases_its_elements_inline() {
-    let (checked, program) = crate::native::tests::compile(INOUT_LOOP);
-    let native = NativeProgram::compile(&program).expect("the program lowers natively");
-    RELEASE_CALLS.set(0);
-    let (_, transitions) = crate::native::tests::compare(&program, &checked, &native);
-    let refused: Vec<_> = program
-        .bodies
-        .iter()
-        .enumerate()
-        .flat_map(|(index, body)| {
-            let native = crate::native::tests::native_instructions(&program, index);
-            body.code
-                .iter()
-                .enumerate()
-                .filter_map(move |(pc, op)| (!native[pc]).then_some((body.name.as_str(), pc, op)))
-        })
-        .collect();
-    assert_eq!(transitions.region_starts, 2, "{transitions:?}: {refused:?}");
-    assert_eq!(RELEASE_CALLS.get(), 20);
 }

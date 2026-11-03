@@ -2,7 +2,7 @@ use super::*;
 
 use crate::check::IndexKind;
 use crate::project;
-use crate::vm::code::{Callee, ParamDecl};
+use crate::vm::code::{Callee, ParamDecl, Place};
 
 fn compiled(source: &str) -> Program {
     let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();

@@ -13,7 +13,8 @@
   superseded by [ADR-0080](0080-uses-projects-nominal-captures.md); the merge-driver
   algorithm is refined by [ADR-0103](0103-uses-merge-is-base-aware.md); mutating iteration
   is completed by
-  [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md); a bare
+  [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md) and then removed
+  by [ADR-0181](0181-for-inout-leaves-the-language.md); a bare
   function type on an `inout` parameter has a fixed row under
   [ADR-0169](0169-an-inout-function-parameter-has-a-fixed-row.md)
 

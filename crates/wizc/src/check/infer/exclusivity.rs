@@ -22,12 +22,6 @@ pub(super) struct AccessPath {
     segments: Vec<Seg>,
 }
 
-#[derive(Clone, Copy)]
-enum Context {
-    Call,
-    Loop,
-}
-
 enum Access {
     Expr(ExprId),
     Path(ExprId),
@@ -144,22 +138,13 @@ impl<'budget> Exclusivity<'budget> {
             self.budget.work(1)?;
             if !arg.by_ref {
                 for closure in self.closures(arg.value)? {
-                    let diagnostics = self.reads(closure, &held, span, Context::Call)?;
+                    let diagnostics = self.reads(closure, &held, span)?;
                     reports.extend(self.budget, diagnostics)?;
                 }
             }
         }
         self.budget.poll()?;
         Ok(reports.finish())
-    }
-
-    pub(super) fn iteration(
-        &self,
-        body: ExprId,
-        held: &AccessPath,
-    ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
-        self.budget.work(1)?;
-        self.reads(body, &[held], self.ast.expr(body).span, Context::Loop)
     }
 
     fn push<T>(&self, values: &mut Vec<T>, capacity: &mut u64, value: T) -> CheckResult<()> {
@@ -216,7 +201,6 @@ impl<'budget> Exclusivity<'budget> {
         expr: ExprId,
         held: &[&AccessPath],
         span: Span,
-        context: Context,
     ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         let mut hits: Vec<(StorageRoot, String)> = Vec::new();
         let mut capacity = 0;
@@ -245,26 +229,15 @@ impl<'budget> Exclusivity<'budget> {
         let mut reports = TransferredVec::new(self.budget)?;
         for (_, name) in hits {
             self.budget.work(1)?;
-            let diagnostic = match context {
-                Context::Call => retire::diagnostic(
-                    self.budget,
-                    Severity::Error,
-                    "exclusivity",
-                    span,
-                    format_args!(
-                        "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
-                    ),
-                )?,
-                Context::Loop => retire::diagnostic(
-                    self.budget,
-                    Severity::Error,
-                    "exclusivity",
-                    span,
-                    format_args!(
-                        "`{name}` is held for mutating iteration, so its collection cannot be accessed inside the loop body"
-                    ),
-                )?,
-            };
+            let diagnostic = retire::diagnostic(
+                self.budget,
+                Severity::Error,
+                "exclusivity",
+                span,
+                format_args!(
+                    "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
+                ),
+            )?;
             reports.push(self.budget, diagnostic)?;
         }
         self.budget.poll()?;

@@ -213,14 +213,6 @@ impl From<Drop> for OwnedDrop {
 }
 
 enum LoopState {
-    InoutItems {
-        pat: PatId,
-        body: ExprId,
-        place: Place,
-        binder: u32,
-        next: usize,
-        len: usize,
-    },
     Items {
         pat: PatId,
         body: ExprId,
@@ -435,10 +427,6 @@ enum Cont {
         span: Span,
         slot: u32,
         linear: bool,
-    },
-    InoutIterStart {
-        pat: PatId,
-        body: ExprId,
     },
     WhileCond(LoopState),
     LoopBody(LoopState),
@@ -937,10 +925,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 linear,
             } => self.start_iter(value, pat, body, span, slot, linear),
             Cont::WhileCond(state) => self.resume_while(state, &value),
-            Cont::LoopBody(state) => match self.commit_inout(&state) {
-                Ok(()) => self.next_loop(state),
-                Err(failure) => self.start_failed_write(failure),
-            },
+            Cont::LoopBody(state) => self.next_loop(state),
             Cont::Return {
                 span,
                 value: returned,
@@ -989,8 +974,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             | Cont::ReceiverPlace(_)
             | Cont::ReceiverRead(_)
             | Cont::ArgPlace(_)
-            | Cont::ArgRead(_)
-            | Cont::InoutIterStart { .. } => {
+            | Cont::ArgRead(_) => {
                 unreachable!("place continuation received a value")
             }
         }

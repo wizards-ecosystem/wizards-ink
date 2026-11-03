@@ -14,7 +14,6 @@ struct LoopState {
     last_block: Option<usize>,
     parts: Buffer<DocId>,
     body: Option<NodeId>,
-    flush_next: bool,
 }
 
 impl Builder<'_> {
@@ -78,7 +77,6 @@ impl Builder<'_> {
             last_block,
             parts: Buffer::new(),
             body: None,
-            flush_next: false,
         })
     }
 
@@ -186,9 +184,8 @@ impl Builder<'_> {
             let (index, child) = state.children.next().expect("a formatter work item");
             match child {
                 SignificantChild::Token(token) => {
-                    if matches!(self.kind(token), T::In | T::Inout | T::Amp) {
+                    if self.kind(token) == T::In {
                         self.push_space(&mut state.parts)?;
-                        state.flush_next = self.kind(token) == T::Amp;
                     }
                     self.push_token(&mut state.parts, token)?;
                 }
@@ -196,10 +193,7 @@ impl Builder<'_> {
                     state.body = Some(child);
                 }
                 SignificantChild::Node(child) => {
-                    if !state.flush_next {
-                        self.push_space(&mut state.parts)?;
-                    }
-                    state.flush_next = false;
+                    self.push_space(&mut state.parts)?;
                     self.later(move |this| {
                         state.parts.push(this.budget, this.take_doc()?)?;
                         this.loop_next(state)

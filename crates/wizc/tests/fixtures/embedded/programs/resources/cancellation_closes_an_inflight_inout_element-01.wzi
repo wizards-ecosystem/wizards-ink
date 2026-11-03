@@ -1,10 +1,12 @@
+fn hold(ledger: inout Ledger, ready: Channel<Int>, blocked: Channel<Int>) uses io {
+    ledger.name = "renamed"
+    ready.send(1)
+    let _ = blocked.receive()
+}
+
 fn worker(ready: Channel<Int>, blocked: Channel<Int>) uses io {
     var ledgers = [Ledger(name: "first"), Ledger(name: "second")]
-    for inout ledger in &ledgers {
-        ledger.name = "renamed"
-        ready.send(1)
-        let _ = blocked.receive()
-    }
+    hold(&ledgers[0], ready, blocked)
 }
 
 fn boom() -> Int {

@@ -307,36 +307,6 @@ fn parameter_binders_are_irrefutable_and_inout_is_a_plain_name() {
 }
 
 #[test]
-fn mutating_iteration_requires_one_mutable_list_place() {
-    assert_clean(include_str!(
-        "fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi"
-    ));
-    let diagnostics = include_str!(
-        "fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-02.wzi"
-    );
-    for code in ["immutable", "inout-for-list", "inout-loop-pattern"] {
-        assert_code(diagnostics, code);
-    }
-}
-
-#[test]
-fn mutating_iteration_holds_storage_not_a_spelling() {
-    let diagnostics = include_str!(
-        "fixtures/embedded/programs/check/mutating_iteration_holds_storage_not_a_spelling-01.wzi"
-    );
-    assert_eq!(
-        checked_codes(diagnostics)
-            .iter()
-            .filter(|code| code.as_str() == "exclusivity")
-            .count(),
-        2
-    );
-    assert_clean(include_str!(
-        "fixtures/embedded/programs/check/mutating_iteration_holds_storage_not_a_spelling-02.wzi"
-    ));
-}
-
-#[test]
 fn naming_grammar_is_checked_exactly() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/naming_grammar_is_checked_exactly-01.wzi"
@@ -743,20 +713,7 @@ fn arguments_evaluate_before_exclusive_access_begins() {
 
 #[test]
 fn exclusive_projections_stay_held_through_two_phase_calls() {
-    let held_by_loop = "`xs` is held for mutating iteration, so its collection cannot be accessed inside the loop body";
     for (source, message) in [
-        (
-            include_str!(
-                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-07.wzi"
-            ),
-            held_by_loop,
-        ),
-        (
-            include_str!(
-                "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-08.wzi"
-            ),
-            held_by_loop,
-        ),
         (
             include_str!(
                 "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-09.wzi"

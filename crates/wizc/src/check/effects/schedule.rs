@@ -272,7 +272,6 @@ impl<'budget> Walk<'budget> {
                     pat,
                     iterable,
                     body,
-                    ..
                 } => {
                     pending.push(|| Step::Pattern(*pat))?;
                     pending.push_value(*body)?;

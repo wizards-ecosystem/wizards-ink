@@ -6,27 +6,10 @@ use crate::interp::eval::Signal;
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
 use crate::span::Span;
 
-use super::{Action, AfterCleanup, Cleanup, Cont, LoopState, Machine, NamedCall, OwnedDrop};
+use super::{Action, AfterCleanup, Cleanup, Cont, Machine, NamedCall, OwnedDrop};
 
 impl Machine<'_, '_> {
     pub(super) fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
-        if matches!(&signal, Signal::Return(_))
-            && let Err((failure, borrowed)) = self.commit_return_inouts()
-        {
-            let Signal::Return(returned) = signal else {
-                unreachable!("a returning signal")
-            };
-            let Signal::Panic(panic) = &*failure else {
-                unreachable!("a place write can only panic")
-            };
-            return self.start_failed_values(
-                vec![borrowed],
-                Some(returned),
-                panic.unwind_module,
-                panic.unwind_span,
-                *failure,
-            );
-        }
         self.start_cleanup(span, AfterCleanup::Signal(signal))
     }
 
@@ -83,20 +66,6 @@ impl Machine<'_, '_> {
             }),
             ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
         })
-    }
-
-    pub(super) fn start_failed_write(&mut self, failure: (Box<Signal>, Value)) -> Action {
-        let (signal, value) = failure;
-        let Signal::Panic(panic) = &*signal else {
-            unreachable!("a place write can only panic")
-        };
-        self.start_failed_values(
-            vec![value],
-            None,
-            panic.unwind_module,
-            panic.unwind_span,
-            *signal,
-        )
     }
 
     pub(super) fn start_unwind_cleanup(&mut self, signal: Signal) -> Action {
@@ -156,30 +125,6 @@ impl Machine<'_, '_> {
                 cleanup_plan(value, self.interp.world(), &drop.moved)
             };
         }
-    }
-
-    fn commit_return_inouts(&mut self) -> Result<(), (Box<Signal>, Value)> {
-        let floor = self
-            .conts
-            .iter()
-            .rposition(|cont| matches!(cont, Cont::Call(_)))
-            .map_or(0, |index| index + 1);
-        let commits: Vec<usize> = (floor..self.conts.len())
-            .rev()
-            .filter(|index| {
-                matches!(
-                    self.conts[*index],
-                    Cont::LoopBody(LoopState::InoutItems { .. })
-                )
-            })
-            .collect();
-        for index in commits {
-            let Cont::LoopBody(state) = self.conts.remove(index) else {
-                unreachable!("a committed loop body continuation")
-            };
-            self.commit_inout(&state)?;
-        }
-        Ok(())
     }
 
     fn close_value(&mut self, state: Cleanup, close: FnId, value: Value) -> Action {

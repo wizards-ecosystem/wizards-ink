@@ -105,21 +105,10 @@ impl<'budget> Walk<'budget> {
         self.open_loops += 1;
         let restores = self.restores.len();
         let (header, entry) = match kind {
-            ast::LoopKind::Iter {
-                inout, iterable, ..
-            } => {
-                if *inout {
-                    self.check_comparison_mutation(*iterable)?;
-                }
-                (
-                    Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
-                    None,
-                )
+            ast::LoopKind::Iter { iterable, .. } => (Some(*iterable), None),
+            ast::LoopKind::While { condition, .. } => {
+                (Some(*condition), Some(self.state.copy_in(self.budget)?))
             }
-            ast::LoopKind::While { condition, .. } => (
-                Some((*condition, Use::Value)),
-                Some(self.state.copy_in(self.budget)?),
-            ),
             ast::LoopKind::Infinite { .. } => (None, None),
         };
         work.push(|| Frame::LoopBody {
@@ -128,8 +117,8 @@ impl<'budget> Walk<'budget> {
             entry,
             restores,
         })?;
-        if let Some((expr, usage)) = header {
-            work.push(|| Frame::Expr(expr, usage))?;
+        if let Some(expr) = header {
+            work.push(|| Frame::Expr(expr, Use::Value))?;
         }
         Ok(())
     }
@@ -142,22 +131,14 @@ impl<'budget> Walk<'budget> {
         restores: usize,
         work: &mut Work<'budget>,
     ) -> Result<()> {
-        let (body, binder, iterator, inout) = match kind {
+        let (body, binder, iterator) = match kind {
             ast::LoopKind::Iter {
-                inout,
                 pat,
                 iterable,
                 body,
-            } => {
-                let iterator = if *inout {
-                    None
-                } else {
-                    self.linear_iterator(*iterable)?
-                };
-                (*body, Some(*pat), iterator, *inout)
-            }
+            } => (*body, Some(*pat), self.linear_iterator(*iterable)?),
             ast::LoopKind::While { body, .. } | ast::LoopKind::Infinite { body } => {
-                (*body, None, None, false)
+                (*body, None, None)
             }
         };
         let floor = self.block_starts.len();
@@ -165,12 +146,7 @@ impl<'budget> Walk<'budget> {
             self.open_block()?;
             self.declare(slot, at, ty)?;
         }
-        if let ast::LoopKind::Iter {
-            inout: false,
-            iterable,
-            ..
-        } = kind
-        {
+        if let ast::LoopKind::Iter { iterable, .. } = kind {
             self.consume_result(*iterable)?;
         }
         let before = match entry {
@@ -180,12 +156,8 @@ impl<'budget> Walk<'budget> {
         let continue_floor = self.block_starts.len();
         if let Some(pattern) = binder {
             self.open_block()?;
-            if inout {
-                self.bind_borrowed(pattern)?;
-            } else {
-                self.bind_pattern(pattern)?;
-                self.discard_pattern(pattern, self.ast.pat(pattern).span)?;
-            }
+            self.bind_pattern(pattern)?;
+            self.discard_pattern(pattern, self.ast.pat(pattern).span)?;
         }
         push_scalar(
             self.budget,

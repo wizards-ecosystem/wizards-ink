@@ -7695,7 +7695,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0048_rotate_image.wzi",
-        "sha256": "1ce758bd5cb7c67a50de404b323b642326bba0b9f12ebcd432e257a70bafbb71",
+        "sha256": "038d043bdfae516a877d8b9460f8da28f52551d21e67fa5ac58b68cb35c3dc2b",
         "solver": "rotate",
         "regions": [
           {
@@ -7715,7 +7715,7 @@
       "drivers": {
         "wzi": {
           "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.wzi",
-          "sha256": "fc0247aa2304eb793735cc28dfe230287a4330412f39636e666aca277d642d37"
+          "sha256": "122eee438885036931b9072ae006574805db9e4b997812efc9ef0affb1224e76"
         },
         "py": {
           "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.py",
@@ -32633,7 +32633,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc1584_min_cost_to_connect_all_points.wzi",
-        "sha256": "3a1c0c5e77b8c133a3f587e51c9050381ddd69627897fcef17892b15751a8af2",
+        "sha256": "a57c5b8c2582bff5ea635058e42b1a690c6358d1a7e49fba8a32498321f0a9e6",
         "solver": "min_cost_connect_points",
         "regions": [
           {

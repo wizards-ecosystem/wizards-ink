@@ -5,11 +5,14 @@ fn select(calls: inout Int) -> Int {
  calls += 1
  SELECTED_INDEX
 }
+fn raise(tokens: inout List<Token>) uses io {
+ for i in 0..tokens.len() {
+  tokens[i].n += 10
+ }
+}
 fn main() uses io {
  var calls = 0
  var grid = [[Token(n: 1), Token(n: 2)]]
- for inout token in &grid[select(&calls)] {
-  token.n += 10
- }
+ raise(&grid[select(&calls)])
  print("{calls}")
 }

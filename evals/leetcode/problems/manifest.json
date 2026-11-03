@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "recovery_sha256": "0bbba4bdcd6820db0d6e84334be83918e0e685279c28d108b3091dc50f83edd0",
   "catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
-  "compiler_inputs_sha256": "0ed3a341786ca4cc9521b89c6209b6894eb3f2697a0e1916fa13f47d868433ad",
+  "compiler_inputs_sha256": "c23a626a29bcd018ce0f482fabb000bd6259477462f00123bec6725f2f041979",
   "review_artifacts": [
     {
       "path": "results/review-2026-09-05.json",
@@ -1637,13 +1637,13 @@
         {
           "path": "STATUS.md",
           "recorded_sha256": "31df5c059bec6f2d797569d01c5f1f109e7a4f7f53aa4395d822e2fea17f8e86",
-          "current_sha256": "443de7eeed2d379a446dba0b873f0abc66697c0021c2e850a82eba24da661d03",
+          "current_sha256": "2e5f6c937a3f9db3291a1f54d6b8deb179600361c68363e8aa8daef617a3fa32",
           "matches": false
         },
         {
           "path": "ROADMAP.md",
           "recorded_sha256": "fbcb458e21f18faa99b3fb536c9fb4ae4684822700d0f0fe353204fae23b9123",
-          "current_sha256": "1436087e3c6f111b86aad822eb222ab68ff4b64e94ac6e9f88e72119f7f32c6f",
+          "current_sha256": "812a0ceb6ed4641aee3224d7f98a70c9a253fdb720875aeeb401443638f6a7c0",
           "matches": false
         }
       ],
@@ -11662,7 +11662,7 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "1ce758bd5cb7c67a50de404b323b642326bba0b9f12ebcd432e257a70bafbb71",
+      "source_sha256": "038d043bdfae516a877d8b9460f8da28f52551d21e67fa5ac58b68cb35c3dc2b",
       "authoring": {
         "reported_status": "pass",
         "evidence": "historical agent reports; not current verification",
@@ -11702,7 +11702,7 @@
         ]
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -11753,7 +11753,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -11795,7 +11795,7 @@
                 "none"
               ]
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch2-2026-09-05.json",
@@ -54447,14 +54447,14 @@
         "differentiation_potential": "medium"
       },
       "present": true,
-      "source_sha256": "3a1c0c5e77b8c133a3f587e51c9050381ddd69627897fcef17892b15751a8af2",
+      "source_sha256": "a57c5b8c2582bff5ea635058e42b1a690c6358d1a7e49fba8a32498321f0a9e6",
       "authoring": {
         "reported_status": "unreported",
         "evidence": "historical agent reports; not current verification",
         "records": []
       },
       "implementation_review": {
-        "status": "current-source-reviewed",
+        "status": "review-inputs-changed",
         "evidence": "static review only; no executable verification or pass credit",
         "observations": [
           {
@@ -54482,7 +54482,7 @@
               "judgment": "Author source inspection; the independent source review is the separate review-batch14 record and runtime evidence is separate.",
               "execution_pass_credit": 0
             },
-            "current_source": true
+            "current_source": false
           },
           {
             "review": "results/review-batch14-2026-10-22.json",
@@ -54522,7 +54522,7 @@
               },
               "defects": []
             },
-            "current_source": true
+            "current_source": false
           }
         ]
       },

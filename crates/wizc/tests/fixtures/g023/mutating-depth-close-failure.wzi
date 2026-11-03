@@ -32,7 +32,7 @@ fn mutate(value: inout Marker) -> Int uses io {
 
 fn main() uses io {
     var values = [Marker(name: "a"), Marker(name: "b")]
-    for inout value in &values {
-        let _ = mutate(&value)
+    for i in 0..values.len() {
+        let _ = mutate(&values[i])
     }
 }

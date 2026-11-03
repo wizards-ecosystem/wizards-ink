@@ -305,29 +305,21 @@ impl<'input> Walk<'input> {
     fn loop_statement(&mut self, kind: &ast::LoopKind) -> CheckResult<()> {
         match *kind {
             ast::LoopKind::Iter {
-                inout,
                 pat,
                 iterable,
                 body,
             } => {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    let held = checker.begin_iteration(inout, pat, iterable, body, &ty)?;
+                    checker.begin_iteration(pat, iterable, body, &ty)?;
                     walk.next(move |checker, _| {
                         checker.pop_scope()?;
-                        if let Some(held) = held {
-                            checker.check_iteration_access(body, &held)?;
-                        }
                         Ok(())
                     })?;
                     walk.loop_body(body)?;
                     walk.rejected_pattern_children(pat)
                 })?;
-                if inout {
-                    self.place(iterable, true)?;
-                } else {
-                    self.infer(iterable, None)?;
-                }
+                self.infer(iterable, None)?;
             }
             ast::LoopKind::While { condition, body } => {
                 self.next(move |checker, walk| {

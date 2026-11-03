@@ -68,8 +68,7 @@ surface_map!(statement_key, StmtKind, STMT_KEYS, {
 });
 
 surface_map!(loop_key, LoopKind, LOOP_KEYS, {
-    LoopKind::Iter { inout: false, .. } => "loop.iter",
-    LoopKind::Iter { inout: true, .. } => "loop.inout_iter",
+    LoopKind::Iter { .. } => "loop.iter",
     LoopKind::While { .. } => "loop.while",
     LoopKind::Infinite { .. } => "loop.infinite",
 });

@@ -54,8 +54,6 @@ impl Retirement for Step<'_> {
 enum Mode {
     Let,
     Var,
-    /// A mutating loop's binding names elements of a place declared here.
-    Place(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -419,10 +417,6 @@ impl<'budget> Walk<'budget, '_> {
                     0
                 },
             },
-            Mode::Place(declaration) => Slot {
-                declaration,
-                region: declaration.max(region),
-            },
         })
     }
 
@@ -534,19 +528,13 @@ impl<'budget> Walk<'budget, '_> {
                 self.steps.push(|| Step::Expr(*expr))?;
             }
             StmtKind::Loop(ast::LoopKind::Iter {
-                inout,
                 pat,
                 iterable,
                 body,
             }) => {
-                let mode = match inout.then(|| self.place_root(*iterable)).transpose()? {
-                    Some(Some((slot, _))) => Mode::Place(self.slot(slot).declaration),
-                    Some(None) => Mode::Place(0),
-                    None => Mode::Let,
-                };
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*body))?;
-                self.steps.push(|| Step::Bind(*pat, mode))?;
+                self.steps.push(|| Step::Bind(*pat, Mode::Let))?;
                 self.steps.push(|| Step::Expr(*iterable))?;
             }
             StmtKind::Loop(ast::LoopKind::While { condition, body }) => {

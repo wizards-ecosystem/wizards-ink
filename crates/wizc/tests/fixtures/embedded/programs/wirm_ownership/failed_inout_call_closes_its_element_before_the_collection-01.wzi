@@ -8,9 +8,11 @@ fn close(t: Token) uses io {
     }
 }
 
+fn fail(token: inout Token) uses io {
+    let _ = 1 / 0
+}
+
 fn main() uses io {
     var tokens = [Token(n: 1), Token(n: 2)]
-    for inout token in &tokens {
-        let _ = 1 / 0
-    }
+    fail(&tokens[0])
 }

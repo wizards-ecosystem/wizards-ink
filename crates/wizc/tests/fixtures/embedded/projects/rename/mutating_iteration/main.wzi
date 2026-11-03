@@ -1,6 +1,0 @@
-fn main() {
-    var values = [1, 2]
-    for inout value in &values {
-        value += 1
-    }
-}

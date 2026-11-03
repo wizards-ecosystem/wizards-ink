@@ -8,7 +8,7 @@ use crate::compiler_control::materialize::{format_text, reserve_next, reserve_ve
 use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
 
-use super::exclusivity::{AccessPath, Exclusivity};
+use super::exclusivity::Exclusivity;
 use super::obligations::{Operator, UNKNOWN_ITERABLE};
 use super::primitives::named;
 use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
@@ -306,55 +306,16 @@ impl Checker<'_> {
 
     pub(super) fn begin_iteration(
         &mut self,
-        inout: bool,
         pat: PatId,
         iterable: ExprId,
         body: ExprId,
         ty: &Ty,
-    ) -> CheckResult<Option<AccessPath>> {
+    ) -> CheckResult<()> {
         self.budget.work(1)?;
         let span = self.ast.expr(iterable).span;
         let open = self.hole_open(ty)?;
-        let elem_ty = self.iteration_element(inout, ty, open, span)?;
-        let plain_name = if inout {
-            self.budget.work(1)?;
-            match &self.ast.pat(pat).kind {
-                ast::PatKind::Path {
-                    segments,
-                    args: None,
-                } if segments.len() == 1 => {
-                    let text = &segments[0].text;
-                    if !text.is_empty() {
-                        self.budget.work(1)?;
-                        let width = match text.as_bytes()[0] {
-                            0..=0x7f => 1,
-                            0x80..=0xdf => 2,
-                            0xe0..=0xef => 3,
-                            _ => 4,
-                        };
-                        self.budget.work(width - 1)?;
-                    }
-                    let first = text.chars().next();
-                    !first.is_some_and(|first| first.is_ascii_uppercase())
-                }
-                _ => false,
-            }
-        } else {
-            true
-        };
-        if !plain_name {
-            self.error(
-                        "inout-loop-pattern",
-                        self.ast.pat(pat).span,
-                        "a mutating iteration binder must be one plain name so each element has one place to write back to",
-                    )?;
-        }
-        let held = if inout {
-            Exclusivity::new(self.budget, self.ast, &self.tables).path(iterable)?
-        } else {
-            None
-        };
-        if !inout && self.recovery_boundary().is_none() {
+        let elem_ty = self.iteration_element(ty, open, span)?;
+        if self.recovery_boundary().is_none() {
             let slot = self.reserve_hidden(self.resolve(ty)?)?;
             self.tables.insert_in(
                 |tables| &mut tables.iter_slots,
@@ -366,8 +327,8 @@ impl Checker<'_> {
             )?;
         }
         self.push_scope(self.ast.expr(body).span)?;
-        self.bind_binder_pattern(pat, &elem_ty, inout, false, None)?;
-        Ok(held)
+        self.bind_binder_pattern(pat, &elem_ty, false, false, None)?;
+        Ok(())
     }
 
     pub(super) fn place_name(
@@ -454,16 +415,6 @@ impl Checker<'_> {
         self.extend_diagnostics(diagnostics)
     }
 
-    pub(super) fn check_iteration_access(
-        &mut self,
-        body: ExprId,
-        held: &AccessPath,
-    ) -> CheckResult<()> {
-        let diagnostics =
-            Exclusivity::new(self.budget, self.ast, &self.tables).iteration(body, held)?;
-        self.extend_diagnostics(diagnostics)
-    }
-
     fn reject_operator(
         &mut self,
         operator: Operator,
@@ -475,37 +426,21 @@ impl Checker<'_> {
         self.error(code, span, message)
     }
 
-    fn iteration_element(
-        &mut self,
-        inout: bool,
-        ty: &Ty,
-        open: bool,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        Ok(match (inout, &mut self.shallow(ty)?) {
+    fn iteration_element(&mut self, ty: &Ty, open: bool, span: Span) -> CheckResult<Ty> {
+        Ok(match &mut self.shallow(ty)? {
             // A loop over what only a hole produces never runs a pass.
-            (_, Ty::Var(_)) if open => {
+            Ty::Var(_) if open => {
                 self.push_unreached_obligation(self.copy_ty(ty)?, span, UNKNOWN_ITERABLE)?;
                 self.hole_root()?
             }
-            (_, Ty::Var(_)) => {
+            Ty::Var(_) => {
                 self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
                 materialize::error_type(self.budget)?
             }
-            (_, Ty::List(element)) | (false, Ty::Set(element) | Ty::Deque(element)) => {
-                element.take()
-            }
-            (_, Ty::Never) => materialize::never_type(self.budget)?,
-            (_, Ty::Error) => materialize::error_type(self.budget)?,
-            (true, other) => {
-                self.reject_resolved("inout-for-list", span, other, |budget, shown| {
-                    format_text(
-                        budget,
-                        format_args!("mutating iteration needs a mutable List place, not {shown}"),
-                    )
-                })?
-            }
-            (false, Ty::Map(key, value)) => {
+            Ty::List(element) | Ty::Set(element) | Ty::Deque(element) => element.take(),
+            Ty::Never => materialize::never_type(self.budget)?,
+            Ty::Error => materialize::error_type(self.budget)?,
+            Ty::Map(key, value) => {
                 let mut elements = Vec::new();
                 reserve_vec(self.budget, &mut elements, &mut 0, 2)?;
                 self.budget.work(2)?;
@@ -513,22 +448,16 @@ impl Checker<'_> {
                 elements.push(value.take());
                 self.tuple_type(elements)?
             }
-            (false, Ty::Bytes) => {
-                materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
-            }
-            (false, Ty::Struct(id, _)) if *id == self.world.range => {
-                materialize::int_type(self.budget)?
-            }
-            (false, other) => {
-                self.reject_resolved("not-iterable", span, other, |budget, shown| {
-                    format_text(
-                        budget,
-                        format_args!(
-                            "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
-                        ),
-                    )
-                })?
-            }
+            Ty::Bytes => materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?,
+            Ty::Struct(id, _) if *id == self.world.range => materialize::int_type(self.budget)?,
+            other => self.reject_resolved("not-iterable", span, other, |budget, shown| {
+                format_text(
+                    budget,
+                    format_args!(
+                        "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
+                    ),
+                )
+            })?,
         })
     }
 

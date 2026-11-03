@@ -312,7 +312,6 @@ impl<'budget> Recovery<'budget> {
                 pat,
                 iterable,
                 body,
-                ..
             }) => {
                 frontier.push(budget, Step::ExitScope)?;
                 frontier.push(budget, Step::Expr(*body))?;

@@ -10,11 +10,17 @@ use super::{Delimited, MarkClosed, MarkOpened, Parser, T, is_closer};
 pub(super) enum Frame {
     Block,
     BlockNext(Delimited),
-    BlockAfter { delimited: Delimited, before: usize },
+    BlockAfter {
+        delimited: Delimited,
+        before: usize,
+    },
     Start,
     BindingType(MarkOpened),
     BindingValue(MarkOpened),
-    ForCollection { mark: MarkOpened, inout: bool },
+    ForCollection {
+        mark: MarkOpened,
+        refused_inout: bool,
+    },
     LoopBody(MarkOpened),
     AssertMessage(MarkOpened),
     Assignment(MarkOpened),
@@ -50,7 +56,10 @@ impl Parser<'_, '_, '_> {
                 self.skip_newlines()?;
                 work.schedule([Step::Parse(Rule::Expression(0)), Step::Close(mark, LetStmt)])?;
             }
-            Frame::ForCollection { mark, inout } => self.for_collection(mark, inout, work)?,
+            Frame::ForCollection {
+                mark,
+                refused_inout,
+            } => self.for_collection(mark, refused_inout, work)?,
             Frame::LoopBody(mark) => {
                 work.push(Step::Close(mark, LoopStmt))?;
                 if self.at(T::LBrace)? {
@@ -161,10 +170,23 @@ impl Parser<'_, '_, '_> {
             T::For => {
                 let mark = self.open()?;
                 self.advance()?;
-                let inout = self.eat(T::Inout)?;
+                let refused_inout = self.at(T::Inout)?;
+                if refused_inout {
+                    self.error_here(
+                        "no-for-inout",
+                        format_args!(
+                            "`for inout` is not part of Wizzy: loop over the indices and write \
+                             the element, `for i in 0..xs.len() {{ xs[i] *= 2 }}`"
+                        ),
+                    )?;
+                    self.advance()?;
+                }
                 work.schedule([
                     Step::Parse(Rule::Pattern),
-                    Step::Statement(Frame::ForCollection { mark, inout }),
+                    Step::Statement(Frame::ForCollection {
+                        mark,
+                        refused_inout,
+                    }),
                 ])?;
             }
             T::While => self.while_statement(work)?,
@@ -195,25 +217,12 @@ impl Parser<'_, '_, '_> {
     fn for_collection(
         &mut self,
         mark: MarkOpened,
-        inout: bool,
+        refused_inout: bool,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.expect(T::In)?;
-        if inout {
-            if self.at(T::Amp)? {
-                if !self.flush_right()? {
-                    self.error_here(
-                        "amp-spacing",
-                        format_args!("`&` must be flush against the collection it mutates"),
-                    )?;
-                }
-                self.advance()?;
-            } else {
-                self.error_here(
-                    "inout-needs-ref",
-                    format_args!("mutating iteration needs `&` before its collection place"),
-                )?;
-            }
+        if refused_inout && self.at(T::Amp)? {
+            self.advance()?;
         }
         work.schedule([
             Step::Parse(Rule::Expression(0)),
