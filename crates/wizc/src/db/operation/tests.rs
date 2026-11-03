@@ -89,6 +89,10 @@ impl Budget for AliasBoundary<'_> {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn poll(db: &dyn Db) -> Result<(), CompilerError> {

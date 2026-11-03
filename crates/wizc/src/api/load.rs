@@ -22,7 +22,8 @@ struct DatabaseModules {
 }
 
 impl DatabaseModules {
-    fn new(role: AnalysisRole) -> Self {
+    fn new(request: &CompilerRequest, role: AnalysisRole) -> Self {
+        request.control().restart_diagnostics();
         Self {
             db: RootDatabase::default(),
             role,
@@ -93,7 +94,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_path_role_with_request(request, entry)?;
-        let mut inputs = DatabaseModules::new(role);
+        let mut inputs = DatabaseModules::new(request, role);
         let modules = project::load_program_with_analyzer(
             request,
             entry,
@@ -124,7 +125,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_path_role_with_request(request, entry)?;
-        let mut inputs = DatabaseModules::new(role);
+        let mut inputs = DatabaseModules::new(request, role);
         let modules = project::load_program_confined_with_analyzer(
             request,
             root,
@@ -195,7 +196,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_path_role_with_request(request, root)?;
-        let mut inputs = DatabaseModules::new(role);
+        let mut inputs = DatabaseModules::new(request, role);
         let (modules, entry) = project::load_project_confined_with_analyzer(
             request,
             confined,
@@ -325,7 +326,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let role = project::check_path_role_with_request(request, root)?;
-        let mut inputs = DatabaseModules::new(role);
+        let mut inputs = DatabaseModules::new(request, role);
         let loaded = {
             let mut analyze = |name: &str, path: &str, source: &str, origin: ModuleOrigin| {
                 inputs.analyze(request, name, path, source, origin)
@@ -353,7 +354,7 @@ impl Session {
         complete_project: bool,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
-        let mut inputs = DatabaseModules::new(role);
+        let mut inputs = DatabaseModules::new(request, role);
         let analyzed = {
             let mut analyze = |name: &str, path: &str, source: &str, origin| {
                 inputs.analyze(request, name, path, source, origin)

@@ -65,6 +65,10 @@ impl Budget for Stops {
         self.admissions.set(index);
         self.stop(true, index)
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 #[test]

@@ -26,6 +26,10 @@ impl Budget for CancelOnDiagnostic {
     fn overflow_error(&self) -> CompilerError {
         self.0.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.0.speculation()
+    }
 }
 
 struct AdmissionBudget {
@@ -93,6 +97,10 @@ impl Budget for AdmissionBudget {
             }
             InjectedStop::Panic => panic!("name-check admission {target}"),
         }
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -167,6 +175,10 @@ impl Budget for DiagnosticAppendStop {
             self.diagnostic_admitted.set(true);
         }
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

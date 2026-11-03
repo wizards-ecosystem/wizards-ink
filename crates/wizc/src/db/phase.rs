@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::compiler_control::budget::Budget;
+use crate::compiler_control::budget::{Budget, SpeculationDepth};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
 use super::Db;
@@ -162,16 +162,8 @@ impl Budget for PhaseMeter<'_> {
         self.overflow_error()
     }
 
-    fn enter_speculation(&self) {
-        self.phase_control.enter_speculation();
-    }
-
-    fn leave_speculation(&self) {
-        self.phase_control.leave_speculation();
-    }
-
-    fn speculating(&self) -> bool {
-        self.phase_control.speculating()
+    fn speculation(&self) -> Option<&SpeculationDepth> {
+        self.phase_control.speculation()
     }
 }
 

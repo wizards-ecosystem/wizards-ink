@@ -52,19 +52,19 @@ fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
         let profile = CompilerLimits {
             source_bytes: 0,
             operation_source_bytes: 0,
-            work: 10,
+            work: 11,
             storage: 0,
-            ..limits(2 + extra, 6 + extra, 1 + extra)
+            ..limits(3 + extra, 6 + extra, 1 + extra)
         }
         .validate()
         .unwrap();
         let control = CompilerControl::new(profile);
-        admit(&control, &modules).unwrap();
+        admit(&control, &modules, &ast::Module::default()).unwrap();
         assert_eq!(
             control.usage(),
             CompilerUsage {
                 program_targets: 1,
-                work: 10,
+                work: 11,
                 ..CompilerUsage::default()
             }
         );
@@ -87,9 +87,10 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
             limits,
             field,
         };
-        assert_eq!(admit(&control, &modules), Err(error.clone()));
+        let prelude = ast::Module::default();
+        assert_eq!(admit(&control, &modules, &prelude), Err(error.clone()));
         let spent = control.usage();
-        assert_eq!(admit(&control, &[]), Err(error.clone()));
+        assert_eq!(admit(&control, &[], &prelude), Err(error.clone()));
         assert_eq!(control.usage(), spent);
         assert_eq!(control.try_publish(), Err(error));
     }
@@ -101,7 +102,10 @@ fn cancelled_ast_admission_does_not_charge_or_publish() {
     let modules = [("main".to_string(), &module)];
     let control = CompilerControl::new(limits(1, 3, 1).validate().unwrap());
     assert!(control.cancel_handle().cancel());
-    assert_eq!(admit(&control, &modules), Err(CompilerError::Cancelled));
+    assert_eq!(
+        admit(&control, &modules, &ast::Module::default()),
+        Err(CompilerError::Cancelled)
+    );
     assert_eq!(control.usage(), CompilerUsage::default());
     assert_eq!(control.try_publish(), Err(CompilerError::Cancelled));
 }
@@ -132,6 +136,37 @@ fn private_check_preserves_supplied_order_entry_and_authentic_prelude() {
             .iter()
             .all(|table| table.diagnostics.is_empty())
     );
+}
+
+#[test]
+fn the_implicit_prelude_counts_toward_modules_as_on_every_other_path() {
+    let module = ast::Module::default();
+    let modules = [("alpha".to_string(), &module)];
+    assert!(matches!(
+        check(&modules, 0, limits(1, 0, 1).validate().unwrap()),
+        Err(CompilerError::BudgetExceeded {
+            field: LimitField::Modules,
+            ..
+        })
+    ));
+    let request = CompilerRequest::new(limits(1, 0, 1).validate().unwrap());
+    let db = crate::RootDatabase::default();
+    let alpha = crate::project::analyze_source_with_request(
+        &request,
+        &db,
+        "alpha",
+        "alpha.wzi",
+        String::new(),
+    )
+    .unwrap();
+    assert!(matches!(
+        crate::project::check_modules_with_request(&request, &db, &[alpha], 0),
+        Err(CompilerError::BudgetExceeded {
+            field: LimitField::Modules,
+            ..
+        })
+    ));
+    check(&modules, 0, limits(2, 0, 1).validate().unwrap()).unwrap();
 }
 
 #[test]

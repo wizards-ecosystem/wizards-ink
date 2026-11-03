@@ -30,6 +30,10 @@ impl Budget for CancelAtSort {
         assert!(self.0.cancel_handle().cancel());
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.0.speculation()
+    }
 }
 
 fn fixture(

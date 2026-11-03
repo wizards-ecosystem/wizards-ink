@@ -34,6 +34,10 @@ impl Budget for CancelAt {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +119,10 @@ impl Budget for PopBudget {
             InjectedStop::Panic => panic!("prepaid option admission"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PopProbe(Rc<Cell<usize>>);
@@ -190,6 +198,10 @@ impl Budget for AdmissionBudget {
             }
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

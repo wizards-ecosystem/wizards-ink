@@ -38,6 +38,10 @@ impl Budget for CancelAtFinalDeclaration {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct StopAtScratchAdmission {
@@ -80,6 +84,10 @@ impl Budget for StopAtScratchAdmission {
             InjectedStop::Panic => panic!("scratch retirement admission {admissions}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct StopWithOwnedScratch {
@@ -120,6 +128,10 @@ impl Budget for StopWithOwnedScratch {
 
     fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
         self.control.admit_retirement(work)
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

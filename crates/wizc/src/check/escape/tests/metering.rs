@@ -51,6 +51,10 @@ impl Budget for StopAtElementAdmission {
             ..CompilerUsage::default()
         })
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PendingProbe {
@@ -154,6 +158,10 @@ impl Budget for PendingStopBudget {
             return self.inject();
         }
         self.control.admit_retirement(work)
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

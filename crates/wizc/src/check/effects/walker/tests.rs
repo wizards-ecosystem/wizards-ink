@@ -117,6 +117,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PollBudget {
@@ -175,6 +179,10 @@ impl Budget for PollBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

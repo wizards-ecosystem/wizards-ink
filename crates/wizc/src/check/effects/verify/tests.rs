@@ -104,6 +104,10 @@ impl Budget for FaultBudget {
         }
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn effects(world: &World, paths: &[&str]) -> EffectSet {

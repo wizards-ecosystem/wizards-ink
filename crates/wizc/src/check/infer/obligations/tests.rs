@@ -88,6 +88,10 @@ impl Budget for AdmissionBudget {
         let admission = self.admissions.borrow().len();
         self.stop_at(AdmissionBoundary::Admission(admission))
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 impl Checker<'_> {

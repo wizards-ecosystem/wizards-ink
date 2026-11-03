@@ -1,5 +1,7 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+
+use super::budget::{Budget, SpeculationDepth};
 
 use super::{
     ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage, LimitField,
@@ -16,7 +18,7 @@ impl CompilerControl {
             operation: Arc::new(Operation {
                 profile,
                 stopped: AtomicBool::new(false),
-                speculations: AtomicU32::new(0),
+                speculations: SpeculationDepth::default(),
                 state: Mutex::new(State {
                     progress: Progress::Running,
                     usage: CompilerUsage::default(),
@@ -106,6 +108,16 @@ impl CompilerControl {
         super::materialize::format_text(self, arguments)
     }
 
+    /// Starts the count of one program's answer: each check a request runs holds only its own diagnostics.
+    pub(crate) fn restart_diagnostics(&self) {
+        self.operation
+            .state
+            .lock()
+            .expect("an unpoisoned operation state")
+            .usage
+            .diagnostics = 0;
+    }
+
     pub(crate) fn check_source_bytes(&self, bytes: u64) -> Result<(), CompilerError> {
         self.check_limit(LimitField::SourceBytes, bytes)
     }
@@ -162,8 +174,6 @@ impl CompilerControl {
 
     #[cfg(test)]
     pub(crate) fn charge_sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        use super::budget::Budget;
-
         self.charge(CompilerUsage {
             work: super::canonical_sort_work(items, key_bytes)
                 .ok_or_else(|| self.overflow_error())?,
@@ -206,7 +216,7 @@ impl CompilerControl {
     }
 }
 
-impl super::budget::Budget for CompilerControl {
+impl Budget for CompilerControl {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.charge(usage)
     }
@@ -234,16 +244,38 @@ impl super::budget::Budget for CompilerControl {
         })
     }
 
-    fn enter_speculation(&self) {
-        self.operation.speculations.fetch_add(1, Ordering::Relaxed);
+    fn speculation(&self) -> Option<&SpeculationDepth> {
+        Some(&self.operation.speculations)
+    }
+}
+
+/// One program's modules and import edges so far, in its module order, with its prelude where it
+/// falls: a program over both limits is refused for the one its modules pass first.
+#[derive(Default)]
+pub(crate) struct ProgramSize {
+    modules: u64,
+    import_edges: u64,
+}
+
+impl ProgramSize {
+    pub(crate) fn count_module(&mut self, control: &CompilerControl) -> Result<(), CompilerError> {
+        self.modules = self
+            .modules
+            .checked_add(1)
+            .ok_or_else(|| control.overflow_error())?;
+        control.check_modules(self.modules)
     }
 
-    fn leave_speculation(&self) {
-        self.operation.speculations.fetch_sub(1, Ordering::Relaxed);
-    }
-
-    fn speculating(&self) -> bool {
-        self.operation.speculations.load(Ordering::Relaxed) != 0
+    pub(crate) fn count_import_edges(
+        &mut self,
+        control: &CompilerControl,
+        edges: u64,
+    ) -> Result<(), CompilerError> {
+        self.import_edges = self
+            .import_edges
+            .checked_add(edges)
+            .ok_or_else(|| control.overflow_error())?;
+        control.check_import_edges(self.import_edges)
     }
 }
 
@@ -251,7 +283,8 @@ struct Operation {
     profile: CompilerProfile,
     state: Mutex<State>,
     stopped: AtomicBool,
-    speculations: AtomicU32,
+    // One depth per request: a request never runs on two threads, and `RequestLease` refuses a second binding.
+    speculations: SpeculationDepth,
 }
 
 impl Operation {

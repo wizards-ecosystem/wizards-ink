@@ -67,6 +67,10 @@ impl Budget for PollBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct CancelAtPublication(CompilerControl);
@@ -87,6 +91,10 @@ impl Budget for CancelAtPublication {
     }
     fn overflow_error(&self) -> CompilerError {
         self.0.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.0.speculation()
     }
 }
 

@@ -12,7 +12,7 @@ use crate::compiler_control::materialize::{
     u64_len,
 };
 use crate::compiler_control::{
-    CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, canonical_sort_work,
+    CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, ProgramSize, canonical_sort_work,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -59,9 +59,28 @@ struct LoadedModules<'load, 'analyzer> {
     modules: &'load mut Vec<ModuleData>,
     capacity: &'load mut u64,
     analyze: &'load mut ModuleAnalyzer<'analyzer>,
+    size: ProgramSize,
 }
 
-impl LoadedModules<'_, '_> {
+impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
+    fn new(
+        request: &CompilerRequest,
+        modules: &'load mut Vec<ModuleData>,
+        capacity: &'load mut u64,
+        analyze: &'load mut ModuleAnalyzer<'analyzer>,
+    ) -> Result<Self, CompilerError> {
+        let mut size = ProgramSize::default();
+        for module in modules.iter() {
+            count_module(request, &mut size, module)?;
+        }
+        Ok(Self {
+            modules,
+            capacity,
+            analyze,
+            size,
+        })
+    }
+
     fn analyze_module(
         &mut self,
         request: &CompilerRequest,
@@ -75,6 +94,7 @@ impl LoadedModules<'_, '_> {
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
+        count_module(request, &mut self.size, &module)?;
         push(request, self.modules, self.capacity, module)
     }
 
@@ -129,11 +149,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<Vec<ModuleData>, CompilerError> {
         let request = self.request;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
-        let mut loaded_modules = LoadedModules {
-            modules: &mut modules,
-            capacity: &mut module_capacity,
-            analyze,
-        };
+        let mut loaded_modules =
+            LoadedModules::new(request, &mut modules, &mut module_capacity, analyze)?;
         let source = self.read_with(entry, || {
             self.access.read_entry(request, entry, self.failure)
         })?;
@@ -146,18 +163,18 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         self.refuse_entry_duplicates(&search_directories, &name)?;
         loaded_modules.push(request, entry_module)?;
         admit_scalar_collection_owner(request)?;
-        let mut loaded = HashSet::new();
-        let mut loaded_capacity = 0;
-        insert_loaded(request, &mut loaded, &mut loaded_capacity, name)?;
+        let mut seen = HashSet::new();
+        let mut seen_capacity = 0;
+        insert_seen(request, &mut seen, &mut seen_capacity, name)?;
         self.load_imports(
             &search_directories,
-            &mut loaded,
-            &mut loaded_capacity,
+            &mut seen,
+            &mut seen_capacity,
             &mut loaded_modules,
         )?;
         loaded_modules.append_prelude(request)?;
         retire_paths(request, &search_directories)?;
-        retire_collection(request.control(), loaded.iter(), true, |meter, name| {
+        retire_collection(request.control(), seen.iter(), true, |meter, name| {
             retire_text(meter, name)
         })?;
         request.control().poll()?;
@@ -203,8 +220,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     fn load_imports(
         &self,
         search_directories: &[PathBuf],
-        loaded: &mut HashSet<String>,
-        loaded_capacity: &mut u64,
+        seen: &mut HashSet<String>,
+        seen_capacity: &mut u64,
         modules: &mut LoadedModules<'_, '_>,
     ) -> Result<(), CompilerError> {
         let request = self.request;
@@ -214,13 +231,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             let wanted = local_imports(request, modules.modules[cursor].ast())?;
             cursor += 1;
             retire_collection(request.control(), wanted.into_iter(), true, |_, import| {
-                self.load_import(
-                    &import,
-                    search_directories,
-                    loaded,
-                    loaded_capacity,
-                    modules,
-                )
+                self.load_import(&import, search_directories, seen, seen_capacity, modules)
             })?;
         }
         Ok(())
@@ -272,14 +283,14 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         &self,
         import: &str,
         search_directories: &[PathBuf],
-        loaded: &mut HashSet<String>,
-        loaded_capacity: &mut u64,
+        seen: &mut HashSet<String>,
+        seen_capacity: &mut u64,
         modules: &mut LoadedModules<'_, '_>,
     ) -> Result<(), CompilerError> {
         let request = self.request;
         let meter = request.control();
         meter.work(import.len() as u64)?;
-        if loaded.contains(import) {
+        if seen.contains(import) {
             return retire_text(meter, import);
         }
         let matches = self.find_modules(search_directories, import)?;
@@ -289,12 +300,12 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             path = Some(candidate);
             Ok(())
         })?;
+        let name = copy_prepaid_text(meter, import)?;
+        insert_seen(request, seen, seen_capacity, name)?;
         let Some(path) = path else {
             return retire_text(meter, import);
         };
         let source = self.read_source(&path)?;
-        let name = copy_prepaid_text(meter, import)?;
-        insert_loaded(request, loaded, loaded_capacity, name)?;
         let path = path_text_with_request(request, &path)?;
         let module =
             modules.analyze_module(request, import, &path, &source, ModuleOrigin::Program)?;
@@ -363,14 +374,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
         let request = self.request;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
-        let loaded = self.load_project_modules(
-            root,
-            &mut LoadedModules {
-                modules: &mut modules,
-                capacity: &mut module_capacity,
-                analyze,
-            },
-        );
+        let loaded = LoadedModules::new(request, &mut modules, &mut module_capacity, analyze)
+            .and_then(|mut project| self.load_project_modules(root, &mut project));
         match loaded {
             Ok(entry) => Ok((modules, entry)),
             Err(error) if request.poll().is_ok() => {
@@ -628,12 +633,7 @@ pub(crate) fn append_prelude_with_analyzer_capacity(
     capacity: &mut u64,
     analyze: &mut ModuleAnalyzer<'_>,
 ) -> Result<(), CompilerError> {
-    LoadedModules {
-        modules,
-        capacity,
-        analyze,
-    }
-    .append_prelude(request)
+    LoadedModules::new(request, modules, capacity, analyze)?.append_prelude(request)
 }
 
 /// Project-local modules imports name, by the module or by a type inside it ([ADR-0093]).
@@ -794,6 +794,15 @@ fn push<T>(
     Ok(())
 }
 
+fn count_module(
+    request: &CompilerRequest,
+    size: &mut ProgramSize,
+    module: &ModuleData,
+) -> Result<(), CompilerError> {
+    size.count_module(request.control())?;
+    size.count_import_edges(request.control(), module.ast().import_edges)
+}
+
 fn has_standard(
     request: &CompilerRequest,
     modules: &[ModuleData],
@@ -864,17 +873,17 @@ fn admit_scalar_collection_owner(request: &CompilerRequest) -> Result<(), Compil
     admit_collection_shell(request.control())
 }
 
-fn insert_loaded(
+fn insert_seen(
     request: &CompilerRequest,
-    loaded: &mut HashSet<String>,
+    seen: &mut HashSet<String>,
     capacity: &mut u64,
     name: String,
 ) -> Result<(), CompilerError> {
     request.control().charge_work(1 + name.len() as u64)?;
     request.control().charge_storage(LOGICAL_NODE_BYTES)?;
-    let required = next_len(request.control(), loaded.len())?;
-    request.reserve_set(loaded, capacity, required)?;
-    loaded.insert(name);
+    let required = next_len(request.control(), seen.len())?;
+    request.reserve_set(seen, capacity, required)?;
+    seen.insert(name);
     request.control().poll()
 }
 

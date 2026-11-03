@@ -85,6 +85,10 @@ impl Budget for StopBudget {
         self.admissions.set(admission);
         self.stop(StopAt::Admission(admission))
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct RecoverablePollBudget {
@@ -131,6 +135,10 @@ impl Budget for RecoverablePollBudget {
     fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
         self.control.admit_retirement(work)
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +181,10 @@ impl Budget for CancelAtCandidateAllocation {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

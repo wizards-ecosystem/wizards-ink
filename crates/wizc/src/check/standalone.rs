@@ -1,7 +1,6 @@
 use crate::ast;
-use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{
-    CompilerControl, CompilerError, CompilerProfile, CompilerRequest, CompilerUsage,
+    CompilerControl, CompilerError, CompilerProfile, CompilerRequest, CompilerUsage, ProgramSize,
 };
 
 use super::{Checked, check_program_with_prelude};
@@ -12,7 +11,6 @@ pub(super) fn check(
     profile: CompilerProfile,
 ) -> Result<Checked, CompilerError> {
     let request = CompilerRequest::new(profile);
-    admit(request.control(), modules)?;
     let db = crate::RootDatabase::default();
     let role = crate::db::AnalysisRole {
         root: crate::project::file_key_arc_with_request(&request, "<ast-check>")?,
@@ -20,6 +18,7 @@ pub(super) fn check(
     };
     let prelude =
         db.with_database(|db| crate::project::prelude_with_request(&request, db, &role))?;
+    admit(request.control(), modules, prelude.ast())?;
     request.poll()?;
     let ready = check_program_with_prelude(request.control(), modules, entry, prelude.ast())?
         .prepare_publish(request.control(), request.control().poll())?;
@@ -30,23 +29,21 @@ pub(super) fn check(
 fn admit(
     control: &CompilerControl,
     modules: &[(String, &ast::Module)],
+    prelude: &ast::Module,
 ) -> Result<(), CompilerError> {
     control.charge(CompilerUsage {
         program_targets: 1,
         ..CompilerUsage::default()
     })?;
-    let mut import_edges = 0u64;
+    let mut size = ProgramSize::default();
     // Supplied AST slots have no source identities and remain distinct by ordinal.
-    for (index, (_, module)) in modules.iter().enumerate() {
-        control.check_modules(index as u64 + 1)?;
+    for module in modules.iter().map(|(_, module)| *module).chain([prelude]) {
+        size.count_module(control)?;
         control.charge_work(1)?;
         for item in &module.items {
             control.charge_work(1)?;
             if matches!(item, ast::Item::Import(_)) {
-                import_edges = import_edges
-                    .checked_add(1)
-                    .ok_or_else(|| control.overflow_error())?;
-                control.check_import_edges(import_edges)?;
+                size.count_import_edges(control, 1)?;
             }
         }
     }

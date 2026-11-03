@@ -243,6 +243,10 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
         fn overflow_error(&self) -> CompilerError {
             self.control.overflow_error()
         }
+
+        fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+            self.control.speculation()
+        }
     }
     let create = CompilerControl::new(CompilerProfile::default());
     let left = Identity::new_in(

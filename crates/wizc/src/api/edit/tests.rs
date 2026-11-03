@@ -66,6 +66,10 @@ impl Budget for OwnerObservationBudget {
         self.admissions.set(index);
         self.stop(true, index)
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {

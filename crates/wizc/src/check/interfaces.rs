@@ -215,6 +215,10 @@ impl Budget for StopBudget {
         self.admissions.set(admission);
         self.stop(true, admission)
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 /// Checking the body of the function named `name` in `module`, with `budget`.

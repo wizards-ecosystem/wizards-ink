@@ -61,6 +61,10 @@ impl Budget for PollStop {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn interface(world: &mut World, name: &str, generics: u32) -> InterfaceId {

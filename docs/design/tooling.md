@@ -68,7 +68,11 @@ option. No project manifest or environment variable sets compiler limits.
 | `answer_bytes` | 16777216 | Cumulative prepared answer bytes | Answer |
 
 The kinds are [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md)'s. A program limit is a verdict on the sources under
-the profile. An answer limit counts what the answer contains, on every path. A request limit
+the profile. `modules` counts the prelude, and both `modules` and `import_edges` are counted module by
+module in program order, with the prelude where it falls: loading stops at the first module
+that passes either, and a program over both is refused for the one passed first, on every path. An answer
+limit counts what the answer contains, on every path. `diagnostics` counts one checked program's answer,
+so a request that checks several versions or programs, as `wzi fix` can, counts each answer alone. A request limit
 measures what this request really does: it is never a verdict and never cached, so an editor and a
 cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in
 whether a request stops near such a limit.

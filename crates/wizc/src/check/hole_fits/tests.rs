@@ -81,6 +81,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn entry(name: &str, ty: Ty, effects: &[&str]) -> Entry {

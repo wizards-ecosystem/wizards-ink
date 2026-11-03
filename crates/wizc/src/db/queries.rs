@@ -3,8 +3,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::check::{Checked, InferenceArchive};
-use crate::compiler_control::budget::Budget;
-use crate::compiler_control::{CompilerError, publish_default};
+use crate::compiler_control::{CompilerError, ProgramSize, publish_default};
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
@@ -125,18 +124,17 @@ impl Request {
         previous: Option<&CheckedProgram>,
     ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
         operation::require_detached(self)?;
+        self.control().restart_diagnostics();
         let inputs = self.admit_program_inputs(db, program)?;
         let checked = operation::run(db, self, role, || {
             for &(module, source) in &inputs.modules {
                 operation::seed_module(db, module, source)?;
             }
-            let mut import_edges = 0u64;
+            let mut size = ProgramSize::default();
             for &(module, _) in &inputs.modules {
+                size.count_module(self.control())?;
                 let analyzed = analyze_attached(db, module)?;
-                import_edges = import_edges
-                    .checked_add(analyzed.ast().import_edges)
-                    .ok_or_else(|| self.control().overflow_error())?;
-                self.control().check_import_edges(import_edges)?;
+                size.count_import_edges(self.control(), analyzed.ast().import_edges)?;
             }
             spine::checked_recording(db, program.0, || {
                 check_work_recording(db, &inputs, previous)

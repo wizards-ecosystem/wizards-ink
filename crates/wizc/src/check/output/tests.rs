@@ -110,6 +110,10 @@ impl Budget for StopAtPollBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct AdmissionBudget {
@@ -147,6 +151,10 @@ impl Budget for AdmissionBudget {
         self.control.admit_retirement(work)?;
         self.admissions.borrow_mut().push(work);
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

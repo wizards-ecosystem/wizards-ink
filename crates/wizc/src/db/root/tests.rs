@@ -80,6 +80,10 @@ impl Budget for Releasing<'_> {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 /// Tries a second store operation, budgeted by `inner`, inside its own lease.
@@ -109,6 +113,10 @@ impl Budget for Reentrant<'_> {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct Blocking<'control> {
@@ -137,6 +145,10 @@ impl Budget for Blocking<'_> {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

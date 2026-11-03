@@ -57,6 +57,10 @@ impl Budget for InsertionBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct DeclarationBoundary {
@@ -102,6 +106,10 @@ impl Budget for DeclarationBoundary {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

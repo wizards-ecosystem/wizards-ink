@@ -70,6 +70,10 @@ impl Budget for StopAtPoll {
         self.admitted.borrow_mut().push(work);
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct StopAtAdmission {
@@ -116,6 +120,10 @@ impl Budget for StopAtAdmission {
             self.control.cancel_handle().cancel();
         }
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

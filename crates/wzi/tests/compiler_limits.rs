@@ -499,3 +499,34 @@ fn an_edit_shared_by_two_programs_counts_the_modules_of_each_alone() {
         assert_eq!(value["ok"], true, "{value}");
     }
 }
+
+#[test]
+fn a_fix_counts_the_diagnostics_of_the_one_answer_it_gives() {
+    let missing = (0..5).fold(String::new(), |mut text, at| {
+        writeln!(text, "pub fn f{at}() {{ missing() }}").unwrap();
+        text
+    });
+    let limit = |diagnostics: u64| json!({ "diagnostics": diagnostics }).to_string();
+    for renamed in ["", "pub fn parseURL() {}\n"] {
+        let project = Project::new();
+        let main = project.0.join("src").join("main.wzi");
+        std::fs::create_dir(project.0.join("src")).unwrap();
+        std::fs::write(&main, format!("{missing}{renamed}fn main() {{}}\n")).unwrap();
+        let holds = |diagnostics: u64| {
+            let checked = project.run(&["check", "--compiler-limits", &limit(diagnostics)], &[]);
+            !text(&checked).contains("the answer exceeds the declared")
+        };
+        assert!(holds(8));
+        if renamed.is_empty() {
+            assert!(holds(5) && !holds(4));
+        }
+        let fixed = project.run(&["fix", "--compiler-limits", &limit(8)], &[]);
+        assert!(fixed.status.success(), "{}", text(&fixed));
+        let source = std::fs::read_to_string(&main).unwrap();
+        assert_eq!(
+            source.contains("parse_url"),
+            !renamed.is_empty(),
+            "{source}"
+        );
+    }
+}

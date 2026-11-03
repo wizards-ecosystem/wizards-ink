@@ -110,6 +110,10 @@ impl Budget for MemberStopBudget {
         self.admissions.set(admission);
         self.stop(MemberStopAt::Admission(admission))
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 pub(super) fn append_expr(ast: &mut ast::Module, kind: ExprKind) -> ExprId {

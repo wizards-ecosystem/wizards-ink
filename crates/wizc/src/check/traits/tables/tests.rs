@@ -94,6 +94,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("trait table admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PollBudget {
@@ -151,6 +155,10 @@ impl Budget for PollBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -265,6 +273,10 @@ impl Budget for Gated {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -473,6 +485,10 @@ fn immutable_retirement_callbacks_run_outside_the_memo_lock() {
         fn overflow_error(&self) -> CompilerError {
             assert!(self.cache.memo.try_lock().is_ok());
             self.control.overflow_error()
+        }
+
+        fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+            self.control.speculation()
         }
     }
     let cache = settled_for(Some(ModuleId(7)));

@@ -53,6 +53,10 @@ impl Budget for RecordingBudget {
         self.admissions.borrow_mut().push(work);
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn assert_empty_composite_bill(budget: &RecordingBudget) {

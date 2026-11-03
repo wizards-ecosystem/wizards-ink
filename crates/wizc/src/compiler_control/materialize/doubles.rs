@@ -36,6 +36,10 @@ impl Budget for CancelAtBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 pub(crate) struct AdmissionBudget {
@@ -105,6 +109,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 pub(crate) struct StopAtPollBudget {
@@ -152,5 +160,9 @@ impl Budget for StopAtPollBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }

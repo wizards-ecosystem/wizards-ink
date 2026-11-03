@@ -98,6 +98,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct StorageStopBudget {
@@ -153,6 +157,10 @@ impl Budget for StorageStopBudget {
         self.control.admit_retirement(work)?;
         self.admissions.set(self.admissions.get() + 1);
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -218,6 +226,10 @@ impl Budget for PollStopBudget {
         self.control.admit_retirement(work)?;
         self.admitted.borrow_mut().push(work);
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

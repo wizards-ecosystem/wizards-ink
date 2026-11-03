@@ -291,7 +291,7 @@ fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
 }
 
 #[test]
-fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
+fn zero_cardinality_limits_refuse_before_analysis_and_a_target_before_any_root() {
     use crate::db::input::PRELUDE_SOURCE;
     use crate::project::PRELUDE;
 
@@ -313,13 +313,6 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         18 + 2,
         FOUR_SLOTS + (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
     );
-
-    let modules = request(0, 1);
-    assert!(matches!(
-        modules.admit_program_inputs(&db, program),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert_eq!(modules.control.usage(), program_resolution);
 
     let (prelude, mut prelude_admission) = prelude_alone(1);
     prelude_admission.work -= PRELUDE_SOURCE.len() as u64;
@@ -386,4 +379,18 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     }
     assert_eq!(db.query_counts(), QueryCounts::default());
     assert_eq!(db.arena_store().counts(), stored);
+
+    let modules = request(0, 1);
+    let role = crate::db::AnalysisRole {
+        root: "a.wzi".into(),
+        purpose: crate::db::AnalysisPurpose::Check,
+    };
+    assert!(matches!(
+        modules.checked_program_for_role(&db, program, &role),
+        Err(CompilerError::BudgetExceeded {
+            field: crate::compiler_control::LimitField::Modules,
+            ..
+        })
+    ));
+    assert_eq!(db.query_counts(), QueryCounts::default());
 }

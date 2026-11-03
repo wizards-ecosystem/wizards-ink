@@ -1,18 +1,37 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use super::{CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, canonical_sort_work};
+
+/// How many speculations are open. While one is, a diagnostic is not charged: the outermost
+/// commit charges what it keeps.
+#[derive(Default)]
+pub(crate) struct SpeculationDepth(AtomicU32);
 
 pub(crate) trait Budget {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError>;
     fn poll(&self) -> Result<(), CompilerError>;
     fn stop_error(&self, error: CompilerError) -> CompilerError;
     fn overflow_error(&self) -> CompilerError;
+    /// The depth this budget's request keeps, or `None` for a budget that never speculates.
+    fn speculation(&self) -> Option<&SpeculationDepth>;
 
-    /// While one is open a diagnostic is not charged: the outermost commit charges what it keeps.
-    fn enter_speculation(&self) {}
+    fn enter_speculation(&self) {
+        self.speculation()
+            .expect("a budget that speculates")
+            .0
+            .fetch_add(1, Ordering::Relaxed);
+    }
 
-    fn leave_speculation(&self) {}
+    fn leave_speculation(&self) {
+        self.speculation()
+            .expect("a budget that speculates")
+            .0
+            .fetch_sub(1, Ordering::Relaxed);
+    }
 
     fn speculating(&self) -> bool {
-        false
+        self.speculation()
+            .is_some_and(|depth| depth.0.load(Ordering::Relaxed) != 0)
     }
 
     fn work(&self, work: u64) -> Result<(), CompilerError> {

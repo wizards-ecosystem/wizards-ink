@@ -39,7 +39,9 @@ about.
    [Chapter 9](../spec/09-modules.md#program-limits) states them.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
-   one is.
+   one is. `diagnostics` counts the answer of one checked program: each check a request runs starts
+   that count at zero, so a request that checks several versions or programs, as `wzi fix` does
+   when it applies canonical names, counts each answer alone.
 3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
    cancellation and allocation failure. They measure what this request really does: a program has
    one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
@@ -105,8 +107,11 @@ module and per table, and no whole-check bill is replayed.
 `crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold, and
 `every_round_of_a_fix_counts_the_edges_of_one_program` in `crates/wzi/tests/compiler_limits.rs` pins it across the
 versions one request looks at, as `an_edit_shared_by_two_programs_counts_the_modules_of_each_alone` does across
-the programs one request admits. The `diagnostics` limit
-counting one way on open, edit and reopen is pinned by a test beside that fix.
+the programs one request admits. `a_program_over_import_edges_stops_while_loading` in
+`crates/wizc/src/project/loading/tests.rs` pins the loader stopping at the same verdict. The `diagnostics` limit
+counting one way on open, edit and reopen is pinned by a test beside that fix, and
+`a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in `crates/wzi/tests/compiler_limits.rs` pins
+a request that checks twice counting each answer alone.
 
 ## Rationale
 

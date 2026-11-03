@@ -30,6 +30,10 @@ impl Budget for EvaluationCallbacks<'_> {
         assert!(self.catalog.evaluations_unborrowed());
         self.budget.admit_retirement(work)
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.budget.speculation()
+    }
 }
 
 fn evaluate_request_owners(

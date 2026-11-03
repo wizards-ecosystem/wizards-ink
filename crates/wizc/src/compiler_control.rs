@@ -11,7 +11,7 @@ pub use crate::db::operation::Request as CompilerRequest;
 pub use answer::CompilerAnswer;
 pub(super) use answer::{prepare as prepare_answer_json, prepare_text as prepare_answer_text};
 pub use operation::CancellationHandle;
-pub(super) use operation::CompilerControl;
+pub(super) use operation::{CompilerControl, ProgramSize};
 
 use std::fmt;
 

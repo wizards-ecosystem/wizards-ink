@@ -63,6 +63,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("canonical output admission"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PopulatedOutputStop {
@@ -126,6 +130,10 @@ impl Budget for PopulatedOutputStop {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

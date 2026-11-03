@@ -125,8 +125,8 @@ pub(super) fn checked_recording(
     Ok(result)
 }
 
-/// Reuse and a hit copy diagnostics without making them, so the request is brought up to what the version holds.
-/// It stops there rather than adding, so a request that tries many candidates counts none twice.
+/// Reuse and a hit copy diagnostics without making them, so this check's count is brought up to what the
+/// version holds; what the check made itself is already counted.
 fn charge_held_diagnostics(
     control: &CompilerControl,
     program: &CheckedProgram,

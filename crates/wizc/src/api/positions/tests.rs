@@ -43,6 +43,10 @@ impl Budget for IndexBoundary<'_> {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn control(work: u64, storage: u64) -> CompilerControl {

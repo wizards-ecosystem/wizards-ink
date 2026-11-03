@@ -108,22 +108,22 @@ fn apply_canonical_names(
     session: Session,
     complete_project: bool,
 ) -> Result<Session, Failure> {
-    let canonical = if complete_project {
-        match session.canonical_name_change_with_request(request) {
-            Ok(change) => Some(change),
-            Err(wizc::api::RenameError::Rejected(failure)) => {
-                let (code, message) = failure.into_parts_with_request(request)?;
-                return Err(Failure::Message { code, message });
-            }
-            Err(wizc::api::RenameError::Compiler(error)) => return Err(error.into()),
-        }
-    } else {
-        None
-    };
-    let (mut modules, entry) = session.into_modules_with_request(request)?;
-    if let Some(change) = &canonical {
-        apply_workspace_change(request, db, &mut modules, change)?;
+    if !complete_project {
+        return Ok(session);
     }
+    let change = match session.canonical_name_change_with_request(request) {
+        Ok(change) => change,
+        Err(wizc::api::RenameError::Rejected(failure)) => {
+            let (code, message) = failure.into_parts_with_request(request)?;
+            return Err(Failure::Message { code, message });
+        }
+        Err(wizc::api::RenameError::Compiler(error)) => return Err(error.into()),
+    };
+    if change.edits.is_empty() && change.renames.is_empty() {
+        return Ok(session);
+    }
+    let (mut modules, entry) = session.into_modules_with_request(request)?;
+    apply_workspace_change(request, db, &mut modules, &change)?;
     Ok(Session::from_modules_with_request(request, modules, entry)?)
 }
 

@@ -34,6 +34,10 @@ impl Budget for RetirementTrace {
     fn overflow_error(&self) -> CompilerError {
         CompilerError::Invalidated
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        None
+    }
 }
 
 struct FakeAccess {
@@ -383,11 +387,11 @@ fn joined_paths_refuse_before_allocating_a_result() {
 }
 
 #[test]
-fn loaded_name_reservation_has_exact_limits_and_preserves_the_set_on_refusal() {
+fn seen_name_reservation_has_exact_limits_and_preserves_the_set_on_refusal() {
     let measured = CompilerRequest::new(CompilerProfile::default());
     let mut measured_set = HashSet::new();
     let mut measured_capacity = 0;
-    insert_loaded(
+    insert_seen(
         &measured,
         &mut measured_set,
         &mut measured_capacity,
@@ -409,7 +413,7 @@ fn loaded_name_reservation_has_exact_limits_and_preserves_the_set_on_refusal() {
     let exact = request(usage.work, usage.storage);
     let mut exact_set = HashSet::new();
     let mut exact_capacity = 0;
-    insert_loaded(&exact, &mut exact_set, &mut exact_capacity, "x".into()).unwrap();
+    insert_seen(&exact, &mut exact_set, &mut exact_capacity, "x".into()).unwrap();
     assert_eq!(exact_set, measured_set);
     assert_eq!(exact_capacity, measured_capacity);
     assert_eq!(exact.usage(), usage);
@@ -420,7 +424,7 @@ fn loaded_name_reservation_has_exact_limits_and_preserves_the_set_on_refusal() {
     ] {
         let mut values = HashSet::new();
         let mut capacity = 0;
-        let error = insert_loaded(&limited, &mut values, &mut capacity, "x".into()).unwrap_err();
+        let error = insert_seen(&limited, &mut values, &mut capacity, "x".into()).unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert!(values.is_empty());
         assert_eq!(capacity, 0);
@@ -433,7 +437,7 @@ fn loaded_name_reservation_has_exact_limits_and_preserves_the_set_on_refusal() {
     let mut values = HashSet::new();
     let mut capacity = 0;
     assert_eq!(
-        insert_loaded(&cancelled, &mut values, &mut capacity, "x".into()),
+        insert_seen(&cancelled, &mut values, &mut capacity, "x".into()),
         Err(CompilerError::Cancelled)
     );
     assert!(values.is_empty());
@@ -621,6 +625,81 @@ fn editor_only_modules_survive_missing_directories_in_sorted_order() {
     );
     assert_eq!(access.visited.get(), 0);
     request.try_publish().unwrap();
+}
+
+fn load_entry(
+    source: &str,
+    import_edges: u64,
+    siblings: usize,
+) -> (Result<(), CompilerError>, usize, u64) {
+    let directory = PathBuf::from("entry-only");
+    let entry = directory.join("main.wzi");
+    let sources = vec![(entry.display().to_string(), source.to_string())];
+    let access = FakeAccess {
+        entries: std::iter::once(entry.clone())
+            .chain((0..siblings).map(|at| directory.join(format!("sibling{at}.wzi"))))
+            .collect(),
+        present: true,
+        visited: std::cell::Cell::new(0),
+    };
+    let request = CompilerRequest::new(
+        CompilerLimits {
+            import_edges,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let db = RootDatabase::default();
+    let role = analysis::check_path_role_with_request(&request, &entry).unwrap();
+    let loaded = SourceLookup {
+        request: &request,
+        sources: &sources,
+        access: &access,
+        failure: LoadFailureMode::Stop,
+    }
+    .load_program(&entry, &mut |name, path, source, origin| {
+        db.with_database(|db| analysis::analyze(&request, db, &role, name, path, source, origin))
+    })
+    .map(drop);
+    (loaded, access.visited.get(), request.usage().work)
+}
+
+#[test]
+fn a_program_over_import_edges_stops_while_loading() {
+    use std::fmt::Write as _;
+
+    let imports = (0..2_000).fold(String::new(), |mut text, index| {
+        writeln!(text, "import m{index}").unwrap();
+        text
+    });
+    let source = format!("{imports}fn main() {{}}\n");
+    let (loaded, visits, work) = load_entry(&source, CompilerLimits::V1.import_edges, 63);
+    loaded.unwrap();
+    assert_eq!(visits, 2_001 * 64);
+    let (refused, refused_visits, refused_work) = load_entry(&source, 1, 63);
+    let error = refused.unwrap_err();
+    assert!(matches!(
+        error,
+        CompilerError::BudgetExceeded {
+            field: crate::compiler_control::LimitField::ImportEdges,
+            ..
+        }
+    ));
+    assert_eq!(error.code(), "compiler-program-limit");
+    assert_eq!(refused_visits, 64);
+    assert!(refused_work * 4 < work, "{refused_work} of {work}");
+}
+
+#[test]
+fn a_missing_import_is_looked_up_once_per_load() {
+    let (loaded, listings, _) = load_entry(
+        "import ghost\nimport ghost\nfn main() {}\n",
+        CompilerLimits::V1.import_edges,
+        0,
+    );
+    loaded.unwrap();
+    assert_eq!(listings, 2);
 }
 
 #[test]

@@ -27,6 +27,10 @@ impl Budget for CancelAtFinalRender {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct CancelAtScratchAllocation {
@@ -49,6 +53,10 @@ impl Budget for CancelAtScratchAllocation {
     }
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -83,6 +91,10 @@ impl Budget for CancelAtAdmission {
             self.control.cancel_handle().cancel();
         }
         Ok(())
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

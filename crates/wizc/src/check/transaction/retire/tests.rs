@@ -72,6 +72,10 @@ impl Budget for ProbeBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn admitted_owner(budget: &ProbeBudget, dropped: &Rc<Cell<bool>>) -> Owner {

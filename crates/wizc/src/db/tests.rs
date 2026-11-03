@@ -108,6 +108,10 @@ impl Budget for ProbeBudget {
         self.watch();
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 #[derive(Default)]

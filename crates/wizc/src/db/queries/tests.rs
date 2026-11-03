@@ -37,6 +37,10 @@ impl Budget for InjectedFinalPoll {
     fn overflow_error(&self) -> CompilerError {
         CompilerError::Invalidated
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        None
+    }
 }
 
 fn request(work: u64, storage: u64) -> Request {

@@ -68,6 +68,10 @@ impl Budget for FinalPollBudget {
         self.admitted.borrow_mut().push(work);
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct AdmissionBudget {
@@ -124,6 +128,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
             InjectedStop::Panic => panic!("retirement admission {target}"),
         }
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

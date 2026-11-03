@@ -3,8 +3,8 @@ pub(super) mod target;
 
 use std::sync::Arc;
 
-use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::{CompilerError, ProgramSize};
 use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
 use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};
@@ -36,7 +36,6 @@ impl Request {
             .len()
             .checked_add(usize::from(parts.implicit_prelude.is_some()))
             .ok_or_else(|| meter.overflow_error())?;
-        meter.check_modules(u64::try_from(count).map_err(|_| meter.overflow_error())?)?;
         let admission = |module: ModuleHandle| self.admit_stored_module(store, module);
         let admitted_prelude = parts.implicit_prelude.map(admission).transpose()?;
         let admitted = self.admit_target(
@@ -141,18 +140,10 @@ impl Request {
         entry: usize,
         implicit_prelude: Option<&ModuleData>,
     ) -> Result<(), CompilerError> {
-        let count = modules
-            .len()
-            .checked_add(usize::from(implicit_prelude.is_some()))
-            .ok_or_else(|| self.control().overflow_error())?;
-        self.control()
-            .check_modules(u64::try_from(count).map_err(|_| self.control().overflow_error())?)?;
-        let mut import_edges = 0u64;
+        let mut size = ProgramSize::default();
         for module in modules.iter().chain(implicit_prelude) {
-            import_edges = import_edges
-                .checked_add(module.ast().import_edges)
-                .ok_or_else(|| self.control().overflow_error())?;
-            self.control().check_import_edges(import_edges)?;
+            size.count_module(self.control())?;
+            size.count_import_edges(self.control(), module.ast().import_edges)?;
         }
         let admission = |module: &ModuleData| {
             self.admit_module(

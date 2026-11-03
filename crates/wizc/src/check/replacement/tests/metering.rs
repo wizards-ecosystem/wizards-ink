@@ -59,6 +59,10 @@ impl Budget for StopBudget {
         self.admissions.set(self.admissions.get() + work);
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 fn control(work: u64, storage: u64) -> CompilerControl {

@@ -134,7 +134,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         },
     ] {
         let request = CompilerRequest::new(limits.validate().unwrap());
-        let mut inputs = DatabaseModules::new(check_role("a.wzi"));
+        let mut inputs = DatabaseModules::new(&request, check_role("a.wzi"));
         let error = inputs
             .analyze(&request, "a", "./a.wzi", "\n", ModuleOrigin::Program)
             .expect_err("input admission refused");
@@ -144,7 +144,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         assert_eq!(request.try_publish(), Err(error));
 
         let fresh = CompilerRequest::new(CompilerProfile::default());
-        let mut inputs = DatabaseModules::new(check_role("a.wzi"));
+        let mut inputs = DatabaseModules::new(&fresh, check_role("a.wzi"));
         let module = inputs
             .analyze(&fresh, "a", "./a.wzi", "\n", ModuleOrigin::Program)
             .unwrap();
@@ -181,7 +181,7 @@ fn exact_loader_source_admission_allows_empty_and_one_byte_sources() {
             .validate()
             .unwrap(),
         );
-        let mut inputs = DatabaseModules::new(check_role("a.wzi"));
+        let mut inputs = DatabaseModules::new(&request, check_role("a.wzi"));
         let module = inputs
             .analyze(&request, "a", "a.wzi", source, ModuleOrigin::Program)
             .unwrap();

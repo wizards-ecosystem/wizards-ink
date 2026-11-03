@@ -125,6 +125,10 @@ impl Budget for AdmissionBudget {
             InjectedStop::Panic => panic!("injected retirement admission {target}"),
         }
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +168,10 @@ impl Budget for StopAtPreludeSort {
             }
             PreludeSortStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
         }
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -221,6 +229,10 @@ impl Budget for StopAtDiagnosticAppend {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 
@@ -532,6 +544,10 @@ impl Budget for StopAtPoll {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 /// Counts admissions and polls, and stops at one of them when armed, keeping the bill at the stop.
@@ -598,6 +614,10 @@ impl Budget for PassStopBudget {
         let admission = self.admissions.get() + 1;
         self.admissions.set(admission);
         self.stop(true, admission)
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

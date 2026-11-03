@@ -64,6 +64,10 @@ impl Budget for RecordingBudget {
         }
         Ok(())
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct DropOwner(Rc<RefCell<Vec<OwnerEvent>>>);
@@ -109,6 +113,10 @@ impl Budget for RetirementPollBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
     }
 }
 

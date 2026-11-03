@@ -46,6 +46,10 @@ impl Budget for SplitProbe {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct PublicationOwner {
@@ -127,6 +131,10 @@ impl Budget for PublicationProbe {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct JournalExtendProbe {
@@ -164,6 +172,10 @@ impl Budget for JournalExtendProbe {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.control.speculation()
+    }
 }
 
 struct CancelOnReservation(CompilerControl);
@@ -183,6 +195,10 @@ impl Budget for CancelOnReservation {
     }
     fn overflow_error(&self) -> CompilerError {
         Budget::overflow_error(&self.0)
+    }
+
+    fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+        self.0.speculation()
     }
 }
 

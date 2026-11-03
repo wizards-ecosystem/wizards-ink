@@ -189,6 +189,10 @@ fn cancellation_after_trail_reservation_keeps_the_before_image_owner_unchanged()
         fn overflow_error(&self) -> CompilerError {
             self.0.overflow_error()
         }
+
+        fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
+            self.0.speculation()
+        }
     }
 
     let budget = CancelOnTrail(limited(22, 544));
