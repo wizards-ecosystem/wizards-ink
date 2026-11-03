@@ -1235,13 +1235,15 @@ fn a_panicking_inout_call_unwinds_a_taken_resource_without_writeback() {
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 
-// The tree walker copies a taken window of resources and closes it twice, so this runs on the VM.
 #[test]
 fn an_inout_slice_window_of_resources_commits_and_unwinds() {
-    let (output, panic) = vm_output(include_str!(
+    let (output, panic) = both_outputs(include_str!(
         "fixtures/embedded/programs/resources/an_inout_slice_window_of_resources_commits_and_unwinds-01.wzi"
     ));
-    assert_eq!(output, "renamed\nclosed renamed\nclosed renamed\nclosed a\n");
+    assert_eq!(
+        output,
+        "renamed\nclosed renamed\nclosed renamed\nclosed a\n"
+    );
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
 

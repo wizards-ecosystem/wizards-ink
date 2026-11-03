@@ -1047,7 +1047,11 @@ impl<'checked> Interp<'checked> {
                     *new = Some(value);
                     unreachable!("slice assignment type survived checking")
                 }
-                None => Ok(Some(Value::List(items.slice(start, end)))),
+                None => Ok(Some(Value::List(WzList::from_values(
+                    items.as_mut_slice()[start..end]
+                        .iter_mut()
+                        .map(|value| std::mem::replace(value, Value::unit())),
+                )))),
             };
         };
         match first {
