@@ -1028,6 +1028,27 @@ fn adjacent_comparisons_lower_to_one_chain() {
         module.expr(joined).kind,
         ExprKind::Binary { op: BinOp::And, .. }
     ));
+
+    for (source, outer, shift_is_left) in [
+        ("4 >> 1 == 2", BinOp::Eq, true),
+        ("a >> b >> c", BinOp::Shr, true),
+        ("a >> b > c", BinOp::Gt, true),
+        ("a > b >> c", BinOp::Gt, false),
+    ] {
+        let (module, expr) = tail(&format!("fn f() {{\n    {source}\n}}\n"));
+        let ExprKind::Binary { op, lhs, rhs } = &module.expr(expr).kind else {
+            panic!("{source}: {:?}", module.expr(expr).kind)
+        };
+        assert_eq!(*op, outer, "{source}");
+        let shift = if shift_is_left { *lhs } else { *rhs };
+        assert!(
+            matches!(
+                module.expr(shift).kind,
+                ExprKind::Binary { op: BinOp::Shr, .. }
+            ),
+            "{source}"
+        );
+    }
 }
 
 #[test]
