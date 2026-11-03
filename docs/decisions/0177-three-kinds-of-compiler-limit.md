@@ -92,7 +92,10 @@ hostile input escapes the structural limits. No system surveyed for this record 
 ## Migration status
 
 Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program's meaning changes.
-The accounting version does not change; a session's `work` keeps the values it has.
+The accounting version stays 1: it names the units a bill is counted in, not the bill's values,
+which have moved with the checker under it since it was introduced. A check's `work` does move here:
+a check on a hit or a miss also pays for counting the diagnostics its version holds, one unit per
+module and per table, and no whole-check bill is replayed.
 
 ## Acceptance
 
