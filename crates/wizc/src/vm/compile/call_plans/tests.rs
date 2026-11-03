@@ -230,12 +230,7 @@ fn whole_transfers_preserve_the_pointwise_source_class() {
     let program = compile(&checked, &units).unwrap();
     for body in &program.bodies {
         let flow = crate::vm::memory::OwnershipFlow::new(&program, body);
-        let linear = crate::vm::memory::LinearRegisters::of(&program, body);
         flow.walk(&program, body, |pc, classes| {
-            let held: Vec<u32> = (0..classes.len() as u32)
-                .filter(|reg| classes[*reg as usize] == OwnershipClass::Linear)
-                .collect();
-            assert_eq!(linear.before(pc), held, "{} pc{pc}", body.name);
             if let Op::Assign(
                 _,
                 Operand {
@@ -267,6 +262,53 @@ fn whole_transfers_preserve_the_pointwise_source_class() {
             }
         });
     }
+}
+
+#[test]
+fn linear_register_tables_agree_with_the_replayed_ownership_flow() {
+    let mut linear_pcs = 0;
+    for version in ["v0.1", "v0.2", "v0.3"] {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(version);
+        for entry in std::fs::read_dir(root).expect("example corpus") {
+            let path = entry.expect("entry").path();
+            if path.extension().is_none_or(|extension| extension != "wzi") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("read example");
+            let modules = crate::project::with_prelude(vec![
+                crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+            ])
+            .unwrap();
+            let checked = crate::project::check_modules(&modules, 0).unwrap();
+            assert!(!checked.has_errors(), "{}", path.display());
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let program = compile(&checked, &units).unwrap();
+            for body in &program.bodies {
+                let flow = crate::vm::memory::OwnershipFlow::new(&program, body);
+                let table = crate::vm::memory::LinearRegisters::of(&program, body);
+                for pc in 0..body.code.len() {
+                    let replayed: Vec<u32> = flow
+                        .state_before(&program, body, pc)
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, class)| **class == OwnershipClass::Linear)
+                        .map(|(reg, _)| reg as u32)
+                        .collect();
+                    linear_pcs += usize::from(!replayed.is_empty());
+                    assert_eq!(
+                        table.before(pc),
+                        replayed,
+                        "{} {} pc{pc}",
+                        path.display(),
+                        body.name
+                    );
+                }
+            }
+        }
+    }
+    assert!(linear_pcs > 0, "the corpus holds no linear value");
 }
 
 #[test]
