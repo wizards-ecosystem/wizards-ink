@@ -824,6 +824,13 @@ impl HeapPayload for ChanState {
     }
 
     fn reset(&mut self, mut value: Self) {
+        if !buffer_fits(self.queue.capacity(), value.queue.len())
+            || !buffer_fits(self.senders.capacity(), value.senders.len())
+            || !buffer_fits(self.receivers.capacity(), value.receivers.len())
+        {
+            *self = value;
+            return;
+        }
         self.id = value.id;
         self.capacity = value.capacity;
         self.closed = value.closed;

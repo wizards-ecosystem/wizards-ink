@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::check::types::StructId;
 use crate::interp::heap::Elements;
 
-use super::{Heap, HeapPayload, MapKey, Value, WzList};
+use super::{Heap, HeapPayload, MapKey, Value, WzList, buffer_fits};
 
 #[derive(Clone, Copy)]
 struct SliceRequest {
@@ -164,6 +164,12 @@ impl HeapPayload for WzMap {
     }
 
     fn reset(&mut self, mut value: Self) {
+        if !buffer_fits(self.entries.capacity(), value.entries.len())
+            || !buffer_fits(self.index.capacity(), value.index.len())
+        {
+            *self = value;
+            return;
+        }
         self.entries.append(&mut value.entries);
         self.index.extend(value.index);
         self.live = value.live;
@@ -264,6 +270,12 @@ impl HeapPayload for WzSet {
     }
 
     fn reset(&mut self, mut value: Self) {
+        if !buffer_fits(self.entries.capacity(), value.entries.len())
+            || !buffer_fits(self.index.capacity(), value.index.len())
+        {
+            *self = value;
+            return;
+        }
         self.entries.append(&mut value.entries);
         self.index.extend(value.index);
         self.live = value.live;

@@ -43,6 +43,12 @@ unsafe impl GlobalAlloc for PeakCounting {
         unsafe { System.alloc(layout) }
     }
 
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        grow_live(layout.size().cast_signed());
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         grow_live(-layout.size().cast_signed());
         // SAFETY: the caller preserves `System`'s allocation and layout.
@@ -1297,6 +1303,25 @@ fn a_small_value_leaves_a_large_freed_buffer() {
         let before = LIVE.get();
         PEAK.set(before);
         compiled.run(Some(&native));
+        PEAK.get() - before
+    })
+    .join()
+    .expect("the fixture runs");
+    assert!(peak < 64 << 20, "the run peaked at {peak} bytes");
+}
+
+/// Each `var copy = table` frees a clone of a large map; when every small map kept its buffers, the VM peaked at 1.5 GB.
+#[test]
+fn a_small_map_leaves_a_large_freed_buffer() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/native_agreement/a_small_map_leaves_a_large_freed_buffer-01.wzi"
+    );
+    agree(SOURCE, "main", "4000\n");
+    let peak = std::thread::spawn(|| {
+        let compiled = compiled_group(SOURCE, &[]).expect("the fixture is a program");
+        let before = LIVE.get();
+        PEAK.set(before);
+        compiled.run(None);
         PEAK.get() - before
     })
     .join()
