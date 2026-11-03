@@ -16,6 +16,20 @@ Sophisticated compiler.** It explores one connected contract:
 - capability attenuation below the root, scoped grants, and package approval are M2 work
   in the [program map](../ROADMAP.md#program-map).
 
+## The bet
+
+Wizzy bets that value semantics with no ownership syntax is enough: a durable service can be
+written without annotating lifetimes, run fast enough that its authors never need them, and be
+read by someone who can predict where it copies.
+
+We expect to lose: `wzi run` to anything compiled, because it is a VM; compiled Wizzy to Rust and
+C++ on peak speed and memory, because reference counts and copy-on-write cost something; to Go on
+compile speed and library breadth; and on graph-heavy code until graph domains land. These losses
+are published beside the wins, as comparisons on a named machine.
+
+The bet is wrong if representative programs need ownership annotations to run acceptably, or if
+readers cannot predict where copies happen.
+
 ## What the compiler carries
 
 The compiler should understand types, side effects, resource ownership,
@@ -159,6 +173,11 @@ Every proposed feature is scored on nine rows before it earns a record, and
 
 The closing question decides: **If Wizzy never ships this, does its reason to exist
 materially weaken?** A "no" is a refusal. A "yes" still needs an accepted program.
+
+**The gate runs both ways.** A new construct names what it removes, or says why nothing can go. At
+each weekly sitting, shipped constructs answer the same closing question, starting with those no
+accepted program uses; a "no" opens a removal record
+([ADR-0183](decisions/0183-the-subtraction-gate-runs-both-ways-and-the-thesis-can-lose.md)).
 
 ## Rules for future iteration (human or AI)
 

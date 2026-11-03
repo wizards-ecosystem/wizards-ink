@@ -193,6 +193,7 @@ decision instead.
 | [0180](0180-two-engines-with-separate-jobs.md) | Two engines with separate jobs: the VM runs `wzi run`, the REPL and `wzi test`, `wzi build` becomes ahead-of-time native under G-109, there is no tiered JIT, and the tree walker leaves the product and stays a test-only reference |
 | [0181](0181-for-inout-leaves-the-language.md) | `for inout` leaves the language: an index loop does its job, and a place-yielding mechanism stays G-096's question |
 | [0182](0182-scope-deterministic-leaves-the-language.md) | `scope deterministic` leaves the language and `deterministic` stops being a keyword; simulation, replay and behavior facets stay, and schedule independence under multicore is a decision point owned by M6's design |
+| [0183](0183-the-subtraction-gate-runs-both-ways-and-the-thesis-can-lose.md) | The subtraction gate runs both ways: a new construct names what it removes, shipped constructs answer the closing question at each weekly sitting, and the vision page states a bet that can lose |
 
 ## Researched and not taken
 

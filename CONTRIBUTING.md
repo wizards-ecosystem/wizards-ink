@@ -254,7 +254,9 @@ rules:
 6. **The subtraction gate.** A proposal answers "If Wizzy never ships this, does its
    reason to exist materially weaken?" A feature with no accepted program cannot enter an
    active milestone. The active scope is the milestone map in
-   [ROADMAP.md](ROADMAP.md#program-map); work not named in the active milestones waits.
+   [ROADMAP.md](ROADMAP.md#program-map); work not named in the active milestones waits. The gate
+   [runs both ways](docs/vision.md#feature-subtraction-rubric): a new construct names what it
+   removes, and shipped constructs answer the same question at each weekly sitting.
 
 Who decides, how a decision is escalated, and how a record is superseded before 1.0 is
 written down in [GOVERNANCE.md](GOVERNANCE.md).
