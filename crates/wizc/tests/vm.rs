@@ -2490,3 +2490,13 @@ fn a_bad_mutating_iteration_place_panics_at_the_place() {
         assert_eq!(vm, walked, "the backends disagree");
     }
 }
+
+#[test]
+fn a_module_overload_selects_by_its_first_argument() {
+    agree_ok(
+        "module overload",
+        include_str!(
+            "fixtures/embedded/programs/vm/a_module_overload_selects_by_its_first_argument-01.wzi"
+        ),
+    );
+}
