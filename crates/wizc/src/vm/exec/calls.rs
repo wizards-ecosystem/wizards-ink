@@ -305,13 +305,11 @@ impl Vm<'_> {
             .pc
             .checked_sub(1)
             .expect("a call instruction is active");
-        let body = self.program.body(owner.body);
         let writebacks = &self.program.writebacks[writebacks as usize];
-        let ownership = self.ownership[owner.body.0 as usize].state_before(self.program, body, pc);
+        let linear = self.linear[owner.body.0 as usize].before(pc);
         let mut retain = RetainMask::default();
         for offset in 0..count {
-            let kept = ownership[(start + offset) as usize]
-                == crate::vm::code::OwnershipClass::Linear
+            let kept = linear.contains(&(start + offset))
                 && !self.program.reads_param(callee, offset as usize)
                 || writebacks.iter().any(|entry| entry.param == offset);
             retain.push(kept);
@@ -364,7 +362,8 @@ impl Vm<'_> {
         site: Site,
         outcome: crate::interp::builtins::Outcome,
     ) -> Trap<Option<Value>> {
-        let entries = self.program.writebacks[writebacks as usize].clone();
+        let program = self.program;
+        let entries = &program.writebacks[writebacks as usize];
         let (value, mut owned, primary) = match outcome {
             Ok(mut success) => {
                 let mut primary = None;
@@ -514,10 +513,10 @@ impl Vm<'_> {
             frame.writebacks,
             frame.cache_const,
         );
-        let entries = self.program.writebacks[writebacks as usize].clone();
-        let finals: Vec<(Writeback, Value)> = entries
-            .into_iter()
-            .map(|writeback| (writeback, self.take_cleanup_reg(base, writeback.param)))
+        let program = self.program;
+        let finals: Vec<(Writeback, Value)> = program.writebacks[writebacks as usize]
+            .iter()
+            .map(|writeback| (*writeback, self.take_cleanup_reg(base, writeback.param)))
             .collect();
         let retired = self.pop_frame();
         if let Some(id) = cache_const {

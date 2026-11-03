@@ -13,7 +13,7 @@ mod tasks;
 mod unwind;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 
@@ -131,7 +131,6 @@ struct Frame {
     dst: Reg,
     caller_base: usize,
     captures: Vec<Capture>,
-    cells: HashSet<u32>,
     /// Parameters to copy out, and where they go in the caller.
     writebacks: u32,
     /// Whether this frame put an entry on the reported call stack.
@@ -149,7 +148,7 @@ struct Frame {
     taken: Vec<Reg>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
-    native: Option<crate::native::NativeState>,
+    native: Option<Box<crate::native::NativeState>>,
     #[cfg(not(target_family = "wasm"))]
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
@@ -173,7 +172,7 @@ pub struct Vm<'program> {
     /// Drops first: what the fields retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
     program: &'program Program,
-    ownership: Vec<super::memory::OwnershipFlow>,
+    linear: Vec<super::memory::LinearRegisters>,
     coverage: Option<super::coverage::Collector>,
     observed_dispatch: Option<super::coverage::CodeAnchor>,
     separations: Option<heap::SeparationWatch>,
@@ -278,28 +277,24 @@ impl Vm<'_> {
     )]
     fn step_instruction_inner(&mut self) -> Trap<Option<Value>> {
         let index = self.frames.len() - 1;
-        let (body, base, pc) = {
-            let frame = &self.frames[index];
-            (frame.body, frame.base, frame.pc)
-        };
+        let frame = &mut self.frames[index];
+        let (body, base, pc) = (frame.body, frame.base, frame.pc);
         let info = self.program.body(body);
         let span = info.spans.get(pc).copied().unwrap_or(info.span);
         let module = info.module;
-        let delivering = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
-            matches!(
-                &cleanup.after,
-                CleanupAfter::Delivery { .. } | CleanupAfter::Retirement { .. }
-            )
-        });
-        let continuing_cleanup = self.frames[index].cleanup.as_ref().is_some_and(|cleanup| {
-            cleanup.pc == pc && matches!(&cleanup.after, CleanupAfter::Instruction)
-        });
+        let (delivering, continuing_cleanup) = match &frame.cleanup {
+            None => (false, false),
+            Some(cleanup) => match &cleanup.after {
+                CleanupAfter::Instruction => (false, cleanup.pc == pc),
+                CleanupAfter::Delivery { .. } | CleanupAfter::Retirement { .. } => (true, false),
+            },
+        };
         if !delivering && !continuing_cleanup {
-            self.frames[index].plan = info.unwind[pc];
-            self.frames[index].taken.clear();
+            frame.plan = info.unwind[pc];
+            frame.taken.clear();
         }
         if self.coverage.is_some() {
-            self.frames[index].observed_anchor = Some(super::coverage::CodeAnchor {
+            frame.observed_anchor = Some(super::coverage::CodeAnchor {
                 body: body.0,
                 pc: Some(pc as u32),
             });
@@ -342,7 +337,7 @@ impl Vm<'_> {
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(native) = self.native {
-            if self.frames[index].native_resident {
+            if resident {
                 self.resume_plan(index);
                 self.frames[index]
                     .native
@@ -362,8 +357,9 @@ impl Vm<'_> {
                 return self.step_native(index);
             }
         }
-        self.frames[index].entry_params = None;
-        let op = info.code[pc];
+        let frame = &mut self.frames[index];
+        frame.entry_params = None;
+        frame.pc += 1;
         if let Some(collector) = &mut self.coverage {
             collector.instruction(body, pc);
             let anchor = Some(super::coverage::CodeAnchor {
@@ -373,9 +369,8 @@ impl Vm<'_> {
             self.observed_dispatch = anchor;
             self.driver.anchor = anchor;
         }
-        self.frames[index].pc += 1;
 
-        match op {
+        match info.code[pc] {
             Op::Int(dst, value) => self.set_int(base, dst, value),
             Op::Float(dst, value) => self.set_float(
                 base,

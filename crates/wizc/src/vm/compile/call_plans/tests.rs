@@ -230,7 +230,12 @@ fn whole_transfers_preserve_the_pointwise_source_class() {
     let program = compile(&checked, &units).unwrap();
     for body in &program.bodies {
         let flow = crate::vm::memory::OwnershipFlow::new(&program, body);
+        let linear = crate::vm::memory::LinearRegisters::of(&program, body);
         flow.walk(&program, body, |pc, classes| {
+            let held: Vec<u32> = (0..classes.len() as u32)
+                .filter(|reg| classes[*reg as usize] == OwnershipClass::Linear)
+                .collect();
+            assert_eq!(linear.before(pc), held, "{} pc{pc}", body.name);
             if let Op::Assign(
                 _,
                 Operand {

@@ -9,7 +9,7 @@ use std::alloc::{alloc, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -218,7 +218,7 @@ struct DeferredQueue {
 struct Engine {
     active_frame: Option<(u64, FramePool)>,
     next_frame: u64,
-    frames: HashMap<u64, FramePool>,
+    frames: BTreeMap<u64, FramePool>,
     active_task: Option<u64>,
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
@@ -892,6 +892,7 @@ pub(crate) fn deferred_pending() -> bool {
     .unwrap_or(false)
 }
 
+#[inline]
 pub(crate) fn retirements_pending() -> bool {
     RETIRED.get()
 }

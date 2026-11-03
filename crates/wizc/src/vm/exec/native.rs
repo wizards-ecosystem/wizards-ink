@@ -129,10 +129,10 @@ impl Vm<'_> {
                 _ => None,
             })
             .collect();
-        let ownership = self.ownership[body.0 as usize].state_before(self.program, body_info, pc);
-        for (reg, class) in ownership.iter().enumerate().take(registers) {
+        let linear = self.linear[body.0 as usize].before(pc).to_vec();
+        for reg in 0..registers {
             let at = base + reg;
-            if *class == crate::vm::code::OwnershipClass::Linear || field_owners.contains(&at) {
+            if linear.contains(&(reg as Reg)) || field_owners.contains(&at) {
                 state.mark_opaque(reg as Reg);
                 continue;
             }
@@ -201,7 +201,7 @@ impl Vm<'_> {
             }
         }
         let frame = &mut self.frames[index];
-        frame.native = Some(state);
+        frame.native = Some(Box::new(state));
         frame.native_resident = true;
     }
 
@@ -226,7 +226,7 @@ impl Vm<'_> {
             .native
             .take()
             .expect("a native continuation");
-        let continuation = state.into_continuation();
+        let continuation = (*state).into_continuation();
         let mut next_base = self.frames[index].base;
         let bases: Vec<_> = continuation
             .frames
@@ -394,7 +394,7 @@ impl Vm<'_> {
                     self.program.body(frame.body).unwind[frame.pc],
                 );
             }
-            frame.native = Some(state);
+            frame.native = Some(Box::new(state));
             frame.native_resident = true;
         }
         true
@@ -456,7 +456,7 @@ impl Vm<'_> {
     fn spawn_from_native(
         &mut self,
         index: usize,
-        mut state: crate::native::NativeState,
+        mut state: Box<crate::native::NativeState>,
         dst: Reg,
         src: Reg,
     ) -> Trap<Option<Value>> {
@@ -486,13 +486,13 @@ impl Vm<'_> {
         Ok(None)
     }
 
-    fn export_state(&mut self, index: usize, state: crate::native::NativeState) -> usize {
+    fn export_state(&mut self, index: usize, state: Box<crate::native::NativeState>) -> usize {
         self.frames[index].native = Some(state);
         self.export_native(index)
     }
 
     /// Keeps a continuation that will resume natively on its frame across the scheduler's turn.
-    fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
+    fn keep_native(&mut self, index: usize, state: Box<crate::native::NativeState>) {
         let frame = &mut self.frames[index];
         frame.pc = state.root_pc() as usize;
         frame.native = Some(state);
@@ -506,7 +506,7 @@ impl Vm<'_> {
     fn native_resource_limit(
         &mut self,
         index: usize,
-        state: crate::native::NativeState,
+        state: Box<crate::native::NativeState>,
         cause: crate::execution::ResourceLimit,
     ) -> Trap<Option<Value>> {
         let active = self.export_state(index, state);

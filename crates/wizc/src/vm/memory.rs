@@ -60,6 +60,7 @@ impl OwnershipFlow {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn state_before(
         &self,
         program: &Program,
@@ -136,6 +137,30 @@ impl OwnershipFlow {
         for (reg, class) in restored {
             state[reg as usize] = class;
         }
+    }
+}
+
+/// The registers holding a linear value before each instruction that has any, by pc.
+pub(crate) struct LinearRegisters(Vec<(u32, Box<[Reg]>)>);
+
+impl LinearRegisters {
+    pub(crate) fn of(program: &Program, body: &Body) -> Self {
+        let mut before = Vec::new();
+        OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
+            let linear: Box<[Reg]> = (0..classes.len() as Reg)
+                .filter(|reg| classes[*reg as usize] == OwnershipClass::Linear)
+                .collect();
+            if !linear.is_empty() {
+                before.push((pc as u32, linear));
+            }
+        });
+        Self(before)
+    }
+
+    pub(crate) fn before(&self, pc: usize) -> &[Reg] {
+        self.0
+            .binary_search_by_key(&(pc as u32), |entry| entry.0)
+            .map_or(&[], |at| &self.0[at].1)
     }
 }
 

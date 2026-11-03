@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::check::Checked;
@@ -213,8 +213,7 @@ impl<'program> Vm<'program> {
         };
         self.fuel = self.fuel.saturating_sub(1);
         self.restore_main_registers(state, registers);
-        let cells: HashSet<u32> = self.program.body(body).cells.iter().copied().collect();
-        for &slot in &cells {
+        for &slot in &self.program.body(body).cells {
             let slot = slot as usize;
             if slot < state.slots.len() {
                 let held = std::mem::replace(&mut self.regs[slot], Slot::Uninit);
@@ -233,7 +232,6 @@ impl<'program> Vm<'program> {
             dst: 0,
             caller_base: usize::MAX,
             captures: Vec::new(),
-            cells,
             writebacks: 0,
             named: false,
             cache_const: None,
@@ -303,10 +301,10 @@ impl<'program> Vm<'program> {
         let observing = driver.observing();
         Self {
             _running: heap::RunningMachine::new(),
-            ownership: program
+            linear: program
                 .bodies
                 .iter()
-                .map(|body| crate::vm::memory::OwnershipFlow::new(program, body))
+                .map(|body| crate::vm::memory::LinearRegisters::of(program, body))
                 .collect(),
             program,
             checked,

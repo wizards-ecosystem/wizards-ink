@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::check::types::ConstId;
@@ -118,7 +117,6 @@ impl Vm<'_> {
         let info = self.program.body(body);
         let base = self.regs.len();
         let entry_params = Some(args.len());
-        let cells: HashSet<u32> = info.cells.iter().copied().collect();
         for _ in 0..info.registers {
             self.regs.push(Slot::Uninit);
         }
@@ -141,7 +139,6 @@ impl Vm<'_> {
             dst,
             caller_base,
             captures,
-            cells,
             writebacks,
             named,
             cache_const,
@@ -165,13 +162,7 @@ impl Vm<'_> {
         });
         for (index, slot) in args.into_iter().enumerate() {
             let index = index as u32;
-            if self
-                .frames
-                .last()
-                .expect("new frame")
-                .cells
-                .contains(&index)
-            {
+            if info.cells.contains(&index) {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
             } else {
@@ -209,10 +200,9 @@ impl Vm<'_> {
     }
 
     pub(super) fn write_slot(&mut self, base: usize, reg: Reg, held: Slot) {
-        let cell = self
-            .frames
-            .last()
-            .is_some_and(|frame| frame.base == base && frame.cells.contains(&reg));
+        let cell = self.frames.last().is_some_and(|frame| {
+            frame.base == base && self.program.body(frame.body).cells.contains(&reg)
+        });
         if cell {
             let value = self.materialize(held);
             let entry = &mut self.regs[base + reg as usize];
