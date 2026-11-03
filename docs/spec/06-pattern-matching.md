@@ -70,8 +70,9 @@ struct pattern. A positional variant's pattern lists every payload in order and 
 labels (`label-in-variant`) and no `..` (`rest-in-variant`).
 
 A variant or struct pattern needs the value's type to be known already. Over a closure parameter
-that nothing has given a type yet, it is refused (`pattern-type`) with the message
-`` `Point(...)` matches `Point`, but the value's type is not known here ``; annotate the parameter. A
+that nothing has given a type yet, it is refused (`pattern-type`); annotate the parameter. A struct
+pattern's message is `` `Point(...)` matches `Point`, but the value's type is not known here ``, and
+a variant pattern's is `` `Color.Red` matches `Color`, but the value's type is not known here ``. A
 literal pattern is accepted there, because the literal gives the parameter its type.
 
 ## Guards

@@ -119,7 +119,9 @@ fuel check where the task may yield or receive a pending cancellation.
 
 A human `wzi test` run with a failure prints `seed: N`; `--seed N` replays that run.
 `wzi test --json` prints an array with one entry per test, each with `test`, `passed`,
-`output`, `report`, `failure_detail` and that `seed`.
+`output`, `report`, `failure_detail` and that `seed`. With `--coverage` or `--fault-matrix`
+it prints an object instead, with those entries under `results` and the
+[fields listed below](#coverage-and-deterministic-faults).
 
 ## Coverage and deterministic faults
 
