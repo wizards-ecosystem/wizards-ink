@@ -23,7 +23,6 @@ const PUBLISHED: CompilerUsage = CompilerUsage {
     storage: PUBLICATION_NODES * LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
     modules: 0,
-    import_edges: 0,
     program_targets: 0,
     diagnostics: 0,
     answer_bytes: 0,

@@ -7,7 +7,7 @@ fn limits_for(usage: CompilerUsage) -> CompilerLimits {
     CompilerLimits {
         operation_source_bytes: usage.operation_source_bytes,
         modules: usage.modules,
-        import_edges: usage.import_edges,
+        import_edges: CompilerLimits::V1.import_edges,
         program_targets: usage.program_targets,
         work: usage.work,
         storage: usage.storage,

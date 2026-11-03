@@ -140,6 +140,13 @@ impl Request {
         entry: usize,
         implicit_prelude: Option<&ModuleData>,
     ) -> Result<(), CompilerError> {
+        let mut import_edges = 0u64;
+        for module in modules.iter().chain(implicit_prelude) {
+            import_edges = import_edges
+                .checked_add(module.ast().import_edges)
+                .ok_or_else(|| self.control().overflow_error())?;
+            self.control().check_import_edges(import_edges)?;
+        }
         let admission = |module: &ModuleData| {
             self.admit_module(
                 &module.path,

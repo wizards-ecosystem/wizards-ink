@@ -46,6 +46,7 @@ pub struct Name {
 #[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
+    pub import_edges: u64,
     /// The JSON codecs derived after the written items ([ADR-0159]).
     pub derived: Option<Derived>,
     pub exprs: Vec<Expr>,

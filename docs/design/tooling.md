@@ -60,7 +60,7 @@ option. No project manifest or environment variable sets compiler limits.
 | `source_bytes` | 134217728 | Bytes in one admitted source | Program |
 | `operation_source_bytes` | 268435456 | Source bytes admitted during one operation | Request |
 | `modules` | 4096 | Admitted modules | Program |
-| `import_edges` | 65536 | Admitted import edges | Program |
+| `import_edges` | 65536 | Import edges in one admitted program | Program |
 | `program_targets` | 128 | Distinct programs one operation admits | Request |
 | `work` | 4294967296 | Metered compiler work | Request |
 | `storage` | 34359738368 | Cumulative logical allocation bytes | Request |
@@ -76,8 +76,9 @@ whether a request stops near such a limit.
 A stop's message names the field and its declared value, and its JSON form also carries the whole
 profile. Its code says the kind: `compiler-program-limit` means change the program, `compiler-answer-limit` means ask for
 less or declare a higher limit, and `compiler-budget-exceeded` is about this request. A count too
-large for the compiler's own integers also stops with `compiler-budget-exceeded`, and names no
-field because no declared limit was passed. One charge that passes several limits names a program
+large for the compiler's own integers, such as a table index past `u32`, also stops with
+`compiler-budget-exceeded` and names no field, because no declared limit was passed; a charge that
+overflows `u64` while adding to a metered field names that field. One charge that passes several limits names a program
 limit first, then an answer limit.
 
 Storage accounting measures cumulative logical allocation, not resident memory.

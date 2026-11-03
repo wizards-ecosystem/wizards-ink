@@ -365,7 +365,6 @@ fn usage(request: &CompilerRequest) -> Value {
     json!({
         "operation_source_bytes": value.operation_source_bytes,
         "modules": value.modules,
-        "import_edges": value.import_edges,
         "program_targets": value.program_targets,
         "work": value.work,
         "storage": value.storage,

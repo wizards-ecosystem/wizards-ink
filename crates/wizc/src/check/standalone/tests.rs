@@ -64,7 +64,6 @@ fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
             control.usage(),
             CompilerUsage {
                 modules: 2,
-                import_edges: 6,
                 program_targets: 1,
                 work: 10,
                 ..CompilerUsage::default()

@@ -107,11 +107,19 @@ impl CompilerControl {
     }
 
     pub(crate) fn check_source_bytes(&self, bytes: u64) -> Result<(), CompilerError> {
+        self.check_limit(LimitField::SourceBytes, bytes)
+    }
+
+    pub(crate) fn check_import_edges(&self, edges: u64) -> Result<(), CompilerError> {
+        self.check_limit(LimitField::ImportEdges, edges)
+    }
+
+    fn check_limit(&self, field: LimitField, value: u64) -> Result<(), CompilerError> {
         self.precharge(|current| {
-            if bytes <= self.limits().source_bytes {
+            if value <= self.limits().get(field) {
                 Ok(current)
             } else {
-                Err(LimitField::SourceBytes)
+                Err(field)
             }
         })
     }

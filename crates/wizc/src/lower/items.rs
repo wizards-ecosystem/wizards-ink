@@ -127,10 +127,11 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn import_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        self.meter.charge(crate::compiler_control::CompilerUsage {
-            import_edges: 1,
-            ..crate::compiler_control::CompilerUsage::default()
-        })?;
+        self.module.import_edges = self
+            .module
+            .import_edges
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
         let binding = self.import_binding(node)?;
         let declaration_end = self
             .token_of(node, T::Import)?

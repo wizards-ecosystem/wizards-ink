@@ -1020,7 +1020,6 @@ fn dictionaries_are_settled_within_the_checks_budget() {
             CompilerLimits {
                 operation_source_bytes: usage.operation_source_bytes,
                 modules: usage.modules,
-                import_edges: usage.import_edges,
                 program_targets: usage.program_targets,
                 work,
                 storage,

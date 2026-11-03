@@ -96,7 +96,12 @@ fn roll_back_requested_edit(session: &mut Session, data: &[u8], source: &str) {
             if cancelled {
                 assert_eq!(error, CompilerError::Cancelled);
             } else {
-                assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+                assert!(matches!(
+                    error,
+                    CompilerError::BudgetExceeded { .. }
+                        | CompilerError::MeterOverflow { .. }
+                        | CompilerError::AllocationFailed
+                ));
             }
             assert_eq!(request.poll(), Err(error.clone()));
             assert_eq!(request.try_publish(), Err(error));

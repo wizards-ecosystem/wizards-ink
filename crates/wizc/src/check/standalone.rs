@@ -1,4 +1,5 @@
 use crate::ast;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerProfile, CompilerRequest, CompilerUsage,
 };
@@ -34,6 +35,7 @@ fn admit(
         program_targets: 1,
         ..CompilerUsage::default()
     })?;
+    let mut import_edges = 0u64;
     // Supplied AST slots have no source identities and remain distinct by ordinal.
     for (_, module) in modules {
         control.charge(CompilerUsage {
@@ -44,10 +46,10 @@ fn admit(
         for item in &module.items {
             control.charge_work(1)?;
             if matches!(item, ast::Item::Import(_)) {
-                control.charge(CompilerUsage {
-                    import_edges: 1,
-                    ..CompilerUsage::default()
-                })?;
+                import_edges = import_edges
+                    .checked_add(1)
+                    .ok_or_else(|| control.overflow_error())?;
+                control.check_import_edges(import_edges)?;
             }
         }
     }

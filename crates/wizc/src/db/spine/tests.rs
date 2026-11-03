@@ -125,7 +125,6 @@ const fn bill(work: u64, storage: u64) -> CompilerUsage {
         storage,
         operation_source_bytes: 0,
         modules: 0,
-        import_edges: 0,
         program_targets: 0,
         diagnostics: 0,
         answer_bytes: 0,

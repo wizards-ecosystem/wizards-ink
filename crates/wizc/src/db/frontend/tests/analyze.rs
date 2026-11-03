@@ -13,7 +13,6 @@ const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
     storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
     modules: 0,
-    import_edges: 0,
     program_targets: 0,
     diagnostics: 0,
     answer_bytes: 0,
@@ -382,29 +381,10 @@ fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
     let owner = generous_request();
     let first = module(&owner, &db, "imports.wzi", "imports", source);
     let other_name = module(&owner, &db, "imports.wzi", "renamed", source);
-    let request = CompilerRequest::new(
-        CompilerLimits {
-            import_edges: 3,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
+    let request = generous_request();
     let role = role(AnalysisPurpose::Check);
     let original = request.analyze_for_role(&db, first, &role).unwrap();
     let renamed = request.analyze_for_role(&db, other_name, &role).unwrap();
-    assert_eq!(request.control().usage().import_edges, 3);
+    assert_eq!(original.ast().import_edges, 3);
     assert!(Arc::ptr_eq(&original.lowered, &renamed.lowered));
-    let limited = CompilerRequest::new(
-        CompilerLimits {
-            import_edges: 2,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
-    assert!(matches!(
-        limited.analyze_for_role(&db, first, &role),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
 }

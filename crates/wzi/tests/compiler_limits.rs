@@ -436,3 +436,42 @@ fn lsp_initialization_consumes_the_selected_profile() {
     );
     assert!(!text(&refused).contains("serverInfo"), "{}", text(&refused));
 }
+
+#[test]
+fn every_round_of_a_fix_counts_the_edges_of_one_program() {
+    let project = Project::new();
+    let before = "import helper\nfn main() { print(\"hello\")\n let _ = helper.value() }\n";
+    std::fs::write(project.0.join("main.wzi"), before).unwrap();
+    std::fs::write(
+        project.0.join("helper.wzi"),
+        "pub fn value() -> Int { 1 }\n",
+    )
+    .unwrap();
+    let fixed = project.run(
+        &[
+            "fix",
+            "main.wzi",
+            "--compiler-limits",
+            r#"{"import_edges":1}"#,
+        ],
+        &[],
+    );
+    assert!(fixed.status.success(), "{}", text(&fixed));
+    assert_ne!(project.source(), before);
+    std::fs::write(project.0.join("main.wzi"), before).unwrap();
+    let refused = project.run(
+        &[
+            "fix",
+            "main.wzi",
+            "--compiler-limits",
+            r#"{"import_edges":0}"#,
+        ],
+        &[],
+    );
+    assert!(
+        text(&refused).contains("`import_edges` limit of 0"),
+        "{}",
+        text(&refused)
+    );
+    assert_eq!(project.source(), before);
+}

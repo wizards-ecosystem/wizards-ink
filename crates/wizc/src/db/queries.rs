@@ -3,6 +3,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::check::{Checked, InferenceArchive};
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData};
@@ -129,8 +130,13 @@ impl Request {
             for &(module, source) in &inputs.modules {
                 operation::seed_module(db, module, source)?;
             }
+            let mut import_edges = 0u64;
             for &(module, _) in &inputs.modules {
-                analyze_attached(db, module)?;
+                let analyzed = analyze_attached(db, module)?;
+                import_edges = import_edges
+                    .checked_add(analyzed.ast().import_edges)
+                    .ok_or_else(|| self.control().overflow_error())?;
+                self.control().check_import_edges(import_edges)?;
             }
             spine::checked_recording(db, program.0, || {
                 check_work_recording(db, &inputs, previous)

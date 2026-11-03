@@ -93,7 +93,7 @@ fn exact_limits(usage: CompilerUsage) -> crate::compiler_control::CompilerLimits
         source_bytes: usage.operation_source_bytes,
         operation_source_bytes: usage.operation_source_bytes,
         modules: usage.modules,
-        import_edges: usage.import_edges,
+        import_edges: crate::compiler_control::CompilerLimits::V1.import_edges,
         program_targets: usage.program_targets,
         work: usage.work,
         storage: usage.storage,

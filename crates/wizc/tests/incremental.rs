@@ -1697,11 +1697,8 @@ fn an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is() {
             .unwrap(),
         ]
     }
-    let measured = CompilerRequest::new(CompilerProfile::default());
-    Session::from_modules_with_request(&measured, modules(FEWER), 0).unwrap();
-    let edges = measured.usage().import_edges;
     let profile = CompilerLimits {
-        import_edges: edges,
+        import_edges: 1,
         ..CompilerLimits::V1
     }
     .validate()

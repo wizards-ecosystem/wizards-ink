@@ -102,7 +102,9 @@ module and per table, and no whole-check bill is replayed.
 `declared_limits_refuse_exactly_and_deterministically_on_generated_programs` in
 `crates/wizc/tests/differential.rs` pins a cold request's exact refusal, and
 `crates/wizc/src/compiler_control/tests.rs` pins the stop's code and message. `an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is` in
-`crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold. The `diagnostics` limit
+`crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold, and
+`every_round_of_a_fix_counts_the_edges_of_one_program` in `crates/wzi/tests/compiler_limits.rs` pins it across the
+versions one request looks at. The `diagnostics` limit
 counting one way on open, edit and reopen is pinned by a test beside that fix.
 
 ## Rationale
