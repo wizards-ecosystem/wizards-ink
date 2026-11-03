@@ -6,10 +6,11 @@ use std::fmt;
 use std::io::Write;
 
 use crate::RootDatabase;
+use crate::api::{RenameError, RetireWithRequest, Session};
 use crate::authority::{Allowance, AllowanceError};
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
-use crate::check::{Checked, PreparedTemporaryChecked};
+use crate::check::{Binding, Checked, PreparedTemporaryChecked};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
@@ -17,7 +18,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, Severity, TextEdit};
 use crate::execution::ExecutionProfile;
 use crate::interp::{ExecutionError, ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
@@ -456,11 +457,7 @@ impl Repl {
             } else {
                 None
             };
-            return Err(Rejection {
-                taken_at: lead.span,
-                ..Rejection::new(lead.code, text, taken)
-            }
-            .into());
+            return Err(Rejection::new(lead.code, text, taken).into());
         }
         let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let withheld = self.allowance.missing(&inferred.world, ground);
@@ -588,55 +585,107 @@ impl Repl {
         let Some(taken) = rejection.taken.as_deref() else {
             return Ok(None);
         };
-        let fresh = self.fresh_name(taken, request, db)?;
-        let result = (|| {
-            let mut renamed_items = self.items.clone();
-            let mut renamed_statements = self.statements.clone();
-            for text in renamed_items[..kept_items]
-                .iter_mut()
-                .chain(renamed_statements[..kept_statements].iter_mut())
-            {
-                *text = rename(text, taken, &fresh, None, request, db)?;
+        let renamed = if kept_items == self.items.len() {
+            self.take_from_bindings(kept_statements, request, db)?
+        } else if rejection.code == Some("duplicate-name") {
+            self.take_from_items(taken, kept_items, request, db)?
+        } else {
+            None
+        };
+        let Some(renamed) = renamed else {
+            return Ok(None);
+        };
+        match self.compile_with(&renamed.items, &renamed.statements, request, db) {
+            Ok(built) => Ok(Some(built.renaming(renamed.items, renamed.statements))),
+            Err(CompileError::Rejected(mut rejection)) => {
+                rejection.retire_taken_with_request(request)?;
+                Ok(None)
             }
-            match self.compile_with(&renamed_items, &renamed_statements, request, db) {
-                Ok(built) => return Ok(Some(built.renaming(renamed_items, renamed_statements))),
-                Err(CompileError::Rejected(mut rejection)) => {
-                    rejection.retire_taken_with_request(request)?;
-                }
-                Err(CompileError::Compiler(error)) => return Err(error),
+            Err(CompileError::Compiler(error)) => Err(error),
+        }
+    }
+
+    /// The checker resolves past a duplicate: reads before the binder mean what held the name, reads after it mean the binder.
+    fn take_from_bindings(
+        &self,
+        kept_statements: usize,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Option<Renamed>, CompilerError> {
+        let session = session_of(&self.items, &self.statements, "", request)?;
+        let kept_end = Self::offset_of_with_request(
+            &self.items,
+            &self.statements,
+            kept_statements,
+            "",
+            request,
+        )?;
+        let tables = &session.checked.module_tables[session.entry];
+        let mut renames = Vec::new();
+        for diagnostic in &tables.diagnostics {
+            request.work(1)?;
+            if diagnostic.code != "duplicate-binding" {
+                continue;
             }
-            if kept_items < self.items.len() || kept_statements >= self.statements.len() {
+            let Some(holder) = earlier_in_scope(request, &tables.bindings, diagnostic.span)? else {
+                return Ok(None);
+            };
+            if holder.declaration.end > kept_end {
                 return Ok(None);
             }
-            // `let x = x + 1`: only the binder takes the name, so every other spelling reads what held it.
-            let start = Self::offset_of_with_request(
-                &self.items,
-                &self.statements,
-                kept_statements,
-                "",
-                request,
-            )?;
-            let binder = rejection.taken_at.start.checked_sub(start);
-            renamed_statements[kept_statements] = rename(
-                &self.statements[kept_statements],
-                taken,
-                &fresh,
-                binder,
-                request,
-                db,
-            )?;
-            match self.compile_with(&renamed_items, &renamed_statements, request, db) {
-                Ok(built) => Ok(Some(built.renaming(renamed_items, renamed_statements))),
-                Err(CompileError::Rejected(mut rejection)) => {
-                    rejection.retire_taken_with_request(request)?;
-                    Ok(None)
-                }
-                Err(CompileError::Compiler(error)) => Err(error),
+            let fresh = self.fresh_name(&holder.name, request, db)?;
+            renames.push((holder.declaration.start, fresh));
+        }
+        renamed_by(
+            request,
+            &session,
+            renames,
+            (&self.items, &self.statements),
+            "",
+        )
+    }
+
+    /// An item takes its name outright, so its own reads mean it and only what the session kept moves.
+    fn take_from_items(
+        &self,
+        taken: &str,
+        kept_items: usize,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Option<Renamed>, CompilerError> {
+        let kept = &self.items[..kept_items];
+        let session = session_of(kept, &self.statements, "", request)?;
+        let kept_end = items_len(kept);
+        let fresh = self.fresh_name(taken, request, db)?;
+        let mut renames = Vec::new();
+        for item in session.modules[session.entry].ast().written_items() {
+            request.work(1)?;
+            let name = match item {
+                crate::ast::Item::Fn(def) => &def.name,
+                crate::ast::Item::Struct(def) => &def.name,
+                crate::ast::Item::Enum(def) => &def.name,
+                crate::ast::Item::Const(def) => &def.name,
+                crate::ast::Item::Interface(def) => &def.name,
+                crate::ast::Item::Import(import) => match import.bound_name() {
+                    Some(name) => name,
+                    None => continue,
+                },
+                crate::ast::Item::Test(_)
+                | crate::ast::Item::Effect(_)
+                | crate::ast::Item::Conform(_) => continue,
+            };
+            if (name.span.start as usize) < kept_end
+                && text_eq(request.control(), &name.text, taken)?
+            {
+                renames.push((name.span.start, request.control().copy_text(&fresh)?));
             }
-        })();
-        finish_owned(request.control(), fresh, result, |meter, fresh| {
-            retire_text(meter, fresh)
-        })
+        }
+        retire_owned_text(request.control(), fresh)?;
+        let renamed = renamed_by(request, &session, renames, (kept, &self.statements), "")?;
+        Ok(renamed.map(|mut renamed| {
+            renamed.items.extend_from_slice(&self.items[kept_items..]);
+            renamed
+        }))
     }
 
     /// A local may shadow a function, so nothing refuses `fn y()` beside `let y`: the local is renamed to give the name up.
@@ -647,20 +696,32 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<Built, CompileError> {
-        let held = names_locals_hold(request, &built, &self.items[..kept_items])?;
+        let held = locals_holding_new_functions(request, &built, &self.items[..kept_items])?;
         if held.is_empty() {
             return Ok(built);
         }
-        let mut renamed_statements = self.statements.clone();
-        for name in &held {
-            let fresh = self.fresh_name(name, request, db)?;
-            for text in &mut renamed_statements {
-                *text = rename(text, name, &fresh, None, request, db)?;
-            }
+        let mut renames = Vec::new();
+        for (declaration, name) in held {
+            let fresh = self.fresh_name(&name, request, db)?;
+            retire_owned_text(request.control(), name)?;
+            renames.push((declaration, fresh));
         }
+        let session = session_of(&self.items, &self.statements, &built.clause, request)?;
+        let renamed = renamed_by(
+            request,
+            &session,
+            renames,
+            (&self.items, &self.statements),
+            &built.clause,
+        )?;
         drop(built);
-        let built = self.compile_with(&self.items, &renamed_statements, request, db)?;
-        Ok(built.renaming(self.items.clone(), renamed_statements))
+        let Some(renamed) = renamed else {
+            let text = request
+                .prepare_text("error: a local holds this function's name and cannot give it up")?;
+            return Err(Rejection::bare(text).into());
+        };
+        let built = self.compile_with(&renamed.items, &renamed.statements, request, db)?;
+        Ok(built.renaming(renamed.items, renamed.statements))
     }
 }
 
@@ -707,8 +768,6 @@ pub struct Rejection {
     pub text: String,
     /// The name the entry could not have, when the session already holds it.
     taken: Option<String>,
-    /// Where the entry wrote that name.
-    taken_at: Span,
 }
 
 impl Rejection {
@@ -717,7 +776,6 @@ impl Rejection {
             code: Some(code),
             text,
             taken,
-            taken_at: Span::new(0, 0),
         }
     }
 
@@ -727,7 +785,6 @@ impl Rejection {
             code: None,
             text,
             taken: None,
-            taken_at: Span::new(0, 0),
         }
     }
 
@@ -1018,13 +1075,13 @@ fn is_item(entry: &str) -> bool {
     .any(|keyword| head.starts_with(keyword))
 }
 
-/// The functions after `kept_items` whose names a local still answers to at the end of `main`.
-fn names_locals_hold(
+/// Each local a function after `kept_items` must take its name from at the end of `main`: where it is declared, and the name.
+fn locals_holding_new_functions(
     request: &CompilerRequest,
     built: &Built,
     kept_items: &[String],
-) -> Result<Vec<String>, CompilerError> {
-    let entry_start: usize = kept_items.iter().map(|item| item.len() + 2).sum();
+) -> Result<Vec<(u32, String)>, CompilerError> {
+    let entry_start = items_len(kept_items);
     request.work(u64_len(request.control(), kept_items.len())?)?;
     let module = built.modules[0].ast();
     let mut main_end = 0;
@@ -1052,7 +1109,8 @@ fn names_locals_hold(
                 && main_end < binding.over.end
                 && text_eq(request.control(), &binding.name, &def.name.text)?
             {
-                held.push(request.control().copy_text(&def.name.text)?);
+                let name = request.control().copy_text(&def.name.text)?;
+                held.push((binding.declaration.start, name));
                 break;
             }
         }
@@ -1292,35 +1350,131 @@ fn prepare_closure_declarations(
     Ok(declarations.into_inner())
 }
 
-/// `entry` with every identifier spelled `from`, but the one at `except`, rewritten, holes included; coarser than resolution, and `fresh_name` keeps it safe.
-fn rename(
-    entry: &str,
-    from: &str,
-    to: &str,
-    except: Option<u32>,
+fn session_of(
+    items: &[String],
+    statements: &[String],
+    clause: &str,
     request: &CompilerRequest,
-    db: &RootDatabase,
-) -> Result<String, CompilerError> {
-    let mut renamed = PrepaidTextBuffer::default();
-    let mut copied_to = 0usize;
-    for token in &lex(request, db, entry)?.tokens {
+) -> Result<Session, CompilerError> {
+    let source = Repl::render_with_request(items, statements, clause, request)?;
+    let session = Session::from_buffer_with_request(request, "repl.wzi", &source);
+    finish_owned(request.control(), source, session, |meter, source| {
+        retire_text(meter, source)
+    })
+}
+
+/// The binding the one at `declaration` duplicates, as the checker saw them: same name, same scope, written before it.
+fn earlier_in_scope<'tables>(
+    request: &CompilerRequest,
+    bindings: &'tables [Binding],
+    declaration: Span,
+) -> Result<Option<&'tables Binding>, CompilerError> {
+    let Some(duplicate) = bindings
+        .iter()
+        .find(|binding| binding.declaration == declaration)
+    else {
+        return Ok(None);
+    };
+    let mut earlier = None;
+    for binding in bindings {
         request.work(1)?;
-        if token.kind != TokenKind::Ident
-            || !text_eq(request.control(), token.span.text(entry), from)?
-            || except == Some(token.span.start)
+        if binding.over == duplicate.over
+            && binding.declaration.start < declaration.start
+            && text_eq(request.control(), &binding.name, &duplicate.name)?
         {
-            continue;
+            earlier = Some(binding);
         }
-        renamed.append(
-            request.control(),
-            &entry[copied_to..token.span.start as usize],
-        )?;
-        renamed.append(request.control(), to)?;
-        copied_to = token.span.end as usize;
     }
-    renamed.append(request.control(), &entry[copied_to..])?;
+    Ok(earlier)
+}
+
+/// The texts `session` was rendered from, after renaming what is declared at each offset by what resolves to it; `None` when the rename refuses.
+fn renamed_by(
+    request: &CompilerRequest,
+    session: &Session,
+    renames: Vec<(u32, String)>,
+    (items, statements): (&[String], &[String]),
+    clause: &str,
+) -> Result<Option<Renamed>, CompilerError> {
+    if renames.is_empty() {
+        return Ok(None);
+    }
+    let change = match session.rename_declarations_with_request(request, &renames) {
+        Ok(change) => change,
+        Err(RenameError::Rejected(failure)) => {
+            failure.retire_with_request(request)?;
+            return Ok(None);
+        }
+        Err(RenameError::Compiler(error)) => return Err(error),
+    };
+    for (_, fresh) in renames {
+        retire_owned_text(request.control(), fresh)?;
+    }
+    let mut edits = change.edits.iter().flat_map(|file| &file.edits).peekable();
+    let mut renamed = Renamed {
+        items: Vec::with_capacity(items.len()),
+        statements: Vec::with_capacity(statements.len()),
+    };
+    let mut at = 0;
+    for item in items {
+        renamed.items.push(edited(item, at, &mut edits, request)?);
+        at += item.len()
+            + "
+
+"
+            .len();
+    }
+    at = Repl::offset_of_with_request(items, statements, 0, clause, request)? as usize;
+    for statement in statements {
+        renamed
+            .statements
+            .push(edited(statement, at, &mut edits, request)?);
+        at += statement.len()
+            + "
+    "
+            .len();
+    }
+    if edits.next().is_some() {
+        return Err(request.fail(CompilerError::Invalidated));
+    }
+    change.retire_with_request(request)?;
+    Ok(Some(renamed))
+}
+
+/// `text`, which begins at byte `at` of the source the edits are against, with the edits that fall inside it.
+fn edited<'edits>(
+    text: &str,
+    at: usize,
+    edits: &mut std::iter::Peekable<impl Iterator<Item = &'edits TextEdit>>,
+    request: &CompilerRequest,
+) -> Result<String, CompilerError> {
+    let mut result = PrepaidTextBuffer::default();
+    let mut copied_to = 0;
+    while let Some(edit) = edits.next_if(|edit| (edit.span.start as usize) < at + text.len()) {
+        request.work(1)?;
+        let Some(start) = (edit.span.start as usize).checked_sub(at) else {
+            return Err(request.fail(CompilerError::Invalidated));
+        };
+        result.append(request.control(), &text[copied_to..start])?;
+        result.append(request.control(), &edit.replacement)?;
+        copied_to = edit.span.end as usize - at;
+    }
+    result.append(request.control(), &text[copied_to..])?;
     request.poll()?;
-    Ok(renamed.into_inner())
+    Ok(result.into_inner())
+}
+
+fn items_len(items: &[String]) -> usize {
+    items
+        .iter()
+        .map(|item| {
+            item.len()
+                + "
+
+"
+                .len()
+        })
+        .sum()
 }
 
 fn incomplete_with_request(

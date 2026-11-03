@@ -1334,6 +1334,81 @@ fn a_name_written_again_reads_what_held_it() {
     assert!(report.contains("division by zero"), "{report}");
     assert_eq!(printed(&mut repl, "x"), "2\n");
     assert!(repl.source().unwrap().contains("let x = x1 + 1\n"));
+
+    assert_eq!(printed(&mut repl, "let x = x + 1\nprint(\"{x}\")"), "3\n");
+    assert!(repl.source().unwrap().contains("print(\"{x}\")"));
+    printed(&mut repl, "let y = 10");
+    printed(&mut repl, "let (x, y) = (y, x)");
+    assert_eq!(printed(&mut repl, "x"), "10\n");
+    assert_eq!(printed(&mut repl, "y"), "3\n");
+}
+
+#[test]
+fn a_duplicate_within_one_entry_is_refused_as_check_refuses_it() {
+    let mut repl = Repl::new();
+    for entry in [
+        "if true {\n    let a = 1\n    let a = a + 1\n    print(\"{a}\")\n}",
+        "let (a, a) = (1, 2)",
+        "let f = fn(a: Int, a: Int) -> Int { a }",
+    ] {
+        let Answer::Rejected(report) = repl.feed(entry).unwrap() else {
+            panic!("`{entry}` must be refused");
+        };
+        assert_eq!(report.code, Some("duplicate-binding"), "{report}");
+    }
+
+    printed(&mut repl, "let a = 1");
+    let report = rejected(&mut repl, "let (a, a) = (2, 3)");
+    assert!(report.contains("duplicate-binding"), "{report}");
+    assert_eq!(printed(&mut repl, "a"), "1\n");
+    assert!(!repl.source().unwrap().contains("a1"));
+}
+
+#[test]
+fn a_function_takes_the_name_from_the_local_and_not_from_a_member() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "struct P {\n    y: Int\n}");
+    printed(&mut repl, "let p = P(y: 2)");
+    printed(&mut repl, "let y = p.y");
+    printed(&mut repl, "fn y() -> Int { 7 }");
+    assert_eq!(printed(&mut repl, "y()"), "7\n");
+    assert_eq!(printed(&mut repl, "y1"), "2\n");
+    assert!(repl.source().unwrap().contains("let y1 = p.y"));
+
+    printed(&mut repl, "let xs = [1, 2]");
+    printed(&mut repl, "let len = xs.len()");
+    printed(&mut repl, "fn len() -> Int { 7 }");
+    assert_eq!(printed(&mut repl, "len()"), "7\n");
+    assert!(repl.source().unwrap().contains("let len1 = xs.len()"));
+}
+
+#[test]
+fn taking_a_name_moves_the_binding_and_nothing_spelled_like_it() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "struct P {\n    x: Int\n}");
+    printed(&mut repl, "fn labeled(x: Int) -> Int { x }");
+    printed(&mut repl, "let p = P(x: 1)");
+    printed(&mut repl, "let x = 9");
+    printed(&mut repl, "let q = P(x)");
+    printed(&mut repl, "let n = labeled(x: x)");
+    printed(&mut repl, "if true {\n    let x = 2\n    print(\"{x}\")\n}");
+    printed(&mut repl, "let x = p.x");
+    assert_eq!(printed(&mut repl, "p.x"), "1\n");
+    assert_eq!(printed(&mut repl, "q.x"), "9\n");
+    assert_eq!(printed(&mut repl, "x"), "1\n");
+    let source = repl.source().unwrap();
+    for kept in [
+        "    x: Int\n",
+        "fn labeled(x: Int) -> Int",
+        "let x1 = 9",
+        "let q = P(x: x1)",
+        "let n = labeled(x: x1)",
+        "    let x = 2\n",
+        "print(\"{x}\")",
+        "let x = p.x",
+    ] {
+        assert!(source.contains(kept), "{kept}\n{source}");
+    }
 }
 
 #[test]

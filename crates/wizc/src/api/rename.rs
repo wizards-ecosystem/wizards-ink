@@ -374,7 +374,47 @@ impl Session {
             )?;
             self.materialize_change(
                 request,
-                &role,
+                Some(&role),
+                &occurrences.values,
+                changes,
+                changes_capacity,
+            )
+        })();
+        finish_owned(meter, occurrences, renamed, retire_occurrences)
+    }
+
+    /// The names declared at these offsets of a one-file program; the caller validates, since the rename may remove the program's errors.
+    pub(crate) fn rename_declarations_with_request(
+        &self,
+        request: &CompilerRequest,
+        renames: &[(u32, String)],
+    ) -> Result<WorkspaceChange, RenameError> {
+        request.poll()?;
+        let meter = request.control();
+        let occurrences = self.semantic_occurrences(meter)?;
+        let renamed = (|| -> Result<WorkspaceChange, RenameError> {
+            let mut changes = HashMap::new();
+            let mut changes_capacity = 0;
+            for (offset, new_name) in renames {
+                let identity = target_at(meter, &occurrences.values, self.entry, *offset)?
+                    .ok_or_else(|| {
+                        failure(
+                            meter,
+                            "not-renamable",
+                            "there is no renamable name at that position",
+                        )
+                    })?;
+                insert_change(
+                    meter,
+                    &mut changes,
+                    &mut changes_capacity,
+                    identity,
+                    copy_prepaid_text(meter, new_name)?,
+                )?;
+            }
+            self.materialize_change(
+                request,
+                None,
                 &occurrences.values,
                 changes,
                 changes_capacity,
@@ -421,7 +461,7 @@ impl Session {
             };
             self.materialize_change(
                 request,
-                &role,
+                Some(&role),
                 &occurrences.values,
                 changes,
                 changes_capacity,
@@ -446,7 +486,7 @@ impl Session {
     fn materialize_change(
         &self,
         request: &CompilerRequest,
-        role: &AnalysisRole,
+        role: Option<&AnalysisRole>,
         occurrences: &[Occurrence],
         mut changes: HashMap<Identity, String>,
         mut changes_capacity: u64,
@@ -574,7 +614,7 @@ impl Session {
     fn prepare_change(
         &self,
         request: &CompilerRequest,
-        role: &AnalysisRole,
+        role: Option<&AnalysisRole>,
         occurrences: &[Occurrence],
         changes: &HashMap<Identity, String>,
         ordered_changes: &[(&Identity, &String)],
@@ -607,7 +647,11 @@ impl Session {
                 &mut renames,
                 &mut renames_capacity,
             )
-            .and_then(|()| self.validate_virtual(request, role, &by_module, &renames, changes));
+            .and_then(|()| {
+                role.map_or(Ok(()), |role| {
+                    self.validate_virtual(request, role, &by_module, &renames, changes)
+                })
+            });
         if let Err(error) = prepared {
             let result = finish_owned(meter, renames, Err(error), |budget, renames| {
                 retire_file_renames(budget, renames, renames_capacity)
