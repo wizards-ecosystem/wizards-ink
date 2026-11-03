@@ -1573,3 +1573,109 @@ fn a_generic_closure_keeps_both_plans_across_entries() {
     }
     assert_eq!(printed(feed(&mut repl, &["print(\"{b}\")"])), "2\n");
 }
+
+#[test]
+fn a_function_taking_a_local_name_stops_cleanly_inside_the_renaming_analysis() {
+    let entry = "fn y() -> Int { 7 }";
+    let db = RootDatabase::default();
+    let mut repl = Repl::new();
+    printed(&mut repl, "let y = 1");
+    let (items, statements, clause) = (
+        repl.items.clone(),
+        repl.statements.clone(),
+        repl.clause.clone(),
+    );
+
+    let probe = CompilerRequest::new(CompilerProfile::default());
+    repl.items.push(entry.to_string());
+    let Ok(built) = repl.compile(&probe, &db) else {
+        panic!("the entry builds before it takes the name");
+    };
+    let held = locals_holding_new_functions(&probe, &built, &items).unwrap();
+    assert_eq!(held.len(), 1);
+    let fresh: Vec<String> = held
+        .iter()
+        .map(|(_, name)| repl.fresh_name(name, &probe, &db).unwrap())
+        .collect();
+    let before = probe.usage().work;
+    let session = session_of(&repl.items, &repl.statements, &built.clause, &probe).unwrap();
+    let after = probe.usage().work;
+    drop((session, fresh, built));
+    repl.items.truncate(items.len());
+
+    let stopped = CompilerRequest::new(
+        CompilerLimits {
+            work: before + (after - before) / 2,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = repl
+        .feed_with_request(entry, &stopped, &RootDatabase::default())
+        .expect_err("the renaming analysis exceeds its work");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(stopped.try_publish(), Err(error));
+    assert_eq!(
+        (&repl.items, &repl.statements, &repl.clause),
+        (&items, &statements, &clause)
+    );
+
+    printed(&mut repl, entry);
+    assert_eq!(printed(&mut repl, "y()"), "7\n");
+    assert_eq!(printed(&mut repl, "y1"), "1\n");
+}
+
+#[test]
+fn a_refused_rename_retires_its_fresh_names_at_an_exact_boundary() {
+    let items: Vec<String> = Vec::new();
+    let statements = ["let x = 1".to_string()];
+    let refused = |request: &CompilerRequest, cancel: bool| {
+        let session = session_of(&items, &statements, "", request)?;
+        let fresh = request.copy_text("x1")?;
+        if cancel {
+            assert!(request.cancel_handle().cancel());
+        }
+        renamed_by(
+            request,
+            &session,
+            vec![(0, fresh)],
+            (&items, &statements),
+            "",
+        )
+        .map(|renamed| renamed.is_none())
+    };
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(refused(&measured, false), Ok(true));
+    let complete = measured.usage();
+    measured.try_publish().unwrap();
+
+    let unretired = CompilerRequest::new(CompilerProfile::default());
+    let session = session_of(&items, &statements, "", &unretired).unwrap();
+    let fresh = unretired.copy_text("x1").unwrap();
+    let Err(RenameError::Rejected(failure)) =
+        session.rename_declarations_with_request(&unretired, &[(0, fresh)])
+    else {
+        panic!("the `fn` of the generated `main` cannot be renamed");
+    };
+    failure.retire_with_request(&unretired).unwrap();
+    assert_eq!(complete.work, unretired.usage().work + 1);
+
+    let exact = CompilerRequest::new(exact_profile(complete));
+    assert_eq!(refused(&exact, false), Ok(true));
+    assert_eq!(exact.usage(), complete);
+    exact.try_publish().unwrap();
+
+    let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+        work: complete.work - 1,
+        ..complete
+    }));
+    let error = refused(&one_under, false).unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(refused(&cancelled, true), Err(CompilerError::Cancelled));
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+}

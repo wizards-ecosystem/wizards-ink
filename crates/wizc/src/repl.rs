@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::Write;
 
 use crate::RootDatabase;
-use crate::api::{RenameError, RetireWithRequest, Session};
+use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
 use crate::authority::{Allowance, AllowanceError};
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
@@ -622,27 +622,34 @@ impl Repl {
         )?;
         let tables = &session.checked.module_tables[session.entry];
         let mut renames = Vec::new();
-        for diagnostic in &tables.diagnostics {
-            request.work(1)?;
-            if diagnostic.code != "duplicate-binding" {
-                continue;
+        let found = (|| -> Result<bool, CompilerError> {
+            for diagnostic in &tables.diagnostics {
+                request.work(1)?;
+                if diagnostic.code != "duplicate-binding" {
+                    continue;
+                }
+                let Some(holder) = earlier_in_scope(request, &tables.bindings, diagnostic.span)?
+                else {
+                    return Ok(false);
+                };
+                if holder.declaration.end > kept_end {
+                    return Ok(false);
+                }
+                let fresh = self.fresh_name(&holder.name, request, db)?;
+                renames.push((holder.declaration.start, fresh));
             }
-            let Some(holder) = earlier_in_scope(request, &tables.bindings, diagnostic.span)? else {
-                return Ok(None);
-            };
-            if holder.declaration.end > kept_end {
-                return Ok(None);
-            }
-            let fresh = self.fresh_name(&holder.name, request, db)?;
-            renames.push((holder.declaration.start, fresh));
+            Ok(true)
+        })();
+        match found {
+            Ok(true) => renamed_by(
+                request,
+                &session,
+                renames,
+                (&self.items, &self.statements),
+                "",
+            ),
+            found => retire_renames(request, renames, found.map(|_| None)),
         }
-        renamed_by(
-            request,
-            &session,
-            renames,
-            (&self.items, &self.statements),
-            "",
-        )
     }
 
     /// An item takes its name outright, so its own reads mean it and only what the session kept moves.
@@ -1399,7 +1406,8 @@ fn renamed_by(
     if renames.is_empty() {
         return Ok(None);
     }
-    let change = match session.rename_declarations_with_request(request, &renames) {
+    let change = session.rename_declarations_with_request(request, &renames);
+    let change = match retire_renames(request, renames, Ok(change))? {
         Ok(change) => change,
         Err(RenameError::Rejected(failure)) => {
             failure.retire_with_request(request)?;
@@ -1407,9 +1415,17 @@ fn renamed_by(
         }
         Err(RenameError::Compiler(error)) => return Err(error),
     };
-    for (_, fresh) in renames {
-        retire_owned_text(request.control(), fresh)?;
-    }
+    let renamed = renamed_texts(request, &change, (items, statements), clause);
+    change.retire_with_request(request)?;
+    renamed.map(Some)
+}
+
+fn renamed_texts(
+    request: &CompilerRequest,
+    change: &WorkspaceChange,
+    (items, statements): (&[String], &[String]),
+    clause: &str,
+) -> Result<Renamed, CompilerError> {
     let mut edits = change.edits.iter().flat_map(|file| &file.edits).peekable();
     let mut renamed = Renamed {
         items: Vec::with_capacity(items.len()),
@@ -1437,8 +1453,19 @@ fn renamed_by(
     if edits.next().is_some() {
         return Err(request.fail(CompilerError::Invalidated));
     }
-    change.retire_with_request(request)?;
-    Ok(Some(renamed))
+    Ok(renamed)
+}
+
+fn retire_renames<R>(
+    request: &CompilerRequest,
+    renames: Vec<(u32, String)>,
+    result: Result<R, CompilerError>,
+) -> Result<R, CompilerError> {
+    finish_owned(request.control(), renames, result, |meter, renames| {
+        renames
+            .iter()
+            .try_for_each(|(_, fresh)| retire_text(meter, fresh))
+    })
 }
 
 /// `text`, which begins at byte `at` of the source the edits are against, with the edits that fall inside it.
