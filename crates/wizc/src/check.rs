@@ -5,7 +5,6 @@ mod components;
 mod const_graph;
 mod copy_variants;
 mod definitions;
-mod determinism;
 pub mod effects;
 mod entry;
 pub mod escape;
@@ -28,9 +27,8 @@ pub mod world;
 pub use copy_variants::Decline;
 pub(super) use copy_variants::Ownership;
 pub use definitions::{
-    DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
-    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, RetainedSemanticOwners,
-    ShapeKind, ShapeResult, ShapeResultIdentity,
+    EffectResultIdentity, InferenceKind, InferenceResult, InferenceResultIdentity,
+    LinearityResultIdentity, RetainedSemanticOwners,
 };
 pub(super) use definitions::{
     InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
@@ -826,24 +824,6 @@ impl Phase<'_> {
             pass.as_mut(),
         )
     }
-
-    fn check_determinism(
-        &mut self,
-        effects: &effects::EffectAnalysis,
-        reuse: Option<(&Recording<'_>, &mut InferenceArchive)>,
-    ) -> Result<(), CompilerError> {
-        let mut pass =
-            reuse.map(|(recording, current)| recording.analysis_pass(self.world, current));
-        determinism::check(
-            self.budget,
-            self.world,
-            self.modules,
-            self.tables,
-            self.table_storage,
-            effects,
-            pass.as_mut(),
-        )
-    }
 }
 
 /// The operands `expr` evaluates, up to and including the first that diverges at any depth.
@@ -1067,9 +1047,6 @@ fn check_all(
     // Effects run on a broken program too ([ADR-0029]).
     let report = sound(budget, phase.tables)?;
     let effects = phase.infer_effects(report, recording.as_ref().zip(archive.as_mut()))?;
-    if report {
-        phase.check_determinism(&effects, recording.as_ref().zip(archive.as_mut()))?;
-    }
 
     if let Some(recording) = recording {
         recording.retire(budget)?;

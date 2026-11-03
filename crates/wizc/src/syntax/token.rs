@@ -189,9 +189,7 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "interface" => T::Interface,
         "conform" => T::Conform,
         "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer" | "do"
-        | "query" | "requires" | "ensures" | "spec" | "fip" | "component" | "deterministic" => {
-            T::Reserved
-        }
+        | "query" | "requires" | "ensures" | "spec" | "fip" | "component" => T::Reserved,
         _ => return None,
     })
 }

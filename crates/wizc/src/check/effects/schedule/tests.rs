@@ -267,26 +267,17 @@ fn drained_of_one_step(budget: &dyn Budget) -> Pending<'_> {
     pending
 }
 
-fn holding_a_region(budget: &dyn Budget, deterministic: bool) -> Pending<'_> {
+fn holding_a_region(budget: &dyn Budget) -> Pending<'_> {
     let mut outer = FnEffects::new_in(budget).unwrap();
     outer.unknown = true;
     let mut pending = Pending::new(budget).unwrap();
-    if deterministic {
-        pending
-            .push(move || Step::Deterministic {
-                expr: ExprId(3),
-                outer,
-            })
-            .unwrap();
-    } else {
-        pending
-            .push(move || Step::Closure {
-                expr: ExprId(3),
-                position: None,
-                outer,
-            })
-            .unwrap();
-    }
+    pending
+        .push(move || Step::Closure {
+            expr: ExprId(3),
+            position: None,
+            outer,
+        })
+        .unwrap();
     pending
 }
 
@@ -592,43 +583,32 @@ fn extend_admits_each_step_before_advancing_its_iterator() {
 }
 
 #[test]
-fn closure_and_deterministic_steps_transfer_existing_effect_owners() {
-    for deterministic in [false, true] {
-        let budget = AdmissionBudget::new();
-        let mut outer = FnEffects::new_in(&budget).unwrap();
-        outer.unknown = true;
-        let mut pending = Pending::new(&budget).unwrap();
-        budget.reset();
-        if deterministic {
-            pending
-                .push(move || Step::Deterministic {
-                    expr: ExprId(3),
-                    outer,
-                })
-                .unwrap();
-        } else {
-            pending
-                .push(move || Step::Closure {
-                    expr: ExprId(3),
-                    position: None,
-                    outer,
-                })
-                .unwrap();
+fn closure_steps_transfer_existing_effect_owners() {
+    let budget = AdmissionBudget::new();
+    let mut outer = FnEffects::new_in(&budget).unwrap();
+    outer.unknown = true;
+    let mut pending = Pending::new(&budget).unwrap();
+    budget.reset();
+    pending
+        .push(move || Step::Closure {
+            expr: ExprId(3),
+            position: None,
+            outer,
+        })
+        .unwrap();
+    assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
+    let transferred = pending.pop().unwrap();
+    budget.work(1).unwrap();
+    budget.poll().unwrap();
+    let transferred = transferred.expect("an effect step");
+    match transferred {
+        Step::Closure { outer, .. } => {
+            assert!(outer.unknown);
         }
-        assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
-        let transferred = pending.pop().unwrap();
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        let transferred = transferred.expect("an effect step");
-        match transferred {
-            Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                assert!(outer.unknown);
-            }
-            _ => panic!("an effect-owner step"),
-        }
-        assert_eq!(budget.admitted.borrow().as_slice(), &[1, 1]);
-        pending.finish().unwrap();
+        _ => panic!("an effect-owner step"),
     }
+    assert_eq!(budget.admitted.borrow().as_slice(), &[1, 1]);
+    pending.finish().unwrap();
 }
 
 #[test]
@@ -643,22 +623,20 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
     assert!(output.is_none());
     empty.finish().unwrap();
 
-    for deterministic in [false, true] {
-        let budget = AdmissionBudget::new();
-        let mut pending = holding_a_region(&budget, deterministic);
-        budget.reset();
-        let output = pending.pop().unwrap();
-        assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
-        budget.work(1).unwrap();
-        budget.poll().unwrap();
-        match output.expect("an owned effect step") {
-            Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                assert!(outer.unknown);
-            }
-            _ => panic!("an effect-owner step"),
+    let budget = AdmissionBudget::new();
+    let mut pending = holding_a_region(&budget);
+    budget.reset();
+    let output = pending.pop().unwrap();
+    assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
+    budget.work(1).unwrap();
+    budget.poll().unwrap();
+    match output.expect("an owned effect step") {
+        Step::Closure { outer, .. } => {
+            assert!(outer.unknown);
         }
-        pending.finish().unwrap();
+        _ => panic!("an effect-owner step"),
     }
+    pending.finish().unwrap();
 }
 
 #[test]
@@ -677,26 +655,24 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
         budget.assert_stopped(1, &[1]);
     }
 
-    for deterministic in [false, true] {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new();
-            let mut pending = holding_a_region(&budget, deterministic);
-            budget.arm(1, stop);
-            expect_stop(stop, || pending.pop().map(drop));
-            assert_eq!(pending.steps.len(), 1);
-            match pending.steps.last().expect("the unpopped effect step") {
-                Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                    assert!(outer.unknown);
-                }
-                _ => panic!("an effect-owner step"),
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new();
+        let mut pending = holding_a_region(&budget);
+        budget.arm(1, stop);
+        expect_stop(stop, || pending.pop().map(drop));
+        assert_eq!(pending.steps.len(), 1);
+        match pending.steps.last().expect("the unpopped effect step") {
+            Step::Closure { outer, .. } => {
+                assert!(outer.unknown);
             }
-            drop(pending);
-            budget.assert_stopped(1, &[1]);
+            _ => panic!("an effect-owner step"),
         }
+        drop(pending);
+        budget.assert_stopped(1, &[1]);
     }
 }
 
@@ -722,31 +698,29 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
         budget.assert_stopped(1);
     }
 
-    for deterministic in [false, true] {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            let mut pending = holding_a_region(&budget, deterministic);
-            let output = pending.pop().unwrap();
-            assert!(pending.steps.is_empty());
-            budget.arm(1, stop);
-            expect_stop(stop, || {
-                budget.work(1)?;
-                budget.poll()?;
-                match output.expect("an owned effect step") {
-                    Step::Closure { outer, .. } | Step::Deterministic { outer, .. } => {
-                        assert!(outer.unknown);
-                    }
-                    _ => panic!("an effect-owner step"),
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
+        let budget = PollBudget::new();
+        let mut pending = holding_a_region(&budget);
+        let output = pending.pop().unwrap();
+        assert!(pending.steps.is_empty());
+        budget.arm(1, stop);
+        expect_stop(stop, || {
+            budget.work(1)?;
+            budget.poll()?;
+            match output.expect("an owned effect step") {
+                Step::Closure { outer, .. } => {
+                    assert!(outer.unknown);
                 }
-                Ok(())
-            });
-            drop(pending);
-            budget.assert_stopped(1);
-        }
+                _ => panic!("an effect-owner step"),
+            }
+            Ok(())
+        });
+        drop(pending);
+        budget.assert_stopped(1);
     }
 }
 

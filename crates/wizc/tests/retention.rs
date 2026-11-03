@@ -45,11 +45,6 @@ const WARMED: RetainedCounts = RetainedCounts {
         linearity_retirement_bills: 10,
         effect_results: 10,
         effect_retirement_bills: 10,
-        reach_results: 10,
-        reach_retirement_bills: 10,
-        determinism_results: 10,
-        determinism_retirement_bills: 10,
-        shape_results: 10,
         assembly_inputs: 2,
         coordinate_data: 2,
         identity_bindings: 2,
@@ -325,7 +320,7 @@ impl Measurement {
                 arenas.free_slots,
                 arenas.logical_capacity,
             );
-            let json_names: [&str; 26] = [
+            let json_names: [&str; 21] = [
                 "semanticArchives",
                 "inferenceBodies",
                 "inferenceRetirementBills",
@@ -334,11 +329,6 @@ impl Measurement {
                 "linearityRetirementBills",
                 "effectResults",
                 "effectRetirementBills",
-                "reachResults",
-                "reachRetirementBills",
-                "determinismResults",
-                "determinismRetirementBills",
-                "shapeResults",
                 "assemblyInputs",
                 "coordinateData",
                 "identityBindings",
@@ -488,22 +478,6 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
             "effect results",
             "effect retirement bills",
         ),
-        (
-            now.semantic.reach_results,
-            now.semantic.reach_retirement_bills,
-            first.semantic.reach_results,
-            first.semantic.reach_retirement_bills,
-            "reach results",
-            "reach retirement bills",
-        ),
-        (
-            now.semantic.determinism_results,
-            now.semantic.determinism_retirement_bills,
-            first.semantic.determinism_results,
-            first.semantic.determinism_retirement_bills,
-            "determinism results",
-            "determinism retirement bills",
-        ),
     ] {
         if bill != owner {
             return Some(if owner != first_owner && bill == first_bill {
@@ -580,7 +554,7 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     None
 }
 
-fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 26] {
+fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 21] {
     [
         ("semantic archives", owners.archives),
         ("inference bodies", owners.inference_bodies),
@@ -596,14 +570,6 @@ fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 
         ),
         ("effect results", owners.effect_results),
         ("effect retirement bills", owners.effect_retirement_bills),
-        ("reach results", owners.reach_results),
-        ("reach retirement bills", owners.reach_retirement_bills),
-        ("determinism results", owners.determinism_results),
-        (
-            "determinism retirement bills",
-            owners.determinism_retirement_bills,
-        ),
-        ("shape results", owners.shape_results),
         ("assembly inputs", owners.assembly_inputs),
         ("coordinate data", owners.coordinate_data),
         ("identity bindings", owners.identity_bindings),
@@ -626,7 +592,7 @@ fn semantic_dimensions(owners: RetainedSemanticOwners) -> [(&'static str, u64); 
     ]
 }
 
-fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 38] {
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 33] {
     let arenas = retained.arenas;
     let count = |value: usize| value as u64;
     [
@@ -659,17 +625,6 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 38] {
             "effect retirement bills",
             retained.semantic.effect_retirement_bills,
         ),
-        ("reach results", retained.semantic.reach_results),
-        (
-            "reach retirement bills",
-            retained.semantic.reach_retirement_bills,
-        ),
-        ("determinism results", retained.semantic.determinism_results),
-        (
-            "determinism retirement bills",
-            retained.semantic.determinism_retirement_bills,
-        ),
-        ("shape results", retained.semantic.shape_results),
         ("assembly inputs", retained.semantic.assembly_inputs),
         ("coordinate data", retained.semantic.coordinate_data),
         ("identity bindings", retained.semantic.identity_bindings),
@@ -1169,7 +1124,7 @@ fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
 
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 38] = [
+    let grown: [(&str, Grow); 33] = [
         ("semantic archives", |counts| counts.semantic.archives += 1),
         ("inference bodies", |counts| {
             counts.semantic.inference_bodies += 1;
@@ -1184,23 +1139,12 @@ fn every_retained_owner_dimension_is_gated() {
         ("effect results", |counts| {
             counts.semantic.effect_results += 1;
         }),
-        ("reach results", |counts| counts.semantic.reach_results += 1),
-        ("determinism results", |counts| {
-            counts.semantic.determinism_results += 1;
-        }),
         ("linearity retirement bills", |counts| {
             counts.semantic.linearity_retirement_bills += 1;
         }),
         ("effect retirement bills", |counts| {
             counts.semantic.effect_retirement_bills += 1;
         }),
-        ("reach retirement bills", |counts| {
-            counts.semantic.reach_retirement_bills += 1;
-        }),
-        ("determinism retirement bills", |counts| {
-            counts.semantic.determinism_retirement_bills += 1;
-        }),
-        ("shape results", |counts| counts.semantic.shape_results += 1),
         ("assembly inputs", |counts| {
             counts.semantic.assembly_inputs += 1;
         }),
@@ -1345,11 +1289,6 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         linearity_retirement_bills: 3,
         effect_results: 4,
         effect_retirement_bills: 4,
-        reach_results: 5,
-        reach_retirement_bills: 5,
-        determinism_results: 6,
-        determinism_retirement_bills: 6,
-        shape_results: 7,
         assembly_inputs: 8,
         coordinate_data: 9,
         identity_bindings: 10,
@@ -1375,7 +1314,7 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         .json(),
     )
     .unwrap();
-    let names: [(&str, u64); 26] = [
+    let names: [(&str, u64); 21] = [
         ("semanticArchives", owners.archives),
         ("inferenceBodies", owners.inference_bodies),
         (
@@ -1390,14 +1329,6 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         ),
         ("effectResults", owners.effect_results),
         ("effectRetirementBills", owners.effect_retirement_bills),
-        ("reachResults", owners.reach_results),
-        ("reachRetirementBills", owners.reach_retirement_bills),
-        ("determinismResults", owners.determinism_results),
-        (
-            "determinismRetirementBills",
-            owners.determinism_retirement_bills,
-        ),
-        ("shapeResults", owners.shape_results),
         ("assemblyInputs", owners.assembly_inputs),
         ("coordinateData", owners.coordinate_data),
         ("identityBindings", owners.identity_bindings),
@@ -1419,7 +1350,7 @@ fn semantic_owner_json_reports_every_gated_dimension() {
         ),
     ];
     for sample in value["samples"].as_array().unwrap() {
-        assert_eq!(sample.as_object().unwrap().len(), 40);
+        assert_eq!(sample.as_object().unwrap().len(), 35);
         for (name, count) in names {
             assert_eq!(sample[name].as_u64(), Some(count), "{name}");
         }
@@ -1428,11 +1359,6 @@ fn semantic_owner_json_reports_every_gated_dimension() {
             sample["inferenceBodies"]
         );
         assert_eq!(sample["inferenceRetirementBills"], sample["frozenBodies"]);
-        assert_eq!(
-            sample["determinismRetirementBills"],
-            sample["determinismResults"]
-        );
-        assert_eq!(sample["reachRetirementBills"], sample["reachResults"]);
         assert_eq!(sample["effectRetirementBills"], sample["effectResults"]);
         assert_eq!(
             sample["linearityRetirementBills"],
@@ -1490,24 +1416,19 @@ fn semantic_owner_json_reads_each_distinct_field() {
         linearity_retirement_bills: 6,
         effect_results: 7,
         effect_retirement_bills: 8,
-        reach_results: 9,
-        reach_retirement_bills: 10,
-        determinism_results: 11,
-        determinism_retirement_bills: 12,
-        shape_results: 13,
-        assembly_inputs: 14,
-        coordinate_data: 15,
-        identity_bindings: 16,
-        projections: 17,
-        assembly_world_anchors: 18,
-        namespace_anchors: 19,
-        projection_world_anchors: 20,
-        projection_coordinate_anchors: 21,
-        initial_catalogs: 22,
-        catalog_facts: 23,
-        initial_catalog_versions: 24,
-        catalog_world_anchors: 25,
-        catalog_coordinate_anchors: 26,
+        assembly_inputs: 9,
+        coordinate_data: 10,
+        identity_bindings: 11,
+        projections: 12,
+        assembly_world_anchors: 13,
+        namespace_anchors: 14,
+        projection_world_anchors: 15,
+        projection_coordinate_anchors: 16,
+        initial_catalogs: 17,
+        catalog_facts: 18,
+        initial_catalog_versions: 19,
+        catalog_world_anchors: 20,
+        catalog_coordinate_anchors: 21,
     };
     let value: serde_json::Value = serde_json::from_str(
         &synthetic(
@@ -1529,11 +1450,6 @@ fn semantic_owner_json_reads_each_distinct_field() {
         "linearityRetirementBills",
         "effectResults",
         "effectRetirementBills",
-        "reachResults",
-        "reachRetirementBills",
-        "determinismResults",
-        "determinismRetirementBills",
-        "shapeResults",
         "assemblyInputs",
         "coordinateData",
         "identityBindings",
@@ -1549,7 +1465,7 @@ fn semantic_owner_json_reads_each_distinct_field() {
         "catalogCoordinateAnchors",
     ];
     for sample in value["samples"].as_array().unwrap() {
-        assert_eq!(sample.as_object().unwrap().len(), 40);
+        assert_eq!(sample.as_object().unwrap().len(), 35);
         for (index, name) in names.iter().enumerate() {
             assert_eq!(sample[name].as_u64(), Some(index as u64 + 1), "{name}");
         }
@@ -1592,7 +1508,6 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
     let owners = session.retained().semantic;
     assert!(owners.inference_retirement_bills > 0, "{owners:?}");
     assert_eq!(owners.inference_retirement_bills, owners.inference_bodies);
-    assert!(owners.shape_results > 0, "{owners:?}");
     assert!(owners.initial_catalogs > 0, "{owners:?}");
     assert!(owners.catalog_facts > 0, "{owners:?}");
     assert!(owners.initial_catalog_versions > 0, "{owners:?}");
@@ -1603,18 +1518,11 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
     assert_eq!(owners.linearity_retirement_bills, owners.linearity_results);
     assert!(owners.effect_results > 0, "{owners:?}");
     assert_eq!(owners.effect_retirement_bills, owners.effect_results);
-    assert!(owners.reach_results > 0, "{owners:?}");
-    assert_eq!(owners.reach_retirement_bills, owners.reach_results);
-    assert!(owners.determinism_results > 0, "{owners:?}");
-    assert_eq!(
-        owners.determinism_retirement_bills,
-        owners.determinism_results
-    );
 }
 
 #[test]
 fn phase_retirement_bill_bounds_reject_both_mismatch_directions() {
-    let dimensions: [(&str, Grow); 8] = [
+    let dimensions: [(&str, Grow); 4] = [
         ("linearity results", |counts| {
             counts.semantic.linearity_results -= 1;
         }),
@@ -1626,16 +1534,6 @@ fn phase_retirement_bill_bounds_reject_both_mismatch_directions() {
         }),
         ("effect retirement bills", |counts| {
             counts.semantic.effect_retirement_bills -= 1;
-        }),
-        ("reach results", |counts| counts.semantic.reach_results -= 1),
-        ("reach retirement bills", |counts| {
-            counts.semantic.reach_retirement_bills -= 1;
-        }),
-        ("determinism results", |counts| {
-            counts.semantic.determinism_results -= 1;
-        }),
-        ("determinism retirement bills", |counts| {
-            counts.semantic.determinism_retirement_bills -= 1;
         }),
     ];
     for (owner, change) in dimensions {

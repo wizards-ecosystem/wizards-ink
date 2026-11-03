@@ -8,7 +8,7 @@ use crate::check::ModuleTables;
 use crate::check::effects::tests::limited;
 use crate::check::effects::walker::WalkInputs;
 use crate::check::effects::{EffectAnalysis, SlotEffects};
-use crate::check::world::Builtin;
+use crate::check::world::{Builtin, World};
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
@@ -187,55 +187,6 @@ fn assert_stopped_call<T>(
     budget.assert_stopped();
 }
 
-fn assert_forbidden_bill(
-    kinds: &[Builtin],
-    paths: &[&str],
-    expected: &[&str],
-    construction_work: u64,
-    retirement_work: u64,
-    storage: u64,
-) {
-    let world = world_with(kinds);
-    let found = found_with(&world, paths);
-    let budget = limited(construction_work + retirement_work, storage);
-    let forbidden = forbidden_names(&budget, &world, &found).unwrap();
-    assert_eq!(forbidden, expected);
-    assert_eq!(
-        budget.usage(),
-        CompilerUsage {
-            work: construction_work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-    retire_names(&budget, forbidden).unwrap();
-    assert_eq!(
-        budget.usage(),
-        CompilerUsage {
-            work: construction_work + retirement_work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-
-    let work_short = limited(construction_work - 1, storage);
-    assert!(matches!(
-        forbidden_names(&work_short, &world, &found),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    let storage_short = limited(construction_work, storage - 1);
-    assert!(matches!(
-        forbidden_names(&storage_short, &world, &found),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    let retirement_short = limited(construction_work + retirement_work - 1, storage);
-    let forbidden = forbidden_names(&retirement_short, &world, &found).unwrap();
-    assert!(matches!(
-        retire_names(&retirement_short, forbidden),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-}
-
 #[test]
 fn report_text_scratch_has_exact_construction_and_retirement_bills() {
     let cases: &[(&[&str], &str, &str, u64, u64)] = &[
@@ -296,63 +247,12 @@ fn report_text_scratch_has_exact_construction_and_retirement_bills() {
 }
 
 #[test]
-fn forbidden_name_scratch_has_exact_empty_single_and_multiple_bills() {
-    assert_forbidden_bill(&[], &[], &[], 3, 1, 64);
-    assert_forbidden_bill(&[Builtin::TimeNowMs], &["time"], &["time"], 20, 2, 96);
-    assert_forbidden_bill(
-        &[Builtin::TimeNowMs, Builtin::RandomInt],
-        &["random", "time"],
-        &["random", "time"],
-        49,
-        3,
-        96,
-    );
-}
-
-#[test]
 fn every_report_scratch_owner_is_admitted_before_construction() {
     let joined_budget = FaultBudget::new();
     let joined = join_names(&joined_budget, &["io"], " or ").unwrap();
     assert!(joined_budget.admitted.borrow().is_empty());
     assert_eq!(joined_budget.polls.get(), 2);
     retire_text(&joined_budget, joined).unwrap();
-
-    let world = world_with(&[Builtin::TimeNowMs, Builtin::RandomInt]);
-    for (paths, expected, expected_polls) in [
-        (&[][..], &[1][..], 2),
-        (&["time"][..], &[1, 1][..], 5),
-        (&["random", "time"][..], &[1, 1, 1][..], 8),
-    ] {
-        let found = found_with(&world, paths);
-        let names_budget = FaultBudget::new();
-        let names = forbidden_names(&names_budget, &world, &found).unwrap();
-        assert_eq!(names_budget.admitted.borrow().as_slice(), expected);
-        assert_eq!(names_budget.polls.get(), expected_polls);
-        retire_names(&names_budget, names).unwrap();
-    }
-}
-
-#[test]
-fn forbidden_name_admission_stops_leave_no_uncovered_owner() {
-    let world = world_with(&[Builtin::TimeNowMs, Builtin::RandomInt]);
-    for (paths, owners) in [
-        (&[][..], 1),
-        (&["time"][..], 2),
-        (&["random", "time"][..], 3),
-    ] {
-        let found = found_with(&world, paths);
-        for target in 1..=owners {
-            for stop in [
-                InjectedStop::Error,
-                InjectedStop::Cancel,
-                InjectedStop::Panic,
-            ] {
-                let budget = FaultBudget::new();
-                budget.stop_at_admission(target, stop);
-                assert_stopped_call(&budget, stop, || forbidden_names(&budget, &world, &found));
-            }
-        }
-    }
 }
 
 #[test]
@@ -367,12 +267,6 @@ fn report_scratch_final_polls_discard_prepaid_owners_without_more_work() {
         assert_stopped_call(&budget, stop, || {
             join_names(&budget, &["fs.read", "io", "net"], " or ")
         });
-
-        let world = world_with(&[Builtin::TimeNowMs, Builtin::RandomInt]);
-        let found = found_with(&world, &["random", "time"]);
-        let budget = FaultBudget::new();
-        budget.stop_at_poll(8, stop);
-        assert_stopped_call(&budget, stop, || forbidden_names(&budget, &world, &found));
     }
 }
 
@@ -430,59 +324,6 @@ fn escape_reporting_publishes_only_after_its_last_owner_and_final_poll() {
             let mut walker = fixture.walker(&budget).unwrap();
             budget.stop_at_poll(operation_polls, stop);
             assert_stopped_call(&budget, stop, || walker.report_escape(ExprId(0), &found));
-            assert_eq!(walker.diagnostics.logical_capacity(), 0);
-            drop(walker);
-            budget.assert_stopped();
-        }
-    }
-}
-
-#[test]
-fn deterministic_forbidden_names_publish_only_after_every_member_is_covered() {
-    let fixture = Fixture::new(&[Builtin::TimeNowMs, Builtin::RandomInt]);
-    for (paths, message, expected_admissions) in [
-        (
-            &["time"][..],
-            "a deterministic scope cannot exercise time authority",
-            &[1, 1, 4][..],
-        ),
-        (
-            &["random", "time"][..],
-            "a deterministic scope cannot exercise random or time authority",
-            &[1, 1, 1, 4][..],
-        ),
-    ] {
-        let found = found_with(&fixture.world, paths);
-        let budget = FaultBudget::new();
-        let mut walker = fixture.walker(&budget).unwrap();
-        let admission_start = budget.admissions.get();
-        walker.check_deterministic_scope(ExprId(0), &found).unwrap();
-        assert_eq!(
-            &budget.admitted.borrow()[admission_start..],
-            expected_admissions
-        );
-        let outcome = walker.finish().unwrap();
-        let diagnostics = outcome.diagnostics.as_ref();
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].code, "deterministic-effect");
-        assert_eq!(diagnostics[0].message, message);
-        budget.control.cancel_handle().cancel();
-        drop(outcome);
-    }
-
-    let found = found_with(&fixture.world, &["random", "time"]);
-    for owner in 1..=3 {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = FaultBudget::new();
-            let mut walker = fixture.walker(&budget).unwrap();
-            budget.stop_at_admission(owner, stop);
-            assert_stopped_call(&budget, stop, || {
-                walker.check_deterministic_scope(ExprId(0), &found)
-            });
             assert_eq!(walker.diagnostics.logical_capacity(), 0);
             drop(walker);
             budget.assert_stopped();

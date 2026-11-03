@@ -56,7 +56,6 @@ const CANDIDATES: &[&str] = &[
     "fip",
     "component",
     "opaque",
-    "deterministic",
     "interface",
     "conform",
     "to",

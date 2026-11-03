@@ -236,13 +236,7 @@ fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
                     },
                 )
             }
-            _ => push(
-                &mut ast,
-                ExprKind::Scope {
-                    body,
-                    deterministic: false,
-                },
-            ),
+            _ => push(&mut ast, ExprKind::Scope { body }),
         };
     }
     (ast, body)

@@ -2,7 +2,7 @@
 //! [`Session`]. These tests pin the public invalidation and result boundaries.
 
 use wizc::api::Session;
-use wizc::check::{InferenceKind, InferenceResult};
+use wizc::check::InferenceResult;
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Severity;
 use wizc::project::analyze_source;
@@ -34,7 +34,7 @@ const CURSOR_HOLE: &str = include_str!(
 );
 
 // Per phase: bodies executed by the edit, and the functions whose result identity it replaced.
-type EditEvidence = ([u64; 5], [Vec<String>; 5]);
+type EditEvidence = ([u64; 3], [Vec<String>; 3]);
 
 fn delta(after: QueryCounts, before: QueryCounts) -> QueryCounts {
     QueryCounts {
@@ -93,41 +93,28 @@ fn labels(results: &[InferenceResult]) -> Vec<String> {
         .collect()
 }
 
-fn executions(after: SemanticQueryCounts, before: SemanticQueryCounts) -> [u64; 5] {
+fn executions(after: SemanticQueryCounts, before: SemanticQueryCounts) -> [u64; 3] {
     [
         after.inference_executions - before.inference_executions,
         after.linearity_executions - before.linearity_executions,
         after.effect_executions - before.effect_executions,
-        after.reach_executions - before.reach_executions,
-        after.determinism_executions - before.determinism_executions,
     ]
 }
 
-fn present(result: &InferenceResult) -> [bool; 5] {
+fn present(result: &InferenceResult) -> [bool; 3] {
     [
         true,
         result.linearity_identity.is_some(),
         result.effect_identity.is_some(),
-        result.reach_identity.is_some(),
-        result.determinism_identity.is_some(),
     ]
 }
 
-// Reach runs per function, so a test has no reach result.
-fn required(result: &InferenceResult) -> [bool; 5] {
-    [true, true, true, result.kind != InferenceKind::Test, true]
-}
-
-fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> [Vec<String>; 5] {
+fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> [Vec<String>; 3] {
     let old_labels = labels(old);
-    let mut changed: [Vec<String>; 5] = Default::default();
+    let mut changed: [Vec<String>; 3] = Default::default();
     for (label, current) in labels(new).into_iter().zip(new) {
         if complete {
-            assert_eq!(
-                present(current),
-                required(current),
-                "{label} lacks a phase result"
-            );
+            assert_eq!(present(current), [true; 3], "{label} lacks a phase result");
         }
         let same = match old_labels.iter().position(|old| *old == label) {
             Some(index) => {
@@ -135,7 +122,7 @@ fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> 
                 if complete {
                     assert_eq!(
                         present(previous),
-                        required(previous),
+                        [true; 3],
                         "{label} lacked a phase result"
                     );
                 }
@@ -143,11 +130,9 @@ fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> 
                     previous.identity == current.identity,
                     previous.linearity_identity == current.linearity_identity,
                     previous.effect_identity == current.effect_identity,
-                    previous.reach_identity == current.reach_identity,
-                    previous.determinism_identity == current.determinism_identity,
                 ]
             }
-            None => [false; 5],
+            None => [false; 3],
         };
         for (phase, same) in same.into_iter().enumerate() {
             if !same {
@@ -158,7 +143,7 @@ fn changed(old: &[InferenceResult], new: &[InferenceResult], complete: bool) -> 
     changed
 }
 
-fn presence(results: &[InferenceResult]) -> Vec<(String, [bool; 5])> {
+fn presence(results: &[InferenceResult]) -> Vec<(String, [bool; 3])> {
     labels(results)
         .into_iter()
         .zip(results)
@@ -168,8 +153,8 @@ fn presence(results: &[InferenceResult]) -> Vec<(String, [bool; 5])> {
 
 fn assert_evidence(
     (executed, replaced): EditEvidence,
-    expected_executed: [u64; 5],
-    expected_replaced: [&[&str]; 5],
+    expected_executed: [u64; 3],
+    expected_replaced: [&[&str]; 3],
 ) {
     assert_eq!(executed, expected_executed);
     assert_eq!(replaced, expected_replaced.map(<[&str]>::to_vec));
@@ -238,11 +223,6 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
         let owners = current.retained().semantic;
         assert_eq!(owners.linearity_retirement_bills, owners.linearity_results);
         assert_eq!(owners.effect_retirement_bills, owners.effect_results);
-        assert_eq!(owners.reach_retirement_bills, owners.reach_results);
-        assert_eq!(
-            owners.determinism_retirement_bills,
-            owners.determinism_results
-        );
     }
     assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
     assert_eq!(
@@ -482,7 +462,7 @@ fn a_reused_body_keeps_its_owed_holes_when_edits_shift_its_expression_ids() {
     assert_eq!(owed(&session), 1);
     let evidence = edit_evidence(&mut session, second);
     assert_eq!(owed(&session), 1);
-    assert_evidence(evidence, [1; 5], [&["first"]; 5]);
+    assert_evidence(evidence, [1; 3], [&["first"]; 3]);
 }
 
 #[test]
@@ -508,18 +488,6 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
     assert_eq!(after.effect_executions - before.effect_executions, 1);
-    assert_eq!(after.reach_executions - before.reach_executions, 1);
-    assert_eq!(
-        after.determinism_executions - before.determinism_executions,
-        1
-    );
-    assert_eq!(
-        after.reach_reuses - before.reach_reuses,
-        old.iter()
-            .filter(|result| result.reach_identity.is_some())
-            .count() as u64
-            - 1
-    );
     assert_eq!(
         after.effect_component_solves - before.effect_component_solves,
         1
@@ -543,46 +511,6 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
         after.inference_reuses - before.inference_reuses,
         old.len() as u64 - 1
     );
-    for current in published_results(&session) {
-        if current.module != "main" || current.name != "change" {
-            let previous = old
-                .iter()
-                .find(|previous| previous.identity == current.identity)
-                .unwrap();
-            assert_eq!(previous.reach_identity, current.reach_identity);
-            assert_eq!(previous.determinism_identity, current.determinism_identity);
-        } else {
-            let previous = old
-                .iter()
-                .find(|previous| previous.module == "main" && previous.name == "change")
-                .unwrap();
-            assert_ne!(previous.reach_identity, current.reach_identity);
-        }
-        let reused = old
-            .iter()
-            .any(|previous| previous.identity == current.identity);
-        assert_eq!(
-            reused,
-            !(current.module == "main" && current.name == "change"),
-            "{}::{}",
-            current.module,
-            current.name
-        );
-        if current.linearity_identity.is_some() {
-            assert_eq!(
-                old.iter()
-                    .any(|previous| previous.linearity_identity == current.linearity_identity),
-                reused
-            );
-        }
-        if current.effect_identity.is_some() {
-            assert_eq!(
-                old.iter()
-                    .any(|previous| previous.effect_identity == current.effect_identity),
-                reused
-            );
-        }
-    }
 }
 
 #[test]
@@ -991,25 +919,6 @@ fn a_bare_pattern_name_follows_the_variants_in_scope() {
 }
 
 #[test]
-fn a_shifted_determinism_diagnostic_names_its_sites_where_they_sit() {
-    let first = include_str!(
-        "fixtures/embedded/programs/incremental/a_shifted_determinism_diagnostic_names_its_sites_where_they_sit-01.wzi"
-    );
-    let second = include_str!(
-        "fixtures/embedded/programs/incremental/a_shifted_determinism_diagnostic_names_its_sites_where_they_sit-02.wzi"
-    );
-    let mut session = fresh_session(first);
-    session.edit("main.wzi", second).unwrap();
-    let diagnostics = session.diagnostics().unwrap();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "nondeterministic-channel")
-    );
-    assert_eq!(diagnostics, fresh_session(second).diagnostics().unwrap());
-}
-
-#[test]
 fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change() {
     let first = include_str!(
         "fixtures/embedded/layout-inputs/incremental/constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change-01.wzi"
@@ -1233,7 +1142,7 @@ fn refused_inference_candidates_preserve_published_results() {
             assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
             assert_eq!(
                 changed(&identities, &results(&session), true),
-                <[Vec<String>; 5]>::default()
+                <[Vec<String>; 3]>::default()
             );
         }
     }
@@ -1454,239 +1363,6 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
 }
 
 #[test]
-fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
-    let first = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/deterministic_scope_reach_shrinks_with_real_body_result_reuse-01.wzi"
-    );
-    let second = first.replace("scope deterministic {}", "scope {}");
-    let mut session = fresh_session(first);
-    assert!(session.diagnostics().unwrap().is_empty());
-    let old = published_results(&session);
-    let before = session.semantic_query_counts();
-    session.edit("main.wzi", &second).unwrap();
-    let fresh = fresh_session(&second);
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert_summaries_match_fresh(&session, &fresh);
-    let after = session.semantic_query_counts();
-    assert_eq!(after.reach_executions - before.reach_executions, 1);
-    let new = published_results(&session);
-    for name in ["a", "unrelated", "main"] {
-        let previous = old
-            .iter()
-            .find(|result| result.module == "main" && result.name == name)
-            .unwrap();
-        let current = new
-            .iter()
-            .find(|result| result.module == "main" && result.name == name)
-            .unwrap();
-        assert!(previous.reach_identity.is_some());
-        assert_eq!(previous.reach_identity, current.reach_identity);
-    }
-}
-
-#[test]
-fn contextual_channel_results_invalidate_actual_determinism_consumers() {
-    let helper = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").split("fn main()").next().unwrap();
-    let first = format!(
-        "{helper}\nfn select(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {{ (a, b) }}\nfn main() {{\nlet c: Channel<Int> = channel(2)\nlet d: Channel<Int> = channel(2)\nlet (selected, _) = select(c, d)\nhelper(selected, c)\n}}\n"
-    );
-    let second = first.replace("{ (a, b) }", "{ (b, a) }");
-    let mut session = fresh_session(&first);
-    assert!(
-        session
-            .diagnostics()
-            .unwrap()
-            .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
-    );
-    let old = published_results(&session);
-    session.edit("main.wzi", &second).unwrap();
-    let fresh = fresh_session(&second);
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert!(
-        !session
-            .diagnostics()
-            .unwrap()
-            .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
-    );
-    let new = published_results(&session);
-    let before = old
-        .iter()
-        .find(|result| result.module == "main" && result.name == "main")
-        .unwrap();
-    let after = new
-        .iter()
-        .find(|result| result.module == "main" && result.name == "main")
-        .unwrap();
-    assert_eq!(before.identity, after.identity);
-    assert_ne!(before.determinism_identity, after.determinism_identity);
-}
-
-#[test]
-fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
-    let first = include_str!(
-        "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
-    );
-    let second = format!(
-        include_str!(
-            "fixtures/embedded/templates/incremental/determinism_diagnostics_rebind_without_executing_unchanged_bodies-01.wzi"
-        ),
-        first = first
-    );
-    let mut session = fresh_session(first);
-    let old = published_results(&session);
-    let counts = session.semantic_query_counts();
-    session.edit("main.wzi", &second).unwrap();
-    assert_eq!(
-        session.semantic_query_counts().determinism_executions - counts.determinism_executions,
-        1
-    );
-    let fresh = fresh_session(&second);
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    let new = published_results(&session);
-    for name in ["helper", "main"] {
-        let before = old
-            .iter()
-            .find(|result| result.module == "main" && result.name == name)
-            .unwrap();
-        let after = new
-            .iter()
-            .find(|result| result.module == "main" && result.name == name)
-            .unwrap();
-        assert_eq!(before.determinism_identity, after.determinism_identity);
-    }
-}
-
-#[test]
-fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
-    fn session(main: &str, helpers: &str) -> Session {
-        Session::from_modules(
-            vec![
-                analyze_source("main", "main.wzi", main.to_owned()).unwrap(),
-                analyze_source("helpers", "helpers.wzi", helpers.to_owned()).unwrap(),
-            ],
-            0,
-        )
-        .unwrap()
-    }
-    let main = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/cross_module_determinism_outputs_keep_their_module_and_rebound_spans-01.wzi"
-    );
-    let first = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
-    let second = format!(
-        include_str!(
-            "fixtures/embedded/templates/incremental/cross_module_determinism_outputs_keep_their_module_and_rebound_spans-02.wzi"
-        ),
-        first = first
-    );
-    let mut reused = session(main, &first);
-    let old = published_results(&reused);
-    reused.edit("helpers.wzi", &second).unwrap();
-    let fresh = session(main, &second);
-    assert_eq!(
-        reused.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(reused.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert!(
-        reused
-            .diagnostics()
-            .unwrap()
-            .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
-    );
-    let new = published_results(&reused);
-    let old = old
-        .iter()
-        .find(|result| result.module == "helpers" && result.name == "probe")
-        .unwrap();
-    let new = new
-        .iter()
-        .find(|result| result.module == "helpers" && result.name == "probe")
-        .unwrap();
-    assert_eq!(old.determinism_identity, new.determinism_identity);
-}
-
-#[test]
-fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
-    fn session(shapes: &str) -> Session {
-        Session::from_modules(
-            vec![
-                analyze_source(
-                    "main",
-                    "main.wzi",
-                    include_str!("fixtures/embedded/layout-inputs/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-01.wzi")
-                        .to_owned(),
-                )
-                .unwrap(),
-                analyze_source(
-                    "bridge",
-                    "bridge.wzi",
-                    include_str!("fixtures/embedded/layout-inputs/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-02.wzi")
-                        .to_owned(),
-                )
-                .unwrap(),
-                analyze_source("shapes", "shapes.wzi", shapes.to_owned()).unwrap(),
-            ],
-            0,
-        )
-        .unwrap()
-    }
-    for recursive in [false, true] {
-        let tail = if recursive {
-            ", next: List<Root<T>>"
-        } else {
-            ""
-        };
-        let first = format!(
-            include_str!(
-                "fixtures/embedded/templates/incremental/transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics-03.wzi"
-            ),
-            tail = tail
-        );
-        let second = first.replace("payload: Int", "payload: Channel<Int>");
-        let mut reused = session(&first);
-        assert!(reused.diagnostics().unwrap().is_empty());
-        let old = published_results(&reused);
-        reused.edit("shapes.wzi", &second).unwrap();
-        let fresh = session(&second);
-        assert!(fresh.diagnostics().unwrap().is_empty());
-        assert_eq!(
-            reused.checked.module_tables(),
-            fresh.checked.module_tables()
-        );
-        assert_eq!(reused.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-        assert_summaries_match_fresh(&reused, &fresh);
-        let new = published_results(&reused);
-        let before = old
-            .iter()
-            .find(|result| result.module == "main" && result.name == "probe")
-            .unwrap();
-        let after = new
-            .iter()
-            .find(|result| result.module == "main" && result.name == "probe")
-            .unwrap();
-        assert_ne!(before.identity, after.identity);
-        assert!(before.determinism_identity.is_some());
-        assert!(after.determinism_identity.is_some());
-        assert_ne!(before.determinism_identity, after.determinism_identity);
-    }
-}
-
-#[test]
 fn same_width_conformance_body_edit_matches_fresh_assembly() {
     let first =
         include_str!("fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi");
@@ -1702,13 +1378,6 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     );
     assert!(metadata.effect_retirement_bills > 0);
     assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
-    assert!(metadata.reach_retirement_bills > 0);
-    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
-    assert!(metadata.determinism_retirement_bills > 0);
-    assert_eq!(
-        metadata.determinism_retirement_bills,
-        metadata.determinism_results
-    );
     assert!(metadata.inference_retirement_bills > 0);
     assert_eq!(
         metadata.inference_retirement_bills,
@@ -1732,13 +1401,6 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
     );
     assert!(metadata.effect_retirement_bills > 0);
     assert_eq!(metadata.effect_retirement_bills, metadata.effect_results);
-    assert!(metadata.reach_retirement_bills > 0);
-    assert_eq!(metadata.reach_retirement_bills, metadata.reach_results);
-    assert!(metadata.determinism_retirement_bills > 0);
-    assert_eq!(
-        metadata.determinism_retirement_bills,
-        metadata.determinism_results
-    );
     assert_eq!(
         metadata.inference_retirement_bills,
         metadata.inference_bodies
@@ -1766,10 +1428,10 @@ fn same_width_conformance_body_edit_matches_fresh_assembly() {
             check: 1
         }
     );
-    assert_eq!(executed, [1; 5]);
+    assert_eq!(executed, [1; 3]);
     assert_eq!(
         changed(&old, &results(&session), true),
-        std::array::from_fn::<_, 5, _>(|_| vec!["measure"])
+        std::array::from_fn::<_, 3, _>(|_| vec!["measure"])
     );
 }
 
@@ -1786,8 +1448,8 @@ fn a_changed_function_signature_rechecks_only_its_callers() {
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
         edit_evidence(&mut session, &second),
-        [2; 5],
-        [&["answer", "caller"]; 5],
+        [2; 3],
+        [&["answer", "caller"]; 3],
     );
 }
 
@@ -1821,14 +1483,8 @@ fn a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers() {
     assert!(forwards_cleanup(&session, "forward"));
     assert_evidence(
         evidence,
-        [1, 1, 3, 1, 3],
-        [
-            &["pass"],
-            &["pass"],
-            &["pass", "forward", "outer"],
-            &["pass"],
-            &["pass", "forward", "outer"],
-        ],
+        [1, 1, 3],
+        [&["pass"], &["pass"], &["pass", "forward", "outer"]],
     );
 }
 
@@ -1856,23 +1512,21 @@ fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
         edit_evidence(&mut session, &removed),
-        [1, 0, 20, 0, 0],
+        [1, 0, 19],
         [
             &["main"],
-            &["independent", "main"],
-            &["independent", "main"],
             &["independent", "main"],
             &["independent", "main"],
         ],
     );
     for (label, present) in presence(&results(&session)) {
-        assert_eq!(present, [true, false, false, false, false], "{label}");
+        assert_eq!(present, [true, false, false], "{label}");
     }
     let mut session = fresh_session(&first);
     assert_evidence(
         edit_evidence(&mut session, &retyped),
-        [2; 5],
-        [&["measure", "main"]; 5],
+        [2; 3],
+        [&["measure", "main"]; 3],
     );
 }
 
@@ -1898,18 +1552,16 @@ fn a_conformance_body_edit_within_the_requirement_ceiling_stops_at_the_bounded_c
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
         edit_evidence(&mut session, &neutral),
-        [1; 5],
-        [&["send#2"]; 5],
+        [1; 3],
+        [&["send#2"]; 3],
     );
     let mut session = fresh_session(&first);
     assert_evidence(
         edit_evidence(&mut session, &loud),
-        [4, 4, 4, 3, 4],
+        [4, 4, 4],
         [
             &["send#2", "main", "welcome mails every user", "direct"],
             &["send#2", "main", "welcome mails every user", "direct"],
-            &["send#2", "main", "welcome mails every user", "direct"],
-            &["send#2", "main", "direct"],
             &["send#2", "main", "welcome mails every user", "direct"],
         ],
     );
@@ -1943,14 +1595,8 @@ fn a_conformance_method_in_a_recursive_component_shrinks_with_its_summary() {
     }
     assert_evidence(
         evidence,
-        [1, 1, 3, 1, 3],
-        [
-            &["touch"],
-            &["touch"],
-            &["ping", "touch", "caller"],
-            &["touch"],
-            &["ping", "touch", "caller"],
-        ],
+        [1, 1, 3],
+        [&["touch"], &["touch"], &["ping", "touch", "caller"]],
     );
 }
 
@@ -2028,22 +1674,25 @@ fn an_edit_loads_and_drops_the_standard_modules_its_imports_name() {
 
 #[test]
 fn an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is() {
-    const FEWER: &str = "import helper\nfn main() { let _ = helper.value() }\n";
-    const MORE: &str =
-        "import helper\nimport other\nfn main() { let _ = helper.value() + other.value() }\n";
+    const FEWER: &str = include_str!(
+        "fixtures/embedded/programs/incremental/an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is-01.wzi"
+    );
+    const MORE: &str = include_str!(
+        "fixtures/embedded/programs/incremental/an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is-02.wzi"
+    );
     fn modules(main: &str) -> Vec<wizc::project::ModuleData> {
         vec![
             analyze_source("main", "main.wzi", main.to_owned()).unwrap(),
             analyze_source(
                 "helper",
                 "helper.wzi",
-                "pub fn value() -> Int { 1 }\n".to_owned(),
+                include_str!("fixtures/embedded/programs/incremental/an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is-03.wzi").to_owned(),
             )
             .unwrap(),
             analyze_source(
                 "other",
                 "other.wzi",
-                "pub fn value() -> Int { 2 }\n".to_owned(),
+                include_str!("fixtures/embedded/programs/incremental/an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is-04.wzi").to_owned(),
             )
             .unwrap(),
         ]

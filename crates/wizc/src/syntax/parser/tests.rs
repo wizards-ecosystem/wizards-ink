@@ -770,15 +770,9 @@ fn bare_try_at_line_end_rejected() {
 }
 
 #[test]
-fn deterministic_is_a_keyword_only_after_scope() {
-    assert!(parse_codes("fn f() {\n    scope deterministic {\n    }\n}\n").is_empty());
-    assert_eq!(
-        parse_codes("fn f() {\n    let deterministic = 1\n}\n"),
-        vec!["reserved-word"]
-    );
-    assert!(
-        parse_codes("fn f() {\n    scope\n    deterministic {\n    }\n}\n").contains(&"expected")
-    );
+fn deterministic_is_an_ordinary_name() {
+    assert!(parse_codes("fn f() {\n    let deterministic = 1\n}\n").is_empty());
+    assert!(!parse_codes("fn f() {\n    scope deterministic {\n    }\n}\n").is_empty());
 }
 
 #[test]

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wizc::api::Session;
-use wizc::check::{InferenceResult, ShapeResult};
+use wizc::check::InferenceResult;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::{QueryCounts, SemanticQueryCounts};
 
@@ -419,14 +419,6 @@ fn semantic_counts(value: SemanticQueryCounts) -> Value {
         "effect_reuses": value.effect_reuses,
         "effect_iterations": value.effect_iterations,
         "effect_component_solves": value.effect_component_solves,
-        "reach_executions": value.reach_executions,
-        "reach_reuses": value.reach_reuses,
-        "determinism_executions": value.determinism_executions,
-        "determinism_reuses": value.determinism_reuses,
-        "channel_shape_executions": value.shape_executions,
-        "channel_shape_reuses": value.shape_reuses,
-        "channel_shape_iterations": value.shape_iterations,
-        "channel_shape_component_solves": value.shape_component_solves,
     })
 }
 
@@ -577,7 +569,6 @@ fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
     let before = session.query_counts();
     let semantic_before = session.semantic_query_counts();
     let before_identity = identities(session);
-    let before_shapes = shape_identities(session);
     let revision = session.revision(file).ok().flatten();
     let request = new_request();
     let (outcome, ns) = timed(|| {
@@ -588,12 +579,7 @@ fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
         prepared.commit();
         diagnostics(session)
     });
-    let identity = compared_identities(
-        before_identity,
-        identities(session),
-        before_shapes,
-        shape_identities(session),
-    );
+    let identity = compared_identities(before_identity, identities(session));
     json!({
         "elapsed_ns": ns,
         "outcome": outcome.unwrap_or_else(|error| failure(&error)),
@@ -970,39 +956,21 @@ fn identities(session: &Session) -> Result<(Vec<InferenceResult>, Value), Compil
     identity_rows(|request| session.inference_results_with_request(request))
 }
 
-fn shape_identities(session: &Session) -> Result<(Vec<ShapeResult>, Value), CompilerError> {
-    identity_rows(|request| session.shape_results_with_request(request))
-}
-
 fn compared_identities(
     before: Result<(Vec<InferenceResult>, Value), CompilerError>,
     after: Result<(Vec<InferenceResult>, Value), CompilerError>,
-    before_shapes: Result<(Vec<ShapeResult>, Value), CompilerError>,
-    after_shapes: Result<(Vec<ShapeResult>, Value), CompilerError>,
 ) -> Value {
-    match (before, after, before_shapes, after_shapes) {
-        (
-            Ok((before, before_measurement)),
-            Ok((after, after_measurement)),
-            Ok((before_shapes, before_shape_measurement)),
-            Ok((after_shapes, after_shape_measurement)),
-        ) => {
+    match (before, after) {
+        (Ok((before, before_measurement)), Ok((after, after_measurement))) => {
             let mut compared = identity_comparison(&before, &after);
-            compared["phases"]["channel_shape"] =
-                shape_identity_comparison(&before_shapes, &after_shapes);
             compared["before_measurement"] = before_measurement;
             compared["after_measurement"] = after_measurement;
-            compared["before_shape_measurement"] = before_shape_measurement;
-            compared["after_shape_measurement"] = after_shape_measurement;
             compared["timing_scope"] = json!(
                 "snapshot collection and comparison excluded from elapsed_ns; snapshots released here"
             );
             compared
         }
-        (Err(error), _, _, _)
-        | (_, Err(error), _, _)
-        | (_, _, Err(error), _)
-        | (_, _, _, Err(error)) => failure(&error),
+        (Err(error), _) | (_, Err(error)) => failure(&error),
     }
 }
 
@@ -1153,9 +1121,7 @@ fn identity_comparison(before: &[InferenceResult], after: &[InferenceResult]) ->
     report["phases"] = json!({
         "inference":inference,
         "linearity":phase_identity_comparison(before, after, |row| row.linearity_identity.as_ref()),
-        "effect":phase_identity_comparison(before, after, |row| row.effect_identity.as_ref()),
-        "reach":phase_identity_comparison(before, after, |row| row.reach_identity.as_ref()),
-        "determinism":phase_identity_comparison(before, after, |row| row.determinism_identity.as_ref())
+        "effect":phase_identity_comparison(before, after, |row| row.effect_identity.as_ref())
     });
     report["identity"] = json!(
         "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
@@ -1164,15 +1130,6 @@ fn identity_comparison(before: &[InferenceResult], after: &[InferenceResult]) ->
         "all explicit identity snapshots and comparison groups released before later resident-memory samples"
     );
     report
-}
-
-fn shape_identity_comparison(before: &[ShapeResult], after: &[ShapeResult]) -> Value {
-    owner_identity_comparison(
-        before,
-        after,
-        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
-        |row| Some(&row.identity),
-    )
 }
 
 fn phase_identity_comparison<T: PartialEq>(

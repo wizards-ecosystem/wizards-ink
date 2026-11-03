@@ -3,19 +3,16 @@ pub(super) use crate::compiler_control::materialize::retire_owned_text as retire
 use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::EffectRow;
-use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::world::World;
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, reserve_next,
-    retire_collection,
+    PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, retire_collection,
 };
-use crate::compiler_control::{CompilerError, materialize};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
 use super::walker::Walk;
-use super::{BehaviorFacet, EffectSet, FnEffects};
+use super::{EffectSet, FnEffects};
 
 impl Walk<'_> {
     pub(super) fn report_polymorphic(
@@ -145,67 +142,6 @@ impl Walk<'_> {
         })
     }
 
-    pub(super) fn check_deterministic_scope(
-        &mut self,
-        expr: ExprId,
-        found: &FnEffects,
-    ) -> Result<(), CompilerError> {
-        if !self.report {
-            return self.budget.poll();
-        }
-        self.budget.work(2)?;
-        let span = self.ast.expr(expr).span;
-        if found.unknown {
-            self.emit_text(
-                "deterministic-unknown",
-                span,
-                "this deterministic scope reaches behavior the compiler cannot resolve",
-            )?;
-        }
-        if found
-            .facets
-            .contains_in(self.budget, BehaviorFacet::Terminate)?
-        {
-            self.emit_text(
-                "deterministic-termination",
-                span,
-                "a deterministic scope cannot terminate the process",
-            )?;
-        }
-        if found
-            .facets
-            .contains_in(self.budget, BehaviorFacet::Nondeterministic)?
-        {
-            self.emit_text(
-                "nondeterministic-scope",
-                span,
-                "this scope reaches nondeterministic behavior",
-            )?;
-        }
-        let forbidden = forbidden_names(self.budget, self.world, found)?;
-        self.budget.work(1)?;
-        if !forbidden.is_empty() {
-            emit_with(
-                self.budget,
-                self.report,
-                &mut self.diagnostics,
-                "deterministic-effect",
-                span,
-                || {
-                    let names = join_names(self.budget, &forbidden, " or ")?;
-                    let message = format_text(
-                        self.budget,
-                        format_args!("a deterministic scope cannot exercise {names} authority"),
-                    )?;
-                    retire_text(self.budget, names)?;
-                    Ok(message)
-                },
-            )?;
-        }
-        retire_names(self.budget, forbidden)?;
-        self.budget.poll()
-    }
-
     fn emit_at(
         &mut self,
         expr: ExprId,
@@ -222,22 +158,6 @@ impl Walk<'_> {
             code,
             span,
             message,
-        )
-    }
-
-    fn emit_text(
-        &mut self,
-        code: &'static str,
-        span: Span,
-        text: &str,
-    ) -> Result<(), CompilerError> {
-        emit_with(
-            self.budget,
-            self.report,
-            &mut self.diagnostics,
-            code,
-            span,
-            || materialize::copy_text(self.budget, text),
         )
     }
 
@@ -294,35 +214,6 @@ fn unknown_authority_source(kind: &ExprKind) -> &'static str {
         ExprKind::Call { .. } | ExprKind::MethodCall { .. } => "a call nothing resolves",
         _ => "a value whose authority nothing resolves",
     }
-}
-
-fn forbidden_names<'world>(
-    budget: &dyn Budget,
-    world: &'world World,
-    found: &FnEffects,
-) -> Result<Vec<&'world str>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut forbidden = Vec::new();
-    let mut capacity = 0;
-    let mut effects = found.ground.iter();
-    loop {
-        budget.work(1)?;
-        let Some(effect) = effects.next() else {
-            break;
-        };
-        budget.work(1)?;
-        let path = world.effects.path(effect);
-        if world.deterministically_forbidden_in(budget, path)? {
-            budget.work(1)?;
-            reserve_next(budget, &mut forbidden, &mut capacity)?;
-            Controlled(budget).prepay_retirement(1)?;
-            forbidden.push(path);
-        }
-    }
-    budget.poll()?;
-    Ok(forbidden)
 }
 
 fn emit_with(

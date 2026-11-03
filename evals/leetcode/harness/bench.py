@@ -7,7 +7,7 @@ import sys
 
 from evidence import DEFAULT_WZI, REPO, SUITE, compiler_identity, executable, markdown, provenance, run, sha256, stamp, successful, tree_identity, write_json
 
-CONCURRENCY = ("chunked_sum", "chunked_sum_deterministic", "merge_sort", "nqueens", "pipeline_running_max", "word_count")
+CONCURRENCY = ("chunked_sum", "merge_sort", "nqueens", "pipeline_running_max", "word_count")
 
 
 def parse_bench(output):

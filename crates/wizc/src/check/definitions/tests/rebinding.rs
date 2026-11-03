@@ -202,8 +202,6 @@ fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, k
     let mut displaced = Vec::new();
     let mut displaced_linearity = Vec::new();
     let mut displaced_effects = Vec::new();
-    let mut displaced_reach = Vec::new();
-    let mut displaced_determinism = Vec::new();
     for edit in 1..=16 {
         let before = session.semantic_query_counts();
         session.edit("main.wzi", &source(edit)).unwrap();
@@ -228,13 +226,6 @@ fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, k
         );
         assert!(kept_first.effect_identity.is_some());
         assert_eq!(kept_current.effect_identity, kept_first.effect_identity);
-        assert!(kept_first.reach_identity.is_some());
-        assert_eq!(kept_current.reach_identity, kept_first.reach_identity);
-        assert!(kept_first.determinism_identity.is_some());
-        assert_eq!(
-            kept_current.determinism_identity,
-            kept_first.determinism_identity
-        );
         let replaced = &current[find(&current, changed)];
         displaced.push(Arc::downgrade(&replaced.identity.result));
         displaced_linearity.push(Arc::downgrade(
@@ -242,12 +233,6 @@ fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, k
         ));
         displaced_effects.push(Arc::downgrade(
             &replaced.effect_identity.as_ref().unwrap().result,
-        ));
-        displaced_reach.push(Arc::downgrade(
-            &replaced.reach_identity.as_ref().unwrap().result,
-        ));
-        displaced_determinism.push(Arc::downgrade(
-            &replaced.determinism_identity.as_ref().unwrap().result,
         ));
         drop(current);
         for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
@@ -262,18 +247,6 @@ fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, k
         for old in displaced_effects
             .iter()
             .take(displaced_effects.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_reach
-            .iter()
-            .take(displaced_reach.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_determinism
-            .iter()
-            .take(displaced_determinism.len().saturating_sub(2))
         {
             assert!(old.upgrade().is_none());
         }
@@ -428,7 +401,7 @@ fn prelude_only(prelude: usize) -> crate::check::StandardModules {
 #[test]
 fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors() {
     let source = include_str!(
-        "../../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi"
+        "../../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
     );
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
@@ -453,20 +426,15 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
     let world = Arc::downgrade(&checked.world);
     let mut owners = RetainedSemanticOwners::default();
     archive.retained_owners(&budget, &mut owners).unwrap();
-    assert!(owners.inference_bodies > archive.bodies.len() as u64);
+    assert_eq!(owners.inference_bodies, archive.bodies.len() as u64);
     assert!(archive.bodies.iter().any(|entry| {
         entry
             .effects
             .as_ref()
             .is_some_and(|owner| !owner.result().calls.is_empty())
     }));
-    assert!(archive.bodies.iter().any(|entry| {
-        entry.determinism.as_ref().is_some_and(|owner| {
-            !owner.result().reads.bodies.is_empty() && !owner.result().reads.effects.is_empty()
-        })
-    }));
     let inspect = |boundaries| {
-        let mut totals = [0; 4];
+        let mut totals = [0; 2];
         for entry in &archive.bodies {
             let controls = boundaries && entry.result.key().name == "main";
             if let Some(owner) = &entry.linearity {
@@ -487,24 +455,6 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
                     controls,
                 );
             }
-            if let Some(owner) = &entry.reach {
-                totals[2] += phase_bill(
-                    owner,
-                    owner.fields(),
-                    owner.captured_work(),
-                    globals::share_handle,
-                    controls,
-                );
-            }
-            if let Some(owner) = &entry.determinism {
-                totals[3] += phase_bill(
-                    owner,
-                    owner.fields(),
-                    owner.captured_work(),
-                    globals::share_handle,
-                    controls,
-                );
-            }
         }
         assert!(totals.iter().all(|weight| *weight > 0));
         totals
@@ -515,21 +465,17 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
             .iter()
             .any(|entry| entry.result.key().name == "main"
                 && entry.linearity.is_some()
-                && entry.effects.is_some()
-                && entry.reach.is_some()
-                && entry.determinism.is_some())
+                && entry.effects.is_some())
     );
     let before = inspect(true);
     drop(checked);
     assert_eq!(world.strong_count(), 0);
     assert_eq!(inspect(false), before);
-    for phase in 0..4 {
+    for phase in 0..2 {
         let mut counts = RetainedSemanticOwners::default();
         let count = match phase {
             0 => &mut counts.linearity_retirement_bills,
-            1 => &mut counts.effect_retirement_bills,
-            2 => &mut counts.reach_retirement_bills,
-            _ => &mut counts.determinism_retirement_bills,
+            _ => &mut counts.effect_retirement_bills,
         };
         *count = u64::MAX;
         let stopped = CompilerControl::new(CompilerProfile::default());
@@ -539,9 +485,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
         ));
         let count = match phase {
             0 => counts.linearity_retirement_bills,
-            1 => counts.effect_retirement_bills,
-            2 => counts.reach_retirement_bills,
-            _ => counts.determinism_retirement_bills,
+            _ => counts.effect_retirement_bills,
         };
         assert_eq!(count, u64::MAX);
     }
@@ -673,12 +617,6 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         .iter()
         .find(|entry| entry.result.key().name == "use_it")
         .unwrap();
-    let id = checked
-        .world()
-        .fns
-        .iter()
-        .position(|info| info.name == "use_it")
-        .unwrap();
     let result = &entry.linearity.as_ref().unwrap().result();
     let exercise = |budget: &dyn Budget,
                     catalog: &Catalog,
@@ -741,158 +679,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
-        let copied = entry.reach.as_ref().unwrap().result().rebound(&rebinding)?;
-        let (assembly, stored) = globals::StoredReach::prepare(
-            budget,
-            components::BodySite {
-                context: components::BindingContext {
-                    world: checked.world(),
-                    catalog,
-                    coordinates,
-                    bindings,
-                },
-                module: STD_MODULES,
-                key: entry.result.key(),
-                span: entry.span,
-            },
-            copied,
-            crate::check::determinism::ReachResult::rebound,
-        )?;
-        retire::finish(budget, assembly, Ok(()))?;
-        retire::finish(budget, stored, Ok(()))?;
-        let copied = entry
-            .determinism
-            .as_ref()
-            .unwrap()
-            .result()
-            .rebound(&rebinding)?;
-        let mut bodies = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
-        for callee in &copied.reads.bodies {
-            budget.nodes(1)?;
-            let owner = RetirementPermit::new(budget, 2)?;
-            let key = &catalog.keys.functions[callee.0 as usize];
-            let position = archive.find_position(budget, key)?.unwrap();
-            let body = body::StoredBody::share(budget, &archive.bodies[position].result)?;
-            bodies.push(owner.create(|| (*callee, body)).into_inner());
-        }
-        let mut effects = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut effects, &mut 0, copied.reads.effects.len())?;
-        for callee in &copied.reads.effects {
-            budget.nodes(2)?;
-            let owner = RetirementPermit::new(budget, 2)?;
-            let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
-            effects.push(owner.create(|| (*callee, summary)).into_inner());
-        }
-        let (assembly, stored) = globals::StoredDiagnostics::prepare(
-            budget,
-            components::BodySite {
-                context: components::BindingContext {
-                    world: checked.world(),
-                    catalog,
-                    coordinates,
-                    bindings,
-                },
-                module: STD_MODULES,
-                key: entry.result.key(),
-                span: entry.span,
-            },
-            copied,
-            bodies,
-            effects,
-        )?;
-        retire::finish(budget, assembly, Ok(()))?;
-        retire::finish(budget, stored, Ok(()))?;
-        let mut current = InferenceArchive::new(budget)?;
-        let mut capacities = ArchiveCapacities::default();
-        current.push(
-            budget,
-            body::StoredBody::share(budget, &entry.result)?,
-            entry.span,
-            &mut capacities,
-        )?;
-        current.bodies[0].linearity = Some(globals::share_handle(
-            budget,
-            entry.linearity.as_ref().unwrap(),
-        )?);
-        for callee in &entry.determinism.as_ref().unwrap().result().reads.bodies {
-            let key = &catalog.keys.functions[callee.0 as usize];
-            if current.find_position(budget, key)?.is_some() {
-                continue;
-            }
-            let position = archive.find_position(budget, key)?.unwrap();
-            let dependency = &archive.bodies[position];
-            current.push(
-                budget,
-                body::StoredBody::share(budget, &dependency.result)?,
-                dependency.span,
-                &mut capacities,
-            )?;
-        }
-        let mut pass = globals::AnalysisPass {
-            context: components::BindingContext {
-                world: checked.world(),
-                catalog,
-                coordinates,
-                bindings,
-            },
-            current: &mut current,
-            previous: Some(&archive),
-            counters: &counters,
-        };
-        let loaded = pass
-            .diagnostics_load(
-                budget,
-                crate::check::linear::Definition::Function(crate::check::types::FnId(id as u32)),
-                checked.effects(),
-                |_| false,
-            )?
-            .unwrap();
-        retire::finish(budget, loaded, Ok(()))?;
-        let marker = checked
-            .world()
-            .structs
-            .iter()
-            .position(|info| info.name == "Marker")
-            .unwrap();
-        let shape = checked
-            .world()
-            .structs
-            .iter()
-            .position(|info| info.name == "Carrier")
-            .unwrap();
-        let previous = pass.shape_previous(budget, shape)?.unwrap();
-        assert!(pass.shape_valid(budget, shape, &previous, |_, formula| Ok(
-            !formula.always && formula.params.is_empty()
-        ))?);
-        retire::finish(budget, previous, Ok(()))?;
-        let mut params = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut params, &mut 0, 1)?;
-        budget.nodes(1)?;
-        params.push(retire::admit(budget, 1, || 0)?);
-        let formula = globals::AnalysisPass::shape_formula(budget, false, params)?;
-        let empty = retire::admit(budget, 1, Vec::new)?;
-        let dependency = globals::AnalysisPass::shape_formula(budget, false, empty)?;
-        let mut dependencies = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut dependencies, &mut 0, 1)?;
-        budget.nodes(2)?;
-        dependencies.push(retire::admit(budget, 2, || (marker, dependency))?);
-        let outcome = pass.shape_store(budget, shape, formula, &dependencies);
-        let stored = match outcome {
-            Ok(stored) => {
-                retire::finish(budget, dependencies, Ok(()))?;
-                stored
-            }
-            Err(error) => return Err(retire::reject_owner(budget, dependencies, error)),
-        };
-        let mut shapes = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut shapes, &mut 0, 1)?;
-        budget.nodes(1)?;
-        shapes.push(retire::admit(budget, 1, || stored)?);
-        pass.shapes_publish(budget, shapes)?;
-        let results = current.shape_results(budget)?;
-        retire::finish(budget, results, Ok(()))?;
-        retire::finish(budget, current, Ok(()))
+        Ok(())
     };
     let run = |budget: &dyn Budget, warm: bool| {
         let setup = CompilerControl::new(CompilerProfile::default());
@@ -1549,82 +1336,6 @@ fn body_result_assembly_has_exact_limits_and_stops_at_every_failure_boundary() {
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
         }
     }
-}
-
-#[test]
-fn determinism_diagnostic_modules_rebind_after_module_reordering() {
-    let helper = include_str!("../../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
-    let build = |reordered: bool| {
-        let main = project::analyze_source(
-            "main",
-            "main.wzi",
-            "import helpers\nfn main() {}\n".to_owned(),
-        )
-        .unwrap();
-        let helper = project::analyze_source("helpers", "helpers.wzi", helper.clone()).unwrap();
-        project::with_prelude(if reordered {
-            vec![helper, main]
-        } else {
-            vec![main, helper]
-        })
-        .unwrap()
-    };
-    let old_modules = build(false);
-    let new_modules = build(true);
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let counters = InferenceCounters::default();
-    let mut old_archive = None;
-    let old = project::check_loaded_recording_afresh(
-        &budget,
-        &old_modules,
-        0,
-        None,
-        None,
-        &counters,
-        &mut old_archive,
-    )
-    .unwrap();
-    let _old = old.prepare_publish(&budget, Ok(())).unwrap().publish();
-    let old_archive = old_archive.unwrap();
-    let mut new_archive = None;
-    let reused = project::check_loaded_recording_afresh(
-        &budget,
-        &new_modules,
-        1,
-        None,
-        Some(&old_archive),
-        &counters,
-        &mut new_archive,
-    )
-    .unwrap();
-    let reused = reused.prepare_publish(&budget, Ok(())).unwrap().publish();
-    let fresh = project::check_modules(&new_modules, 1).unwrap();
-    assert_eq!(reused.module_tables(), fresh.module_tables());
-    assert_eq!(reused.effects().fns, fresh.effects().fns);
-    let new_archive = new_archive.unwrap();
-    phase_archive_bills(&old_archive);
-    phase_archive_bills(&new_archive);
-    let old = old_archive
-        .bodies
-        .iter()
-        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
-        .unwrap();
-    let new = new_archive
-        .bodies
-        .iter()
-        .find(|entry| entry.result.key().module == "helpers" && entry.result.key().name == "probe")
-        .unwrap();
-    assert!(Arc::ptr_eq(
-        old.determinism.as_ref().unwrap(),
-        new.determinism.as_ref().unwrap()
-    ));
-    assert!(
-        reused.module_tables()[0]
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "deterministic-channel-aliased")
-    );
-    assert!(reused.module_tables()[1].diagnostics.is_empty());
 }
 
 #[test]

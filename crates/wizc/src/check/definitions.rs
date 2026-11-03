@@ -140,14 +140,6 @@ pub(crate) struct InferenceCounters {
     pub(crate) effect_reuses: AtomicU64,
     pub(crate) effect_iterations: AtomicU64,
     pub(crate) effect_component_solves: AtomicU64,
-    pub(crate) reach_executions: AtomicU64,
-    pub(crate) reach_reuses: AtomicU64,
-    pub(crate) determinism_executions: AtomicU64,
-    pub(crate) determinism_reuses: AtomicU64,
-    pub(crate) shape_executions: AtomicU64,
-    pub(crate) shape_reuses: AtomicU64,
-    pub(crate) shape_iterations: AtomicU64,
-    pub(crate) shape_component_solves: AtomicU64,
 }
 
 pub(crate) struct InferenceRequest<'sources> {
@@ -340,11 +332,6 @@ pub struct RetainedSemanticOwners {
     pub linearity_retirement_bills: u64,
     pub effect_results: u64,
     pub effect_retirement_bills: u64,
-    pub reach_results: u64,
-    pub reach_retirement_bills: u64,
-    pub determinism_results: u64,
-    pub determinism_retirement_bills: u64,
-    pub shape_results: u64,
     pub assembly_inputs: u64,
     pub coordinate_data: u64,
     pub identity_bindings: u64,
@@ -362,7 +349,6 @@ pub struct RetainedSemanticOwners {
 
 pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
-    shapes: Vec<Arc<globals::StoredShape>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
     pub(super) assembly: Option<Arc<super::assembly::AssemblyInputs>>,
 }
@@ -384,15 +370,6 @@ impl InferenceArchive {
             if let Some(stored) = &entry.effects {
                 stored.retained_owners(budget, counts)?;
             }
-            if let Some(stored) = &entry.reach {
-                stored.retained_owners(budget, counts)?;
-            }
-            if let Some(determinism) = &entry.determinism {
-                determinism.retained_owners(budget, counts)?;
-            }
-        }
-        for _ in &self.shapes {
-            count_owner(budget, &mut counts.shape_results)?;
         }
         budget.work(1)?;
         budget.poll()?;
@@ -404,49 +381,6 @@ impl InferenceArchive {
             assembly.retained_catalog_owners(budget, counts)?;
         }
         Ok(())
-    }
-
-    pub(crate) fn shape_results(
-        &self,
-        budget: &dyn Budget,
-    ) -> Result<Vec<ShapeResult>, CompilerError> {
-        let mut results = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut results, &mut 0, self.shapes.len())?;
-        for stored in &self.shapes {
-            budget.work(1)?;
-            budget.nodes(3)?;
-            let record = RetirementPermit::new(budget, 1)?;
-            let wrapper = RetirementPermit::new(budget, 1)?;
-            let key = &stored.version.key;
-            let kind = match key.kind {
-                identity::Kind::Struct => ShapeKind::Struct,
-                identity::Kind::Enum => ShapeKind::Enum,
-                _ => return Err(budget.stop_error(CompilerError::Invalidated)),
-            };
-            let kind = retire::admit(budget, 1, || kind)?;
-            let module = identity::owned_text(budget, &key.module)?;
-            let name = identity::owned_text(budget, &key.name)?;
-            budget.nodes(1)?;
-            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-            let result = RetirementPermit::new(budget, 2)?
-                .create(|| Arc::clone(stored))
-                .into_inner();
-            let identity = wrapper
-                .create(|| ShapeResultIdentity { result })
-                .into_inner();
-            results.push(
-                record
-                    .create(|| ShapeResult {
-                        module,
-                        name,
-                        kind,
-                        identity,
-                    })
-                    .into_inner(),
-            );
-        }
-        budget.poll()?;
-        Ok(results)
     }
 
     pub(crate) fn results(
@@ -479,13 +413,6 @@ impl InferenceArchive {
             let effect_identity = shared_identity(budget, entry.effects.as_ref(), |result| {
                 EffectResultIdentity { result }
             })?;
-            let reach_identity = shared_identity(budget, entry.reach.as_ref(), |result| {
-                ReachResultIdentity { result }
-            })?;
-            let determinism_identity =
-                shared_identity(budget, entry.determinism.as_ref(), |result| {
-                    DeterminismResultIdentity { result }
-                })?;
             budget.poll()?;
             results.push(
                 record
@@ -497,8 +424,6 @@ impl InferenceArchive {
                         identity,
                         linearity_identity,
                         effect_identity,
-                        reach_identity,
-                        determinism_identity,
                     })
                     .into_inner(),
             );
@@ -518,12 +443,10 @@ impl InferenceArchive {
         let record = RetirementPermit::new(budget, 1)?;
         let assembly = retire::admit(budget, 1, || None)?;
         let bodies = retire::admit(budget, 1, Vec::new)?;
-        let shapes = retire::admit(budget, 1, Vec::new)?;
         let buckets = retire::admit(budget, 1, HashMap::new)?;
         Ok(record
             .create(|| Self {
                 bodies,
-                shapes,
                 buckets,
                 assembly,
             })
@@ -554,8 +477,6 @@ impl InferenceArchive {
                     span,
                     linearity: None,
                     effects: None,
-                    reach: None,
-                    determinism: None,
                 })
                 .into_inner(),
         );
@@ -665,7 +586,6 @@ impl Retirement for InferenceArchive {
             [
                 &self.bodies as &dyn Retirement,
                 &self.buckets,
-                &self.shapes,
                 &self.assembly,
             ],
         )
@@ -677,8 +597,6 @@ struct BodyEntry {
     span: crate::span::Span,
     linearity: Option<Arc<globals::StoredLinear>>,
     effects: Option<Arc<globals::StoredEffects>>,
-    reach: Option<Arc<globals::StoredReach>>,
-    determinism: Option<Arc<globals::StoredDiagnostics>>,
 }
 
 impl Retirement for BodyEntry {
@@ -690,8 +608,6 @@ impl Retirement for BodyEntry {
                 &self.span,
                 &self.linearity,
                 &self.effects,
-                &self.reach,
-                &self.determinism,
             ],
         )
     }
@@ -711,41 +627,6 @@ impl Retirement for InferenceKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ShapeKind {
-    Struct,
-    Enum,
-}
-
-impl Retirement for ShapeKind {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-#[derive(Debug)]
-pub struct ShapeResult {
-    pub module: String,
-    pub name: String,
-    pub kind: ShapeKind,
-    pub identity: ShapeResultIdentity,
-}
-
-impl Retirement for ShapeResult {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.module as &dyn Retirement,
-                &self.name,
-                &self.kind,
-                &self.identity,
-            ],
-        )
-    }
-}
-
 #[derive(Debug)]
 pub struct InferenceResult {
     pub module: String,
@@ -755,8 +636,6 @@ pub struct InferenceResult {
     pub identity: InferenceResultIdentity,
     pub linearity_identity: Option<LinearityResultIdentity>,
     pub effect_identity: Option<EffectResultIdentity>,
-    pub reach_identity: Option<ReachResultIdentity>,
-    pub determinism_identity: Option<DeterminismResultIdentity>,
 }
 
 impl Retirement for InferenceResult {
@@ -771,8 +650,6 @@ impl Retirement for InferenceResult {
                 &self.identity,
                 &self.linearity_identity,
                 &self.effect_identity,
-                &self.reach_identity,
-                &self.determinism_identity,
             ],
         )
     }
@@ -975,12 +852,9 @@ impl super::Checked {
 }
 
 result_identities!(
-    ShapeResultIdentity(globals::StoredShape),
     InferenceResultIdentity(body::StoredBody),
     LinearityResultIdentity(globals::StoredLinear),
     EffectResultIdentity(globals::StoredEffects),
-    ReachResultIdentity(globals::StoredReach),
-    DeterminismResultIdentity(globals::StoredDiagnostics),
 );
 
 pub(crate) fn with_inference_sources<R>(

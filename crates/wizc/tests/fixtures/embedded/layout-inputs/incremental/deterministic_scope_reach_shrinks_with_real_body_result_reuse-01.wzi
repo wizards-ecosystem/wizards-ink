@@ -1,7 +1,0 @@
-fn a(c: Channel<Int>) { b(c) }
-fn b(c: Channel<Int>) {
-if false { a(c) }
-scope deterministic {}
-}
-fn unrelated() -> Int { 7 }
-fn main() {}

@@ -554,7 +554,7 @@ fn refused_operands_are_retained_with_exact_lowering_budget_boundaries() {
         ),
         (
             include_str!(
-                "../../../tests/fixtures/embedded/syntax-errors/faucet/recovery_determinism-01.wzi"
+                "../../../tests/fixtures/embedded/syntax-errors/faucet/recovery_effects-01.wzi"
             ),
             (1, 1),
         ),

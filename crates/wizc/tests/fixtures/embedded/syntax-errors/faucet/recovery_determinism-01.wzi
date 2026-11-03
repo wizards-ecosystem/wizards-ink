@@ -1,7 +1,0 @@
-import std.random
-
-fn deterministic_child() -> Int uses random {
-    *(scope deterministic {
-        random.int(0, 10)
-    })
-}

@@ -796,12 +796,8 @@ fn refused_operators_preserve_operand_diagnostics_without_operator_cascades() {
             &["no-pointers", "use-after-move", "no-pointers"],
         ),
         (
-            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_determinism-01.wzi"),
-            &[
-                "no-pointers",
-                "nondeterministic-scope",
-                "deterministic-effect",
-            ],
+            include_str!("fixtures/embedded/syntax-errors/faucet/recovery_effects-01.wzi"),
+            &["missing-effect", "no-pointers"],
         ),
         (
             include_str!("fixtures/embedded/syntax-errors/faucet/recovery_tasks-01.wzi"),

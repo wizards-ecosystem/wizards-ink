@@ -162,7 +162,7 @@ fn measured_edit_and_shared_clients_preserve_failure_boundaries() {
             > 0
     );
     assert_eq!(edit["result_identities"]["unmatched_after"], 1);
-    for phase in ["inference", "linearity", "effect", "reach", "determinism"] {
+    for phase in ["inference", "linearity", "effect"] {
         let counts = &edit["semantic_query_counts"];
         assert_eq!(counts[format!("{phase}_executions")], 1);
         assert!(counts[format!("{phase}_reuses")].as_u64().unwrap() > 0);
@@ -171,21 +171,6 @@ fn measured_edit_and_shared_clients_preserve_failure_boundaries() {
         assert!(owners["same_immutable_result"].as_u64().unwrap() > 0);
         assert_eq!(owners["unmatched_after"], 1);
     }
-    assert_eq!(
-        edit["result_identities"]["phases"]["channel_shape"]["status"],
-        "completed"
-    );
-    assert_eq!(edit["semantic_query_counts"]["channel_shape_executions"], 0);
-    assert!(
-        edit["semantic_query_counts"]["channel_shape_reuses"]
-            .as_u64()
-            .unwrap()
-            > 0
-    );
-    let shapes = &edit["result_identities"]["phases"]["channel_shape"];
-    assert!(shapes["same_immutable_result"].as_u64().unwrap() > 0);
-    assert_eq!(shapes["before"], shapes["same_immutable_result"]);
-    assert_eq!(shapes["after"], shapes["same_immutable_result"]);
 
     let published = session.source("main.wzi").unwrap().unwrap().to_string();
     let revision = session.revision("main.wzi").unwrap();
@@ -245,7 +230,7 @@ fn measured_edit_and_shared_clients_preserve_failure_boundaries() {
 }
 
 #[test]
-fn generated_exported_type_edit_is_well_typed_and_replaces_a_real_shape() {
+fn generated_exported_type_edit_is_well_typed_and_matches_a_fresh_check() {
     let source = format!("{}\nfn main() {{}}\n", library(0));
     let request = new_request();
     let mut session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();
@@ -254,11 +239,6 @@ fn generated_exported_type_edit_is_well_typed_and_replaces_a_real_shape() {
     assert_ne!(source, changed);
     let edit = edit_sample(&mut session, "main.wzi", &changed);
     assert_eq!(edit["outcome"]["errors"], 0, "{edit}");
-    assert_eq!(edit["semantic_query_counts"]["channel_shape_executions"], 1);
-    let shapes = &edit["result_identities"]["phases"]["channel_shape"];
-    assert_eq!(shapes["unmatched_before"], 1);
-    assert_eq!(shapes["unmatched_after"], 1);
-    assert!(shapes["same_immutable_result"].as_u64().unwrap() > 0);
     let fresh_request = new_request();
     let fresh = Session::from_buffer_with_request(&fresh_request, "main.wzi", &changed).unwrap();
     fresh_request.try_publish().unwrap();
@@ -266,93 +246,6 @@ fn generated_exported_type_edit_is_well_typed_and_replaces_a_real_shape() {
         session.checked.module_tables(),
         fresh.checked.module_tables()
     );
-}
-
-#[test]
-fn nominal_shape_queries_preserve_published_owners_and_measure_real_edits() {
-    let source = "struct Item { value: Int }\nenum Choice { Empty, Full(Item) }\nfn answer() -> Int { 1 }\nfn main() {}\n";
-    let request = new_request();
-    let mut session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
-    request.try_publish().unwrap();
-    let (original, _) = shape_identities(&session).unwrap();
-    assert_eq!(
-        original.iter().filter(|row| row.module == "main").count(),
-        2
-    );
-    assert!(
-        original
-            .iter()
-            .any(|row| row.name == "Item" && row.kind == wizc::check::ShapeKind::Struct)
-    );
-    assert!(
-        original
-            .iter()
-            .any(|row| row.name == "Choice" && row.kind == wizc::check::ShapeKind::Enum)
-    );
-
-    let measured = new_request();
-    let rows = session.shape_results_with_request(&measured).unwrap();
-    measured.try_publish().unwrap();
-    let measured_usage = measured.usage();
-    drop(rows);
-    for (work, storage, succeeds) in [
-        (measured_usage.work, measured_usage.storage, true),
-        (measured_usage.work - 1, measured_usage.storage, false),
-        (measured_usage.work, measured_usage.storage - 1, false),
-    ] {
-        let mut limits = CompilerProfile::default().limits();
-        limits.work = work;
-        limits.storage = storage;
-        let request = CompilerRequest::new(limits.validate().unwrap());
-        let result = session.shape_results_with_request(&request);
-        if succeeds {
-            let rows = result.unwrap();
-            request.try_publish().unwrap();
-            assert_eq!(request.usage(), measured_usage);
-            assert_eq!(rows.len(), original.len());
-        } else {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            assert!(request.try_publish().is_err());
-        }
-    }
-    let cancelled = new_request();
-    cancelled.cancel_handle().cancel();
-    assert!(matches!(
-        session.shape_results_with_request(&cancelled),
-        Err(CompilerError::Cancelled)
-    ));
-    let withdrawn = new_request();
-    let rows = session.shape_results_with_request(&withdrawn).unwrap();
-    withdrawn.cancel_handle().cancel();
-    assert!(matches!(
-        withdrawn.try_publish(),
-        Err(CompilerError::Cancelled)
-    ));
-    drop(rows);
-    let (unchanged, _) = shape_identities(&session).unwrap();
-    let compared = shape_identity_comparison(&original, &unchanged);
-    assert_eq!(compared["before"], compared["same_immutable_result"]);
-    assert_eq!(compared["after"], compared["same_immutable_result"]);
-
-    let changed = source.replace("value: Int", "value: Channel<Int>");
-    let edit = edit_sample(&mut session, "main.wzi", &changed);
-    assert_eq!(edit["outcome"]["errors"], 0);
-    let counts = &edit["semantic_query_counts"];
-    assert_eq!(counts["channel_shape_executions"], 2);
-    assert_eq!(counts["channel_shape_component_solves"], 2);
-    assert!(counts["channel_shape_iterations"].as_u64().unwrap() >= 2);
-    let owners = &edit["result_identities"]["phases"]["channel_shape"];
-    assert_eq!(owners["unmatched_before"], 2);
-    assert_eq!(owners["unmatched_after"], 2);
-    assert!(owners["same_immutable_result"].as_u64().unwrap() > 0);
-    let fresh_request = new_request();
-    let fresh = Session::from_buffer_with_request(&fresh_request, "main.wzi", &changed).unwrap();
-    fresh_request.try_publish().unwrap();
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
 }
 
 #[test]
@@ -371,8 +264,6 @@ fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
         identity: row.identity.clone(),
         linearity_identity: row.linearity_identity.clone(),
         effect_identity: row.effect_identity.clone(),
-        reach_identity: row.reach_identity.clone(),
-        determinism_identity: row.determinism_identity.clone(),
     };
     let picks: Vec<_> = rows
         .iter()
@@ -382,7 +273,7 @@ fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
     let before = vec![duplicate(picks[0]), duplicate(picks[1])];
     let after = vec![duplicate(picks[0]), duplicate(picks[0])];
     let report = identity_comparison(&before, &after);
-    for phase in ["inference", "linearity", "effect", "reach", "determinism"] {
+    for phase in ["inference", "linearity", "effect"] {
         assert_eq!(
             report["phases"][phase]["same_immutable_result"], 1,
             "{phase}: {report}"
@@ -393,9 +284,6 @@ fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
     let constant = rows.iter().find(|row| row.name == "number").unwrap();
     let report = identity_comparison(&[duplicate(constant)], &[duplicate(constant)]);
     assert_eq!(report["phases"]["inference"]["same_immutable_result"], 1);
-    assert_eq!(report["phases"]["reach"]["before"], 0);
-    assert_eq!(report["phases"]["reach"]["absent_before"], 1);
-    assert_eq!(report["phases"]["reach"]["absent_after"], 1);
 }
 
 #[test]

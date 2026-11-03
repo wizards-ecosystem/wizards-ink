@@ -10,8 +10,6 @@ pub(super) struct Segment {
 }
 
 impl Segment {
-    pub(super) const EMPTY: Self = Self { start: 0, len: 0 };
-
     pub(super) fn end(self, budget: &dyn Budget) -> Result<usize, CompilerError> {
         self.start
             .checked_add(self.len)
@@ -42,22 +40,6 @@ impl<T> Arena<T> {
         Ok(index)
     }
 
-    pub(super) fn reserve_tail(
-        &mut self,
-        budget: &dyn Budget,
-        additional: usize,
-    ) -> Result<(usize, u64), CompilerError> {
-        let start = self.values.len();
-        let required = start
-            .checked_add(additional)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut capacity = self.capacity;
-        if additional != 0 {
-            materialize::reserve_vec(budget, &mut self.values, &mut capacity, required)?;
-        }
-        Ok((start, capacity))
-    }
-
     pub(super) fn push_shallow(
         &mut self,
         budget: &dyn Budget,
@@ -69,32 +51,6 @@ impl<T> Arena<T> {
         debug_assert_eq!(self.values.len(), index);
         self.values.push(value);
         Ok(index)
-    }
-
-    pub(super) fn push_tail_segment(
-        &mut self,
-        budget: &dyn Budget,
-        segment: &mut Segment,
-        make: impl FnOnce() -> T,
-    ) -> Result<(), CompilerError> {
-        let end = segment.end(budget)?;
-        if end != self.values.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        let next_len = segment
-            .len
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let index = self.push_shallow(budget, make)?;
-        debug_assert_eq!(index, end);
-        segment.len = next_len;
-        Ok(())
-    }
-
-    pub(super) fn pop_shallow(&mut self, budget: &dyn Budget) -> Result<Option<T>, CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(self.values.pop())
     }
 
     pub(super) fn segment_from(

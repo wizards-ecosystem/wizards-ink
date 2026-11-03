@@ -18,9 +18,8 @@ mod type_lowering;
 mod visibility;
 
 pub use builtins::{
-    Builtin, BuiltinBehavior, DeterminismRequirement, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES,
-    RESERVED_TYPE_NAMES, STD_EFFECTS, STD_MODULES, builtin_behavior, builtin_bounds,
-    builtin_cleanup_params, builtin_crosses_driver, builtin_determinism, builtin_effects,
+    Builtin, BuiltinBehavior, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES, STD_EFFECTS,
+    STD_MODULES, builtin_behavior, builtin_bounds, builtin_cleanup_params, builtin_effects,
     builtin_normal_cleanup_params, builtin_value_cleanup_params,
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};

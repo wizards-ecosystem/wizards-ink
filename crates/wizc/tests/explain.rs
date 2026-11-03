@@ -217,15 +217,6 @@ fn the_codes_that_matter_most_are_explained() {
         "inout-for-list",
         "inout-loop-pattern",
         "hole",
-        "nondeterministic-driver",
-        "nondeterministic-channel",
-        "deterministic-channel-unknown",
-        "deterministic-owner-unknown",
-        "deterministic-cleanup-unknown",
-        "deterministic-unknown",
-        "deterministic-termination",
-        "nondeterministic-scope",
-        "deterministic-effect",
         "opaque-copy-contract",
     ] {
         assert!(

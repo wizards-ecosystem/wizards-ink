@@ -32,46 +32,6 @@ fn carriable_paths_preserve_sorting_duplicates_and_exact_collection_bills() {
 }
 
 #[test]
-fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
-    let empty = world_with(&[]);
-    exact(1, 0, &false, |budget| {
-        empty.deterministically_forbidden_in(budget, "time")
-    });
-    let print = world_with(&[Builtin::Print]);
-    exact(3, 0, &false, |budget| {
-        print.deterministically_forbidden_in(budget, "io")
-    });
-    let time = world_with(&[Builtin::TimeNowMs]);
-    for (path, work, expected) in [
-        ("time", 13, true),
-        ("time.extra", 17, true),
-        ("timer", 17, false),
-        ("ti", 6, false),
-    ] {
-        exact(work, 0, &expected, |budget| {
-            time.deterministically_forbidden_in(budget, path)
-        });
-    }
-    let budget = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
-    for (path, expected) in [
-        ("", false),
-        ("time.", true),
-        ("time..extra", true),
-        ("time.\u{e9}", true),
-        ("time\u{e9}", false),
-        ("ti\u{e9}me", false),
-        ("ti\u{1f600}", false),
-        ("TIME", false),
-    ] {
-        assert_eq!(
-            time.deterministically_forbidden_in(&budget, path).unwrap(),
-            expected
-        );
-        assert_eq!(time.deterministically_forbidden(path), expected);
-    }
-}
-
-#[test]
 fn cancelled_world_queries_never_return_partial_success() {
     let world = world_with(&[Builtin::TimeNowMs]);
     let stopped = limited(12, 448);
@@ -82,10 +42,6 @@ fn cancelled_world_queries_never_return_partial_success() {
     );
     assert_eq!(
         world.carriable_effects_in(&stopped),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(
-        world.deterministically_forbidden_in(&stopped, "time"),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
@@ -114,20 +70,6 @@ fn cancelled_world_queries_never_return_partial_success() {
     );
     assert_eq!(paths.control.usage().work, 6);
     assert_eq!(paths.control.usage().storage, 96);
-    let forbidden = CancelAt {
-        control: limited(13, 0),
-        work: 13,
-        fired: Cell::new(false),
-    };
-    assert_eq!(
-        world.deterministically_forbidden_in(&forbidden, "time"),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(forbidden.control.usage().work, 13);
-    assert_eq!(
-        world.deterministically_forbidden_in(&limited(13, 0), "time"),
-        Ok(true)
-    );
 }
 
 #[test]

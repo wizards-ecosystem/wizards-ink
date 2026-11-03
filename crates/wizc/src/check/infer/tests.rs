@@ -517,10 +517,7 @@ fn deep_expression_continuations_restore_context_on_a_default_thread() {
                         else_branch: Some(literal),
                     }
                 }
-                _ => ExprKind::Scope {
-                    body: root,
-                    deterministic: false,
-                },
+                _ => ExprKind::Scope { body: root },
             };
             root = append_expr(&mut ast, kind);
             visits += 1;

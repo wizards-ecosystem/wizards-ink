@@ -198,7 +198,7 @@
     },
     "future-keywords": {
       "name": "keyword.other.future-reserved.wzi",
-      "match": "\\b(?:actor|shared|query|fip|component|requires|ensures|spec|deterministic)\\b"
+      "match": "\\b(?:actor|shared|query|fip|component|requires|ensures|spec)\\b"
     },
     "shut-keywords": {
       "name": "invalid.illegal.shut-keyword.wzi",

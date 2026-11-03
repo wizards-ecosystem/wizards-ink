@@ -2,228 +2,6 @@ use super::*;
 
 use crate::check::definitions::components;
 
-fn checked_nominal_shapes(
-    source: &str,
-    previous: Option<&InferenceArchive>,
-    counters: &InferenceCounters,
-) -> (crate::check::Checked, InferenceArchive) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
-    ])
-    .unwrap();
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let mut archive = None;
-    let checked = project::check_loaded_recording_afresh(
-        &budget,
-        &modules,
-        0,
-        None,
-        previous,
-        counters,
-        &mut archive,
-    )
-    .unwrap();
-    let checked = checked.prepare_publish(&budget, Ok(())).unwrap().publish();
-    assert!(
-        checked
-            .module_tables()
-            .iter()
-            .all(|tables| tables.diagnostics.is_empty()),
-        "{:?}",
-        checked
-            .module_tables()
-            .iter()
-            .flat_map(|tables| &tables.diagnostics)
-            .collect::<Vec<_>>()
-    );
-    let archive = archive.unwrap();
-    phase_archive_bills(&archive);
-    (checked, archive)
-}
-
-#[test]
-fn nominal_shape_components_reuse_actual_owners_and_shrink_to_bottom() {
-    fn rows(archive: &InferenceArchive) -> Vec<ShapeResult> {
-        archive
-            .shape_results(&CompilerControl::new(CompilerProfile::default()))
-            .unwrap()
-    }
-    fn same(left: &[ShapeResult], right: &[ShapeResult], name: &str) -> bool {
-        left.iter()
-            .find(|row| row.module == "main" && row.name == name)
-            .unwrap()
-            .identity
-            == right
-                .iter()
-                .find(|row| row.module == "main" && row.name == name)
-                .unwrap()
-                .identity
-    }
-    let original = "struct Seed { value: Int }\nstruct A { b: List<B>, seed: Seed }\nstruct B { a: List<A> }\nstruct Always { value: Channel<Int>, a: A }\nstruct User { value: Always }\nfn change() -> Int { 1 }\nfn main() {}\n";
-    let counters = InferenceCounters::default();
-    let (_, mut archive) = checked_nominal_shapes(original, None, &counters);
-    let mut old = rows(&archive);
-    for (next, expected, replaced) in [
-        (original.replace("{ 1 }", "{ 2 }"), 0, vec![]),
-        (
-            original.replace("value: Int", "value: Bool"),
-            1,
-            vec!["Seed"],
-        ),
-        (
-            original.replace("value: Int", "value: Channel<Int>"),
-            4,
-            vec!["Seed", "A", "B", "Always"],
-        ),
-        (original.to_owned(), 4, vec!["Seed", "A", "B", "Always"]),
-        (
-            format!("struct Before {{ value: Int }}\n{original}"),
-            1,
-            vec![],
-        ),
-        (
-            original.replace(
-                "b: List<B>, seed: Seed",
-                "b: List<B>, channel: Channel<Int>",
-            ),
-            3,
-            vec!["A", "B", "Always"],
-        ),
-        (
-            original.replace("b: List<B>, seed: Seed", "value: Int"),
-            3,
-            vec!["A", "B", "Always"],
-        ),
-    ] {
-        let before = counters.shape_executions.load(Ordering::Relaxed);
-        let (reused, next_archive) = checked_nominal_shapes(&next, Some(&archive), &counters);
-        let (fresh, _) = checked_nominal_shapes(&next, None, &InferenceCounters::default());
-        assert_eq!(reused.module_tables(), fresh.module_tables());
-        assert_eq!(reused.effects().fns, fresh.effects().fns);
-        assert_eq!(
-            counters.shape_executions.load(Ordering::Relaxed) - before,
-            expected
-        );
-        let new = rows(&next_archive);
-        for name in ["Seed", "A", "B", "Always", "User"] {
-            assert_eq!(same(&old, &new, name), !replaced.contains(&name), "{name}");
-        }
-        let a = next_archive
-            .shapes
-            .iter()
-            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == "A")
-            .unwrap();
-        assert_eq!(
-            a.formula.always,
-            next.contains("struct Seed { value: Channel<Int>")
-                || next.contains("channel: Channel<Int>")
-        );
-        archive = next_archive;
-        old = new;
-    }
-}
-
-#[test]
-fn displaced_nominal_owners_are_bounded_by_versions_and_explicit_clients() {
-    let source = |index| {
-        format!(
-            "struct Change {{ field{index}: Int }}\nstruct Keep {{ value: Bool }}\nfn main() {{}}\n"
-        )
-    };
-    let counters = InferenceCounters::default();
-    let (_, mut active) = checked_nominal_shapes(&source(0), None, &counters);
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let client = active.shape_results(&budget).unwrap();
-    let original = Arc::downgrade(
-        &client
-            .iter()
-            .find(|row| row.module == "main" && row.name == "Change")
-            .unwrap()
-            .identity
-            .result,
-    );
-    let mut spare: Option<InferenceArchive> = None;
-    let mut weak = Vec::new();
-    for edit in 1..=16 {
-        let (_, next) = checked_nominal_shapes(&source(edit), Some(&active), &counters);
-        if let Some(displaced) = spare.take() {
-            retire::finish(&budget, displaced, Ok(())).unwrap();
-        }
-        spare = Some(std::mem::replace(&mut active, next));
-        let owner = active
-            .shapes
-            .iter()
-            .find(|stored| {
-                stored.version.key.module == "main" && stored.version.key.name == "Change"
-            })
-            .unwrap();
-        weak.push(Arc::downgrade(owner));
-        for old in weak.iter().take(weak.len().saturating_sub(2)) {
-            assert!(old.upgrade().is_none());
-        }
-        assert!(original.upgrade().is_some());
-    }
-    retire::finish(&budget, client, Ok(())).unwrap();
-    assert!(original.upgrade().is_none());
-    retire::finish(&budget, active, Ok(())).unwrap();
-    retire::finish(&budget, spare, Ok(())).unwrap();
-    assert!(weak.iter().all(|owner| owner.upgrade().is_none()));
-}
-
-#[test]
-fn generic_nominal_shape_dependencies_rebind_and_remove_parameter_bits() {
-    let first = "struct Pick<A, B> { value: A }\nstruct Wrap<X, Y> { value: Pick<X, Y> }\nenum Node<T> { End, Next(Wrap<T, Int>, List<Node<T>>) }\nfn main() {}\n";
-    let second = first.replace("value: A", "value: B");
-    let counters = InferenceCounters::default();
-    let (_, old) = checked_nominal_shapes(first, None, &counters);
-    let before = counters.shape_executions.load(Ordering::Relaxed);
-    let (reused, new) = checked_nominal_shapes(&second, Some(&old), &counters);
-    let (fresh, _) = checked_nominal_shapes(&second, None, &InferenceCounters::default());
-    assert_eq!(reused.module_tables(), fresh.module_tables());
-    assert_eq!(reused.effects().fns, fresh.effects().fns);
-    assert_eq!(
-        counters.shape_executions.load(Ordering::Relaxed) - before,
-        3
-    );
-    for (name, params) in [("Pick", vec![1]), ("Wrap", vec![1]), ("Node", vec![])] {
-        let previous = old
-            .shapes
-            .iter()
-            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
-            .unwrap();
-        let current = new
-            .shapes
-            .iter()
-            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
-            .unwrap();
-        assert!(!Arc::ptr_eq(previous, current));
-        assert!(!current.formula.always);
-        assert_eq!(current.formula.params, params);
-    }
-    let shifted = format!("struct Before {{ value: Bool }}\n{second}");
-    let before = counters.shape_executions.load(Ordering::Relaxed);
-    let (reused, shifted_archive) = checked_nominal_shapes(&shifted, Some(&new), &counters);
-    let (fresh, _) = checked_nominal_shapes(&shifted, None, &InferenceCounters::default());
-    assert_eq!(reused.module_tables(), fresh.module_tables());
-    assert_eq!(
-        counters.shape_executions.load(Ordering::Relaxed) - before,
-        1
-    );
-    for name in ["Pick", "Wrap", "Node"] {
-        let previous = new
-            .shapes
-            .iter()
-            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
-            .unwrap();
-        let current = shifted_archive
-            .shapes
-            .iter()
-            .find(|stored| stored.version.key.module == "main" && stored.version.key.name == name)
-            .unwrap();
-        assert!(Arc::ptr_eq(previous, current));
-    }
-}
-
 #[test]
 fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
     let (modules, checked, unbound) = evaluation_fixture();
@@ -435,7 +213,7 @@ fn semantic_owner_increment_rejects_overflow_without_changing_the_count() {
 #[test]
 fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
     let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", include_str!("../../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi").to_owned()).unwrap(),
+        project::analyze_source("main", "main.wzi", include_str!("../../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi").to_owned()).unwrap(),
     ])
     .unwrap();
     let setup = CompilerControl::new(CompilerProfile::default());
@@ -459,26 +237,14 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
     assert_eq!(before.archives, 1);
     assert_eq!(before.assembly_world_anchors, 1);
     assert!(before.namespace_anchors > 0);
-    assert!(
-        before.inference_bodies > archive.bodies.len() as u64,
-        "determinism records own inference body handles too"
-    );
+    assert_eq!(before.inference_bodies, archive.bodies.len() as u64);
     assert_eq!(before.frozen_bodies, before.inference_bodies);
     assert_eq!(before.inference_retirement_bills, before.inference_bodies);
     assert_eq!(before.linearity_retirement_bills, before.linearity_results);
     assert_eq!(before.effect_retirement_bills, before.effect_results);
-    assert_eq!(before.reach_retirement_bills, before.reach_results);
-    assert_eq!(
-        before.determinism_retirement_bills,
-        before.determinism_results
-    );
     assert_eq!(
         before.projections,
-        before.inference_bodies
-            + before.linearity_results
-            + before.effect_results
-            + before.reach_results
-            + before.determinism_results
+        before.inference_bodies + before.linearity_results + before.effect_results
     );
     drop(checked);
     assert_eq!(world.strong_count(), 0);

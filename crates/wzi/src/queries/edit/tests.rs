@@ -744,8 +744,6 @@ pub fn other() -> Int {{ 7 }}
             assert_eq!(other.identity, first.identity);
             assert_eq!(other.linearity_identity, first.linearity_identity);
             assert_eq!(other.effect_identity, first.effect_identity);
-            assert_eq!(other.reach_identity, first.reach_identity);
-            assert_eq!(other.determinism_identity, first.determinism_identity);
         }
         assert_fresh(&workspace.service);
     }

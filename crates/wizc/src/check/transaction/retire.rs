@@ -185,11 +185,6 @@ impl<T: FixedRetirement + Retirement> Publication for T {
 pub(in crate::check) struct Transferred<T>(T);
 
 impl<T> Transferred<T> {
-    // The owner must already have its abnormal retirement admitted.
-    pub(in crate::check) fn from_owned(value: T) -> Self {
-        Self(value)
-    }
-
     pub(in crate::check) fn as_ref(&self) -> &T {
         &self.0
     }

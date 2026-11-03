@@ -1181,16 +1181,6 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
         active.semantic.effect_retirement_bills,
         active.semantic.effect_results
     );
-    assert!(active.semantic.reach_retirement_bills > 0);
-    assert_eq!(
-        active.semantic.reach_retirement_bills,
-        active.semantic.reach_results
-    );
-    assert!(active.semantic.determinism_retirement_bills > 0);
-    assert_eq!(
-        active.semantic.determinism_retirement_bills,
-        active.semantic.determinism_results
-    );
     assert!(active.semantic.initial_catalogs > 0);
     assert!(active.semantic.catalog_facts > 0);
     assert!(active.semantic.initial_catalog_versions > 0);
@@ -1216,11 +1206,6 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
     doubled.linearity_retirement_bills *= 2;
     doubled.effect_results *= 2;
     doubled.effect_retirement_bills *= 2;
-    doubled.reach_results *= 2;
-    doubled.reach_retirement_bills *= 2;
-    doubled.determinism_results *= 2;
-    doubled.determinism_retirement_bills *= 2;
-    doubled.shape_results *= 2;
     doubled.assembly_inputs *= 2;
     doubled.coordinate_data *= 2;
     doubled.identity_bindings *= 2;

@@ -198,20 +198,6 @@ pub(in crate::check) struct Rebinding<'budget> {
 }
 
 impl Rebinding<'_> {
-    pub(in crate::check) fn module_id(
-        &self,
-        source: crate::check::types::ModuleId,
-    ) -> Result<crate::check::types::ModuleId, CompilerError> {
-        self.budget.lookup(8)?;
-        let binding = self
-            .bindings
-            .modules
-            .get(&(source.0 as usize))
-            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        let target = u32::try_from(binding.target).map_err(|_| self.budget.overflow_error())?;
-        Ok(crate::check::types::ModuleId(target))
-    }
-
     pub(in crate::check) fn diagnostic_transferred(
         &self,
         value: &Diagnostic,

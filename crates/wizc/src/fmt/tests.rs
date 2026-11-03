@@ -245,14 +245,6 @@ fn the_formatter_writes_canonical_spacing() {
 }
 
 #[test]
-fn deterministic_scope_keeps_its_one_spelling() {
-    assert_eq!(
-        idempotent("fn f(){\nscope   deterministic{\n}\n}\n"),
-        "fn f() {\n    scope deterministic {}\n}\n"
-    );
-}
-
-#[test]
 fn parameter_patterns_round_trip() {
     assert_eq!(
         idempotent("fn f((x,y):(Int,Int),Pair(left:a,right:_):Pair) {\nx\n}\n"),

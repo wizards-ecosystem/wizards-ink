@@ -495,7 +495,6 @@ pub enum ExprKind {
     /// Every task spawned inside a scope finishes before it leaves.
     Scope {
         body: ExprId,
-        deterministic: bool,
     },
     List(Vec<ExprId>),
     MapLit(Vec<(ExprId, ExprId)>),

@@ -10,8 +10,8 @@ use crate::diagnostics::Diagnostic;
 use super::materialize;
 use super::resources::cleanup::PrepaidSequence;
 use super::type_lowering::report_error;
-use super::{DeterminismRequirement, World, builtin_determinism, builtin_effects};
 use super::{STD_MODULES, dotted_text, joined_text};
+use super::{World, builtin_effects};
 
 impl World {
     pub fn carriable_effects(&self) -> Vec<&'static str> {
@@ -23,19 +23,6 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<Vec<&'static str>, CompilerError> {
         self.carriable_effects_with(&Controlled(budget))
-    }
-
-    /// Whether an effect belongs to a builtin deterministic scopes forbid.
-    pub fn deterministically_forbidden(&self, path: &str) -> bool {
-        ordinary(self.deterministically_forbidden_with(&Ordinary, path))
-    }
-
-    pub(in crate::check) fn deterministically_forbidden_in(
-        &self,
-        budget: &dyn Budget,
-        path: &str,
-    ) -> Result<bool, CompilerError> {
-        self.deterministically_forbidden_with(&Controlled(budget), path)
     }
 
     /// A written `uses` clause, resolved against the declared effect forest.
@@ -146,31 +133,6 @@ impl World {
         Ok(paths.into_inner())
     }
 
-    fn deterministically_forbidden_with<M: Materializer>(
-        &self,
-        meter: &M,
-        path: &str,
-    ) -> Result<bool, M::Error> {
-        meter.work(1)?;
-        for index in 0..self.builtins.len() {
-            meter.work(2)?;
-            let kind = self.builtins[index].kind;
-            if builtin_determinism(kind) != DeterminismRequirement::Forbidden {
-                continue;
-            }
-            let effects = builtin_effects(kind);
-            for &owned in effects {
-                meter.work(1)?;
-                if meter.text_eq(path, owned)? || descendant(meter, path, owned)? {
-                    meter.poll()?;
-                    return Ok(true);
-                }
-            }
-        }
-        meter.poll()?;
-        Ok(false)
-    }
-
     fn resolve_effect_with<M: Producer>(
         &self,
         meter: &M,
@@ -201,18 +163,6 @@ impl World {
         }
         self.effects.lookup_with(meter, None, &text)
     }
-}
-
-fn descendant<M: Materializer>(meter: &M, path: &str, owned: &str) -> Result<bool, M::Error> {
-    meter.work(1)?;
-    let Some(prefix) = path.get(..owned.len()) else {
-        return Ok(false);
-    };
-    if !meter.text_eq(prefix, owned)? {
-        return Ok(false);
-    }
-    meter.work(2)?;
-    Ok(path.as_bytes().get(owned.len()) == Some(&b'.'))
 }
 
 #[cfg(test)]

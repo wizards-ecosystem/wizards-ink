@@ -55,14 +55,6 @@ impl FacetSet {
         self.insert_with(&Controlled(budget), value)
     }
 
-    pub(in crate::check::effects) fn contains_in(
-        &self,
-        budget: &dyn Budget,
-        value: BehaviorFacet,
-    ) -> Result<bool, CompilerError> {
-        self.contains_with(&Controlled(budget), value)
-    }
-
     pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;

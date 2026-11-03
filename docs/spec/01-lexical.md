@@ -190,7 +190,7 @@ outside the parameter mode in `handles: read List<Handle>`
 Claimed by recorded future designs (cannot be used as identifiers now):
 
 ```
-actor shared query fip component requires ensures spec deterministic
+actor shared query fip component requires ensures spec
 ```
 
 Shut permanently and reserved only to power a direct diagnostic:

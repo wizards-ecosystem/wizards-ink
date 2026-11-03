@@ -5,7 +5,7 @@ use crate::api::{
     AuthorityInScope, BindingOwnership, CleanupInScope, CleanupKind, CleanupObligation, FactState,
     OwnedBinding, OwnershipInScope, ProgramView, SuspensionAt, SuspensionState, module_id,
 };
-use crate::ast::{self, ExprId};
+use crate::ast::ExprId;
 use crate::check::linear::{self, ObservedOwnership};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::CompilerError;
@@ -23,8 +23,6 @@ const SUMMARY_UNKNOWN: &str =
     "a hole or unresolved code leaves the enclosing summary a known lower bound";
 const MAYBE_MOVED: &str = "a binding is moved on some paths only";
 const SUSPENSION_FREE: &str = "no enclosing context requires non-suspension";
-const SUSPENSION_DETERMINISTIC: &str =
-    "inside `scope deterministic`, suspension comes only from deterministic operations";
 
 #[derive(Clone, Copy)]
 struct Owner {
@@ -77,7 +75,7 @@ impl Projection<'_, '_> {
         };
         let authority = self.authority_in_scope(owner)?;
         let (ownership, cleanup) = self.ownership_in_scope(index, owner, offset)?;
-        let suspension = self.suspension_at(index, offset)?;
+        let suspension = self.suspension_at()?;
         Ok(PositionFacts {
             authority,
             cleanup,
@@ -218,30 +216,12 @@ impl Projection<'_, '_> {
         ))
     }
 
-    fn suspension_at(&self, index: usize, offset: u32) -> Result<SuspensionAt, CompilerError> {
+    fn suspension_at(&self) -> Result<SuspensionAt, CompilerError> {
         let meter = self.meter();
-        let mut deterministic = false;
-        for expr in &self.view.modules[index].ast().exprs {
-            meter.work(1)?;
-            if let ast::ExprKind::Scope {
-                deterministic: true,
-                ..
-            } = expr.kind
-                && expr.span.start < offset
-                && offset < expr.span.end
-            {
-                deterministic = true;
-                break;
-            }
-        }
         admit_aggregate_owner(meter)?;
         Ok(SuspensionAt {
             state: SuspensionState::Admissible,
-            reason: if deterministic {
-                SUSPENSION_DETERMINISTIC
-            } else {
-                SUSPENSION_FREE
-            },
+            reason: SUSPENSION_FREE,
         })
     }
 

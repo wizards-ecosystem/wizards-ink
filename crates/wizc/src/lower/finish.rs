@@ -211,7 +211,6 @@ impl Lowerer<'_, '_, '_> {
             }
             N::ScopeExpr => ExprKind::Scope {
                 body: children.next().expect("a scope body").expr(),
-                deterministic: self.scope_is_deterministic(node)?,
             },
             N::ClosureExpr => Self::closure_kind(children),
             N::TryExpr => ExprKind::Try(children.next().expect("a try operand").expr()),
@@ -664,17 +663,6 @@ impl Lowerer<'_, '_, '_> {
             span,
         )?;
         Ok(ExprKind::Spawn(closure))
-    }
-
-    fn scope_is_deterministic(&self, node: NodeId) -> Result<bool, CompilerError> {
-        let mut tokens = self.children(node)?;
-        while let Some(token) = tokens.next_token()? {
-            let text = token.span.text(self.source);
-            if self.spelled(text, "deterministic")? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     fn closure_kind(mut children: std::vec::Drain<'_, Built>) -> ExprKind {

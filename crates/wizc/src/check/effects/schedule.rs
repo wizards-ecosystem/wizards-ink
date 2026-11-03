@@ -26,10 +26,6 @@ enum Step<'statement> {
         position: Option<Position>,
         outer: FnEffects,
     },
-    Deterministic {
-        expr: ExprId,
-        outer: FnEffects,
-    },
 }
 
 struct Pending<'budget> {
@@ -148,12 +144,6 @@ impl<'budget> Walk<'budget> {
                         retire_effects(self.budget, found)?;
                     }
                 }
-                Step::Deterministic { expr, outer } => {
-                    let found = std::mem::replace(&mut self.effects, outer);
-                    self.check_deterministic_scope(expr, &found)?;
-                    self.effects.absorb_in(self.budget, &found)?;
-                    retire_effects(self.budget, found)?;
-                }
             }
         }
         pending.finish()?;
@@ -236,10 +226,7 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
-            ExprKind::Scope {
-                body,
-                deterministic,
-            } => self.schedule_scope(expr, *body, *deterministic, pending)?,
+            ExprKind::Scope { body } => pending.push_value(*body)?,
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(
                     elements
@@ -681,21 +668,6 @@ impl<'budget> Walk<'budget> {
             unreachable!("a spawn thunk is a closure")
         };
         self.schedule_closure(thunk, body, None, pending)
-    }
-
-    fn schedule_scope(
-        &mut self,
-        expr: ExprId,
-        body: ExprId,
-        deterministic: bool,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        if deterministic {
-            let inner = FnEffects::new_in(self.budget)?;
-            let outer = std::mem::replace(&mut self.effects, inner);
-            pending.push(|| Step::Deterministic { expr, outer })?;
-        }
-        pending.push_value(body)
     }
 
     fn schedule_map_entries(

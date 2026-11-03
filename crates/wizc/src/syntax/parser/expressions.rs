@@ -142,9 +142,6 @@ impl Parser<'_, '_, '_> {
             T::Scope => {
                 let mark = self.open()?;
                 self.advance()?;
-                if self.at(T::Reserved)? && self.spelled(self.current_text()?, "deterministic")? {
-                    self.advance()?;
-                }
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
             }
             T::Minus | T::Bang | T::Tilde => self.prefix_operator(work)?,

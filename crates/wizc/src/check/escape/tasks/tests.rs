@@ -20,13 +20,7 @@ fn deep_scopes() -> (ast::Module, ModuleTables, ExprId) {
         ExprKind::Int(crate::numeric::Exact::from_i64(0)),
     );
     for _ in 0..20_000 {
-        body = append(
-            &mut module,
-            ExprKind::Scope {
-                body,
-                deterministic: false,
-            },
-        );
+        body = append(&mut module, ExprKind::Scope { body });
     }
     let mut tables = ModuleTables::default();
     tables.bodies.insert(body, BodyInfo::default());

@@ -1,11 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::check::determinism::{BodyDiagnostics, ReachResult};
-use crate::check::effects::{BodyEffects, EffectAnalysis, FnEffects};
+use crate::check::effects::{BodyEffects, FnEffects};
 use crate::check::linear::{self, Definition};
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::types::{FnId, materialize::Controlled};
+use crate::check::types::FnId;
 use crate::check::world::World;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_vec};
@@ -13,42 +12,11 @@ use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 use super::components::{BindingContext, BodySite, Projection};
 use super::{
-    BodyEntry, InferenceArchive, InferenceCounters, RetainedSemanticOwners, body, count_owner,
-    identity, outline, rebind,
+    BodyEntry, InferenceArchive, InferenceCounters, RetainedSemanticOwners, count_owner, identity,
+    outline, rebind,
 };
 
 pub(super) type StoredLinear = StoredAnalysis<linear::ModuleOutput>;
-pub(super) type StoredReach = StoredAnalysis<ReachResult>;
-
-pub(in crate::check) struct ShapeFormula {
-    pub(in crate::check) always: bool,
-    pub(in crate::check) params: Vec<u32>,
-}
-
-impl Retirement for ShapeFormula {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.always as &dyn Retirement, &self.params])
-    }
-}
-
-pub(in crate::check) struct StoredShape {
-    pub(super) version: Arc<outline::Version>,
-    pub(in crate::check) formula: Arc<ShapeFormula>,
-    dependencies: Vec<(Arc<identity::Identity>, Arc<ShapeFormula>)>,
-}
-
-impl Retirement for StoredShape {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.version as &dyn Retirement,
-                &self.formula,
-                &self.dependencies,
-            ],
-        )
-    }
-}
 
 pub(super) struct StoredAnalysis<R> {
     result: Arc<R>,
@@ -262,132 +230,6 @@ impl Retirement for EffectReuse {
     }
 }
 
-pub(super) struct StoredDiagnostics {
-    result: Arc<BodyDiagnostics>,
-    bodies: Vec<(FnId, Arc<body::StoredBody>)>,
-    effects: Vec<(FnId, FnEffects)>,
-    projection: Projection,
-    module: usize,
-    retirement_work: u64,
-}
-
-impl StoredDiagnostics {
-    #[cfg(test)]
-    pub(super) fn fields(&self) -> [&dyn Retirement; 4] {
-        [
-            &self.result as &dyn Retirement,
-            &self.bodies,
-            &self.effects,
-            &self.projection,
-        ]
-    }
-
-    #[cfg(test)]
-    pub(super) fn captured_work(&self) -> u64 {
-        self.retirement_work
-    }
-
-    #[cfg(test)]
-    pub(super) fn result(&self) -> &Arc<BodyDiagnostics> {
-        &self.result
-    }
-
-    pub(super) fn retained_owners(
-        &self,
-        budget: &dyn Budget,
-        counts: &mut RetainedSemanticOwners,
-    ) -> Result<(), CompilerError> {
-        count_owner(budget, &mut counts.determinism_results)?;
-        count_owner(budget, &mut counts.determinism_retirement_bills)?;
-        self.projection.retained_owners(budget, counts)?;
-        for (_, body) in &self.bodies {
-            body.retained_owners(budget, counts)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn prepare(
-        budget: &dyn Budget,
-        site: BodySite<'_>,
-        result: BodyDiagnostics,
-        bodies: Vec<(FnId, Arc<body::StoredBody>)>,
-        effects: Vec<(FnId, FnEffects)>,
-    ) -> Result<(BodyDiagnostics, Arc<Self>), CompilerError> {
-        let (assembly, projection) = site.observed(budget, |rebinding| {
-            let assembly = result.rebound(rebinding)?;
-            for (_, summary) in &effects {
-                let copied = summary.rebound(rebinding)?;
-                retire::finish(budget, copied, Ok(()))?;
-            }
-            Ok(assembly)
-        })?;
-        let result = result_handle(budget, result)?;
-        let retirement_work = retire::prepare_frozen_work(
-            budget,
-            [&result as &dyn Retirement, &bodies, &effects, &projection],
-        )?;
-        let stored = sealed(budget, || Self {
-            result,
-            bodies,
-            effects,
-            projection,
-            module: site.module,
-            retirement_work,
-        })?;
-        Ok((assembly, stored))
-    }
-
-    fn reuse_copy(
-        &self,
-        rebinding: &rebind::Rebinding<'_>,
-        current: &InferenceArchive,
-        catalog: &outline::Catalog,
-        effects: &EffectAnalysis,
-        reaches: impl Fn(FnId) -> bool,
-    ) -> Result<Option<BodyDiagnostics>, CompilerError> {
-        let budget = rebinding.budget;
-        for (id, owner) in &self.bodies {
-            budget.work(1)?;
-            let id = rebinding.function_id(*id)?;
-            let key = &catalog.keys.functions[id.0 as usize];
-            let Some(index) = current.find_position(budget, key)? else {
-                return Ok(None);
-            };
-            if !Arc::ptr_eq(owner, &current.bodies[index].result) {
-                return Ok(None);
-            }
-        }
-        for (id, summary) in &self.effects {
-            budget.work(1)?;
-            let id = rebinding.function_id(*id)?;
-            let summary = summary.rebound(rebinding)?;
-            let same = summary.equal_with(&Controlled(budget), &effects.fns[id.0 as usize]);
-            let same = retire::finish(budget, summary, same)?;
-            if !same {
-                return Ok(None);
-            }
-        }
-        for (ids, expected) in [
-            (&self.result.reads.reach_true, true),
-            (&self.result.reads.reach_false, false),
-        ] {
-            for id in ids {
-                budget.work(1)?;
-                if reaches(rebinding.function_id(*id)?) != expected {
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(Some(self.result.rebound(rebinding)?))
-    }
-}
-
-impl Retirement for StoredDiagnostics {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, self.retirement_work)
-    }
-}
-
 pub(in crate::check) struct AnalysisPass<'world> {
     pub(in crate::check) context: BindingContext<'world>,
     pub(in crate::check) current: &'world mut InferenceArchive,
@@ -458,302 +300,6 @@ impl<'world> AnalysisPass<'world> {
         Ok(assembly)
     }
 
-    pub(in crate::check) fn shape_previous(
-        &self,
-        budget: &dyn Budget,
-        shape: usize,
-    ) -> Result<Option<Arc<StoredShape>>, CompilerError> {
-        let Some(previous) = self.previous else {
-            return Ok(None);
-        };
-        let key = self.shape_key(shape);
-        let mut low = 0;
-        let mut high = previous.shapes.len();
-        while low < high {
-            budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            if previous.shapes[middle].version.key.fingerprint < key.fingerprint {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        let mut matched = None;
-        while let Some(stored) = previous.shapes.get(low) {
-            budget.work(1)?;
-            if stored.version.key.fingerprint != key.fingerprint {
-                break;
-            }
-            if stored.version.key.same(budget, key)? {
-                if matched.is_some() {
-                    return Ok(None);
-                }
-                matched = Some(stored);
-            }
-            low += 1;
-        }
-        matched
-            .map(|stored| share_handle(budget, stored))
-            .transpose()
-    }
-
-    pub(in crate::check) fn shape_valid(
-        &self,
-        budget: &dyn Budget,
-        shape: usize,
-        stored: &StoredShape,
-        equal: impl Fn(usize, &ShapeFormula) -> Result<bool, CompilerError>,
-    ) -> Result<bool, CompilerError> {
-        let Some(current) = self.context.catalog.find(budget, self.shape_key(shape))? else {
-            return Ok(false);
-        };
-        if !stored.version.outline.same(budget, &current.outline)? {
-            return Ok(false);
-        }
-        for (key, formula) in &stored.dependencies {
-            budget.work(1)?;
-            let Some(current) = self.context.catalog.find(budget, key)? else {
-                return Ok(false);
-            };
-            let target = match key.kind {
-                identity::Kind::Struct => current.index as usize,
-                identity::Kind::Enum => self
-                    .context
-                    .world
-                    .structs
-                    .len()
-                    .checked_add(current.index as usize)
-                    .ok_or_else(|| budget.overflow_error())?,
-                _ => return Err(budget.stop_error(CompilerError::Invalidated)),
-            };
-            if !equal(target, formula)? {
-                return Ok(false);
-            }
-        }
-        budget.poll()?;
-        Ok(true)
-    }
-
-    pub(in crate::check) fn shape_formula(
-        budget: &dyn Budget,
-        always: bool,
-        params: Vec<u32>,
-    ) -> Result<Arc<ShapeFormula>, CompilerError> {
-        budget.nodes(2)?;
-        budget.storage(LOGICAL_SLOT_BYTES)?;
-        let record = RetirementPermit::new(budget, 2)?;
-        let handle = RetirementPermit::new(budget, 2)?;
-        Ok(handle
-            .create(|| {
-                Arc::new(
-                    record
-                        .create(|| ShapeFormula { always, params })
-                        .into_inner(),
-                )
-            })
-            .into_inner())
-    }
-
-    pub(in crate::check) fn shape_store(
-        &mut self,
-        budget: &dyn Budget,
-        shape: usize,
-        formula: Arc<ShapeFormula>,
-        dependencies: &[(usize, Arc<ShapeFormula>)],
-    ) -> Result<Arc<StoredShape>, CompilerError> {
-        let version = self
-            .context
-            .catalog
-            .find(budget, self.shape_key(shape))?
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let version = outline::Version::share(budget, version)?;
-        let mut copied = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut copied, &mut 0, dependencies.len())?;
-        for (id, formula) in dependencies {
-            budget.nodes(1)?;
-            let pair = RetirementPermit::new(budget, 1)?;
-            let key = identity::Identity::share(budget, self.shape_key(*id))?;
-            let formula = share_handle(budget, formula)?;
-            copied.push(pair.create(|| (key, formula)).into_inner());
-        }
-        budget.nodes(2)?;
-        budget.storage(LOGICAL_SLOT_BYTES)?;
-        let record = RetirementPermit::new(budget, 1)?;
-        let handle = RetirementPermit::new(budget, 2)?;
-        Ok(handle
-            .create(|| {
-                Arc::new(
-                    record
-                        .create(|| StoredShape {
-                            version,
-                            formula,
-                            dependencies: copied,
-                        })
-                        .into_inner(),
-                )
-            })
-            .into_inner())
-    }
-
-    pub(in crate::check) fn shapes_publish(
-        &mut self,
-        budget: &dyn Budget,
-        mut shapes: Vec<Arc<StoredShape>>,
-    ) -> Result<(), CompilerError> {
-        if !self.current.shapes.is_empty() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        budget.sort(shapes.len() as u64, 8)?;
-        budget.poll()?;
-        shapes.sort_unstable_by_key(|stored| stored.version.key.fingerprint);
-        let old = std::mem::replace(&mut self.current.shapes, shapes);
-        retire::finish(budget, old, Ok(()))
-    }
-
-    pub(in crate::check) fn shape_execute(&self) {
-        self.counters
-            .shape_executions
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(in crate::check) fn shape_reuse(&self) {
-        self.counters.shape_reuses.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(in crate::check) fn shape_iteration(&self) {
-        self.counters
-            .shape_iterations
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(in crate::check) fn shape_component(&self) {
-        self.counters
-            .shape_component_solves
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(in crate::check) fn diagnostics_execute(&self) {
-        self.counters
-            .determinism_executions
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub(in crate::check) fn diagnostics_load(
-        &mut self,
-        budget: &dyn Budget,
-        definition: Definition,
-        effects: &EffectAnalysis,
-        reaches: impl Fn(FnId) -> bool,
-    ) -> Result<Option<BodyDiagnostics>, CompilerError> {
-        let key = definition_key(self.context.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let Some(previous) = self.previous else {
-            return Ok(None);
-        };
-        let current = &self.current.bodies[position];
-        let Some(previous) = previous.unchanged_analysis(budget, key, current)? else {
-            return Ok(None);
-        };
-        let Some(stored) = &previous.determinism else {
-            return Ok(None);
-        };
-        // A message names a site by its source offset, which rebinding cannot rewrite.
-        if stored.result.reads.names_sites
-            && !stored
-                .projection
-                .same_coordinates(budget, self.context.coordinates)?
-        {
-            return Ok(None);
-        }
-        let copied =
-            self.context
-                .rebound(budget, &stored.projection, stored.module, |rebinding| {
-                    stored.reuse_copy(
-                        rebinding,
-                        self.current,
-                        self.context.catalog,
-                        effects,
-                        reaches,
-                    )
-                })?;
-        let Some(result) = copied else {
-            return Ok(None);
-        };
-        if result.is_some() {
-            self.current.bodies[position].determinism = Some(share_handle(budget, stored)?);
-            self.counters
-                .determinism_reuses
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        Ok(result)
-    }
-
-    pub(in crate::check) fn diagnostics_store(
-        &mut self,
-        budget: &dyn Budget,
-        definition: Definition,
-        summaries: &EffectAnalysis,
-        result: BodyDiagnostics,
-    ) -> Result<BodyDiagnostics, CompilerError> {
-        let key = definition_key(self.context.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let mut bodies = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut bodies, &mut 0, result.reads.bodies.len())?;
-        for id in &result.reads.bodies {
-            budget.work(1)?;
-            budget.nodes(1)?;
-            let owner = RetirementPermit::new(budget, 2)?;
-            let key = &self.context.catalog.keys.functions[id.0 as usize];
-            let index = self.current.required_position(budget, key)?;
-            let body = body::StoredBody::share(budget, &self.current.bodies[index].result)?;
-            bodies.push(owner.create(|| (*id, body)).into_inner());
-        }
-        let mut effects = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut effects, &mut 0, result.reads.effects.len())?;
-        for id in &result.reads.effects {
-            budget.work(1)?;
-            budget.nodes(2)?;
-            let owner = RetirementPermit::new(budget, 2)?;
-            let summary = summaries.fns[id.0 as usize].copy_in(budget)?;
-            effects.push(owner.create(|| (*id, summary)).into_inner());
-        }
-        let site = BodySite {
-            context: self.context,
-            module: definition_module(self.context.world, definition),
-            key,
-            span: self.current.bodies[position].span,
-        };
-        let (assembly, stored) = StoredDiagnostics::prepare(budget, site, result, bodies, effects)?;
-        self.current.bodies[position].determinism = Some(stored);
-        Ok(assembly)
-    }
-
-    pub(in crate::check) fn reach_body(
-        &mut self,
-        budget: &dyn Budget,
-        definition: Definition,
-        check: impl FnOnce() -> Result<ReachResult, CompilerError>,
-    ) -> Result<ReachResult, CompilerError> {
-        let AnalysisSite {
-            position,
-            previous,
-            site,
-        } = self.analysis_site(budget, definition)?;
-        let (assembly, stored) = StoredReach::reused_or_checked(
-            budget,
-            site,
-            previous.and_then(|previous| previous.reach.as_ref()),
-            ReachResult::rebound,
-            &AnalysisCounters {
-                reuses: &self.counters.reach_reuses,
-                executions: &self.counters.reach_executions,
-            },
-            check,
-        )?;
-        self.current.bodies[position].reach = Some(stored);
-        Ok(assembly)
-    }
-
     pub(in crate::check) fn linearity_body(
         &mut self,
         budget: &dyn Budget,
@@ -778,14 +324,6 @@ impl<'world> AnalysisPass<'world> {
         )?;
         self.current.bodies[position].linearity = Some(stored);
         Ok(assembly)
-    }
-
-    fn shape_key(&self, shape: usize) -> &Arc<identity::Identity> {
-        if shape < self.context.world.structs.len() {
-            &self.context.catalog.keys.structs[shape]
-        } else {
-            &self.context.catalog.keys.enums[shape - self.context.world.structs.len()]
-        }
     }
 
     fn analysis_site(
@@ -819,18 +357,6 @@ struct AnalysisSite<'world> {
     site: BodySite<'world>,
 }
 
-impl Retirement for Arc<ShapeFormula> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
-    }
-}
-
-impl Retirement for Arc<StoredShape> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
-    }
-}
-
 impl StoredLinear {
     pub(super) fn retained_owners(
         &self,
@@ -839,18 +365,6 @@ impl StoredLinear {
     ) -> Result<(), CompilerError> {
         count_owner(budget, &mut counts.linearity_results)?;
         count_owner(budget, &mut counts.linearity_retirement_bills)?;
-        self.projection.retained_owners(budget, counts)
-    }
-}
-
-impl StoredReach {
-    pub(super) fn retained_owners(
-        &self,
-        budget: &dyn Budget,
-        counts: &mut RetainedSemanticOwners,
-    ) -> Result<(), CompilerError> {
-        count_owner(budget, &mut counts.reach_results)?;
-        count_owner(budget, &mut counts.reach_retirement_bills)?;
         self.projection.retained_owners(budget, counts)
     }
 }
@@ -868,12 +382,6 @@ impl Retirement for Arc<linear::ModuleOutput> {
     }
 }
 
-impl Retirement for Arc<ReachResult> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
-    }
-}
-
 impl Retirement for Arc<BodyEffects> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
@@ -881,19 +389,6 @@ impl Retirement for Arc<BodyEffects> {
 }
 
 impl Retirement for Arc<StoredEffects> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
-    }
-}
-
-impl Retirement for Arc<BodyDiagnostics> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
-    }
-}
-
-impl Retirement for Arc<StoredDiagnostics> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)

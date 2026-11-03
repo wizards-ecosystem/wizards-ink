@@ -228,20 +228,9 @@ pub struct BuiltinBehavior {
     pub nonportable: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DeterminismRequirement {
-    Allowed,
-    OneDriverOwner,
-    OneChannelSender,
-    OneChannelReceiver,
-    Forbidden,
-}
-
 #[derive(Clone, Copy)]
 struct BuiltinMetadata {
     behavior: BuiltinBehavior,
-    determinism: DeterminismRequirement,
-    crosses_driver: bool,
     effects: &'static [&'static str],
     bounds: &'static [(u32, Trait)],
     cleanup_params: &'static [u32],
@@ -419,14 +408,6 @@ pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
     builtin_metadata(kind).behavior
 }
 
-pub fn builtin_determinism(kind: Builtin) -> DeterminismRequirement {
-    builtin_metadata(kind).determinism
-}
-
-pub fn builtin_crosses_driver(kind: Builtin) -> bool {
-    builtin_metadata(kind).crosses_driver
-}
-
 /// The primitive effects a builtin performs, whose names standard modules own.
 pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
     builtin_metadata(kind).effects
@@ -487,30 +468,19 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
 )]
 fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     use Builtin as B;
-    use DeterminismRequirement as D;
 
-    let local = |behavior, determinism, bounds, cleanup_params| BuiltinMetadata {
+    let local = |behavior, bounds, cleanup_params| BuiltinMetadata {
         behavior,
-        determinism,
-        crosses_driver: false,
         effects: &[],
         bounds,
         cleanup_params,
         normal_cleanup_params: cleanup_params,
     };
-    let pure = |bounds| local(BuiltinBehavior::default(), D::Allowed, bounds, &[]);
-    let pure_cleanup = |bounds, cleanup_params| {
-        local(
-            BuiltinBehavior::default(),
-            D::Allowed,
-            bounds,
-            cleanup_params,
-        )
-    };
-    let driver = |effects, behavior, determinism| BuiltinMetadata {
+    let pure = |bounds| local(BuiltinBehavior::default(), bounds, &[]);
+    let pure_cleanup =
+        |bounds, cleanup_params| local(BuiltinBehavior::default(), bounds, cleanup_params);
+    let driver = |effects, behavior| BuiltinMetadata {
         behavior,
-        determinism,
-        crosses_driver: true,
         effects,
         bounds: &[],
         cleanup_params: &[],
@@ -532,17 +502,15 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     };
 
     match kind {
-        B::Print | B::IoEprint => driver(&["io"], state, D::OneDriverOwner),
+        B::Print | B::IoEprint => driver(&["io"], state),
         B::FsReadText | B::FsReadBytes | B::FsExists | B::FsListDir => {
-            driver(&["fs.read"], state_nonportable, D::OneDriverOwner)
+            driver(&["fs.read"], state_nonportable)
         }
-        B::FsWriteText | B::FsWriteBytes => {
-            driver(&["fs.write"], state_nonportable, D::OneDriverOwner)
-        }
-        B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable, D::OneDriverOwner),
-        B::IoReadLine => driver(&["io"], state_suspend, D::OneDriverOwner),
-        B::TimeNowMs => driver(&["time"], state, D::Forbidden),
-        B::TimeSleepMs => driver(&["time"], state_suspend, D::Forbidden),
+        B::FsWriteText | B::FsWriteBytes => driver(&["fs.write"], state_nonportable),
+        B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable),
+        B::IoReadLine => driver(&["io"], state_suspend),
+        B::TimeNowMs => driver(&["time"], state),
+        B::TimeSleepMs => driver(&["time"], state_suspend),
         B::RandomInt | B::RandomFloat => driver(
             &["random"],
             BuiltinBehavior {
@@ -550,7 +518,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
                 nondeterministic: true,
                 ..BuiltinBehavior::default()
             },
-            D::Forbidden,
         ),
         B::Exit => driver(
             &["proc"],
@@ -558,21 +525,18 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
                 terminate: true,
                 ..BuiltinBehavior::default()
             },
-            D::Forbidden,
         ),
         B::TaskJoin => local(
             BuiltinBehavior {
                 suspend: true,
                 ..BuiltinBehavior::default()
             },
-            D::Allowed,
             &[],
             &[0],
         ),
-        B::ChanNew => local(state, D::Allowed, &[(0, Trait::Transfer)], &[]),
-        B::ChanSend => local(state_suspend, D::OneChannelSender, &[], &[0]),
-        B::ChanReceive => local(state_suspend, D::OneChannelReceiver, &[], &[0]),
-        B::ChanClose => local(state, D::OneChannelSender, &[], &[]),
+        B::ChanNew => local(state, &[(0, Trait::Transfer)], &[]),
+        B::ChanSend | B::ChanReceive => local(state_suspend, &[], &[0]),
+        B::ChanClose => local(state, &[], &[]),
         B::ListSort
         | B::HeapNew
         | B::HeapPush
