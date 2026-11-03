@@ -21,7 +21,7 @@ use eval::{Interp, Signal};
 use value::{Value, WzList};
 
 /// What the tree-walker says when it meets something only the VM implements.
-pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
+pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM";
 
 /// How many frames to print at each end of a long stack trace.
 const TRACE_ENDS: usize = 8;

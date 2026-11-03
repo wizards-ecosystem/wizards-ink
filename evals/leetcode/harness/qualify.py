@@ -36,7 +36,7 @@ SEEDS = {
     704: {"go": ["binarySearch"], "rs": ["binary_search"]},
     973: {"go": ["closest"], "rs": ["closest"]},
 }
-ROUTES = ("wizzy", "wizzy-tree", "python", "go", "rust")
+ROUTES = ("wizzy", "python", "go", "rust")
 
 
 def camel(name):
@@ -242,13 +242,12 @@ def catalogue_result(path, current, inputs=None):
         if row.get("outcome") == "pass":
             steps = row["steps"]
             if (any(not successful(steps[key]) or steps[key].get("protocol_error")
-                    for key in ("fmt", "check", "test_vm", "test_tw"))
+                    for key in ("fmt", "check", "test_vm"))
                     or any(item["severity"] in ("error", "warning") for item in run_suite.parse_diagnostics(steps["check"]))):
                 raise ValueError("catalogue pass disagrees with retained check outcomes")
-            vm, tree = (run_suite.parse_tests(steps[key]) for key in ("test_vm", "test_tw"))
-            if (not vm or vm != tree or not all(item["passed"] for item in vm)
-                    or steps["test_vm"]["stderr"] != steps["test_tw"]["stderr"]):
-                raise ValueError("catalogue pass disagrees with retained backend tests")
+            tests = run_suite.parse_tests(steps["test_vm"])
+            if not tests or not all(item["passed"] for item in tests):
+                raise ValueError("catalogue pass disagrees with retained tests")
     return record
 
 
@@ -489,7 +488,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path, inp
             "Source complexity and ownership are argued; allocation rows are tested at the bound binaries and populations.",
             "Readability scores are independent source judgments, not a human reader study.",
             "Process seconds are contended development observations, not a ranking.",
-            "currentVerification records each full-catalogue outcome at 120 seconds; only pass establishes formatting, warning-free checking and every test block on both backends.",
+            "currentVerification records each full-catalogue outcome at 120 seconds; only pass establishes formatting, warning-free checking and every test block on the VM.",
             "Each run names the compiler inputs it was built from and any file in which they differ from the tree this record was built in; an integration-test file is not part of the wzi binary.",
         ],
     }

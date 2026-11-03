@@ -75,10 +75,7 @@ fn agree(
                 assert!(walked.stderr.is_empty());
                 let failure = walked.outcome.failure_detail.unwrap();
                 assert_eq!(failure.cause, FailureCause::Panic);
-                assert_eq!(
-                    failure.message,
-                    "structured concurrency needs the bytecode VM: drop `--tree-walk`"
-                );
+                assert_eq!(failure.message, wizc::interp::VM_ONLY);
                 assert_eq!(
                     &source[failure.span.start as usize..failure.span.end as usize],
                     "channel(0)"

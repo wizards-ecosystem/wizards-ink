@@ -6,7 +6,7 @@ import sys
 
 from evidence import DEFAULT_WZI, SUITE, compiler_identity, markdown, provenance, run, sha256, stamp, successful, tree_identity, write_json
 
-SCHEMA = 2
+SCHEMA = 3
 PASS = {"kind": "tests-pass", "fmt": "canonical"}
 
 
@@ -76,7 +76,7 @@ def validate_expectation(expectation):
 def examine(wzi, path, timeout, expectation=None):
     expectation = validate_expectation(dict(expectation or PASS))
     rec = {"file": path.name, "dir": path.parent.name, "source_sha256": sha256(path), "expectation": expectation,
-           "steps": {}, "divergence": None, "any_panic": False, "any_timeout": False, "test_count": 0, "tests_failed": []}
+           "steps": {}, "any_panic": False, "any_timeout": False, "test_count": 0, "tests_failed": []}
     if expectation["kind"] == "manual-review":
         rec["outcome"] = "manual-review"
         return rec
@@ -88,11 +88,7 @@ def examine(wzi, path, timeout, expectation=None):
         check["protocol_error"] = "deny-warnings check succeeded while reporting errors or warnings"
     if expectation["kind"] == "tests-pass" and successful(check) and not check.get("protocol_error"):
         steps["test_vm"] = parsed_step([wzi, "test", "--json", path], timeout, parse_tests)
-        steps["test_tw"] = parsed_step([wzi, "test", "--tree-walk", "--json", path], timeout, parse_tests)
-        vm, tw = steps["test_vm"], steps["test_tw"]
-        if "parsed" in vm and "parsed" in tw:
-            rec["divergence"] = vm["parsed"] != tw["parsed"] or vm["exit"] != tw["exit"] or vm["stderr"] != tw["stderr"]
-        tests = vm.get("parsed", [])
+        tests = steps["test_vm"].get("parsed", [])
         rec["test_count"] = len(tests)
         rec["tests_failed"] = [{"index": index, "test": row["test"]} for index, row in enumerate(tests) if not row["passed"]]
     rec["any_panic"] = any(step["panic"] for step in steps.values())
@@ -113,11 +109,9 @@ def examine(wzi, path, timeout, expectation=None):
         outcome = "expected-rejection" if check["exit"] == 1 and codes == sorted(expectation["codes"]) else "unexpected-check-result"
     elif not successful(check):
         outcome = "check-failed"
-    elif rec["divergence"]:
-        outcome = "backend-divergence"
     elif not rec["test_count"]:
         outcome = "no-tests"
-    elif any(not successful(steps[name]) or any(not row["passed"] for row in steps[name].get("parsed", [])) for name in ("test_vm", "test_tw")):
+    elif not successful(steps["test_vm"]) or rec["tests_failed"]:
         outcome = "tests-failed"
     else:
         outcome = "pass"

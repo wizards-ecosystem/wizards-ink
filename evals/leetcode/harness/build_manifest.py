@@ -188,7 +188,7 @@ def load_observations(paths, compiler_sha):
     observations = []
     for path in paths:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        if payload.get("tag") != "WZAUDIT" or payload.get("schema") != 2 or any(payload.get(key) is not True for key in ("complete", "binary_stable", "compiler_inputs_stable")):
+        if payload.get("tag") != "WZAUDIT" or payload.get("schema") not in (2, 3) or any(payload.get(key) is not True for key in ("complete", "binary_stable", "compiler_inputs_stable")):
             raise ValueError(f"run is historical, incomplete or has changed inputs: {path}")
         timeout = payload.get("timeout")
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:

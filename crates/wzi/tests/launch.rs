@@ -47,16 +47,11 @@ fn program(name: &str, source: &str) -> PathBuf {
 }
 
 #[test]
-fn a_capability_entry_runs_on_both_backends() {
-    let dir = program("both", ROOT);
-    for flags in [
-        vec!["run", "main.wzi"],
-        vec!["run", "main.wzi", "--tree-walk"],
-    ] {
-        let ran = wzi(&dir, &flags);
-        assert!(ran.status.success(), "{}", combined_output(&ran));
-        assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
-    }
+fn a_capability_entry_runs() {
+    let dir = program("entry", ROOT);
+    let ran = wzi(&dir, &["run", "main.wzi"]);
+    assert!(ran.status.success(), "{}", combined_output(&ran));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -83,7 +78,6 @@ fn a_refused_launch_never_reaches_the_guest() {
     for flags in [
         vec!["run", "main.wzi", "--deny-all"],
         vec!["run", "main.wzi", "--allow", "fs.read"],
-        vec!["run", "main.wzi", "--tree-walk", "--deny-all"],
     ] {
         let refused = wzi(&dir, &flags);
         assert!(

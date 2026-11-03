@@ -30,8 +30,6 @@ pub(super) struct TestRun {
     /// Grant nothing at all
     #[arg(long)]
     deny_all: bool,
-    #[arg(long)]
-    tree_walk: bool,
     /// Run only the tests whose name contains this
     #[arg(long)]
     filter: Option<String>,
@@ -41,10 +39,10 @@ pub(super) struct TestRun {
     #[arg(long)]
     json: bool,
     /// Report VM instructions, branches and compiler-declared failure paths
-    #[arg(long, conflicts_with = "tree_walk")]
+    #[arg(long)]
     coverage: bool,
     /// Run fresh simulated single-fault cases and independently replay them
-    #[arg(long, conflicts_with = "tree_walk")]
+    #[arg(long)]
     fault_matrix: bool,
     /// Initial simulation world JSON for the fault matrix
     #[arg(long, requires = "fault_matrix")]
@@ -124,7 +122,8 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     };
     let outcome = match &observations {
         Some(observed) => &observed.outcome,
-        None => &unobserved_outcome(run, &analyzed, &units, seed, profile)?,
+        None => &wizc::vm::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
+            .map_err(|error| execution_preparation(error.to_string()))?,
     };
     let complete = observations.as_ref().is_none_or(observations_complete);
     if run.json {
@@ -237,22 +236,6 @@ fn execution_preparation(message: String) -> Failure {
         code: "execution-preparation",
         message,
     }
-}
-
-fn unobserved_outcome(
-    run: &TestRun,
-    analyzed: &Analyzed,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    profile: ExecutionProfile,
-) -> Result<TestOutcome, Failure> {
-    let filter = run.filter.as_deref();
-    let outcome = if run.tree_walk {
-        interp::run_tests_with_profile(&analyzed.checked, units, seed, filter, profile)
-    } else {
-        wizc::vm::run_tests_with_profile(&analyzed.checked, units, seed, filter, profile)
-    };
-    outcome.map_err(|error| execution_preparation(error.to_string()))
 }
 
 fn observations_complete(observed: &ObservedTestOutcome) -> bool {

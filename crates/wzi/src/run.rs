@@ -2,17 +2,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
-use wizc::interp;
-use wizc::interp::{ModuleUnit, RunOutcome};
-use wizc::runtime::RuntimeDriver;
+use wizc::interp::RunOutcome;
 
 use super::{
     Analyzed, ExecutionArgs, Format, analyze, fail, observations, output, report_clean, units,
 };
 
 pub(super) struct RunSettings<'directory> {
-    pub(super) tree_walk: bool,
     pub(super) seed: Option<u64>,
     pub(super) execution: ExecutionArgs,
     pub(super) observation_directory: Option<&'directory Path>,
@@ -26,7 +22,6 @@ pub(super) fn run(
     settings: RunSettings<'_>,
 ) -> ExitCode {
     let RunSettings {
-        tree_walk,
         seed,
         execution,
         observation_directory,
@@ -84,30 +79,31 @@ pub(super) fn run(
             use wizc::runtime::observations::{Backend, Collector, Limits, ObservedDriver, Timing};
             let collector = Collector::new(
                 &units,
-                if tree_walk {
-                    Backend::TreeWalk
-                } else {
-                    Backend::Vm
-                },
+                Backend::Vm,
                 seed,
                 profile,
                 Timing::Monotonic,
                 Limits::default(),
             );
             let mut observed = ObservedDriver::new(&mut driver, collector);
-            let outcome = run_main(
-                &analyzed,
+            let outcome = wizc::vm::run_main_with_profile(
+                &analyzed.checked,
                 &units,
                 &launch,
                 &mut observed,
                 profile,
-                tree_walk,
             );
             observed.collector.finish(&outcome);
             observation_error = destination.publish(&observed.collector).err();
             outcome
         } else {
-            run_main(&analyzed, &units, &launch, &mut driver, profile, tree_walk)
+            wizc::vm::run_main_with_profile(
+                &analyzed.checked,
+                &units,
+                &launch,
+                &mut driver,
+                profile,
+            )
         }
     };
     report_outcome(&analyzed, &outcome, seed, observation_error.as_ref())
@@ -182,21 +178,6 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
             missing.join(", "),
             allow_flags(&missing)
         )),
-    }
-}
-
-fn run_main(
-    analyzed: &Analyzed,
-    units: &[ModuleUnit<'_>],
-    launch: &Launch,
-    driver: &mut dyn RuntimeDriver,
-    profile: ExecutionProfile,
-    tree_walk: bool,
-) -> RunOutcome {
-    if tree_walk {
-        interp::run_main_with_profile(&analyzed.checked, units, launch, driver, profile)
-    } else {
-        wizc::vm::run_main_with_profile(&analyzed.checked, units, launch, driver, profile)
     }
 }
 

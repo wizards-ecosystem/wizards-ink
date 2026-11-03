@@ -708,7 +708,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
                                "wire_integers": len(row["numbers"]),
                                "scalar_lengths": list(map(len, family_oracle(family).decode_input(row["numbers"])))} for row in chosen]
         record["records"].append(entry)
-        for language, command in [*commands.items(), ("wizzy-tree", [wzi["binary"]["path"], "run", source / "main.wzi", "--tree-walk", "--", path])]:
+        for language, command in commands.items():
             result = run(command, timeout)
             assessment = None
             error = None
@@ -808,7 +808,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
         } for language in commands}
         entry["outcome"] = "pass-original-and-explicit-extensions"
         write_json(output, record)
-        print(f"LC{number}: checked {len(chosen)} cases across four languages and independent tree path", flush=True)
+        print(f"LC{number}: checked {len(chosen)} cases across four languages", flush=True)
     record["source_stable"] = sources == check_drivers(contract, family) and inputs == input_bindings(family)
     record["tools_stable"] = stable_tools(builds["tools"]) and sha256(wzi["binary"]["path"]) == wzi["binary"]["sha256"]
     record["compiler_inputs_stable"] = wzi["compiler_inputs"] == compiler_identity()

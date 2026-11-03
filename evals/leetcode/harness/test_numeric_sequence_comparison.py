@@ -422,9 +422,8 @@ class RunnerBoundaries(unittest.TestCase):
             self.assertEqual(entry["native_diagnostic"]["outcome"], "refused")
             self.assertIsNone(entry["native_diagnostic"]["metrics"])
             self.assertIn("full-domain native qualification pending", entry["native_diagnostic"]["requirement_class"])
-            self.assertEqual(len(entry["correctness"]), 5)
+            self.assertEqual(len(entry["correctness"]), 4)
             self.assertEqual(len(entry["allocations"]), 4)
-            self.assertTrue(any("--tree-walk" in command for command in commands))
             artifact = entry["native_diagnostic"]["process"]["stdout_artifact"]
             self.assertEqual(Path(artifact["path"]).read_text(), "partial native diagnostic")
 

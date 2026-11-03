@@ -151,7 +151,7 @@ class QualificationTests(unittest.TestCase):
 
     def make_catalogue(self):
         tests = json.dumps([dict(test="two positions", passed=True, output="", report=None)])
-        return dict(tag="WZAUDIT", schema=2, complete=True, binary_stable=True, compiler_inputs_stable=True, timeout=120,
+        return dict(tag="WZAUDIT", schema=3, complete=True, binary_stable=True, compiler_inputs_stable=True, timeout=120,
             stamp="2026-10-23-new-candidate", provenance=dict(source_binding="built-from-recorded-inputs",
                 build=process(), compiler_inputs=self.identity),
             harness={"files": [{"file": path.relative_to(self.root).as_posix(), "sha256": evidence.sha256(path)}
@@ -159,7 +159,7 @@ class QualificationTests(unittest.TestCase):
             selection=["problems/" + self.source.name], records=[dict(file=self.source.name, dir="problems",
                 source_stable=True, source_sha256=evidence.sha256(self.source), outcome="pass",
                 expectation={"kind": "tests-pass", "fmt": "canonical"},
-                steps=dict(fmt=process(), check=process("[]"), test_vm=process(tests), test_tw=process(tests)))])
+                steps=dict(fmt=process(), check=process("[]"), test_vm=process(tests)))])
 
     def build(self):
         return qualify.build([("arrays", self.run_path)], self.previous_path, self.reviews_path,
@@ -270,7 +270,7 @@ class QualificationTests(unittest.TestCase):
             lambda x: x["provenance"].update(source_binding="unattested"),
             lambda x: x["provenance"].update(compiler_inputs=self.old_identity),
             lambda x: x["records"][0].update(source_sha256="old"),
-            lambda x: x["records"][0]["steps"]["test_tw"].update(stdout="[]"),
+            lambda x: x["records"][0]["steps"]["test_vm"].update(stdout="[]"),
         ):
             candidate = copy.deepcopy(self.catalogue)
             mutate(candidate)

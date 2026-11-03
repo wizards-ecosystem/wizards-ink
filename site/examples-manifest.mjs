@@ -1,9 +1,9 @@
 export const runnableExamples = [
-  { name: "intro", treeWalk: true },
-  { name: "authority", treeWalk: true },
-  { name: "concurrency", treeWalk: false },
-  { name: "resources", treeWalk: true },
-  { name: "query_target", treeWalk: true },
+  { name: "intro" },
+  { name: "authority" },
+  { name: "concurrency" },
+  { name: "resources" },
+  { name: "query_target" },
 ];
 
 export const diagnosticExamples = [

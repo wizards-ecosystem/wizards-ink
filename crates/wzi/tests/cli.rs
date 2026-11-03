@@ -576,17 +576,15 @@ fn an_entry_error_is_host_stderr_not_a_guest_exit() {
         ),
     )
     .expect("write");
-    for args in [&["run"][..], &["run", "--tree-walk"][..]] {
-        let output = wzi(&root, args);
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{}",
-            combined_output(&output)
-        );
-        assert!(output.stdout.is_empty(), "{}", combined_output(&output));
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "guest:problem");
-    }
+    let output = wzi(&root, &["run"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+    assert!(output.stdout.is_empty(), "{}", combined_output(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "guest:problem");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -696,16 +694,14 @@ fn warnings_go_to_stderr_unless_the_report_is_the_product() {
         "import std.fs as fs\n\nfn answer() -> Int {\n    42\n}\n\nfn main() uses io {\n    print(\"{answer()}\")\n}\n\ntest \"answer\" {\n    assert answer() == 42\n}\n",
     )
     .expect("write");
-    for args in [&["run"][..], &["run", "--tree-walk"][..]] {
-        let output = wzi(&root, args);
-        assert!(output.status.success(), "{}", combined_output(&output));
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("redundant-import-alias"),
-            "{}",
-            combined_output(&output)
-        );
-    }
+    let output = wzi(&root, &["run"]);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("redundant-import-alias"),
+        "{}",
+        combined_output(&output)
+    );
     let tested = wzi(&root, &["test"]);
     assert!(tested.status.success(), "{}", combined_output(&tested));
     assert!(!String::from_utf8_lossy(&tested.stdout).contains("redundant-import-alias"));
@@ -1899,27 +1895,14 @@ fn constant_callables_and_inout_slots_report_their_rows() {
         assert_eq!(manifest["program"]["inferred"][0]["effect"], "io");
         assert_eq!(manifest["full_authority"], false);
 
-        for flags in [
-            vec!["run", "--deny-all"],
-            vec!["run", "--tree-walk", "--deny-all"],
-        ] {
-            let refused = wzi(&root, &flags);
-            assert!(
-                !refused.status.success(),
-                "{flags:?}: {}",
-                combined_output(&refused)
-            );
-            assert!(
-                refused.stdout.is_empty(),
-                "{flags:?}: {}",
-                combined_output(&refused)
-            );
-            assert!(
-                combined_output(&refused).contains("which you did not allow"),
-                "{flags:?}: {}",
-                combined_output(&refused)
-            );
-        }
+        let refused = wzi(&root, &["run", "--deny-all"]);
+        assert!(!refused.status.success(), "{}", combined_output(&refused));
+        assert!(refused.stdout.is_empty(), "{}", combined_output(&refused));
+        assert!(
+            combined_output(&refused).contains("which you did not allow"),
+            "{}",
+            combined_output(&refused)
+        );
         if test {
             let refused = wzi(&root, &["test", "--deny-all"]);
             assert_eq!(

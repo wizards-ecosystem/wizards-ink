@@ -245,11 +245,6 @@ enum Command {
         /// Grant nothing at all
         #[arg(long)]
         deny_all: bool,
-        /// Use the tree-walking interpreter instead of the bytecode VM. The
-        /// two are gated to produce identical output; this selects the
-        /// reference one.
-        #[arg(long)]
-        tree_walk: bool,
         /// Program arguments, after `--` (read via std.env)
         #[arg(last = true)]
         args: Vec<String>,
@@ -420,7 +415,6 @@ fn main() -> ExitCode {
             seed,
             allow,
             deny_all,
-            tree_walk,
             args,
             execution,
             observations,
@@ -430,7 +424,6 @@ fn main() -> ExitCode {
             &allow,
             deny_all,
             RunSettings {
-                tree_walk,
                 seed,
                 execution,
                 observation_directory: observations.as_deref(),

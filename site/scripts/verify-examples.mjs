@@ -74,15 +74,11 @@ try {
     run(["check", "--deny-warnings", relativeSource]);
     run(["test", source], 0, executionCwd);
     const wanted = await expected(`expected/${example.name}.stdout`);
-    const vm = run(["run", source], 0, executionCwd).stdout;
-    equal(vm, wanted, `${example.name} VM stdout`);
-    if (example.treeWalk) {
-      equal(
-        run(["run", "--tree-walk", source], 0, executionCwd).stdout,
-        vm,
-        `${example.name} backend stdout`,
-      );
-    }
+    equal(
+      run(["run", source], 0, executionCwd).stdout,
+      wanted,
+      `${example.name} stdout`,
+    );
   }
 
   for (const example of diagnosticExamples) {

@@ -91,32 +91,6 @@ fn run_option_writes_reports_without_changing_guest_streams_or_overwriting_artif
 }
 
 #[test]
-fn tree_walker_writes_host_only_report_and_keeps_vm_only_refusal() {
-    let f = Fixture::new("fn main() uses io { print(\"tree guest\") }");
-    let plain = f.run(&["run", "main.wzi", "--tree-walk"]);
-    let observed = f.run(&["run", "main.wzi", "--tree-walk", "--observations", "report"]);
-    assert!(observed.status.success());
-    assert_eq!(observed.stdout, plain.stdout);
-    assert_eq!(observed.stderr, plain.stderr);
-    let report = f.report("report");
-    assert_eq!(report["backend"], "treeWalk");
-    assert_eq!(report["supported"], serde_json::json!(["hostCallbacks"]));
-    assert!(
-        report["unsupported"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("parking"))
-    );
-    let concurrency = Fixture::new(include_str!(
-        "../../wizc/tests/fixtures/embedded/programs/runtime_observations/join_ready_and_pending.wzi"
-    ));
-    let refused = concurrency.run(&["run", "main.wzi", "--tree-walk", "--observations", "report"]);
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains(wizc::interp::VM_ONLY));
-    assert_eq!(concurrency.report("report")["guest"]["code"], 1);
-}
-
-#[test]
 fn guest_panic_cancellation_and_resource_refusal_still_publish_typed_outcomes() {
     for (source, kind, options) in [
         ("fn main() { panic(\"guest failure\") }", "panic", vec![]),

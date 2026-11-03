@@ -220,17 +220,6 @@ fn matrix_names_uncovered_failures_unexercised_sites_and_a_reproducible_seed() {
         .expect("the reported seed");
     let again = fixture.run(&["test", "main.wzi", "--fault-matrix", "--seed", seed]);
     assert_eq!(first.stdout, again.stdout);
-
-    for flag in ["--coverage", "--fault-matrix"] {
-        let refused = fixture.run(&["test", "main.wzi", "--tree-walk", flag, "--json"]);
-        assert!(!refused.status.success());
-        assert!(refused.stdout.is_empty());
-        let message = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            message.contains("--tree-walk") && message.contains(flag),
-            "{message}"
-        );
-    }
 }
 
 #[test]
@@ -312,7 +301,6 @@ fn simulation_flags_and_unknown_or_duplicate_world_fields_are_refused_before_gue
         "../../wizc/tests/fixtures/embedded/programs/coverage/fault_occurrences.wzi"
     ));
     for args in [
-        vec!["test", "main.wzi", "--tree-walk", "--coverage"],
         vec!["test", "main.wzi", "--simulation", "world.json"],
         vec!["test", "main.wzi", "--matrix-steps-per-phase", "1"],
     ] {

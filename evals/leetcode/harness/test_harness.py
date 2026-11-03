@@ -49,20 +49,8 @@ class ProtocolTests(unittest.TestCase):
                 record = run_suite.examine("wzi", path, 1, expectation)
                 return record, runner.call_count
 
-    def test_output_only_difference_is_a_divergence(self):
-        record, calls = self.examine([result(), result("[]"), result(tests(("same", True, "one"))), result(tests(("same", True, "two")))])
-        self.assertEqual(calls, 4)
-        self.assertEqual(record["outcome"], "backend-divergence")
-        self.assertIn("one", record["steps"]["test_vm"]["stdout"])
-
-    def test_failure_reports_are_part_of_backend_comparison(self):
-        vm = tests(("a", False, ""))
-        tw = vm.replace("failed", "different failure")
-        record, _ = self.examine([result(), result("[]"), result(vm, 1), result(tw, 1)])
-        self.assertEqual(record["outcome"], "backend-divergence")
-
     def test_no_test_rows_is_never_a_pass(self):
-        record, _ = self.examine([result(), result("[]"), result("[]"), result("[]")])
+        record, _ = self.examine([result(), result("[]"), result("[]")])
         self.assertEqual(record["outcome"], "no-tests")
 
     def test_expected_diagnostic_does_not_execute_an_invalid_program(self):

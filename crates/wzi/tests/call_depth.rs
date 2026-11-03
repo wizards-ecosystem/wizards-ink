@@ -48,81 +48,70 @@ fn text(output: &Output) -> String {
 #[test]
 fn run_forwards_finite_profiles_and_preserves_the_explicit_default() {
     let fixture = Fixture::new();
-    for tree in [false, true] {
-        let mut args = vec!["run", "main.wzi"];
-        if tree {
-            args.push("--tree-walk");
+    let mut args = vec!["run", "main.wzi"];
+    for maximum in ["0", "1", "2"] {
+        let mut configured = args.clone();
+        configured.extend(["--max-call-depth", maximum]);
+        let output = fixture.run(&configured);
+        if maximum == "2" {
+            assert!(output.status.success(), "{}", text(&output));
+            assert_eq!(output.stdout, b"leaf\nleaf\n");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+            assert!(output.stdout.is_empty());
+            let attempted = if maximum == "0" { 1 } else { 2 };
+            assert!(text(&output).starts_with(&format!(
+                "resource limit reached: guest-call-depth (limit {maximum}, attempted {attempted})"
+            )));
         }
-        for maximum in ["0", "1", "2"] {
-            let mut configured = args.clone();
-            configured.extend(["--max-call-depth", maximum]);
-            let output = fixture.run(&configured);
-            if maximum == "2" {
-                assert!(output.status.success(), "{}", text(&output));
-                assert_eq!(output.stdout, b"leaf\nleaf\n");
-            } else {
-                assert_eq!(output.status.code(), Some(1), "{}", text(&output));
-                assert!(output.stdout.is_empty());
-                let attempted = if maximum == "0" { 1 } else { 2 };
-                assert!(text(&output).starts_with(&format!(
-                    "resource limit reached: guest-call-depth (limit {maximum}, attempted {attempted})"
-                )));
-            }
-        }
-        let default = fixture.run(&args);
-        args.extend(["--max-call-depth", "65536"]);
-        let explicit = fixture.run(&args);
-        assert!(default.status.success(), "{}", text(&default));
-        assert_eq!(default.status.code(), explicit.status.code());
-        assert_eq!(default.stdout, explicit.stdout);
-        assert_eq!(default.stderr, explicit.stderr);
     }
+    let default = fixture.run(&args);
+    args.extend(["--max-call-depth", "65536"]);
+    let explicit = fixture.run(&args);
+    assert!(default.status.success(), "{}", text(&default));
+    assert_eq!(default.status.code(), explicit.status.code());
+    assert_eq!(default.stdout, explicit.stdout);
+    assert_eq!(default.stderr, explicit.stderr);
 }
 
 #[test]
 fn each_test_gets_a_fresh_profile_and_json_retains_the_typed_failure() {
     let fixture = Fixture::new();
-    for tree in [false, true] {
-        for maximum in ["0", "1", "2"] {
-            let mut args = vec!["test", "main.wzi", "--json", "--max-call-depth", maximum];
-            if tree {
-                args.push("--tree-walk");
-            }
-            let output = fixture.run(&args);
-            let value: serde_json::Value = serde_json::from_slice(&output.stdout)
-                .unwrap_or_else(|error| panic!("{error}: {}", text(&output)));
-            let tests = value.as_array().expect("one results array");
-            assert_eq!(tests.len(), 2);
-            assert_eq!(tests[0]["test"], "first");
-            assert_eq!(tests[1]["test"], "second");
-            assert_eq!(output.status.success(), maximum == "2");
-            for test in tests {
-                assert_eq!(test["passed"], maximum == "2");
-                if maximum == "2" {
-                    assert_eq!(test["output"], "leaf\nleaf\n");
-                    assert!(test["report"].is_null());
-                    assert!(test["failure_detail"].is_null());
-                } else {
-                    let limit: u32 = maximum.parse().unwrap();
-                    assert_eq!(test["output"], "");
-                    let detail = &test["failure_detail"];
-                    assert_eq!(detail["kind"], "resource-limit");
-                    assert_eq!(detail["budget"], "guest-call-depth");
-                    assert_eq!(detail["limit"], limit);
-                    assert_eq!(detail["attempted"], limit + 1);
-                    assert_eq!(detail["task"]["slot"], 0);
-                    assert_eq!(
-                        detail["site"]["kind"],
-                        if limit == 0 { "host-entry" } else { "source" }
-                    );
-                    assert_eq!(detail["suppressed"], serde_json::json!([]));
-                    assert!(
-                        test["report"]
-                            .as_str()
-                            .unwrap()
-                            .starts_with("resource limit reached: guest-call-depth")
-                    );
-                }
+    for maximum in ["0", "1", "2"] {
+        let output = fixture.run(&["test", "main.wzi", "--json", "--max-call-depth", maximum]);
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{error}: {}", text(&output)));
+        let tests = value.as_array().expect("one results array");
+        assert_eq!(tests.len(), 2);
+        assert_eq!(tests[0]["test"], "first");
+        assert_eq!(tests[1]["test"], "second");
+        assert_eq!(output.status.success(), maximum == "2");
+        for test in tests {
+            assert_eq!(test["passed"], maximum == "2");
+            if maximum == "2" {
+                assert_eq!(test["output"], "leaf\nleaf\n");
+                assert!(test["report"].is_null());
+                assert!(test["failure_detail"].is_null());
+            } else {
+                let limit: u32 = maximum.parse().unwrap();
+                assert_eq!(test["output"], "");
+                let detail = &test["failure_detail"];
+                assert_eq!(detail["kind"], "resource-limit");
+                assert_eq!(detail["budget"], "guest-call-depth");
+                assert_eq!(detail["limit"], limit);
+                assert_eq!(detail["attempted"], limit + 1);
+                assert_eq!(detail["task"]["slot"], 0);
+                assert_eq!(
+                    detail["site"]["kind"],
+                    if limit == 0 { "host-entry" } else { "source" }
+                );
+                assert_eq!(detail["suppressed"], serde_json::json!([]));
+                assert!(
+                    test["report"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("resource limit reached: guest-call-depth")
+                );
             }
         }
     }
