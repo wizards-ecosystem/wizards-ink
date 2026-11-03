@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::ast;
 use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::infer::TableStorage;
-use crate::check::traits::TraitSet;
+use crate::check::traits::{RESERVED_NAME, TraitSet};
 use crate::check::transaction::TransferredVec;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
@@ -817,6 +817,17 @@ fn check_interface_name<M: DeclarationPolicy>(
     info: &ModuleInfo,
     diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<bool, M::Error> {
+    if name.text == RESERVED_NAME {
+        meter.staged_diagnostic(
+            diagnostics,
+            "reserved-interface-name",
+            name.span,
+            format_args!(
+                "`{RESERVED_NAME}` is reserved for `Shared` and graph domains, so no interface takes its name"
+            ),
+        )?;
+        return Ok(false);
+    }
     if meter.parse_trait(&name.text)?.is_some() {
         meter.staged_diagnostic(
             diagnostics,

@@ -20,12 +20,11 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use policy::TypeProducer;
 use solver::Table;
 
-pub const ALL: [Trait; 7] = [
+pub const ALL: [Trait; 6] = [
     Trait::Show,
     Trait::Eq,
     Trait::Ord,
     Trait::Hash,
-    Trait::Data,
     Trait::Transfer,
     Trait::Copy,
 ];
@@ -40,9 +39,7 @@ pub enum Trait {
     Ord,
     /// Can be a map key.
     Hash,
-    /// Contains no language identity, so an identity may own it.
-    Data,
-    /// May cross to another task: copied when it is `Data`, otherwise moved.
+    /// May cross to another task, and so holds no handle: copied when it is also `Copy`, otherwise moved.
     Transfer,
     /// Can be used again after a value is read from it.
     Copy,
@@ -55,7 +52,6 @@ impl Trait {
             Self::Eq => "Eq",
             Self::Ord => "Ord",
             Self::Hash => "Hash",
-            Self::Data => "Data",
             Self::Transfer => "Transfer",
             Self::Copy => "Copy",
         }
@@ -73,7 +69,6 @@ impl Trait {
     pub fn implied(self) -> &'static [Self] {
         match self {
             Self::Ord | Self::Hash => &[Self::Eq],
-            Self::Data => &[Self::Transfer, Self::Copy],
             _ => &[],
         }
     }
@@ -85,12 +80,14 @@ impl Trait {
             Self::Eq => "be compared with `==`",
             Self::Ord => "be ordered",
             Self::Hash => "be a map key",
-            Self::Data => "contain only identity-free data",
             Self::Transfer => "cross between tasks",
             Self::Copy => "be copied",
         }
     }
 }
+
+/// Held back from interfaces for the bound `Shared` and graph domains will use.
+pub(super) const RESERVED_NAME: &str = "Data";
 
 /// Closes a written bound set under [`Trait::implied`].
 pub fn close(values: impl IntoIterator<Item = Trait>) -> TraitSet {

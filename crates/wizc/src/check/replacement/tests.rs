@@ -138,11 +138,13 @@ fn parameters_and_shadowed_storage_do_not_borrow_a_local_proof() {
 fn finalized_data_requires_the_actual_lexical_bound() {
     let world = World::new();
     let budget = CompilerControl::new(CompilerProfile::default());
-    let data = [crate::check::traits::close([Trait::Data])];
+    let data = [crate::check::traits::close([Trait::Copy, Trait::Transfer])];
     let copy = [crate::check::traits::close([Trait::Copy])];
+    let transfer = [crate::check::traits::close([Trait::Transfer])];
     let nested = Ty::List(Box::new(Ty::Param(0)));
     assert!(is_data_type(&budget, &world, MAIN, &nested, &data).unwrap());
     assert!(!is_data_type(&budget, &world, MAIN, &nested, &copy).unwrap());
+    assert!(!is_data_type(&budget, &world, MAIN, &nested, &transfer).unwrap());
     assert!(!is_data_type(&budget, &world, MAIN, &nested, &[]).unwrap());
     for ty in [
         Ty::Error,

@@ -3,6 +3,7 @@ use std::fmt;
 
 use crate::ast;
 use crate::check::infer::TableStorage;
+use crate::check::traits::RESERVED_NAME;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -435,6 +436,17 @@ fn bind_import<M: DeclarationPolicy>(
             info.storage
                 .types
                 .insert(meter, &mut info.types, alias, || record(meter, || Ok(def)))?;
+        }
+        Some(ImportTarget::Interface(_)) if alias == RESERVED_NAME => {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "reserved-interface-name",
+                span,
+                format_args!(
+                    "`{RESERVED_NAME}` is reserved for `Shared` and graph domains, so no interface takes its name, imported or declared"
+                ),
+            )?;
         }
         Some(ImportTarget::Interface(_)) if meter.parse_trait(alias)?.is_some() => {
             meter.diagnostic(

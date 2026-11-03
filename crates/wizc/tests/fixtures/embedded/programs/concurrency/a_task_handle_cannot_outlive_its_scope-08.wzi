@@ -1,0 +1,34 @@
+fn identity<T: Copy + Transfer>(value: T) -> T {
+    value
+}
+
+fn run<T: Copy + Transfer>(value: T) -> T {
+    scope {
+        let worker = spawn identity(value)
+        worker.join()
+    }
+}
+
+fn assigned<T: Copy + Transfer>(value: T) -> T {
+    var out = value
+    scope {
+        let worker = spawn identity(value)
+        out = worker.join()
+    }
+    out
+}
+
+fn pass<T: Transfer>(value: T) -> T {
+    value
+}
+
+fn moved<T: Transfer>(value: T) -> T {
+    scope {
+        let worker = spawn pass(value)
+        worker.join()
+    }
+}
+
+fn main() uses io {
+    print("{run(7)} {assigned(8)} {moved(9)}")
+}

@@ -44,12 +44,12 @@ fn inline_sets_preserve_canonical_order_and_ordinary_builder_semantics() {
     assert_eq!(iter.next_back(), None);
     let original = set.clone();
     set.retain(|value| *value != Trait::Ord);
-    set.extend([Trait::Data]);
+    set.extend([Trait::Transfer]);
     assert!(original.contains(&Trait::Ord));
     assert!(!set.contains(&Trait::Ord));
     assert_eq!(
         set.into_iter().collect::<Vec<_>>(),
-        [Trait::Show, Trait::Data, Trait::Copy]
+        [Trait::Show, Trait::Transfer, Trait::Copy]
     );
     assert_eq!(close(ALL), TraitSet::from(ALL));
 }
@@ -94,26 +94,13 @@ fn closure_admits_each_unique_member_and_preserves_implications() {
         (&[Trait::Show], &[Trait::Show], 11, 128),
         (&[Trait::Ord], &[Trait::Eq, Trait::Ord], 19, 192),
         (&[Trait::Hash], &[Trait::Eq, Trait::Hash], 19, 192),
-        (
-            &[Trait::Data],
-            &[Trait::Data, Trait::Transfer, Trait::Copy],
-            27,
-            256,
-        ),
         (&[Trait::Copy], &[Trait::Copy], 11, 128),
         (&[Trait::Ord, Trait::Ord], &[Trait::Eq, Trait::Ord], 21, 192),
         (
-            &[Trait::Ord, Trait::Hash, Trait::Data],
-            &[
-                Trait::Eq,
-                Trait::Ord,
-                Trait::Hash,
-                Trait::Data,
-                Trait::Transfer,
-                Trait::Copy,
-            ],
-            53,
-            448,
+            &[Trait::Ord, Trait::Hash],
+            &[Trait::Eq, Trait::Ord, Trait::Hash],
+            29,
+            256,
         ),
     ];
     for &(input, expected, work, storage) in cases {

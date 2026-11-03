@@ -1006,7 +1006,6 @@ fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
         .unwrap();
     let resource = Ty::Struct(world.range, Vec::new());
     let copy = [traits::close([Trait::Copy])];
-    let data = [traits::close([Trait::Data])];
     for ty in [
         Ty::Param(0),
         Ty::List(Box::new(Ty::Param(0))),
@@ -1015,10 +1014,8 @@ fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
     ] {
         assert!(world.holds_resource(&ty));
         assert!(!world.holds_resource_with_bounds(&ty, &copy));
-        assert!(!world.holds_resource_with_bounds(&ty, &data));
         let mixed = Ty::Tuple(vec![ty, resource.clone()]);
         assert!(world.holds_resource_with_bounds(&mixed, &copy));
-        assert!(world.holds_resource_with_bounds(&mixed, &data));
     }
     assert!(world.holds_resource_with_bounds(&Ty::Param(1), &copy));
     assert!(world.holds_resource_with_bounds(&resource, &copy));

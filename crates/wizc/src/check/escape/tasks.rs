@@ -257,7 +257,7 @@ impl<'budget> Walk<'budget, '_> {
             self.world,
             self.module,
             ty,
-            Trait::Data,
+            Trait::Transfer,
             bounds,
         )?)
     }

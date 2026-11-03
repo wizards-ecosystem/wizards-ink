@@ -1311,6 +1311,12 @@ fn a_task_handle_cannot_outlive_its_scope() {
             ),
             SCOPE.to_string(),
         ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-07.wzi"
+            ),
+            SCOPE.to_string(),
+        ),
     ];
     for (source, expected) in refused {
         assert_eq!(diagnostics(source), [expected]);
@@ -1320,6 +1326,12 @@ fn a_task_handle_cannot_outlive_its_scope() {
             "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi"
         )),
         "8\n"
+    );
+    assert_eq!(
+        output(include_str!(
+            "fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-08.wzi"
+        )),
+        "7 8 9\n"
     );
 }
 

@@ -435,6 +435,7 @@ fn strict_read(
     pending.finish().finish_in(budget, result)
 }
 
+/// Identity-free: a resource is not `Copy`, and a handle, function or foreign opaque type is not `Transfer`.
 fn is_data_type(
     budget: &dyn Budget,
     world: &World,
@@ -474,7 +475,9 @@ fn is_data_type(
                 push(budget, &mut pending, child)?;
             }
         }
-        super::traits::holds_from_in(budget, world, module, ty, Trait::Data, bounds)
+        let holds =
+            |wanted| super::traits::holds_from_in(budget, world, module, ty, wanted, bounds);
+        Ok(holds(Trait::Copy)? && holds(Trait::Transfer)?)
     })();
     pending.finish().finish_in(budget, result)
 }

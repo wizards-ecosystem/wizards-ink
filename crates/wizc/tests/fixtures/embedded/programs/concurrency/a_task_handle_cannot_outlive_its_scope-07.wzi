@@ -1,0 +1,15 @@
+fn work() -> Int {
+    1
+}
+
+fn holding<T: Copy>(keep: fn(Task<Int>) -> T) -> T {
+    scope {
+        let worker = spawn work()
+        keep(worker)
+    }
+}
+
+fn main() uses io {
+    let kept = holding(fn(task: Task<Int>) -> Task<Int> { task })
+    print("{kept.join()}")
+}

@@ -439,6 +439,13 @@ fn an_interface_takes_no_derived_trait_name() {
         "reserved-interface-name",
         "a bound `T: Hash` always means the trait",
     );
+    rejects(
+        "interface Data {
+}
+",
+        "reserved-interface-name",
+        "`Data` is reserved",
+    );
 }
 
 /// A parameter named like a type shadows it in the block, so what follows may draw more.

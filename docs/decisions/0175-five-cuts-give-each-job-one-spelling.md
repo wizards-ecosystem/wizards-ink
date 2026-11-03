@@ -58,9 +58,6 @@ The corpus is `examples/`, `evals/leetcode/problems/`, `generated/selfhost/` and
    Checking that agreement found one bug, now fixed: `a >> b == c` and `a >> b >> c` lowered as
    comparison chains, because lowering read the first `>` of `>>` as a comparison. They now mean
    what [chapter 4](../spec/04-expressions-and-control-flow.md) says.
-   Checking that agreement found one bug, now fixed: `a >> b == c` and `a >> b >> c` lowered as
-   comparison chains, because lowering read the first `>` of `>>` as a comparison. They now mean
-   what [chapter 4](../spec/04-expressions-and-control-flow.md) says.
 3. **`slice` on a list is removed**, and `xs[r]` is the spelling. `slice` and `byte_slice` on a
    `String` stay: they are not duplicates, because a string is deliberately not bracket-sliced
    ([ADR-0057](0057-strings-count-characters.md)) and the name carries the unit.
@@ -78,11 +75,13 @@ The corpus is `examples/`, `evals/leetcode/problems/`, `generated/selfhost/` and
    conversion is spelled with the name of the type it produces, so `Float32(x)` goes where the type
    goes. A module call now selects among a module's overloaded builtins by its first argument, as
    it already did among a module's overloaded functions.
-5. **`Data` is not nameable in source.** `<T: Data>` is `unknown-trait`, and the name is free for a
-   program's own interface. The checker keeps the property: it decides whether a crossing copies or
-   moves, and which values can hold a task handle. Generic code that crosses tasks and keeps its
-   value writes `<T: Copy + Transfer>`. A later record restores the bound when `Shared` or a graph
-   domain needs it, and must decide then what becomes of a program's `interface Data`.
+5. **`Data` is not nameable in source.** `<T: Data>` is `unknown-trait`. `interface Data` is
+   `reserved-interface-name`, because `Shared` and graph domains will use the word and a program
+   that took it now would break then. The property stays, as exactly `Copy` and `Transfer` together:
+   a resource is not `Copy`, and a handle, a function or a foreign opaque type is not `Transfer`, so
+   the checker needs no third answer. `Transfer` alone says a value holds no task handle; `Copy` does
+   not, because a handle copies. Generic code that crosses tasks and keeps its value writes
+   `<T: Copy + Transfer>`. A later record restores the bound when `Shared` or a graph domain needs it.
 
 ## Rejected
 

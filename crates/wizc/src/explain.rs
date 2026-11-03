@@ -779,7 +779,7 @@ Wizzy has no `trait` or `impl` declarations. The mechanism it has is an
 `conform` block says so. The functions in that block are ordinary functions, called
 by name or by dot like any other, so there is no second way to call a function.
 
-Show, Eq, Ord, Hash, Data, Transfer, and Copy are structural properties the compiler
+Show, Eq, Ord, Hash, Transfer, and Copy are structural properties the compiler
 derives. A type cannot replace their meaning with code, so a reader never has to hunt
 for a hidden equality, ordering, hash, or display implementation.
 
@@ -866,9 +866,10 @@ See docs/spec/10-traits.md.",
     (
         "reserved-interface-name",
         "\
-An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Data,
-Transfer, or Copy), declared or imported under it, so a bound such as `T: Ord` always means the
-trait, never an interface a reader would have to look up.
+An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Transfer,
+or Copy), declared or imported under it, so a bound such as `T: Ord` always means the
+trait, never an interface a reader would have to look up. `Data` is reserved the same
+way, for `Shared` and graph domains.
 
 See docs/spec/10-traits.md.",
     ),
@@ -889,7 +890,7 @@ See docs/spec/10-traits.md.",
         "\
 `conform` names an interface after `to`, and an interface bound names an interface;
 this names a type or a derived trait. A type's behavior comes from functions, and the
-derived traits Show, Eq, Ord, Hash, Data, Transfer, and Copy are structural, so no
+derived traits Show, Eq, Ord, Hash, Transfer, and Copy are structural, so no
 conformance supplies them.
 
 See docs/spec/10-traits.md.",

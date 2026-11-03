@@ -61,12 +61,12 @@ fn functions_have_only_copy() {
 }
 
 #[test]
-fn identity_handles_are_not_data() {
+fn identity_handles_do_not_transfer() {
     let world = world();
     assert!(!holds(
         &world,
         &Ty::Task(Box::new(Ty::Int)),
-        Trait::Data,
+        Trait::Transfer,
         &[]
     ));
     assert!(holds(
@@ -78,7 +78,7 @@ fn identity_handles_are_not_data() {
     assert!(!holds(
         &world,
         &Ty::Chan(Box::new(Ty::Int)),
-        Trait::Data,
+        Trait::Transfer,
         &[]
     ));
     assert!(holds(
@@ -90,13 +90,13 @@ fn identity_handles_are_not_data() {
     assert!(holds(
         &world,
         &Ty::List(Box::new(Ty::Int)),
-        Trait::Data,
+        Trait::Transfer,
         &[]
     ));
     assert!(!holds(
         &world,
         &Ty::List(Box::new(Ty::Chan(Box::new(Ty::Int)))),
-        Trait::Data,
+        Trait::Transfer,
         &[]
     ));
 }
@@ -112,11 +112,8 @@ fn a_type_parameter_has_exactly_its_bounds() {
     );
     assert!(!holds(&world, &Ty::Param(0), Trait::Hash, &bounds));
     assert!(!holds(&world, &Ty::Param(0), Trait::Show, &bounds));
-    assert!(!holds(&world, &Ty::Param(0), Trait::Data, &bounds));
+    assert!(!holds(&world, &Ty::Param(0), Trait::Transfer, &bounds));
     assert!(!holds(&world, &Ty::Param(0), Trait::Copy, &bounds));
-
-    let data = [close([Trait::Data])];
-    assert!(holds(&world, &Ty::Param(0), Trait::Copy, &data));
 }
 
 #[test]
@@ -189,8 +186,8 @@ fn deeply_nested_trait_solving_and_blame_fit_a_small_host_stack() {
                 ty = Ty::List(Box::new(ty));
             }
 
-            assert!(!holds(&world, &ty, Trait::Data, &[]));
-            assert_eq!(blame(&world, &ty, Trait::Data, &[]), Some(leaf));
+            assert!(!holds(&world, &ty, Trait::Transfer, &[]));
+            assert_eq!(blame(&world, &ty, Trait::Transfer, &[]), Some(leaf));
         })
         .expect("small-stack trait worker starts")
         .join()

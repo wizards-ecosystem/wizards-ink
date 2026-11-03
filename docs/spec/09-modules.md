@@ -86,7 +86,7 @@ import geometry.Shape               // a pub type inside that module; binds Shap
 - A path may end at a `pub` interface the same way, `import shapes.Describe`, and the
   binding then names the interface in this file's bounds and conformances
   ([chapter 10](10-traits.md#interfaces)). An interface and a type share a module's names,
-  so one binding cannot be both, and the binding is never a derived trait's name
+  so one binding cannot be both, and the binding is never a derived trait's name or `Data`
   (`reserved-interface-name`), so `T: Ord` means the trait in every file.
 - A binding that names an imported type or interface is never a built-in type's name
   (`reserved-type-name`), as in `import shapes.Point as Int`, so `Int` means the built-in

@@ -107,6 +107,7 @@ error[task-escapes-scope]: `kept` outlives the scope that started this task, so 
 
 A `let` holds what its value holds, a `var` may hold anything from the scope it is
 declared in, and a closure parameter anything from the scope the closure is written in.
+A value whose type is `Transfer` holds no handle, so a joined result leaves its scope freely.
 The check does not follow a handle through a function value it is passed to: a callback
 that stores a handle in a binding outside the scope is not refused, and joining that
 handle after the scope has exited panics with

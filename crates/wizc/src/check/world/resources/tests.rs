@@ -188,10 +188,10 @@ fn two_member_union() -> (Formula, Formula) {
 #[test]
 fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
     for (work, storage, succeeds) in [
-        (22, 376, true),
+        (22, 368, true),
         (23, 377, true),
-        (21, 376, false),
-        (22, 375, false),
+        (21, 368, false),
+        (22, 367, false),
     ] {
         let mut world = empty_world();
         let budget = limited(work, storage);
@@ -202,7 +202,7 @@ fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
                 budget.usage(),
                 CompilerUsage {
                     work: 22,
-                    storage: 376,
+                    storage: 368,
                     ..CompilerUsage::default()
                 }
             );
@@ -225,7 +225,7 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
         budget.control.usage(),
         CompilerUsage {
             work: 22,
-            storage: 376,
+            storage: 368,
             ..CompilerUsage::default()
         }
     );

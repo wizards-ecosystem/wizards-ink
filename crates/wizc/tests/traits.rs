@@ -1,4 +1,4 @@
-//! `Show`, `Eq`, `Ord`, `Hash`, `Data`: derived structurally, asked for by bound.
+//! `Show`, `Eq`, `Ord`, `Hash`, `Transfer`, `Copy`: derived structurally, asked for by bound.
 
 use wizc::project;
 

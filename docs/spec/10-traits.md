@@ -32,7 +32,9 @@ The compiler derives one more property the same way. `Data` means identity-free:
 holds no task or channel handle, function, resource, or root capability. It decides whether
 a crossing copies or moves, and it appears in the table below for that reason, but it is
 not a trait a program can write: `<T: Data>` is `unknown-trait`
-([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)). It becomes a bound when `Shared` or a graph domain needs one.
+([ADR-0175](../decisions/0175-five-cuts-give-each-job-one-spelling.md)). It becomes a bound when
+`Shared` or a graph domain needs one, so the name is reserved: `interface Data` is
+`reserved-interface-name`.
 
 ## Derivation is structural
 
@@ -83,14 +85,16 @@ lie. Deques compare lexicographically from front to back, like lists.
 `Data` is the memory boundary, not an operator. It excludes every identity-bearing value
 and anything containing one. A `Data` type is also `Copy`, because identity-free data is
 duplicable. A `Copy` type need not be `Data`: functions and task/channel handles copy but
-may not cross an identity-owned payload. A type parameter is never `Data`, because no bound
-says so; generic code that crosses tasks and keeps its value writes `<T: Copy + Transfer>`.
+may not cross an identity-owned payload. A type is `Data` exactly when it is both `Copy` and
+`Transfer`, so generic code that crosses tasks and keeps its value writes
+`<T: Copy + Transfer>`.
 
 `Transfer` says what may cross to another task. Every `Data` type has it, and crosses by
 copy. A resource, and any aggregate of resources, has it exactly when every part it can
 contain is `Data` or itself `Transfer`; such a value crosses by move, so the sender's
 binding is gone afterwards. A function, a task or channel handle, the root `Caps`, an
-opaque type from another module, and anything containing one stay on their task.
+opaque type from another module, and anything containing one stay on their task, so a
+`Transfer` value holds no task handle.
 `Task<T>` and `Channel<T>` require `T: Transfer`, and so does the result of `spawn`
 ([chapter 11](11-concurrency.md#crossing-between-tasks)); ordinary lists of task or channel
 handles remain legal.
@@ -227,8 +231,8 @@ fn main() uses io {
   the escaping rules, and an implementation may keep it under
   [chapter 5's effect rules](05-functions.md#the-rank-1-boundary).
 - `pub interface` exports the interface, and its requirements may not name a private type
-  (`private-in-public`). An interface's name is never one of the six traits', declared
-  or imported (`reserved-interface-name`), so `T: Ord` always means the trait.
+  (`private-in-public`). An interface's name is never one of the six traits' or `Data`,
+  declared or imported (`reserved-interface-name`), so `T: Ord` always means the trait.
 - An interface is not a type: `fn show(x: Describe)` is `interface-as-type`. A function
   takes any conforming type through a bounded type parameter, `fn show<T: Describe>(x: T)`.
 
