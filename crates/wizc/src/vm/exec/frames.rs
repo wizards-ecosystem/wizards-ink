@@ -162,7 +162,7 @@ impl Vm<'_> {
         });
         for (index, slot) in args.into_iter().enumerate() {
             let index = index as u32;
-            if info.cells.contains(&index) {
+            if info.cells.binary_search(&index).is_ok() {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
             } else {
@@ -201,7 +201,13 @@ impl Vm<'_> {
 
     pub(super) fn write_slot(&mut self, base: usize, reg: Reg, held: Slot) {
         let cell = self.frames.last().is_some_and(|frame| {
-            frame.base == base && self.program.body(frame.body).cells.contains(&reg)
+            frame.base == base
+                && self
+                    .program
+                    .body(frame.body)
+                    .cells
+                    .binary_search(&reg)
+                    .is_ok()
         });
         if cell {
             let value = self.materialize(held);

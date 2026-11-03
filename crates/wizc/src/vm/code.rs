@@ -623,7 +623,7 @@ pub struct Body {
     pub unwind: Vec<u32>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
     pub reuse_capacity: u32,
-    /// Slots that a non-escaping closure shares, so they live in cells.
+    /// Slots that a non-escaping closure shares, so they live in cells; ascending, for lookup.
     pub cells: Vec<u32>,
     pub code: Vec<Op>,
     /// One span per opcode, so a panic points at source.

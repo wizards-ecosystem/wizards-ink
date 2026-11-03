@@ -119,6 +119,10 @@ impl BodyVerifier<'_> {
         for &cell in &body.cells {
             self.reg(cell)?;
         }
+        self.site.require(
+            body.cells.is_sorted_by(|left, right| left < right),
+            "cell slots are ascending and distinct",
+        )?;
         if let Some((module, closure)) = body.site {
             let registered = match self.site.body.map(BodyId) {
                 Some(id) if self.program.copy_of.contains_key(&id) => {
