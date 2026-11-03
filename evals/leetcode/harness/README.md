@@ -78,14 +78,14 @@ Text uses counted Unicode scalar integers for input strings and complete output
 strings/groups. LC3 follows scalar String semantics without an ASCII restriction;
 the other text tasks retain their original ASCII alphabets. Its closed selected
 family binds full original function and enum regions, its oracle and all recipes to
-build/run/continuation receipts. Required VM/tree/reference correctness remains
+build/run/continuation receipts. Required VM/reference correctness remains
 separate from the 18 fixed native diagnostic inputs and full native nonqualification.
 
 Matrix/numeric uses counted integer vectors, row/column matrices and parallel-coordinate
 pairs. LC4 keeps its Float solver and emits an exact doubled median. Family admission
 checks primary semantic promises before dispatch; wrappers enforce canonical spelling
 and structural counts. Its 17 frozen native diagnostic examples remain separate from
-required VM/tree/reference maxima, full outputs and VM/reference cost populations.
+required VM/reference maxima, full outputs and VM/reference cost populations.
 
 Structured generation/tree/graph/state inputs use counted vectors, ordered null-aware
 trees and complete command streams. Its actual recursive LC98/104 primaries retain
@@ -121,8 +121,7 @@ unattested. Resume reuses successful cases only when the binary, harness, timeou
 case source and expectation match. Failed cases run again. A changed input or a
 nonpassing outcome gives a nonzero process exit status.
 
-Test names are an ordered list, so duplicate names remain visible. Both backends must
-agree on test results, output and failure reports. Empty test arrays do not establish a
+Test names are an ordered list, so duplicate names remain visible. Empty test arrays do not establish a
 pass. Check failures retain diagnostics and stop before runtime execution.
 
 Probes without declared expectations are recorded as `manual-review` and do not run.

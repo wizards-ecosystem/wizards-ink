@@ -1,6 +1,6 @@
 // WZAUDIT: concurrency probe, parallel chunked sum. One spawn per chunk inside a scope,
 // handles kept in a List<Task<Int>>, joined in order. Expects the same total as the
-// sequential loop over 10^6 elements on the VM, a clear tree-walk refusal, and a
+// sequential loop over 10^6 elements on the VM and a
 // measurable overhead factor from the single-threaded scheduler (no speedup expected).
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 

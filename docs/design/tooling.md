@@ -13,7 +13,7 @@ command in these tables runs today unless its row says otherwise;
 | Command | Does |
 | --- | --- |
 | `wzi new <name>` | Scaffold `src/main.wzi` + `tests/` + the project instruction files; no manifest until the package system parses one |
-| `wzi run [file]` | Type-check and execute. The VM is the default and `--tree-walk` selects the reference backend. |
+| `wzi run [file]` | Type-check and execute on the bytecode VM. |
 | `wzi check` | Type-check only; structured diagnostics |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
 | `wzi fmt` | Canonical formatting, idempotent, zero config |
@@ -337,13 +337,13 @@ Driver setup, finish, scheduler choices and passive effect-trace queries do not
 create host-operation intervals; actual scheduling transitions have their own events.
 
 The VM and native execution paths expose these current-runtime categories. The CLI
-selects the VM or `--tree-walk`; native continuation observations use the library's
+runs the VM; native continuation observations use the library's
 existing native execution entry. Native code does not track its program point per write,
 so a separation inside a native chunk is marked `native` and carries the site of the
 native continuation event that ends that chunk, not the writing instruction. Separations
 are recorded only while the observed machine executes an instruction or a native chunk;
 another VM or tree walker on the same thread, even one running inside an observed host
-callback, contributes none. The tree walker reports host callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
+callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
 native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
 Foreign calls and Wasm component calls are unsupported categories on every current
 backend; they require the later foreign-boundary implementations.
@@ -481,8 +481,7 @@ are excluded. The envelope owns no variable-sized payload; nested reports and
 interrupted facts in the wrapper are charged separately. A one-byte budget can therefore
 return ordinary results with zero retained matrix payload and an explicit refusal.
 
-Both observation modes conflict with `--tree-walk`; an unsupported backend is refused
-rather than reported as zero coverage. `--simulation` and every `--matrix-*` option
+Both observation modes run on the VM. `--simulation` and every `--matrix-*` option
 require `--fault-matrix`. Human output adds coverage and case summaries. With `--json`,
 an executed test run produces a schema-version 2 object containing `backend`, `seed`,
 `executionProfile`, the unchanged ordinary `results`, `coverage`, and `matrices`.
@@ -549,7 +548,7 @@ value to that declaration.
 
 | Command | Does |
 | --- | --- |
-| `wzi build` | Portable bytecode image for the closed v1 subset. |
+| `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
 | `wzi build --wasm` | Component Model module. Planned, not built. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |

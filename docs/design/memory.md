@@ -297,7 +297,7 @@ What an operation means is fixed by value semantics; what it costs is the engine
 business, and the two are stated separately. The semantic column is `specified` here for
 every engine: the complexity a program may plan around. The optimization column is what
 the current engine `implemented`, which may improve without any program changing meaning.
-Costs are for the VM and the native tier; the tree walker is the reference interpreter
+Costs are for the VM and the native tier; the tree walker is a test-only reference
 and makes no cost claim.
 
 | Operation | Semantic complexity | Current optimization |

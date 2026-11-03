@@ -349,6 +349,6 @@ reads again may copy it; the `large-send` warning names that send.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors are scheduled for M6, after the
   public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
   [design/concurrency.md](../design/concurrency.md)).
-- **The tree-walker does not implement concurrency.** Green tasks are a VM facility;
-  this deliberate frontend boundary says:
-  ``structured concurrency needs the bytecode VM: drop `--tree-walk` ``.
+- **The test-only tree walker does not implement concurrency.** Green tasks are a VM
+  facility; this deliberate boundary says:
+  `structured concurrency needs the bytecode VM`.

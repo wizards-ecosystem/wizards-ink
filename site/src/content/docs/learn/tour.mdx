@@ -86,8 +86,7 @@ The two squares are computed on separate tasks and joined in order, and
 prints `[36, 49]`. If one child panics, the scope cancels its siblings and propagates the
 failure.
 
-Concurrency runs on the bytecode VM, which schedules tasks on one host thread. The
-reference tree walker refuses it with a message that names `--tree-walk`.
+Concurrency runs on the bytecode VM, which schedules tasks on one host thread.
 
 ## A resource has exactly one owner
 

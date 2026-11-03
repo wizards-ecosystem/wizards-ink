@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (ownership class becomes an instruction-aligned fact and replaces register resource masks)
+- Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (the rules at the VM boundary describe the hot-region tier until ahead-of-time native replaces it)
 - Date: 2026-08-30
 - Amends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md)
 

@@ -125,22 +125,28 @@ The levels keep semantic information until the tools that need it have read it, 
 of MLIR's multi-level design: diagnostics, `wzi effects`, `wzi capabilities` and the query
 service read WIR-H, and `wzi explain-memory` reads the compiled WIR-M code.
 
-Three execution backends are built and one is designed. The tree walker interprets the
-typed AST as the reference interpreter. The bytecode VM is the default for `run` and
-`test`. The Cranelift native tier compiles hot regions inside a VM run. A WebAssembly
-backend is designed and not built, and LLVM is not planned.
+Two engines have separate jobs ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). The bytecode VM runs `wzi run`, `wzi test` and the
+REPL. Native code will be ahead of time: `wzi build` is to produce a standalone executable
+through the Cranelift lowering, which is [G-109](../../ROADMAP.md#v04-self-hosting-m4) and
+not built, so `wzi run` stays at VM speed until it lands and `wzi build` emits the
+[portable image](portable-bytecode.md) today. Two more executors exist and neither is part
+of the product. The hot-region native tier, the current form of that lowering, compiles
+regions inside a VM run and is reachable only from tests and from the benchmark and
+allocation runners that link the library. The tree walker interprets the typed AST as a
+test-only reference, in-process, until the independent Core references cover what it
+checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported
-program explicitly. The shared non-concurrent corpus and semantics probes run on both live
-backends and require byte-identical output, panic text and stack trace included. VM-only
-concurrency cases instead require the tree walker's named refusal and successful VM
+program explicitly. The shared non-concurrent corpus and semantics probes run in-process
+on the VM and the tree walker and require byte-identical output, panic text and stack trace
+included. VM-only concurrency cases instead require the tree walker's named refusal and successful VM
 execution.
 
 The tree walker tracks the non-concurrent language as it grows: fixed-width numerics and
 `Bytes` run on it (`crates/wizc/src/interp/builtins/bytes.rs`). It has no scheduler, so a
 program that reaches `spawn`, `scope`, `join` or a channel operation stops with the panic
-"structured concurrency needs the bytecode VM: drop `--tree-walk`"; making a channel with no
+"structured concurrency needs the bytecode VM"; making a channel with no
 `spawn` is enough.
 The gate reads that refusal and checks the VM ran the
 program, so the comparison covers everything both backends implement and skips nothing

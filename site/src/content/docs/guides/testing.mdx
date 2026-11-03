@@ -49,10 +49,6 @@ before any test starts: a test that needs more than the grant stops the whole ru
 failed `assert` on a comparison prints both sides, so `assert total == 100` with a total
 of 97 fails with `assertion failed: 97 == 100`.
 
-`--tree-walk` runs the tests on the reference tree-walking interpreter instead of the
-bytecode VM. The two must agree on every program they both support, and CI compares them.
-Tests that use `spawn` or `scope` are VM-only; the tree walker refuses them.
-
 ## See what the tests exercised
 
 `--coverage` reports which bytecode instructions and branch outcomes the selected tests
@@ -84,8 +80,7 @@ suggests. `--json` returns the same report as data, with every site and its span
 normally, then reruns each one in a simulated world, injecting one failed host operation
 at a time and replaying every case under the printed seed. A case marked `uncovered`
 passed with the same output as the run without the failure: nothing in that test
-notices the failed write or read. Neither flag works with `--tree-walk`; the command
-refuses the combination rather than report zero coverage. The
+notices the failed write or read. The
 [CLI reference](../../reference/cli/#coverage-and-deterministic-faults) lists the
 simulation and limit options.
 

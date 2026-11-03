@@ -1,4 +1,4 @@
-// WZAUDIT: tooling. Structured concurrency: expects `run` on the VM to print `sum 14` and `run --tree-walk` to refuse with the sentence spec/11 quotes.
+// WZAUDIT: tooling. Structured concurrency: expects `run` on the VM to print `sum 14`.
 
 fn square(n: Int) -> Int {
     n * n

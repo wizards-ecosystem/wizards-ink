@@ -1,7 +1,7 @@
 // WZAUDIT: concurrency probe, word count over 8 chunks. Each task counts its slice into
 // its own Map<String, Int>; the scope body merges the joined maps. Expects the merged map
-// to equal the single-pass count on the VM (Map equality ignores insertion order), a
-// clear tree-walk refusal, and an overhead factor against the single pass.
+// to equal the single-pass count on the VM (Map equality ignores insertion order), and
+// an overhead factor against the single pass.
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 
 import std.time as time

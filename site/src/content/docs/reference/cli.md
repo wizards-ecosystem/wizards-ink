@@ -17,7 +17,7 @@ rest take the whole project.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `check`                | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                                                                       |
 | `capabilities`         | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                                                                                 |
-| `run`                  | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter; `--observations <dir>` writes runtime observations. |
+| `run`                  | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--observations <dir>` writes runtime observations.                                     |
 | `build`                | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.                                                                  |
 | `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`.                                        |
 | `new`                  | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                                                                                   |
@@ -104,8 +104,7 @@ Retained 23 / observed 23; omitted 0; refusal None
 
 The command creates the directory when its parent exists. An existing directory is
 accepted only when it holds neither report: a report is never replaced. Both reports name the backend and the categories it cannot observe. The VM
-observes every category above. `--tree-walk` observes host callbacks only and still
-refuses concurrent programs. Foreign and component calls are unobserved on every
+observes every category above. Foreign and component calls are unobserved on every
 backend. Durations come from a monotonic clock and include instrumentation overhead;
 they describe this run, not a latency bound. Collection stops at 65,536 events, and
 its other fixed limits are in the
@@ -171,7 +170,7 @@ marks remaining coverage incomplete; undiscovered target counts are unknown. The
 command returns a failing exit status. See
 [fault matrices](../tooling/#test-coverage-and-fault-matrix) for accounting and replay rules.
 
-Both flags conflict with `--tree-walk`. With `--json`, a run that reaches test execution
+With `--json`, a run that reaches test execution
 returns a schema-version 2 object with the VM backend, seed, execution profile, unchanged
 test results, coverage, matrices, `matrixUsage`, `matrixRefusal`, and
 `matrixInterrupted`. The last three fields are null for coverage-only runs;

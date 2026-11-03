@@ -41,7 +41,7 @@ node scripts/generate_agent_reference.mjs --check
 ```
 
 On Windows, pass `../target/release/wzi.exe` to the example verifier. It checks
-formatting, diagnostics, test results, stdout, VM/tree-walker agreement where supported,
+formatting, diagnostics, test results, stdout,
 and stored authority and typed-hole output. Finish with the unpublished build below,
 which checks the rendered links and generated Markdown.
 

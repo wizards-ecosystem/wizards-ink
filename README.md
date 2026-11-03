@@ -132,8 +132,8 @@ has a fixed row. `tested`.
 **Scoped concurrency.** `spawn` starts a green task, a lightweight thread that Wizzy's
 runtime schedules, inside `scope`; leaving the scope waits for its tasks, except under a
 deadlock, when a task that cannot run passes to the scope above. Any function may
-suspend, without `async` or `await`. The bytecode VM runs tasks on one host thread, and the
-tree walker refuses them. `tested` on the VM.
+suspend, without `async` or `await`. The bytecode VM runs tasks on one host thread. `tested`
+on the VM.
 
 **Launch authority.** `wzi capabilities` reports inferred effects, and
 `wzi run --allow` refuses a program that exceeds its grant before `main` runs. A permitted
@@ -149,6 +149,11 @@ needs; fits are the expressions the compiler ranks as candidates to fill it, and
 a correctness guarantee. Generated edits face the same checks as human edits; passing is not
 proof of correctness. No LLM is needed to parse, compile, or run Wizzy. `tested` at the
 protocol scope of each frontend.
+
+**Engines.** `wzi run`, `wzi test` and the REPL execute on the bytecode VM, so a program
+runs at VM speed today. Native code is planned as ahead of time: `wzi build` is to produce a
+standalone executable, which is not built ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)). The Cranelift lowering behind that plan is
+`tested` against the VM, and only tests and benchmark runners reach it.
 
 `wzi build` compiles a [closed scalar subset](docs/design/portable-bytecode.md) of Wizzy
 (integers, booleans, strings, unit, direct calls and console output) to a versioned bytecode

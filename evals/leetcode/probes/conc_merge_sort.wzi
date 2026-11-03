@@ -1,6 +1,6 @@
 // WZAUDIT: concurrency probe, parallel merge sort. Each level spawns one task per half
 // inside its own scope down to a cutoff, then merges the joined halves. Expects the same
-// order as sorted() on the VM, a clear tree-walk refusal, and an overhead factor against
+// order as sorted() on the VM and an overhead factor against
 // the sequential merge sort in this file (single-threaded scheduler, no speedup expected).
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 

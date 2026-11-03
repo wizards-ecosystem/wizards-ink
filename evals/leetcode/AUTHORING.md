@@ -91,11 +91,10 @@ gap. `fn main` is not required; `wzi test` runs test blocks without one.
 wzi fmt evals/leetcode/problems/lcNNNN_slug.wzi          # rewrites to canonical form
 wzi check --deny-warnings evals/leetcode/problems/lcNNNN_slug.wzi
 wzi test evals/leetcode/problems/lcNNNN_slug.wzi
-wzi test --tree-walk evals/leetcode/problems/lcNNNN_slug.wzi
 ```
 
-A file is `pass` only when all four are clean, both backends report nonempty agreeing
-test results, and the harness retains matching source, compiler-input and executable
+A file is `pass` only when all three are clean, the tests report nonempty results, and
+the harness retains matching source, compiler-input and executable
 identities. These direct commands are local checks; a verification header cannot replace the
 [harness evidence](harness/README.md). A file pass does not establish an omitted original
 constraint or identity observation. Record timing as an observation with its workload

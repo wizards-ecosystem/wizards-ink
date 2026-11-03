@@ -1,7 +1,7 @@
 // WZAUDIT: concurrency probe, N-Queens counting with one task per first-row column.
 // Bitmask backtracking; the parallel version spawns from_column(n, col) for each column
 // inside one scope and sums the joins. Expects the known counts for n = 1..10 on the VM,
-// a clear tree-walk refusal, and an overhead factor against the sequential count at n = 11.
+// and an overhead factor against the sequential count at n = 11.
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 
 import std.time as time

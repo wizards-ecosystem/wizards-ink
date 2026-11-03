@@ -23,7 +23,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | `problems/manifest.json` | All 150 catalog entries, actual files, recovered reviews, and separate current verification |
 | `problems/catalog.json` | All 150 selected task identities and original scope predictions, including unattempted entries |
 | `probes/*.wzi` | Targeted non-LeetCode programs: crash repros, diagnostics, limits, perf |
-| `harness/run_suite.py` | Runs selected algorithm cases through fmt, check, VM test, and tree-walk test; probes require reviewed expectations |
+| `harness/run_suite.py` | Runs selected algorithm cases through fmt, check and the VM test; probes require reviewed expectations |
 | `harness/bench.py` | Wall-clock comparisons against Python, Node, and Go |
 | `comparisons/arrays/` | Eight original-domain array contracts with concrete Wizzy, Python, Go and Rust drivers |
 | `comparisons/numeric-sequences/` | Seventeen original-domain search, scan and dynamic-programming contracts using the same comparison runner |
@@ -62,7 +62,7 @@ py -3 evals/leetcode/harness/build_manifest.py --run evals/leetcode/results/RUN.
 ```
 
 The default selection is `problems`. Passing cases must format canonically, check with
-warnings denied, and pass nonempty, agreeing test results on both backends. The harness
+warnings denied, and pass nonempty test results on the VM. The harness
 preserves complete output, commands, timeouts, source hashes and executable identity.
 `--build` also attests the compiler inputs; an existing binary supplied with `--wzi`
 does not establish a relationship to the current source. Interrupted runs retain a
@@ -78,7 +78,7 @@ are retained evidence, so `compare_arrays.py`, `build_manifest.py`, `bind_contra
 
 | Status | Meaning |
 | --- | --- |
-| `pass` | Formats canonically, checks with warnings denied, every test passes on both backends |
+| `pass` | Formats canonically, checks with warnings denied, every test passes on the VM |
 | `partial` | An implementation exists, but original constraints, assertions, or verification remain incomplete and are explicitly recorded |
 | `blocked` | Cannot be expressed or cannot run because of a recorded finding |
 | `out-of-scope` | A reviewed task contract lies outside the selected implemented language surface; accepted future features and adapted models are recorded separately |
@@ -114,7 +114,9 @@ backends, and [qualification.json](qualification.json) qualifies 130 of the 150 
 passes but stays unqualified, because its statement is premium-only. Every comparison family
 ran its full original-domain population on the VM, the tree walker, Python, Go and Rust against
 an independent oracle, with allocation observers and one warmup and three timed samples, on one
-machine. No grade is assigned yet.
+machine. No grade is assigned yet. Since
+[ADR-0180](../../docs/decisions/0180-two-engines-with-separate-jobs.md) the harness runs the VM
+only, and the next qualification drops the tree walker's route.
 
 Run results, reviews, reconciliations, comparison inputs and the findings live at the tag
 [`evidence-2026-11`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11/evals/leetcode), not in this tree

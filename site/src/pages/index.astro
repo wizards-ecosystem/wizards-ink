@@ -244,9 +244,9 @@ const structuredData = {
         <article class="proof">
           <h3>Differential and adversarial gates</h3>
           <p>
-            Where both backends support a program, the VM and the tree walker
-            must produce identical output. Concurrency runs on the VM only and
-            the tree walker refuses it by name. Formatter idempotence, generated
+            The test suite runs programs on the VM and on a test-only reference
+            interpreter, which must produce identical output wherever both
+            support the program. Concurrency runs on the VM only. Formatter idempotence, generated
             programs, deep stacks, and nightly soak cases are retained in the{
               " "
             }
@@ -279,7 +279,8 @@ const structuredData = {
             five-sample records at commit 80cf76c on 2026-10-29 put unique
             copy-on-write mutation and the 100k green-task fan-out above 1.5x in
             both, and the other five rows below it. These native-tier results
-            are not a general speed claim.
+            are not a general speed claim, and they do not describe
+            <code>wzi run</code>, which executes on the bytecode VM.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.

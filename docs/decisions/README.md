@@ -190,6 +190,7 @@ decision instead.
 | [0176](0176-performance-numbers-are-information-not-doors.md) | A performance number is information: measured and reported as a comparison on a named machine, it opens and closes no door, and a declared row keeps its history |
 | [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
 | [0178](0178-standard-library-gaps-are-decided-per-gap.md) | Library gaps are decided per gap: `(a..b).reversed()` is an opaque `Stride`, G-083 owns the small gaps, map entries stay `insert_if_absent` plus the keyed place, builders need no feature, and graph algorithm helpers wait for a consumer |
+| [0180](0180-two-engines-with-separate-jobs.md) | Two engines with separate jobs: the VM runs `wzi run`, the REPL and `wzi test`, `wzi build` becomes ahead-of-time native under G-109, there is no tiered JIT, and the tree walker leaves the product and stays a test-only reference |
 
 ## Researched and not taken
 
@@ -256,6 +257,10 @@ does not learn the rejection without its reversal.
   [ADR-0034](0034-effect-versioning.md) takes the derived `def_hash` *query*
   instead, which is the useful half without the wall.
 
+- **A tiered JIT in `wzi run`.** Rejected by
+  [ADR-0180](0180-two-engines-with-separate-jobs.md). Kill reason: warm-up, less predictable timing, a JIT
+  inside every run, no standalone executable, and nothing where a JIT is not allowed. Reopen only if a real
+  program needs specialization that only a running process can do.
 - **A per-definition compiler cost ceiling.** Not taken by
   [ADR-0177](0177-three-kinds-of-compiler-limit.md). Kill reason: it makes a verdict from a meter, so verdicts would move with the
   checker's costs. Reopen only if hostile input escapes the structural limits.

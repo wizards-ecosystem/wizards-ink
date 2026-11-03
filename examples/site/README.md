@@ -16,7 +16,3 @@ The authority denial shown on the homepage is captured and checked from:
 ```sh
 wzi run examples/site/authority.wzi --allow io
 ```
-
-The concurrency example is VM-only because the reference tree walker does not implement
-green threads. The other runnable examples execute under both the default VM and
-`--tree-walk`, and the verifier requires identical stdout.

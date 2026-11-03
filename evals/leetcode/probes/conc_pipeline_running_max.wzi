@@ -1,7 +1,7 @@
 // WZAUDIT: concurrency probe, producer/consumer pipeline over Channel. A producer feeds
 // values into one channel, a stage task turns them into a running maximum on a second
 // channel, and the scope body collects. Expects the sequential prefix maxima on the VM
-// at capacities 0 (rendezvous), 1, and 64, a clear tree-walk refusal, and an overhead
+// at capacities 0 (rendezvous), 1, and 64, and an overhead
 // factor against the plain loop in this file.
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 

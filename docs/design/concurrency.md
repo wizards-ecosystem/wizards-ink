@@ -37,7 +37,7 @@ guest work between checkpoints is bounded without per-instruction cost, and *eve
 Wizzy loop is preemptible, with no Go-style async-signal machinery. This does not bound
 the wall-clock duration of a synchronous host callback. The design has builtins declare a
 fuel cost; none declares one today.
-The VM implements those checkpoints. The tree-walker is a sequential reference backend
+The VM implements those checkpoints. The tree walker is a sequential test-only reference
 and does not expose the concurrency surface.
 
 Foreign calls are later work. Their accepted design runs calls "dirty" on native stacks:

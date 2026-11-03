@@ -55,12 +55,5 @@ wake, ready-queue interval and cancellation checkpoint with its source line
 ([runtime observations](../../reference/cli/#runtime-observations)). Hover shows the
 static side: `square_pair` has the `suspend` behavior fact because it joins its tasks.
 
-The reference tree walker does not implement green tasks. `wzi run --tree-walk` on this
-program stops with:
-
-```text
-panic: structured concurrency needs the bytecode VM: drop `--tree-walk`
-```
-
 The design, including fuel-based preemption and the planned actor model, is in
 [Colorless concurrency](../../concepts/colorless-concurrency/).

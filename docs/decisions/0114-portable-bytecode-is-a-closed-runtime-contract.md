@@ -1,6 +1,7 @@
 # ADR-0114: Portable Bytecode Is a Closed Runtime Contract
 
 - Status: accepted
+- Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (`wzi build` will produce a native executable, and that row's record names how the image is requested; nothing changes before then)
 - Date: 2026-08-30
 - Extends: [ADR-0011](0011-interpreter-before-vm.md),
   [ADR-0083](0083-one-runtime-driver.md), and

@@ -33,9 +33,9 @@ and a row or milestone is held when its acceptance has been declared met.
 | Area | What holds | Where it stops |
 | --- | --- | --- |
 | Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision and an accepted program |
-| Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the tree walker, VM and native tier | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
-| Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
-| Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
+| Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the VM, the native tier and the test-only tree walker | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
+| Bytecode VM | The engine behind `wzi run`, `wzi test` and the REPL | Where structured concurrency lives; a program runs at VM speed, since no command reaches native code ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)) |
+| Tree walker | A test-only reference, in-process; no command reaches it | Shared non-concurrent subset only; it refuses concurrency explicitly, and it goes once the independent Core references cover what it checks |
 | Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `80cf76c`, on which G-023 is held ([declaration](docs/declarations/m1.md)) |
 | Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface acceptance programs run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/declarations/m1.md)). Every one of the eight enters native code with VM fallback; none runs wholly native |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways; stored and returned function types carry effect rows ordered by inclusion, and a value is held to the row it flows into | By-value and `read` parameter callbacks stay capture-polymorphic; an `inout` function slot has a fixed row; `wzi fix` does not write rows |
@@ -77,8 +77,10 @@ study's executable answer keys; the six-reader study is G-136, a Gate 2 item
 ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no
 predictability result is claimed until it holds.
 
-- **Native tier.** Cranelift lowering executes hot regions and is covered by
-  VM/native differential tests, but there is no user-facing native-output command.
+- **Native tier.** Cranelift lowering executes hot regions inside a VM run and is covered
+  by VM/native differential tests. Only tests and the benchmark and allocation runners reach
+  it: `wzi run` executes on the VM, and `wzi build` emits the portable image. Ahead-of-time
+  native is G-109 and is not built ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)).
 - **Query spine routing.** The CLI and the shared service run on the compiler-owned query
   spine ([ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md)): the
   inputs, the phase and whole-program results and a session's versions are records in
@@ -115,7 +117,7 @@ predictability result is claimed until it holds.
   Executed-test text and schema-versioned JSON reports treat incomplete cleanup, origin
   mismatches and bounded matrix refusal as failures; the matrix labels publication
   `unassessed` because the CLI receives no program-specific publication contract. The
-  tree-walker combination is explicitly refused. The implementation and CLI boundary are
+  implementation and CLI boundary are
   `tested`, and G-058 is held at `80cf76c` ([declaration](docs/declarations/m1.md)).
 
 - **Inference transactions and checker ownership.** One transaction owns every
@@ -252,7 +254,8 @@ ergonomic forms, are implemented and listed above.
 ## Performance evidence
 
 These numbers are information, not a gate
-([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)). At `80cf76c`
+([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and they
+describe the native tier, not `wzi run`, which executes on the VM. At `80cf76c`
 the seven native workloads were compared with paired Go programs twice on the laptop reference machine
 [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names
 (Intel Core i7-10510U, `rustc 1.97.1`, Go 1.27.0), five samples each time.
