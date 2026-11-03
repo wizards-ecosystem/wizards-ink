@@ -3,7 +3,7 @@
 # Wizzy audit suite (WZAUDIT)
 
 This directory is an **independent test-and-report suite** for Wizzy. It puts the language,
-compiler, VM, tree walker, formatter, diagnostics, and tooling under load with LeetCode
+compiler, VM, formatter, diagnostics, and tooling under load with LeetCode
 problems and targeted probes, and it grades what it finds. It fixes nothing. Every defect,
 gap, or friction point it discovers is recorded as a finding and left for the owners.
 
