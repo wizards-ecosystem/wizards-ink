@@ -1,0 +1,29 @@
+resource Token { id: Int }
+
+fn close(token: Token) {
+    match token {
+        Token(id: id) => { assert id >= 0 }
+    }
+}
+
+fn doubled() -> List<Int> {
+    var xs = [1, 2, 3]
+    for inout x in &xs {
+        x *= 2
+    }
+    xs
+}
+
+fn close_all() {
+    var tokens = [Token(id: 1), Token(id: 2)]
+    for inout token in &tokens {
+        token.id += 1
+    }
+    for token in tokens {
+        close(token)
+    }
+}
+
+fn later() -> Int {
+    "s"
+}

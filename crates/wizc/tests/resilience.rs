@@ -173,6 +173,10 @@ fn closed_syntax_is_refused_once_and_the_rest_still_checks() {
             include_str!("fixtures/embedded/syntax-errors/faucet/attributes-01.wzi"),
             &["closed-punctuation"; 4][..],
         ),
+        (
+            include_str!("fixtures/embedded/syntax-errors/faucet/for_inout-01.wzi"),
+            &["no-for-inout", "no-for-inout", "type-mismatch"][..],
+        ),
     ] {
         assert_eq!(codes(source), expected, "{source}");
         assert!(

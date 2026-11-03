@@ -19,7 +19,7 @@ pub(super) enum Frame {
     BindingValue(MarkOpened),
     ForCollection {
         mark: MarkOpened,
-        refused_inout: bool,
+        refused_inout: Option<MarkOpened>,
     },
     LoopBody(MarkOpened),
     AssertMessage(MarkOpened),
@@ -168,10 +168,14 @@ impl Parser<'_, '_, '_> {
                 ])?;
             }
             T::For => {
+                let refused_inout = if self.nth(1)? == T::Inout {
+                    Some(self.open()?)
+                } else {
+                    None
+                };
                 let mark = self.open()?;
                 self.advance()?;
-                let refused_inout = self.at(T::Inout)?;
-                if refused_inout {
+                if refused_inout.is_some() {
                     self.error_here(
                         "no-for-inout",
                         format_args!(
@@ -217,17 +221,26 @@ impl Parser<'_, '_, '_> {
     fn for_collection(
         &mut self,
         mark: MarkOpened,
-        refused_inout: bool,
+        refused_inout: Option<MarkOpened>,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.expect(T::In)?;
-        if refused_inout && self.at(T::Amp)? {
+        let Some(statement) = refused_inout else {
+            return work.schedule([
+                Step::Parse(Rule::Expression(0)),
+                Step::Parse(Rule::Block),
+                Step::Close(mark, ForStmt),
+            ]);
+        };
+        if self.at(T::Amp)? {
             self.advance()?;
         }
+        // Lowered as unreadable, so the refused loop's binder and list raise nothing more.
         work.schedule([
             Step::Parse(Rule::Expression(0)),
             Step::Parse(Rule::Block),
-            Step::Close(mark, ForStmt),
+            Step::Close(mark, ErrorTree),
+            Step::Close(statement, ExprStmt),
         ])
     }
 
