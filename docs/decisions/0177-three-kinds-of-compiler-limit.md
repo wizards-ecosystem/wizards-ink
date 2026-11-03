@@ -104,7 +104,8 @@ module and per table, and no whole-check bill is replayed.
 `crates/wizc/src/compiler_control/tests.rs` pins the stop's code and message. `an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is` in
 `crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold, and
 `every_round_of_a_fix_counts_the_edges_of_one_program` in `crates/wzi/tests/compiler_limits.rs` pins it across the
-versions one request looks at. The `diagnostics` limit
+versions one request looks at, as `an_edit_shared_by_two_programs_counts_the_modules_of_each_alone` does across
+the programs one request admits. The `diagnostics` limit
 counting one way on open, edit and reopen is pinned by a test beside that fix.
 
 ## Rationale

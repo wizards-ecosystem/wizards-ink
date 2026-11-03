@@ -1,0 +1,6 @@
+import helper
+
+fn main() {
+    print("hello")
+    let _ = helper.value()
+}

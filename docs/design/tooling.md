@@ -59,7 +59,7 @@ option. No project manifest or environment variable sets compiler limits.
 | --- | ---: | --- | --- |
 | `source_bytes` | 134217728 | Bytes in one admitted source | Program |
 | `operation_source_bytes` | 268435456 | Source bytes admitted during one operation | Request |
-| `modules` | 4096 | Admitted modules | Program |
+| `modules` | 4096 | Modules in one admitted program | Program |
 | `import_edges` | 65536 | Import edges in one admitted program | Program |
 | `program_targets` | 128 | Distinct programs one operation admits | Request |
 | `work` | 4294967296 | Metered compiler work | Request |
@@ -78,8 +78,7 @@ profile. Its code says the kind: `compiler-program-limit` means change the progr
 less or declare a higher limit, and `compiler-budget-exceeded` is about this request. A count too
 large for the compiler's own integers, such as a table index past `u32`, also stops with
 `compiler-budget-exceeded` and names no field, because no declared limit was passed; a charge that
-overflows `u64` while adding to a metered field names that field. One charge that passes several limits names a program
-limit first, then an answer limit.
+overflows `u64` while adding to a metered field names that field. One charge that passes several limits names an answer limit first.
 
 Storage accounting measures cumulative logical allocation, not resident memory.
 The [accounting record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md) defines the

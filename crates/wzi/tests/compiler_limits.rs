@@ -440,11 +440,11 @@ fn lsp_initialization_consumes_the_selected_profile() {
 #[test]
 fn every_round_of_a_fix_counts_the_edges_of_one_program() {
     let project = Project::new();
-    let before = "import helper\nfn main() { print(\"hello\")\n let _ = helper.value() }\n";
+    let before = include_str!("fixtures/compiler_limits/fix_main.wzi");
     std::fs::write(project.0.join("main.wzi"), before).unwrap();
     std::fs::write(
         project.0.join("helper.wzi"),
-        "pub fn value() -> Int { 1 }\n",
+        include_str!("fixtures/compiler_limits/value.wzi"),
     )
     .unwrap();
     let fixed = project.run(
@@ -457,7 +457,7 @@ fn every_round_of_a_fix_counts_the_edges_of_one_program() {
         &[],
     );
     assert!(fixed.status.success(), "{}", text(&fixed));
-    assert_ne!(project.source(), before);
+    assert!(project.source().contains("uses"), "{}", project.source());
     std::fs::write(project.0.join("main.wzi"), before).unwrap();
     let refused = project.run(
         &[
@@ -474,4 +474,28 @@ fn every_round_of_a_fix_counts_the_edges_of_one_program() {
         text(&refused)
     );
     assert_eq!(project.source(), before);
+}
+
+#[test]
+fn an_edit_shared_by_two_programs_counts_the_modules_of_each_alone() {
+    let project = Project::new();
+    let importing = include_str!("fixtures/compiler_limits/imports_shared.wzi");
+    std::fs::write(project.0.join("a.wzi"), importing).unwrap();
+    std::fs::write(project.0.join("b.wzi"), importing).unwrap();
+    std::fs::write(
+        project.0.join("shared.wzi"),
+        include_str!("fixtures/compiler_limits/value.wzi"),
+    )
+    .unwrap();
+    let script = lines(&[
+        json!({"id":1,"method":"open","params":{"file":"a.wzi"}}),
+        json!({"id":2,"method":"open","params":{"file":"b.wzi"}}),
+        json!({"id":3,"method":"edit","params":{"file":"shared.wzi","source":include_str!("fixtures/compiler_limits/value_edited.wzi")}}),
+        json!({"id":4,"method":"shutdown"}),
+    ]);
+    let output = project.run(&["serve", "--compiler-limits", r#"{"modules":3}"#], &script);
+    let values = replies(&output);
+    for value in &values[1..4] {
+        assert_eq!(value["ok"], true, "{value}");
+    }
 }

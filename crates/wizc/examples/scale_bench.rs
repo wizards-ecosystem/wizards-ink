@@ -364,7 +364,6 @@ fn usage(request: &CompilerRequest) -> Value {
     let value = request.usage();
     json!({
         "operation_source_bytes": value.operation_source_bytes,
-        "modules": value.modules,
         "program_targets": value.program_targets,
         "work": value.work,
         "storage": value.storage,

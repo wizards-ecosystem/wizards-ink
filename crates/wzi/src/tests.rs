@@ -36,7 +36,7 @@ fn render_missing(
 fn limits_for(usage: CompilerUsage) -> CompilerLimits {
     CompilerLimits {
         operation_source_bytes: usage.operation_source_bytes,
-        modules: usage.modules,
+        modules: CompilerLimits::V1.modules,
         import_edges: CompilerLimits::V1.import_edges,
         program_targets: usage.program_targets,
         work: usage.work,
@@ -173,7 +173,6 @@ fn capabilities_loading_aggregation_retirement_and_output_share_exact_limits() {
         }
         let usage = baseline.usage();
         assert!(usage.operation_source_bytes > 0);
-        assert!(usage.modules > 0);
         assert!(usage.work > 0 && usage.storage > 0 && usage.answer_bytes > 0);
         let exact = CompilerRequest::new(limits_for(usage).validate().unwrap());
         assert_eq!(

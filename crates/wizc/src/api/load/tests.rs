@@ -64,7 +64,7 @@ fn exact_limits(usage: CompilerUsage) -> CompilerLimits {
     CompilerLimits {
         source_bytes: usage.operation_source_bytes,
         operation_source_bytes: usage.operation_source_bytes,
-        modules: usage.modules,
+        modules: CompilerLimits::V1.modules,
         import_edges: CompilerLimits::V1.import_edges,
         program_targets: usage.program_targets,
         work: usage.work,
@@ -122,10 +122,6 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         },
         CompilerLimits {
             operation_source_bytes: 0,
-            ..CompilerLimits::V1
-        },
-        CompilerLimits {
-            modules: 0,
             ..CompilerLimits::V1
         },
         CompilerLimits {
@@ -191,7 +187,6 @@ fn exact_loader_source_admission_allows_empty_and_one_byte_sources() {
             .unwrap();
         assert_eq!(module.source, source);
         assert_eq!(request.control().usage().operation_source_bytes, bytes);
-        assert_eq!(request.control().usage().modules, 1);
         assert_eq!(inputs.files.len(), 1);
         drop(inputs);
         request.try_publish().unwrap();

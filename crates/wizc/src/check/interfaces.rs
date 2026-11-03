@@ -1019,7 +1019,6 @@ fn dictionaries_are_settled_within_the_checks_budget() {
         CompilerRequest::new(
             CompilerLimits {
                 operation_source_bytes: usage.operation_source_bytes,
-                modules: usage.modules,
                 program_targets: usage.program_targets,
                 work,
                 storage,

@@ -37,12 +37,9 @@ fn admit(
     })?;
     let mut import_edges = 0u64;
     // Supplied AST slots have no source identities and remain distinct by ordinal.
-    for (_, module) in modules {
-        control.charge(CompilerUsage {
-            modules: 1,
-            work: 1,
-            ..CompilerUsage::default()
-        })?;
+    for (index, (_, module)) in modules.iter().enumerate() {
+        control.check_modules(index as u64 + 1)?;
+        control.charge_work(1)?;
         for item in &module.items {
             control.charge_work(1)?;
             if matches!(item, ast::Item::Import(_)) {

@@ -358,7 +358,7 @@ fn ledger_leases_return_state_after_success_refusal_and_cancellation() {
 
     let refused = Request::new(
         CompilerLimits {
-            modules: 0,
+            diagnostics: 0,
             ..CompilerLimits::default()
         }
         .validate()
@@ -374,13 +374,13 @@ fn ledger_leases_return_state_after_success_refusal_and_cancellation() {
         .precharge(
             &account,
             CompilerUsage {
-                modules: 1,
+                diagnostics: 1,
                 ..CompilerUsage::default()
             },
         )
         .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(refused.control.usage().modules, 0);
+    assert_eq!(refused.control.usage().diagnostics, 0);
     assert_eq!(bound.ledger().err(), Some(error.clone()));
     assert_eq!(refused.try_publish(), Err(error));
 

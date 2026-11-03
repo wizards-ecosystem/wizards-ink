@@ -55,22 +55,12 @@ fn module_admission_uses_canonical_file_name_and_prelude_status() {
     assert_ne!(first, alias);
     assert_ne!(first, changed);
     assert_eq!(first.source, alias.source);
-    assert_eq!(request.control.usage().modules, 1);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
     request
         .admit_module("pkg/a.wzi", "x", "renamed", false)
         .unwrap();
     request.admit_module("pkg/a.wzi", "x", "a", true).unwrap();
-    assert_eq!(request.control.usage().modules, 3);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
-    assert!(matches!(
-        request.admit_module("pkg/b.wzi", "", "b", false),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert!(matches!(
-        request.poll(),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
 }
 
 #[test]
@@ -89,9 +79,6 @@ fn retained_module_admissions_share_metadata_without_skipping_stops() {
         request.admit_module("a.wzi", "x", "a", false),
         Err(CompilerError::Cancelled)
     );
-    let fresh = Request::new(CompilerProfile::default());
-    fresh.admit_module("a.wzi", "x", "a", false).unwrap();
-    assert_eq!(fresh.control.usage().modules, 1);
 }
 
 #[test]
@@ -262,7 +249,7 @@ fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
     let a = module(&owner, &db, "a");
     let b = module(&owner, &db, "b");
     let prelude = ModuleFile::prelude(&owner, &db).unwrap();
-    let request = request(3, 6);
+    let request = request(4, 6);
     let admit = |files: &[ModuleFile], entry| {
         request
             .admit_program_inputs(&db, program(&owner, &db, files, entry))
@@ -282,7 +269,6 @@ fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
     ]) {
         assert_eq!(admit(files, entry), Ok(expected));
     }
-    assert_eq!(request.control.usage().modules, 3);
     drop(other);
     let counts = || {
         let counts = db.arena_store().counts();
@@ -323,24 +309,17 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
         let admitted = alone.admit_module(PRELUDE, PRELUDE_SOURCE, PRELUDE, true);
         (admitted, alone.control.usage())
     };
-    let (_, mut prelude_refused) = prelude_alone(0);
-    prelude_refused.work -= PRELUDE_SOURCE.len() as u64;
-    prelude_refused.storage -= PRELUDE_SOURCE.len() as u64;
     let immutable_first = bill(
         18 + 2,
         FOUR_SLOTS + (64 + 4 * LOGICAL_SLOT_BYTES) + (64 + 2 * LOGICAL_SLOT_BYTES),
     );
-    let started = [module_resolution, prelude_refused, immutable_first]
-        .into_iter()
-        .try_fold(program_resolution, CompilerUsage::checked_add)
-        .unwrap();
 
     let modules = request(0, 1);
     assert!(matches!(
         modules.admit_program_inputs(&db, program),
         Err(CompilerError::BudgetExceeded { .. })
     ));
-    assert_eq!(modules.control.usage(), started);
+    assert_eq!(modules.control.usage(), program_resolution);
 
     let (prelude, mut prelude_admission) = prelude_alone(1);
     prelude_admission.work -= PRELUDE_SOURCE.len() as u64;
@@ -357,7 +336,6 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     let module_rest = CompilerUsage {
         work: 4 + 1 + 5 + (file + 2) + FRESH_BUCKET_WORK + 1,
         storage: 4 * RECORD_STORAGE + 1 + 5 + 3 * FOUR_SLOTS,
-        modules: 1,
         ..CompilerUsage::default()
     };
     // The rest of the target: ordered slots and push, the closing visit, a one-slot record, counts.

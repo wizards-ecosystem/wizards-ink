@@ -31,6 +31,12 @@ impl Request {
         let meter = self.control();
         let store = db.arena_store();
         let parts = store.resolve_program(meter, program.0)?;
+        let count = parts
+            .modules
+            .len()
+            .checked_add(usize::from(parts.implicit_prelude.is_some()))
+            .ok_or_else(|| meter.overflow_error())?;
+        meter.check_modules(u64::try_from(count).map_err(|_| meter.overflow_error())?)?;
         let admission = |module: ModuleHandle| self.admit_stored_module(store, module);
         let admitted_prelude = parts.implicit_prelude.map(admission).transpose()?;
         let admitted = self.admit_target(
@@ -43,11 +49,6 @@ impl Request {
         }
         let bound = self.bind(db)?;
         store.adopt(meter, bound.root(), Owned::Program(program.0))?;
-        let count = parts
-            .modules
-            .len()
-            .checked_add(usize::from(parts.implicit_prelude.is_some()))
-            .ok_or_else(|| meter.overflow_error())?;
         let mut modules = Vec::new();
         let mut capacity = 0;
         meter.reserve_vec(&mut modules, &mut capacity, count)?;
@@ -140,6 +141,12 @@ impl Request {
         entry: usize,
         implicit_prelude: Option<&ModuleData>,
     ) -> Result<(), CompilerError> {
+        let count = modules
+            .len()
+            .checked_add(usize::from(implicit_prelude.is_some()))
+            .ok_or_else(|| self.control().overflow_error())?;
+        self.control()
+            .check_modules(u64::try_from(count).map_err(|_| self.control().overflow_error())?)?;
         let mut import_edges = 0u64;
         for module in modules.iter().chain(implicit_prelude) {
             import_edges = import_edges

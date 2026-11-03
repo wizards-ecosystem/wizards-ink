@@ -259,10 +259,6 @@ fn all_cumulative_dimensions_admit_the_exact_limit_only() {
             ..CompilerUsage::default()
         },
         CompilerUsage {
-            modules: 1,
-            ..CompilerUsage::default()
-        },
-        CompilerUsage {
             program_targets: 1,
             ..CompilerUsage::default()
         },
@@ -285,7 +281,6 @@ fn all_cumulative_dimensions_admit_the_exact_limit_only() {
     ];
     let fields = [
         LimitField::OperationSourceBytes,
-        LimitField::Modules,
         LimitField::ProgramTargets,
         LimitField::Work,
         LimitField::Storage,
@@ -520,25 +515,27 @@ fn typed_control_errors_render_distinctly_without_source_diagnostics() {
         assert_eq!(stop.code(), code);
         assert_eq!(stop.to_string(), message);
     }
-    let edges = control(CompilerLimits {
+    let program = control(CompilerLimits {
         import_edges: 2,
+        modules: 2,
         ..limits
     });
     for _ in 0..3 {
-        edges.check_import_edges(2).unwrap();
+        program.check_import_edges(2).unwrap();
+        program.check_modules(2).unwrap();
     }
     assert_eq!(
-        edges.check_import_edges(3).unwrap_err().code(),
+        program.check_modules(3).unwrap_err().code(),
         "compiler-program-limit"
     );
     let both = control(limits);
     assert_eq!(
         both.charge(CompilerUsage {
-            modules: 4,
+            diagnostics: 8,
             work: 6,
             ..CompilerUsage::default()
         }),
-        Err(budget(limits, LimitField::Modules))
+        Err(budget(limits, LimitField::Diagnostics))
     );
     assert_eq!(CompilerError::Cancelled.code(), "compiler-cancelled");
     assert_eq!(
@@ -567,7 +564,6 @@ fn scalar_admissions_match_full_usage_for_limits_stops_and_publication() {
                 let full = control(limits);
                 let initial = CompilerUsage {
                     operation_source_bytes: 1,
-                    modules: 1,
                     program_targets: 1,
                     diagnostics: 1,
                     answer_bytes: 1,

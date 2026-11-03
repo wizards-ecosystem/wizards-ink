@@ -318,7 +318,6 @@ impl serde::Serialize for CompilerError {
 #[doc(hidden)]
 pub struct CompilerUsage {
     pub operation_source_bytes: u64,
-    pub modules: u64,
     pub program_targets: u64,
     pub work: u64,
     pub storage: u64,
@@ -333,7 +332,6 @@ impl CompilerUsage {
             operation_source_bytes: self
                 .operation_source_bytes
                 .checked_add(other.operation_source_bytes)?,
-            modules: self.modules.checked_add(other.modules)?,
             program_targets: self.program_targets.checked_add(other.program_targets)?,
             work: self.work.checked_add(other.work)?,
             storage: self.storage.checked_add(other.storage)?,
@@ -347,7 +345,6 @@ impl CompilerUsage {
             operation_source_bytes: self
                 .operation_source_bytes
                 .checked_sub(other.operation_source_bytes)?,
-            modules: self.modules.checked_sub(other.modules)?,
             program_targets: self.program_targets.checked_sub(other.program_targets)?,
             work: self.work.checked_sub(other.work)?,
             storage: self.storage.checked_sub(other.storage)?,
@@ -358,7 +355,6 @@ impl CompilerUsage {
 
     fn fits(self, limits: CompilerLimits) -> bool {
         self.operation_source_bytes <= limits.operation_source_bytes
-            && self.modules <= limits.modules
             && self.program_targets <= limits.program_targets
             && self.work <= limits.work
             && self.storage <= limits.storage
@@ -368,9 +364,8 @@ impl CompilerUsage {
 
     fn get(self, field: LimitField) -> u64 {
         match field {
-            LimitField::SourceBytes | LimitField::ImportEdges => 0,
+            LimitField::SourceBytes | LimitField::Modules | LimitField::ImportEdges => 0,
             LimitField::OperationSourceBytes => self.operation_source_bytes,
-            LimitField::Modules => self.modules,
             LimitField::ProgramTargets => self.program_targets,
             LimitField::Work => self.work,
             LimitField::Storage => self.storage,
@@ -379,7 +374,7 @@ impl CompilerUsage {
         }
     }
 
-    /// The limit `other` takes this usage past; of several passed at once, a verdict names itself first.
+    /// The limit `other` takes this usage past; of several passed at once, an answer limit names itself first.
     fn refused_by(self, other: Self, limits: CompilerLimits) -> LimitField {
         LimitField::ALL
             .into_iter()

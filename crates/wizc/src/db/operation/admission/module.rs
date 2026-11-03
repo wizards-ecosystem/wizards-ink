@@ -1,9 +1,9 @@
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{next_len, reserve_vec, text_eq};
-use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
 use crate::db::operation::source::{AdmittedSource, charge_record, find_file, retain_text};
 
@@ -35,12 +35,6 @@ impl<S: BuildHasher> ModuleRegistry<S> {
     ) -> Result<AdmittedModule, CompilerError> {
         budget.work(1)?;
         let found = self.find(budget, &source, path, name, standard)?;
-        if found.identity.is_none() {
-            budget.charge(CompilerUsage {
-                modules: 1,
-                ..CompilerUsage::default()
-            })?;
-        }
         charge_record(budget, 2)?;
         let (name_text, path_text) = self.retained_texts(budget, &found, path, name)?;
         let admitted = AdmittedModule {

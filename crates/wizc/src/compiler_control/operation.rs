@@ -110,6 +110,10 @@ impl CompilerControl {
         self.check_limit(LimitField::SourceBytes, bytes)
     }
 
+    pub(crate) fn check_modules(&self, modules: u64) -> Result<(), CompilerError> {
+        self.check_limit(LimitField::Modules, modules)
+    }
+
     pub(crate) fn check_import_edges(&self, edges: u64) -> Result<(), CompilerError> {
         self.check_limit(LimitField::ImportEdges, edges)
     }

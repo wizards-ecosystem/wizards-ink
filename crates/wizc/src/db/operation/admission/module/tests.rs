@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::compiler_control::CompilerUsage;
+
 use std::hash::BuildHasherDefault;
 
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
@@ -43,7 +45,6 @@ fn fresh_module(file: u64, name: u64, path: u64, opened: bool) -> CompilerUsage 
             + path
             + 3 * FOUR_SLOTS
             + if opened { 2 * FOUR_SLOTS } else { 0 },
-        modules: 1,
         ..CompilerUsage::default()
     }
 }
@@ -53,7 +54,6 @@ fn new_identity(identity_walk: u64, name: u64) -> CompilerUsage {
     CompilerUsage {
         work: 1 + KNOWN_EMPTY_FILE_WORK + identity_walk + 3 + name + 1,
         storage: 3 * RECORD_STORAGE + name + FOUR_SLOTS,
-        modules: 1,
         ..CompilerUsage::default()
     }
 }

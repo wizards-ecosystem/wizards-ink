@@ -12,7 +12,6 @@ const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
     work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
     storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
     operation_source_bytes: 0,
-    modules: 0,
     program_targets: 0,
     diagnostics: 0,
     answer_bytes: 0,
@@ -231,7 +230,6 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
         (counts.lex, counts.parse, counts.lower)
     );
     assert_eq!(next.analyze, counts.analyze + 1);
-    assert_eq!(second_usage.modules, 1);
     let phase = analysis_phase(&db, alias);
     let PhaseValue::Analyze(value) = &phase.value else {
         panic!("analysis returned another phase value")
@@ -318,8 +316,6 @@ fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() 
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(db.query_counts(), after_retry);
     assert!(second_role_usage.checked_sub(analysis_dag()).is_some());
-    assert_eq!(second_role_usage.modules, 0);
-    assert_eq!(resumed.control().usage().modules, 1);
     resumed.try_publish().unwrap();
     drop(stopped);
 }

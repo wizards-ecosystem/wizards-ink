@@ -35,7 +35,7 @@ fn formatter_inputs_and_returned_text_have_exact_owner_limits() {
 
     let limits = crate::compiler_control::CompilerLimits {
         operation_source_bytes: complete.operation_source_bytes,
-        modules: complete.modules,
+        modules: crate::compiler_control::CompilerLimits::V1.modules,
         import_edges: crate::compiler_control::CompilerLimits::V1.import_edges,
         program_targets: complete.program_targets,
         work: complete.work,

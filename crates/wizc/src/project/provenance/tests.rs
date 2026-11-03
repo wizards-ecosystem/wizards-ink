@@ -74,7 +74,6 @@ fn altered_metadata_is_refused_before_any_supplied_module_is_admitted() {
         assert_eq!(db.query_counts(), before);
         let usage = request.control().usage();
         assert_eq!(usage.operation_source_bytes, 0);
-        assert_eq!(usage.modules, 0);
         assert_eq!(usage.program_targets, 0);
 
         let fresh = CompilerRequest::new(CompilerProfile::default());
