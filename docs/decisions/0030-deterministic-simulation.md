@@ -2,6 +2,7 @@
 
 - Status: accepted; runtime boundary, trace ownership, and scheduler strategy seam
   completed by [ADR-0083](0083-one-runtime-driver.md)
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the 2026-09-06 amendment's `scope deterministic` clause goes. The compile-time part of this design is what the effect system still does: a function that reaches time or randomness must declare it in `uses`, and the summary keeps the facet. That is not a compile-time guarantee that a run is schedule independent. Simulation, replay and the capability rule stand)
 - Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (the twin rule
   names `secrets`)
 - Date: 2026-08-24

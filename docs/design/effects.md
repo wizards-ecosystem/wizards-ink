@@ -55,7 +55,7 @@ One summary, several projections, and a consumer reads the one its question need
 | Nominal authority kinds, the `ground` set | `uses` checking, launch preflight and the root grant, the manifest's category half, package diffs |
 | Capture provenance: ambient, captured, supplied, per effect | Capability reports, escape checking, the attenuation scopes M2 adds, diagnostics that say where authority came from |
 | Forwarded callback positions and cleanup positions | Implicit polymorphism at call sites, cleanup obligations that travel with a value |
-| Behavior facets: `state`, `suspend`, `nondeterministic`, `terminate`, `nonportable`, five independent axes | `scope deterministic`, query eligibility, native eligibility, portability, hover |
+| Behavior facets: `state`, `suspend`, `nondeterministic`, `terminate`, `nonportable`, five independent axes | Query eligibility, native eligibility, portability, hover |
 | Unknown/top | Every strict consumer, which reports an incomplete answer rather than under-approximating |
 | Declared public ceiling beside inferred exercise (G-053) | Interface compatibility, audit mode, package diffs, `wzi effects` |
 

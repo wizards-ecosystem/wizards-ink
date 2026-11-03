@@ -42,7 +42,7 @@ decision instead.
 | [0028](0028-stdlib-scope.md) | A large standard library over a small trusted core |
 | [0029](0029-marked-core.md) | Wizzy Core is a marked calculus: every program text has a meaning |
 | [0030](0030-deterministic-simulation.md) | A capability ships with its simulator |
-| [0031](0031-liveness.md) | Deterministic scopes remain; endpoint-resource liveness claims are superseded |
+| [0031](0031-liveness.md) | Deterministic scopes remain (removed by ADR-0182); endpoint-resource liveness claims are superseded |
 | [0032](0032-shared-acyclic.md) | `Shared<T>` requires `Data`; no cycle collector; `fip` inferred |
 | [0033](0033-information-flow.md) | Capture sets are flow labels; declassification is a capability |
 | [0034](0034-effect-versioning.md) | A widened capture set is a major version; diff certificates |
@@ -94,12 +94,12 @@ decision instead.
 | [0080](0080-uses-projects-nominal-captures.md) | `uses` is the authority projection of nominal capture facts |
 | [0081](0081-opaque-types-seal-construction.md) | `opaque` nominal types expose a name and operations, not construction or representation |
 | [0082](0082-linearity-is-structural.md) | Resources make aggregates linear; `Copy` and cleanup derive structurally |
-| [0083](0083-one-runtime-driver.md) | One production/simulation driver; deterministic scopes and process exit are explicit |
+| [0083](0083-one-runtime-driver.md) | One production/simulation driver; deterministic scopes (removed by ADR-0182) and process exit are explicit |
 | [0084](0084-information-flow-is-not-authority.md) | Per-value information flow is separate from authority; exact flows replace heuristics |
 | [0085](0085-the-core-gate-is-an-executable-relation.md) | The Core gate requires complete executable rules and rule-to-fixture traceability |
 | [0086](0086-native-execution-holds-the-performance-gate.md) | Native execution holds the performance gate; optimized RC remains the memory model; the numeric bound superseded by ADR-0176 |
 | [0087](0087-public-opaque-types-carry-the-copy-contract.md) | A public ordinary opaque type's hidden representation must be structurally `Copy` |
-| [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site |
+| [0088](0088-deterministic-scopes-count-owners-by-task.md) | Deterministic-scope owners are counted by task, not by site (superseded by ADR-0182) |
 | [0089](0089-characters-convert-to-code-points.md) | A character and its code point convert |
 | [0090](0090-integer-arithmetic-answers-on-request.md) | Every trapping numeric operation has a `checked_` partner |
 | [0091](0091-raw-strings-are-a-word-prefix.md) | `raw` is a string prefix, and the only one the compiler owns |
@@ -174,7 +174,7 @@ decision instead.
 | [0160](0160-private-progress-snapshots-preserve-incubation.md) | A private source-and-evidence progress prerelease creates no compatibility baseline and preserves every supported-toolchain, milestone and public-launch gate |
 | [0161](0161-json-encodings-are-derived-where-std-json-is-imported.md) | A struct or enum has a JSON encoding only when every part has one and its declaring module imports `std.json`, so programs without the import pay nothing |
 | [0162](0162-the-surface-batch-starts-on-the-implemented-interface-contract.md) | The surface batch rows start on the implemented interface contract and G-031 on the implemented query spine, holding after G-046 and G-028; a completion round implements a row as one task across the lanes it crosses |
-| [0163](0163-a-scope-owns-its-childrens-leftover-results.md) | A scope owns its children's leftover task results and closes them in its own task at exit; a task handle cannot outlive its scope, so a deterministic scope admits effectful task results |
+| [0163](0163-a-scope-owns-its-childrens-leftover-results.md) | A scope owns its children's leftover task results and closes them in its own task at exit; a task handle cannot outlive its scope, so a deterministic scope, since removed by ADR-0182, admitted effectful task results |
 | [0164](0164-a-query-reads-its-receiver.md) | A direct call lends a `read` parameter while its caller retains ownership; by-value stays the default, and caller-owned temporaries and defaults close after the call |
 | [0165](0165-list-any-stops-at-the-first-match.md) | `List.any` visits Copy elements from left to right and stops at the first matching predicate result |
 | [0166](0166-the-reader-study-gates-the-public-preview.md) | The six-reader predictability study moves to G-136 at the public preview; M1's G-030 holds on its executable keys |
@@ -191,6 +191,7 @@ decision instead.
 | [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
 | [0178](0178-standard-library-gaps-are-decided-per-gap.md) | Library gaps are decided per gap: `(a..b).reversed()` is an opaque `Stride`, G-083 owns the small gaps, map entries stay `insert_if_absent` plus the keyed place, builders need no feature, and graph algorithm helpers wait for a consumer |
 | [0180](0180-two-engines-with-separate-jobs.md) | Two engines with separate jobs: the VM runs `wzi run`, the REPL and `wzi test`, `wzi build` becomes ahead-of-time native under G-109, there is no tiered JIT, and the tree walker leaves the product and stays a test-only reference |
+| [0182](0182-scope-deterministic-leaves-the-language.md) | `scope deterministic` leaves the language and `deterministic` stops being a keyword; simulation, replay and behavior facets stay, and schedule independence under multicore is a decision point owned by M6's design |
 
 ## Researched and not taken
 
@@ -301,9 +302,10 @@ does not learn the rejection without its reversal.
   amortized rather than worst-case, and effect-compatible AARA only reached research in
   2026. The `fip`/`fip(n)` tiers ([ADR-0032](0032-shared-acyclic.md)) deliver
   the valuable fragment first; a linear `alloc O(n)` tier is declared future scope.
-- **LVars-style deterministic parallelism.** Sound but premature; the near-term
-  determinism story is `deterministic` scopes
-  ([ADR-0031](0031-liveness.md) §4). Keep on the shelf for a future
+- **LVars-style deterministic parallelism.** Sound but premature; simulation and replay
+  ([ADR-0030](0030-deterministic-simulation.md)) carry the near-term determinism story, and
+  schedule independence is an M6 decision
+  ([ADR-0182](0182-scope-deterministic-leaves-the-language.md)). Keep on the shelf for a future
   `Shared`/merge-variant design.
 - **SMT as the default verification path.** Verified unstable: ~2.6% of queries flip
   across seeds, and solver upgrades often make it worse (Mariposa, FMCAD 2023). A build

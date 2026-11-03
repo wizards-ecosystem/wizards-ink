@@ -4,6 +4,7 @@
   superseded by [ADR-0071](0071-identity-payloads-require-data.md); deterministic-scope
   grammar and discipline amended by [ADR-0083](0083-one-runtime-driver.md); aggregate
   resource prohibitions superseded by [ADR-0082](0082-linearity-is-structural.md)
+- Superseded in part by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (§4: the deterministic scope left the language)
 - Date: 2026-08-24
 - Extends: [ADR-0005](0005-colorless-concurrency.md), [ADR-0015](0015-object-model.md) §resources
 

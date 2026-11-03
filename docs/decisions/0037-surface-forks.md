@@ -3,6 +3,7 @@
 - Status: accepted; channel-identity wording amended by
   [ADR-0071](0071-identity-payloads-require-data.md), and §1's ambient-only effect model
   superseded by [ADR-0080](0080-uses-projects-nominal-captures.md)
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`deterministic` scopes no longer exist to exclude channels from)
 - Date: 2026-08-24
 - Supersedes: [ADR-0021](0021-calls-and-constants.md) decision 2's overloading clause (§2 below)
 

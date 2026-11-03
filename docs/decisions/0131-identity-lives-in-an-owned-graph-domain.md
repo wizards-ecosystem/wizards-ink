@@ -1,6 +1,7 @@
 # ADR-0131: Identity lives in an owned graph domain
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (graph domains have no `deterministic` scope to be admitted in)
 - Date: 2026-09-04
 - Supersedes: [ADR-0032](0032-shared-acyclic.md) "Regions are powerful and are a second
   memory model" (lines 90 to 95) and its Revisit if (lines 112 to 117)

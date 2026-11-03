@@ -1,6 +1,7 @@
 # ADR-0132: A resource may move between tasks atomically
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the amendment of ADR-0088's owners has no form left to apply to)
 - Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md): current tasks, channels and resources qualify at M1; capability delegation, foreign resources, supervision and actors extend the same ownership model in their delivery stages.
 - Date: 2026-09-04
 - Supersedes: [ADR-0071](0071-identity-payloads-require-data.md) Decision bullets

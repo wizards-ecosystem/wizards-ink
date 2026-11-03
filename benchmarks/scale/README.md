@@ -51,8 +51,7 @@ change with an unchanged signature. The historical runner inserted `+ 0` at the 
 site. The rehearsal changes one string literal in `samples.all` instead.
 The exported-type edit changes the first record's `label` field from `String` to
 `Bool` and updates its constructor argument, keeping the program well typed so every
-semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error
-and therefore could not supply channel-shape change evidence.
+semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error.
 
 Each run reports the following operations and their outcomes:
 
@@ -79,23 +78,19 @@ these legacy counters exclude speculative candidate work. A program-cache hit ca
 still consume source validation and retirement work, so each edit also records its
 published compiler request's cumulative work/storage usage and revision. At the initial
 harness checkpoint, definition-level inference reuse and global-summary identities were
-unavailable. The current harness consumes actual cumulative inference, linearity, effect,
-reach, contextual determinism and nominal channel-shape execution/reuse counts,
-including speculative and discarded preparation work. Effect and channel-shape
+unavailable. The current harness consumes actual cumulative inference, linearity and effect
+execution/reuse counts,
+including speculative and discarded preparation work. Effect
 iterations and component solves remain distinct actual counters. It
 compares opaque immutable result identities around edits, matching each owner at most
 once within its module, name and declaration kind; overloaded declarations cannot reuse
 one match twice. Optional absent owners are counted separately from changed owners.
 Identity snapshots have their own request usage and elapsed
 times, outside the edit latency, and are released before resident-memory observations.
-Channel-shape snapshots query actual struct and enum result owners separately from
-body results, with their own controlled requests. `evidence_gaps` names missing phase
+`evidence_gaps` names missing phase
 evidence. For each body-analysis phase, the known
 implementation edit must execute real work, reuse unchanged
-results, retain at least one actual owner and replace at least one body owner. Channel
-shapes instead require zero executions and complete owner retention for this numeric
-body edit; the separate exported-type edit must execute shape analysis and replace a
-real shape owner. Effect component solves must be positive and cannot exceed actual
+results, retain at least one actual owner and replace at least one body owner. Effect component solves must be positive and cannot exceed actual
 iterations for the changed function. No synthetic body count
 substitutes for actual result ownership. Snapshot collection and comparison finish before
 later resident-memory observations; their retained Arcs are released there.

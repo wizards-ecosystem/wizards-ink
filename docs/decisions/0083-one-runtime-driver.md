@@ -1,6 +1,7 @@
 # ADR-0083: One Runtime Driver, Two Modes
 
 - Status: accepted
+- Superseded in part by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`scope deterministic` and its discipline; the driver and termination precedence stand)
 - Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (typed guest-depth outcome and immutable replay configuration; the driver and termination precedence stand)
 - Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (a secret-bytes
   request joins the driver when `std.secrets` lands)

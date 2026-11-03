@@ -1,6 +1,7 @@
 # ADR-0105: Entry Errors Are Host Outcomes
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (deterministic-scope ownership is no longer a consumer)
 - Date: 2026-08-30
 - Amends: [ADR-0083](0083-one-runtime-driver.md)
 

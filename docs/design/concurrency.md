@@ -13,9 +13,9 @@ Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
 ([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)) and by
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md). Suspension, cleanup,
-capture facts, deterministic scopes, and the runtime boundary are completed by
-[ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Tasks, the unified unwind and
-driver, and the deterministic-scope discipline are built on the VM. The normative surface
+capture facts, and the runtime boundary are completed by
+[ADRs 0078, 0080, 0082, and 0083](../decisions/README.md). Tasks and the unified unwind and
+driver are built on the VM. The normative surface
 is [spec/11](../spec/11-concurrency.md); actors and `Shared<T>` are later work.
 
 ## No function coloring
@@ -84,8 +84,7 @@ Entry admission/fuel follows Core's ownership-transfer boundary, including nativ
 A child resource limit takes the same first-failure/sibling-cancellation/quiescence route
 as panic, preserving its typed FD-08 cause and suppressed cleanup. It is not supervision
 or a guest `Result`. Replay binds the immutable limit and refuses mismatches; it never
-automatically retries. Equal-limit successful deterministic runs retain schedule
-independence, without promising equal first failures under different legal schedules.
+automatically retries. Different legal schedules need not meet the same first failure.
 
 ## Structured tasks: `spawn` + `scope`
 
@@ -207,34 +206,14 @@ for the task, and the runtime tests check each park observed on the bytecode VM 
 the native tier against the summary of the function that contains it, on a run that
 succeeds and on one that panics. The tree walker refuses tasks, so it observes no park.
 
-## Schedule-independent scopes
+## Schedule independence is an M6 decision
 
-`scope deterministic { ... }` is the one schedule-independence surface. Its full capture
-summary rejects time, randomness, termination, nondeterminism, and unknown facts. Each
-reachable channel has one lexical sending owner and one lexical receiving owner across
-the scope task and its spawned task bodies; role facts forward through helper parameters.
-All runtime-driver operations likewise have one lexical task owner for the entire scope,
-so independently lawful channel processes cannot reorder host-observable operations. A
-value left in a channel belongs to the channel identity and is closed by the task that
-retires its last handle, which the schedule picks; so a send in the scope whose payload
-cleanup exercises authority is a cleanup site no task owns, reported as
-`nondeterministic-scope` unless the scope drains that channel to `None` on every normal
-path ([spec/11](../spec/11-concurrency.md#scope-deterministic) states the drain the checker
-recognizes). A payload whose cleanup exercises no authority is admitted. A task result is
-not that case: its scope closes what no join took at exit, in the scope's own task, so a
-task whose result's cleanup exercises authority is admitted joined or not. A cancelled
-`send`, `receive` or `join` closes what it still holds in the calling task, and that
-cleanup counts for it. Channel
-facts in a loop are followed to a fixed point over the loop's turns, widened to unknown
-after eight. The discipline excludes future `Shared`, actors, and `select` inside the
-scope.
-
-This is stronger than the FIFO scheduler's reproducible schedule: in successful
-executions with equal declared limits, a checked result and observable effect sequence must be independent of the
-driver strategy. Abnormal outcomes are outside that determinism contract. The property
-is `specified` by the closed Core relation, not `argued` or `mechanized`. Syntax, checking,
-production, seeded/PCT simulation, replay, and differential observations are implemented
-through ADR-0083's runtime-driver boundary. Future DPOR is another driver strategy.
+The language promises no result under a different schedule. The FIFO scheduler repeats a run
+given the same external events, and simulation and replay fix or explore the order from
+outside the program. `scope deterministic`, the one surface that promised schedule
+independence, left the language under
+[ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md), which records why and what M6's
+design starts from. Future DPOR is another driver strategy.
 
 ## What keeps tasks from racing
 
@@ -298,8 +277,7 @@ premise ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves
 with DRF-à-la-Mode as a template whose own premises are recorded beside it
 ([formal.md](formal.md)); until then T5 stays `specified`. These stay distinct throughout:
 the single-threaded production scheduler, the schedule determinism it happens to give,
-the schedule independence only `scope deterministic` promises, the all-blocked deadlock
-detector, and the bounded physical cost of teardown under
+the all-blocked deadlock detector, and the bounded physical cost of teardown under
 [ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md).
 
 ## Automatic parallelism: an experiment, not a promise

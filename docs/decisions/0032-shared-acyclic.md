@@ -2,6 +2,7 @@
 
 - Status: accepted; payload rule made concrete by
   [ADR-0071](0071-identity-payloads-require-data.md)
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`deterministic` scopes no longer exist to exclude `Shared<T>` from)
 - Date: 2026-08-24
 - Extends: [ADR-0010](0010-memory-optimized-rc.md), amends [ADR-0018](0018-research-pass-refinements.md)
 - Superseded in part by: [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) (the regions posture: identity lives in an owned graph

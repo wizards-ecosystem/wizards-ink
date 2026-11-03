@@ -91,7 +91,7 @@ own rules and conformance fixtures, indexed beside it:
   cleanup type positions, behavior facets, uncertainty, and the rows function types carry;
 - interfaces, conformances, and `try` conversion through `ConvertsTo`;
 - resources, structural ownership, partial moves, normal cleanup, and re-entrant unwind;
-- `spawn`, scopes, deterministic scopes, tasks, channels, derived `Transfer` and moves
+- `spawn`, scopes, tasks, channels, derived `Transfer` and moves
   between tasks, fuel scheduling, cancellation, and child failure;
 - one runtime-driver relation for host effects, simulation, replay, process termination,
   and `main` results.

@@ -69,7 +69,7 @@ A datatype declaration fixes its type parameters, structural bounds, opacity bit
 resource bit, and ordered constructors. A one-constructor declaration is a struct. The
 primitive descriptors are exactly the rows marked `primitive` in the generated inventory;
 each carries its signature, nominal authority set, behavior facets, possible and
-ordinary-path cleanup type-parameter positions, and deterministic-scope requirement.
+ordinary-path cleanup type-parameter positions.
 
 `[G-TYPE]` Closed Core types are:
 
@@ -195,14 +195,12 @@ e ::= v | read(p) | move(p) | mark(tau, e*)
     | primitive(b, value-args*; read-args*; place-args*)
     | return(e) | break | continue
     | loop(lk, e)
-    | spawn(e) | scope(mode, e)
+    | spawn(e) | scope(e)
 
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
 
 lk ::= iterate(q, e) | iterate_inout(x, p) | pretest(e) | infinite
-
-mode ::= ordinary | deterministic
 
 callee   ::= f | e
 read-arg ::= loan(p) | owned_read(e)
@@ -420,17 +418,10 @@ copied, or is linear, satisfies `Transfer`, and is moved: the parent's place bec
 `moved`. A linear capture without `Transfer` is rejected naming the part that cannot
 cross. It has type `Task(tau)`. The spawned expression's summary joins the enclosing
 function summary, and the enclosing function gains the `suspend` facet because its scope
-waits for the task. The new task is a distinct deterministic owner.
+waits for the task.
 
-`[S-SCOPE]` `scope(mode, e)` checks `e` at `depth + 1` and has its type and summary. For
-`deterministic`, `U`, `nondeterministic`, `terminate`, `time`, and `random` are forbidden;
-each concrete channel has at most one sending/closing owner and one receiving owner; all
-driver operations have one owner; a send whose payload cleanup exercises authority needs a
-drain of that channel to `None` that the scope reaches on every normal path, because the
-task that closes a value left in a channel is the one that drops its last handle. A loop
-body's channel facts are taken at their fixed point over the loop's turns. Unknown channel identity or structural callable ownership is rejected. Helper parameters/returns and concrete callbacks forward identity
-and owner facts.
-In every mode, a value's region is the depth of the innermost scope whose tasks it may
+`[S-SCOPE]` `scope(e)` checks `e` at `depth + 1` and has its type and summary.
+A value's region is the depth of the innermost scope whose tasks it may
 hold a handle to: `spawn` has its scope's depth, a `let` binding its value's region, a
 `var` its declaration depth, a closure parameter the closure's depth, a value of a `Data`
 type zero, and any other value the largest region of its parts. A value whose region is
@@ -442,7 +433,7 @@ followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
 `[S-MARK]` `mark(tau, children)` checks its retained children in written order without
 imposing the rejected operator's operand or result constraints. It has the expected type,
 joins the children's summaries and sets `U = true`; the mark itself introduces no
-authority. The checker may continue locally, but security, determinism, query-safety,
+authority. The checker may continue locally, but security, query-safety,
 and compatibility consumers must report the unknown top.
 
 `[S-CONFORM]` `C` is well formed when, for every conformance `c`:
@@ -620,9 +611,6 @@ silently reconfigured.
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
-The generated inventory says which operations are driver-owned, forbidden in a
-deterministic scope, or constrained to a channel role.
-
 ---
 
 ## 4. Total surface elaboration
@@ -718,7 +706,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 | `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the propagated error type equals the function's, and otherwise the call of `convert` from the one `ConvertsTo` conformance `[S-ENTAIL]` selects (a requirement call by `[E-REQUIRE]` for a type parameter), made only on the `Err` path |
 | `return`, `break`, `continue` | the corresponding signal term; bare return carries `()` |
 | `spawn e` | `spawn(closure-thunk(E(e)))` |
-| `scope` / `scope deterministic` | `scope(ordinary/deterministic, E(body))` |
+| `scope` | `scope(E(body))` |
 | list, map, tuple | componentwise constructors in written order |
 
 `[E-STMT]` `let`/`var` become `bind`; plain/compound assignment becomes one assignment
@@ -1112,22 +1100,12 @@ compiler library returns the result as data and never terminates its host proces
 
 ---
 
-## 7. Deterministic scopes
+## 7. Schedule independence
 
-`[D-OWNERS]` The static owner of the scope body is its scope site; each lexical spawn site
-is another owner. Named helpers retain the caller owner. Concrete callbacks retain their
-known owner; a structural callback is unknown. Channel identities are allocation sites or
-external parameter identities and flow through locals, captures, parameters, returns,
-branches, and loops.
-
-`[D-CONTRACT]` For a successfully checked deterministic scope, consider any two executions
-that begin with equal guest values, equal driver worlds and equal declared limits `L`,
-but whose `choose` replies are different legal runnable tasks. If both executions finish
-successfully, with no abnormal signal, their scope result and their non-scheduler driver
-trace are equal. This schedule-independence
-proposition is `specified`, not `argued` or `mechanized`. Its static premises are exactly
-`[S-SCOPE]`; runtime execution is otherwise the ordinary scope relation. Distinct legal
-schedules need not encounter the same first resource-limit or other failure.
+Core states no schedule-independence proposition. Distinct legal `choose` replies may yield
+distinct observations and need not encounter the same first resource-limit or other failure.
+[ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md) removed the scope form that carried
+the proposition, and M6's design decides what replaces it.
 
 ---
 

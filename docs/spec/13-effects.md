@@ -63,7 +63,7 @@ The same analysis retains facts that do not belong in source syntax: nominal ori
 whether authority was ambient, captured, or supplied through a parameter; higher-order
 capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
 facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`, `wzi
-capabilities`, function-value checking, deterministic scopes, query eligibility, and
+capabilities`, function-value checking, query eligibility, and
 narrowing at launch with `--allow` and `--deny-all` consume that summary, and package
 manifests are designed to ([design/authority.md](../design/authority.md)).
 
@@ -139,7 +139,7 @@ writes a row.
 
 Behavior facets remain exact while a concrete value is flow-sensitive. Erasing one behind
 a structural annotation makes its facets unknown, which the summary of a call through the
-annotation records as every behavior facet; a deterministic or query-safe context then
+annotation records as every behavior facet; a query-safe context then
 rejects it rather than assuming the value cannot suspend or observe state.
 
 ## A function type carries a row

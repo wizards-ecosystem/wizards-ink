@@ -33,7 +33,7 @@ observations do not substitute for the reference.
 [documentation reset](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/documentation-reset-2026-09-06.md) recorded as missing
 under G-023. Its mutating-iteration cases (`R-FOR-INOUT`) compare typed admission and refusal outcomes at limits
 zero through three, the taken binder and remaining cleanup owners with an independent
-reference. Its strategy cases (`D-CONTRACT`) compare FIFO and four seeded profiles under
+reference. Its strategy cases (`R-SCHEDULE`) compare FIFO and four seeded profiles under
 declared limits with the legal terminal observations of a finite scheduler reference.
 The separate suspension comparison in `crates/wizc/tests/core_oracle/suspension.rs`
 observes actual receive/join parking and helper completion before cleanup returns.
@@ -92,7 +92,7 @@ neither a general proof nor final M1 qualification.
 | `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi` |
 | `S-PRIMITIVE` | primitive typing | `crates/wizc/tests/prelude.rs`, `crates/wizc/tests/traits.rs` |
 | `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/linear/tests.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-03.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi` |
-| `S-SCOPE` | deterministic scope checks, task handle regions | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi` |
+| `S-SCOPE` | scope typing, task handle regions | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
@@ -125,7 +125,7 @@ neither a general proof nor final M1 qualification.
 | `R-CLEAN` | normal cleanup | `crates/wizc/tests/resources.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/call_depth_defaults.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-UNWIND` | re-entrant unwind | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-DROP` | explicit abandonment | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_wildcard_abandons_what_it_discards_when_it_binds-02.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_rest_pattern_abandons_the_resources_it_omits-01.wzi` |
-| `R-SCHEDULE` | scheduler/fuel | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs` |
+| `R-SCHEDULE` | scheduler/fuel, strategy differential | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/call_depth_portable.rs`, `crates/wizc/tests/guest_depth_boundaries.rs` |
 | `R-SPAWN` | task creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-11.wzi` |
 | `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-05.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi` |
 | `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/core_oracle/suspension.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi` |
@@ -138,8 +138,6 @@ neither a general proof nor final M1 qualification.
 | `R-DEADLOCK` | all-blocked failure | `crates/wizc/tests/concurrency.rs` |
 | `R-TERMINATE` | machine termination | `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
 | `R-MAIN` | entry result | `crates/wizc/tests/termination.rs`, `crates/wzi/tests/cli.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_portable.rs` |
-| `D-OWNERS` | deterministic owners | `crates/wizc/tests/determinism.rs` |
-| `D-CONTRACT` | strategy differential | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/call_depth_portable.rs`, `crates/wizc/tests/guest_depth_boundaries.rs` |
 
 ## Shipped surface coverage
 

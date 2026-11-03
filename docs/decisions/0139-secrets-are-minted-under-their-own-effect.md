@@ -1,6 +1,7 @@
 # ADR-0139: Secrets are minted under their own effect and crypto stays ordinary Wizzy
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`std.secrets` has no deterministic scope to be refused in; simulation and replay follow `random` as written)
 - Date: 2026-09-06
 - Amends: [ADR-0028](0028-stdlib-scope.md) (the minting core gains `std.secrets`),
   [ADR-0030](0030-deterministic-simulation.md) (the twin rule names `secrets`),

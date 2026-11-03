@@ -1,6 +1,7 @@
 # ADR-0135: Ordinary concurrency is tasks, values, moves, and actors
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (no `scope deterministic` exists for an order-dependent program to ask with; G-093 owns that decision)
 - Date: 2026-09-04
 - Amends: [ADR-0005](0005-colorless-concurrency.md) (the sentence "Actors arrive later
   (v0.3) for isolated shared state, not as the primary abstraction")

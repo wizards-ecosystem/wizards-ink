@@ -1,6 +1,7 @@
 # ADR-0163: A scope owns its children's leftover results
 
 - Status: accepted; implemented on the VM and the native tier
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (deterministic scopes no longer charge a result's cleanup; the scope's ownership of leftover results stands, and the fixture named here runs a plain `scope`)
 - Date: 2026-10-18
 - Amended by: [ADR-0170](0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md)
   (a scope's exit in its frame's cleanup order; the owner's wait moves to the frame that

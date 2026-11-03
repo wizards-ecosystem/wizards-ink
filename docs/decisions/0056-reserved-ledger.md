@@ -1,6 +1,7 @@
 # ADR-0056: The Reserved Ledger — Words and Characters
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`deterministic` leaves the claimed list and is an ordinary name again)
 - Date: 2026-08-25
 - Amends: [ADR-0018](0018-research-pass-refinements.md)
 - Amended by: [ADR-0091](0091-raw-strings-are-a-word-prefix.md), which spends the word

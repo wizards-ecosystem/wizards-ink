@@ -1,6 +1,7 @@
 # ADR-0116: Map Literal Collisions Are Explicit Abandonment
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (deterministic-owner analysis is gone; static effect analysis stays)
 - Date: 2026-08-30
 - Amends: [ADR-0095](0095-removing-a-map-entry-is-constant-time.md)
 - Refines: [ADR-0025](0025-resource-cleanup.md),

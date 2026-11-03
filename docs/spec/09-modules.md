@@ -193,7 +193,7 @@ The last three values are the default profile's and its ceilings: `--compiler-li
 
 The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated
 from the compiler's builtin tables, checked-in Wizzy prelude, standard modules, effect
-origins, behavior facets, and deterministic-scope requirements. A snapshot test rejects
+origins, and behavior facets. A snapshot test rejects
 any unreviewed signature or behavior drift. It includes every overload and type, not a
 hand-maintained subset.
 

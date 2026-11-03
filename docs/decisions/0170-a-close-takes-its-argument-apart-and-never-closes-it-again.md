@@ -1,6 +1,7 @@
 # ADR-0170: A close takes its argument apart and never closes it again
 
 - Status: accepted
+- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the determinism analysis it names is gone; effects still model the cleanup)
 - Date: 2026-10-25
 - Supersedes: [ADR-0025](0025-resource-cleanup.md) (Consequences: what a `close` must do
   with its own argument)

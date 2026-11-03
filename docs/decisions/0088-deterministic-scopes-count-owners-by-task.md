@@ -1,6 +1,7 @@
 # ADR-0088: Deterministic Scopes Count Owners by Task
 
-- Status: accepted
+- Status: superseded by [ADR-0182](0182-scope-deterministic-leaves-the-language.md)
+- Superseded by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the form this record disciplined left the language)
 - Date: 2026-08-29
 - Amends: [ADR-0083](0083-one-runtime-driver.md)
 

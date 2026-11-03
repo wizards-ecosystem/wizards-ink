@@ -320,8 +320,7 @@ Per-definition linearity and cleanup results also reuse their actual immutable o
 when inference and consumed bindings remain valid. Their temporary layouts, cleanup
 plans and diagnostics are rebound into the current program; this is `implemented`
 and `tested` in the [linearity record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results).
-Effects, reachability, determinism and channel-shape analyses retain immutable
-results with validated semantic dependencies. Dirty recursive summary components
+Effect analysis retains immutable results with validated semantic dependencies. Dirty recursive summary components
 are solved together. The unifier shares canonical composite types while expanded
 type size still obeys ADR-0121. These mechanisms are `implemented` and `tested` in
 the [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md). The
@@ -386,14 +385,14 @@ bindings payload at the existing owner boundary. These paths and their budget re
 cancellation and panic controls are `tested` in the
 [projection record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md#2026-10-09-request-scoped-projection-bindings).
 
-Each immutable stored inference, linearity, effect, reach and determinism result captures
+Each immutable stored inference, linearity and effect result captures
 its complete normal-retirement bill during preparation. One producer mechanism admits the
 scalar owner and derives the bill by walking the record's canonical owned fields before
 the result can publish; the fields remain private after freezing. Repeated inspection
 charges and polls the record and scalar instead of walking those immutable fields again.
 Normal retirement still charges the complete payload for every owned occurrence,
 including shared and nested diagnostic handles. This changes neither reuse validation nor
-public table ownership. The five producers, inspection, observation and actual retirement
+public table ownership. The producers, inspection, observation and actual retirement
 boundaries are `tested` in the
 [inference](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-inference-retirement-bill)
 and [phase](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-immutable-phase-retirement-bills)
@@ -402,7 +401,7 @@ records. The retention soak and the nightly compiler-memory job qualify them at 
 
 The controlled retention query snapshots active and spare handles, releases state locks,
 then counts semantic owners reachable from those immutable archives. It counts owned
-occurrences rather than unique allocations, including nested determinism bodies and weak
+occurrences rather than unique allocations, including weak
 allocation identities. Each increment charges work, polls cancellation and checks
 arithmetic; refused or panicking observations preserve the published roots. The
 [owner observation controls](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations)
@@ -646,8 +645,7 @@ included; and the correct transfer of live state on a tier change
 Three further obligations are qualified by their own contracts rather than assumed.
 Scheduler turns are preserved at the fuel checkpoints of [spec/11](../spec/11-concurrency.md),
 because cancellation is delivered there and T6's preemption bound is stated there; an
-exact interleaving is promised nowhere, and inside `scope deterministic` the promise is
-schedule independence of the checked result and effect sequence, not an identical trace.
+exact interleaving is promised nowhere.
 Under replay ([ADR-0030](../decisions/0030-deterministic-simulation.md),
 [ADR-0083](../decisions/0083-one-runtime-driver.md)) the recorded driver trace must match
 and the first byte-visible divergence is rejected, which says nothing about internal
@@ -655,8 +653,7 @@ implementation steps. Memory counters must agree between native and VM execution
 every operation a native lowering implements
 ([ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)), a
 differential check of the same reference-counting decisions on both backends and not a
-guest-observable quantity; a deterministic scope does not make allocation counts
-observable. Everything else, allocation counts and scheduler traces beyond those
+guest-observable quantity. Everything else, allocation counts and scheduler traces beyond those
 contracts, belongs to separate cost and replay measurements, never to the equivalence
 claim. Negative controls are part of the
 contract: a deliberately wrong transformation, applied in an isolated checkout as the

@@ -220,7 +220,7 @@ primary nonzero termination keeps its status; termination zero plus a non-cancel
 cleanup failure becomes 1, including a suppressed resource-limit cause. A child limit
 cancels siblings and propagates the first failure after scope quiescence. This does not
 implement future supervision. Different legal schedules can encounter different first
-failures. Deterministic-scope equality concerns successful runs with equal declared limits.
+failures.
 
 Record the limit in simulation/replay identity and explicitly refuse a changed-limit
 replay. A host may explicitly start a fresh execution with another limit, reusing compiled

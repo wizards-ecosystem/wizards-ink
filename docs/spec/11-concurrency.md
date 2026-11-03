@@ -1,22 +1,22 @@
 # Wizzy Spec, 11. Concurrency (v0.2)
 
 This chapter defines `scope`, `spawn`, `Task<T>`, `Channel<T>`, failure and cancellation,
-preemption, `scope deterministic`, and how values cross between tasks.
+preemption, and how values cross between tasks.
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
-[ADR-0083](../decisions/0083-one-runtime-driver.md), and
-[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md). Design:
+[ADR-0083](../decisions/0083-one-runtime-driver.md),
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md), and
+[ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
 Concurrent work in Wizzy runs as green tasks: units of work that the runtime schedules
 itself, rather than the operating system. No function is marked for them. There is no
 `async`, no `await`, and no async function type: **any function may suspend**.
 
-`scope`, its `deterministic` mode, `spawn`, one handle type, and one channel type are the
-whole concurrency surface.
+`scope`, `spawn`, one handle type, and one channel type are the whole concurrency surface.
 
 ## `scope`
 
@@ -169,8 +169,7 @@ atomic before a body step or yield. Implicit close entry is exempt, while ordina
 inside it consume the task's remaining allowance, with no fresh cleanup budget.
 
 Simulation/replay records the declared limit and refuses a different-limit replay before
-execution. Successful deterministic runs with equal limits retain schedule independence;
-different legal schedules need not choose the same first failure. The [runtime
+execution. Different legal schedules need not choose the same first failure. The [runtime
 record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) retains the executed small-budget
 and child-replay observations with their own scopes beside the passing independent
 transition reference.
@@ -188,91 +187,14 @@ inputs can still vary between runs.
 
 That is a property of *this* scheduler, and it is **not a language guarantee**. A future
 scheduler may run tasks in parallel and interleave them differently, and a program that
-depends on today's order is depending on an implementation detail. The implemented
-`scope deterministic` contract
-([ADR-0030](../decisions/0030-deterministic-simulation.md),
-[ADR-0083](../decisions/0083-one-runtime-driver.md)) is different and stronger: it requires the
-same result under any schedule, which is Kahn's discipline and is what makes replay and
-property testing meaningful. Schedule-determinism says the current runtime picks one
-order; schedule-independence says the order does not matter.
-
-## `scope deterministic`
-
-```wzi no-parse
-scope deterministic {
-    ...
-}
-```
-
-This is the same structured scope with a schedule-independence check. Its full capture
-summary may not contain `nondeterministic`, `terminate`, or an unknown fact, and it may not
-exercise `time` or `random`. Future `Shared`, actors, and `select` are unavailable inside.
-
-Every channel reachable in the scope has one task owner for send/close and one for
-receive, counted by task rather than by site
-([ADR-0088](../decisions/0088-deterministic-scopes-count-owners-by-task.md)). The scope
-body and each `spawn` body are distinct owners; helper functions forward their parameter's
-send/receive roles. A spawn inside a loop is a fresh task every turn, so it conflicts with
-itself unless the channel is allocated in the same loop and equally fresh. Two owners in
-one role are `nondeterministic-channel`. A call into a function that opens a deterministic
-scope may not pass one channel identity into two of its parameter paths
-(`deterministic-channel-aliased`): the scope was checked with those paths distinct.
-A loop body is checked until the channels each binding can hold stop growing, so a binding
-reassigned in one turn counts in the next; a loop that has not settled after eight turns
-treats what still grows as an unknown channel (`deterministic-channel-unknown`).
-Recursion is bounded the same way. A recursive call from the same spawn site and loop, with
-no new arguments or type arguments, yields what the walk in progress has found, and that
-function is walked again until this stops growing; what still grows after eight turns is an
-unknown channel. A call with new arguments is walked, up to eight repeated functions on one
-call path. Past that it is an unknown channel, and from then on in the scope so is any
-recursive call with new arguments, so a helper that passes a freshly allocated channel down
-its own recursion is refused. A call by the same task with equal arguments reuses a walk
-that already finished, if that walk spawned nothing, was passed no closure, and yields no
-channel allocated in it or in a recursive walk it depends on. More than 16,384 walks of
-functions and closures in one scope or function scan make further calls unknown channels,
-and an unknown channel from a function scan can enter a later scope. A value's type is
-followed path by path for 4,096 steps; any struct or enum past that holds unknown channels,
-and each close it can reach runs with an unknown value. A spawn
-under a recursive call is one task per call: it conflicts with itself on a channel not
-allocated under that call, and inside a loop the channel must also be fresh for the loop.
-A channel a deeper level returned counts as allocated under the call. Its tasks retire with
-their lexical scope before the return, so no two run at once.
-Blocking single-writer/single-reader edges make message order independent of which
-runnable task the driver chooses.
-
-Every operation that crosses the runtime driver also has one task owner across the
-scope; helpers forward that role. This prevents two tasks from reordering stdout,
-filesystem, or other host-observable operations even when their channel edges are lawful.
-
-A value still in a channel when its last handle goes is closed by the task that drops
-that handle, and inside the scope which task that is depends on the schedule. So a `send`
-in the scope whose payload holds a resource whose cleanup exercises authority is
-`nondeterministic-scope`, naming the channel and the resource, unless the scope drains
-that channel on every normal path: a `while let Some(v) = ch.receive()` loop, `ch` a name
-holding that channel, whose body has no `break`, `return` or `try`, written as a
-statement of the scope body (or of a block, `scope` or `spawn` block written as a
-statement there) with no `break`, `continue`, `return` or `try` before it. The loop ends
-only on `None`, so the channel is closed and empty. A payload whose cleanup exercises no
-authority is admitted: where it is closed cannot be observed.
-
-A task result needs no such rule. The scope that started the task closes what no `join`
-took as it exits, in its own task, so which task runs that cleanup does not depend on the
-schedule; only a deadlock that passes the task to the scope above moves it to that scope's
-owner. A task whose result's cleanup exercises authority is admitted, joined or not,
-and that cleanup counts for the scope body's task.
-
-For successful executions with equal declared limits, the language requires the scope's
-result and observable effect sequence to be identical under every scheduler strategy.
-Abnormal outcomes retain structured-failure behavior and are outside this determinism
-contract; since cancellation is delivered at suspension points, cleanup of a value whose life never crosses one is
-panic-only and outside the scope's facts, while cleanup reachable from cancellation or
-`exit` stays inside them. That includes the payload a cancelled `send` still owns and the
-delivery a cancelled `receive` or `join` never handed over: each is closed by, and counted
-for, the task that made the call. The checker, production/simulation/replay driver, and relation
-are implemented for the current surface. The call-depth extension has passing independent
-reference and transition controls; the runtime record scopes current validation and remaining
-qualification. The contract is `specified` by
-[Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
+depends on today's order is depending on an implementation detail. Today a plain `scope`
+therefore repeats given the same external events, and the language promises no result
+under a different schedule. Whether and how a program can ask for that promise under
+multicore is a decision for M6's design
+([ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md)). Replay and
+seeded schedule testing ([ADR-0030](../decisions/0030-deterministic-simulation.md),
+[ADR-0083](../decisions/0083-one-runtime-driver.md)) need no such promise: they fix or
+explore the order from outside the program.
 
 ## `Channel<T>`
 
@@ -345,8 +267,8 @@ reads again may copy it; the `large-send` warning names that send.
 - **Cancellation delivery and shielded cleanup are implemented.** Cancellation is
   level-triggered; one re-entrant unwind machine runs every structural cleanup plan under
   a shield and preserves later cleanup failures as suppressed reasons.
-- **`scope deterministic` and one runtime driver are implemented.** Production,
-  simulation, replay, seeded and PCT scheduling all cross the same driver interface.
+- **One runtime driver is implemented.** Production, simulation, replay, seeded and PCT
+  scheduling all cross the same driver interface.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors are scheduled for M6, after the
   public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
   [design/concurrency.md](../design/concurrency.md)).

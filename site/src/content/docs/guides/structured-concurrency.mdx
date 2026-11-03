@@ -45,9 +45,8 @@ Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi
 The scheduler uses one host thread and a first-in, first-out ready queue. Under controlled
 inputs a run is reproducible, but declared time, randomness, network and other host effects
 can still change a program's output between runs. This scheduling policy is not a language guarantee; a future scheduler may run tasks in
-parallel. Programs that need the same result under every schedule use
-`scope deterministic`, which the compiler checks
-([specification chapter 11](../../reference/spec/11-concurrency/)).
+parallel, and a program cannot ask for the same result under every schedule
+([specification chapter 11](../../reference/spec/11-concurrency/#preemption)).
 
 To see where tasks waited, run the program with
 `wzi run examples/site/concurrency.wzi --observations obs`: the reports record each park,
