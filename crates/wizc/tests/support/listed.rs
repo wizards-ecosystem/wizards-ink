@@ -1,7 +1,7 @@
 use std::path::Path;
 
 /// Paths git tracks or would track, relative to the root; an ignored copy restored from an evidence tag is not among them.
-pub fn listed_paths(root: &Path) -> Vec<String> {
+pub(crate) fn listed_paths(root: &Path) -> Vec<String> {
     let output = std::process::Command::new("git")
         .args([
             "ls-files",
@@ -20,4 +20,10 @@ pub fn listed_paths(root: &Path) -> Vec<String> {
         .filter(|path| !path.is_empty() && root.join(path).is_file())
         .map(str::to_owned)
         .collect()
+}
+
+pub(crate) fn has_extension(path: &str, extensions: &[&str]) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|found| extensions.iter().any(|extension| found == *extension))
 }

@@ -45,7 +45,7 @@ fn public_surfaces() -> Vec<PathBuf> {
         listed::listed_paths(&root)
             .iter()
             .filter(|path| path.starts_with("docs/") || path.starts_with("site/src/content/docs/"))
-            .filter(|path| path.ends_with(".md"))
+            .filter(|path| listed::has_extension(path, &["md"]))
             .map(|path| root.join(path)),
     );
     surfaces.sort();

@@ -55,7 +55,7 @@ fn docs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files: Vec<PathBuf> = listed::listed_paths(&root)
         .iter()
-        .filter(|path| path.starts_with("docs/") && path.ends_with(".md"))
+        .filter(|path| path.starts_with("docs/") && listed::has_extension(path, &["md"]))
         .map(|path| root.join(path))
         .collect();
     files.sort();

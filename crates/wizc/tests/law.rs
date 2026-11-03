@@ -74,7 +74,7 @@ fn reference_surfaces() -> Vec<PathBuf> {
         listed::listed_paths(&root)
             .iter()
             .filter(|path| path.starts_with("docs/") || path.starts_with("site/src/content/docs/"))
-            .filter(|path| path.ends_with(".md") || path.ends_with(".mdx"))
+            .filter(|path| listed::has_extension(path, &["md", "mdx"]))
             .map(|path| root.join(path)),
     );
     found.sort();
@@ -365,7 +365,7 @@ fn log_defect(path: &str) -> Option<String> {
     }
     if path.starts_with("evals/leetcode/comparisons/")
         && path.matches('/').count() == 4
-        && (path.ends_with(".json") || path.ends_with(".md"))
+        && listed::has_extension(path, &["json", "md"])
     {
         return Some(format!("{path} left the tree for the evidence tag"));
     }
@@ -380,7 +380,6 @@ fn log_defect(path: &str) -> Option<String> {
             _ => {}
         }
     }
-    let name = path.rsplit('/').next().unwrap_or(path);
     if ["docs/", "benchmarks/", "evals/"]
         .iter()
         .any(|area| path.starts_with(area))

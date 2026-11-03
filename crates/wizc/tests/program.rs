@@ -82,7 +82,7 @@ fn linking_pages() -> Vec<PathBuf> {
     pages.extend(
         listed::listed_paths(&root)
             .iter()
-            .filter(|path| path.ends_with(".md"))
+            .filter(|path| listed::has_extension(path, &["md"]))
             .filter(|path| {
                 path.strip_prefix("docs/")
                     .is_some_and(|rest| rest.matches('/').count() <= 1)
