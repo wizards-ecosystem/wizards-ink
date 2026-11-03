@@ -6,6 +6,7 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::world::World;
 use crate::check::{ModuleId, ModuleTables};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerProfile};
+use crate::span::Span;
 
 #[test]
 fn a_late_snapshot_copy_refusal_leaves_all_journals_unopened() {
@@ -104,4 +105,60 @@ fn abandoning_a_prepared_checkpoint_never_requires_rollback() {
     drop(prepared);
     checker.assert_settled();
     assert_eq!(checker.generic_names, ["T"]);
+}
+
+#[test]
+fn a_speculation_charges_only_what_its_outermost_commit_keeps() {
+    let world = World::new();
+    let ast = ast::Module::default();
+    let budget = CompilerControl::new(
+        CompilerLimits {
+            diagnostics: 1,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let storage = resources::TableStorage::default();
+    let mut checker = Checker::new(CheckerInput {
+        budget: &budget,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &ast,
+        const_tys: &[],
+        tables: ModuleTables::default(),
+        table_storage: &storage,
+        generic_names: Vec::new(),
+        param_bounds: Vec::new(),
+    })
+    .unwrap();
+    let span = Span::new(0, 1);
+
+    let mut discarded = Transaction::new(&mut checker, true).unwrap();
+    checker.error("first", span, "discarded").unwrap();
+    checker.error("second", span, "discarded").unwrap();
+    discarded.rollback(&mut checker).unwrap();
+    assert_eq!(budget.usage().diagnostics, 0);
+    assert!(!budget.speculating());
+
+    let mut outer = Transaction::new(&mut checker, true).unwrap();
+    let mut inner = Transaction::new(&mut checker, true).unwrap();
+    checker.error("kept", span, "kept").unwrap();
+    inner.commit(&mut checker).unwrap();
+    assert_eq!(budget.usage().diagnostics, 0);
+    assert!(budget.speculating());
+    outer.commit(&mut checker).unwrap();
+    assert_eq!(budget.usage().diagnostics, 1);
+    assert!(!budget.speculating());
+
+    let mut refused = Transaction::new(&mut checker, true).unwrap();
+    checker.error("over", span, "over the limit").unwrap();
+    assert!(matches!(
+        refused.commit(&mut checker),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    refused.restore(&mut checker);
+    assert!(!budget.speculating());
+    checker.assert_settled();
+    assert_eq!(checker.tables.diagnostics.len(), 1);
 }

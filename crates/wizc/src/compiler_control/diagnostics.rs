@@ -183,7 +183,7 @@ fn new_with(
     meter.charge(CompilerUsage {
         work: 1,
         storage: LOGICAL_NODE_BYTES,
-        diagnostics: 1,
+        diagnostics: u64::from(!meter.speculating()),
         ..CompilerUsage::default()
     })?;
     let diagnostic = prepaid_then_poll(meter, EMPTY_DIAGNOSTIC_RETIREMENT, || {

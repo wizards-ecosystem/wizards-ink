@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{
@@ -16,6 +16,7 @@ impl CompilerControl {
             operation: Arc::new(Operation {
                 profile,
                 stopped: AtomicBool::new(false),
+                speculations: AtomicU32::new(0),
                 state: Mutex::new(State {
                     progress: Progress::Running,
                     usage: CompilerUsage::default(),
@@ -220,12 +221,25 @@ impl super::budget::Budget for CompilerControl {
             limits: self.limits(),
         })
     }
+
+    fn enter_speculation(&self) {
+        self.operation.speculations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn leave_speculation(&self) {
+        self.operation.speculations.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    fn speculating(&self) -> bool {
+        self.operation.speculations.load(Ordering::Relaxed) != 0
+    }
 }
 
 struct Operation {
     profile: CompilerProfile,
     state: Mutex<State>,
     stopped: AtomicBool,
+    speculations: AtomicU32,
 }
 
 impl Operation {

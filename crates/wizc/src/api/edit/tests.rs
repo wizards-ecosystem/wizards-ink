@@ -1420,3 +1420,56 @@ fn a_session_cannot_hold_more_diagnostics_than_a_cold_check_allows() {
     ));
     assert_eq!(session.diagnostics().unwrap().len(), 20);
 }
+
+#[test]
+fn the_diagnostics_charged_are_the_ones_the_answer_holds() {
+    fn limited(diagnostics: u64) -> CompilerRequest {
+        CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                diagnostics,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    }
+    fn open(request: &CompilerRequest, text: &str) -> Result<Session, CompilerError> {
+        let module = analyze_source("main", "main.wzi", text.to_string());
+        Session::from_modules_with_request(request, vec![module], 0)
+    }
+    fn edit(session: &mut Session, holds: u64, text: &str) {
+        let request = limited(holds);
+        session
+            .prepare_edit_with_request(&request, "main.wzi", text)
+            .unwrap()
+            .unwrap()
+            .commit();
+        assert_eq!(request.usage().diagnostics, holds);
+    }
+    let lookahead = include_str!("../../../../../examples/v0.3/config_loader.wzi");
+    let probe = include_str!(
+        "../../../tests/fixtures/embedded/programs/check/a_sealed_function_field_is_not_a_call-03.wzi"
+    );
+    let hole = "fn main() uses io {
+    print(\"{1 + + 2}\")
+}
+";
+    for (text, holds) in [(lookahead, 0), (probe, 1), (hole, 1)] {
+        let cold = limited(holds);
+        let mut session = open(&cold, text).unwrap();
+        assert_eq!(cold.usage().diagnostics, holds);
+        assert_eq!(session.diagnostics().unwrap().len() as u64, holds);
+        if holds > 0 {
+            assert!(open(&limited(holds - 1), text).is_err());
+        }
+        edit(
+            &mut session,
+            holds,
+            &format!(
+                "// edited
+{text}"
+            ),
+        );
+        edit(&mut session, holds, text);
+    }
+}

@@ -161,6 +161,18 @@ impl Budget for PhaseMeter<'_> {
     fn overflow_error(&self) -> CompilerError {
         self.overflow_error()
     }
+
+    fn enter_speculation(&self) {
+        self.phase_control.enter_speculation();
+    }
+
+    fn leave_speculation(&self) {
+        self.phase_control.leave_speculation();
+    }
+
+    fn speculating(&self) -> bool {
+        self.phase_control.speculating()
+    }
 }
 
 /// `key`'s result: the request's own, the one the database published, or one computed here.

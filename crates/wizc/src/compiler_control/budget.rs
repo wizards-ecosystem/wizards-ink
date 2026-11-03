@@ -6,6 +6,15 @@ pub(crate) trait Budget {
     fn stop_error(&self, error: CompilerError) -> CompilerError;
     fn overflow_error(&self) -> CompilerError;
 
+    /// While one is open a diagnostic is not charged: the outermost commit charges what it keeps.
+    fn enter_speculation(&self) {}
+
+    fn leave_speculation(&self) {}
+
+    fn speculating(&self) -> bool {
+        false
+    }
+
     fn work(&self, work: u64) -> Result<(), CompilerError> {
         self.charge(CompilerUsage {
             work,

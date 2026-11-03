@@ -818,7 +818,7 @@ pub(in crate::check) fn prepare_diagnostic<'budget>(
     budget.charge(CompilerUsage {
         work: 1,
         storage: LOGICAL_NODE_BYTES,
-        diagnostics: 1,
+        diagnostics: u64::from(!budget.speculating()),
         ..CompilerUsage::default()
     })?;
     Ok(DiagnosticProducer {

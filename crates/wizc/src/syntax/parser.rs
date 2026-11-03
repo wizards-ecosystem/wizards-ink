@@ -12,8 +12,9 @@ mod types;
 use NodeKind::ErrorTree;
 use TokenKind as T;
 
-use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::next_len;
+use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::phase::PhaseMeter;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
@@ -597,6 +598,17 @@ impl<'source> Parser<'source, '_, '_> {
         }
         self.diagnostics.truncate(keep);
         Ok(())
+    }
+
+    fn charge_kept_diagnostics(&self, keep: usize) -> Result<(), CompilerError> {
+        let kept = self.diagnostics.len() - keep;
+        if kept == 0 || self.meter.speculating() {
+            return Ok(());
+        }
+        self.meter.charge(CompilerUsage {
+            diagnostics: u64::try_from(kept).map_err(|_| self.meter.overflow_error())?,
+            ..CompilerUsage::default()
+        })
     }
 }
 

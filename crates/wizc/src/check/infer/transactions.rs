@@ -1,3 +1,4 @@
+use crate::compiler_control::CompilerUsage;
 use crate::compiler_control::budget::Budget;
 
 use super::{CheckResult, Checker, Checkpoint, PreparedCheckpoint, probes};
@@ -39,12 +40,16 @@ impl<'input> PreparedTransaction<'input> {
         let checkpoint = self
             .checkpoint
             .map(|prepared| checker.open_checkpoint(prepared));
+        if checkpoint.is_some() {
+            checker.budget.enter_speculation();
+        }
         let enclosing_candidate = self
             .candidate
             .map(|candidate| checker.probes.enter_candidate(candidate));
         Transaction {
             checkpoint,
             enclosing_candidate,
+            diagnostics_before: checker.tables.diagnostics.len(),
         }
     }
 }
@@ -52,6 +57,7 @@ impl<'input> PreparedTransaction<'input> {
 pub(super) struct Transaction<'input> {
     checkpoint: Option<Checkpoint<'input>>,
     enclosing_candidate: Option<probes::SuspendedCandidate>,
+    diagnostics_before: usize,
 }
 
 impl<'input> Transaction<'input> {
@@ -77,6 +83,7 @@ impl<'input> Transaction<'input> {
                 checker.probes.restore_candidate(candidate);
             }
             checker.restore(checkpoint);
+            checker.budget.leave_speculation();
         }
     }
 
@@ -94,6 +101,7 @@ impl<'input> Transaction<'input> {
             }
             checker.commit(checkpoint);
             checker.probes.committed(checker.tables.active());
+            checker.budget.leave_speculation();
         }
         Ok(())
     }
@@ -103,6 +111,14 @@ impl<'input> Transaction<'input> {
             let work =
                 checker.settlement_work(checkpoint, rollback, self.enclosing_candidate.as_ref())?;
             checker.budget.work(work)?;
+            let kept = checker.tables.diagnostics.len() - self.diagnostics_before;
+            if !rollback && !checker.tables.nested_after_commit() && kept != 0 {
+                checker.budget.charge(CompilerUsage {
+                    diagnostics: u64::try_from(kept)
+                        .map_err(|_| checker.budget.overflow_error())?,
+                    ..CompilerUsage::default()
+                })?;
+            }
         }
         Ok(())
     }

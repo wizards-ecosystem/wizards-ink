@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -80,7 +81,10 @@ impl Parser<'_, '_, '_> {
         let depth_refusals = self.depth_refusals;
         let reported_too_deep = self.reported_too_deep;
 
-        self.parse_rule(Rule::TypeArguments)?;
+        self.meter.enter_speculation();
+        let parsed = self.parse_rule(Rule::TypeArguments);
+        self.meter.leave_speculation();
+        parsed?;
         let valid = self.diagnostics.len() == diagnostics
             && self.depth_refusals == depth_refusals
             && self.at(T::LParen)?;

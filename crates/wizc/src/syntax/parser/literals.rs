@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
@@ -313,6 +314,7 @@ impl Parser<'_, '_, '_> {
                 let saved_newlines = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 let diagnostics_kept = self.diagnostics.len();
+                self.meter.enter_speculation();
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
                     Step::Literal(Frame::Hole {
@@ -376,8 +378,12 @@ impl Parser<'_, '_, '_> {
             self.advance()?;
         }
         let rejected = !self.at(T::HoleClose)?;
-        if rejected && !(formatted && self.at(T::HoleRejected)?) {
+        let unparsed = rejected && !(formatted && self.at(T::HoleRejected)?);
+        self.meter.leave_speculation();
+        if unparsed {
             self.unparsed_hole(brace, diagnostics_kept)?;
+        } else {
+            self.charge_kept_diagnostics(diagnostics_kept)?;
         }
         if rejected && self.at(T::HoleRejected)? {
             self.advance()?;
