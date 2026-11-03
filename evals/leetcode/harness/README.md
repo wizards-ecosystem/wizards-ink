@@ -69,7 +69,7 @@ Use `--reviews REVIEW.json` for a new source review. Each review row binds the c
 problem through `file` and `source_sha256`, and the four compared drivers through
 `drivers`: keys `wzi`, `py`, `go` and `rs`, each containing a repository-relative `path`
 and `sha256`. The existing readability judgments and `verdict: "accept"` accompany those
-bindings. Previous schema 1 or schema 2 qualifications can supply a judgment only for a
+bindings. Previous schema 1, 2 or 3 qualifications can supply a judgment only for a
 driver whose recorded bytes are unchanged. Keep the previous qualification as a separate
 immutable evidence input; the output cannot overwrite any consumed receipt, retained
 artifact, or bound data/source input.

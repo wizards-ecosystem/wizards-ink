@@ -33,6 +33,7 @@ FAMILIES = {
 }
 REGION_FAMILIES = set(FAMILIES) - {"arrays", "numeric-sequences"}
 DECLARATION_KINDS = {"text-algorithms": ("enum",), "matrix-numeric-algorithms": (), "structured-algorithms": ("struct",)}
+RUN_SCHEMA = 2
 
 
 def family_directory(family):
@@ -679,7 +680,7 @@ def measure(output, build_receipt, wzi_receipt, runs, warmups, timeout, family="
     by_name = {x["name"]: x for x in builds["builds"]}
     sources = check_drivers(contract, family)
     inputs = input_bindings(family)
-    record = {"tag": "WZAUDIT", "schema": 1, "stamp": stamp(), "complete": False,
+    record = {"tag": "WZAUDIT", "schema": RUN_SCHEMA, "stamp": stamp(), "complete": False,
               "family": family, "denominator": contract["denominator"], "selected_count": len(family_oracle(family).IDS),
               "current_applicability": current_applicability(contract),
               "source_bindings": sources, "input_bindings": inputs,

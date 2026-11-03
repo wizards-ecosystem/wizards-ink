@@ -115,6 +115,9 @@ def execution_inputs(family):
 
 def comparison(family, path, contract, inputs=None):
     receipt = load(path, inputs)
+    if receipt.get("tag") != "WZAUDIT" or receipt.get("schema") != compare_arrays.RUN_SCHEMA:
+        raise ValueError(f"{family}: run receipt schema {receipt.get('schema')} is not {compare_arrays.RUN_SCHEMA}; "
+                         "an older run also checked the tree walker, so measure the family again")
     flags = ("complete", "source_stable", "tools_stable", "compiler_inputs_stable",
              "binaries_stable", "materialized_inputs_stable")
     if receipt.get("family") != family or any(receipt.get(key) is not True for key in flags):
@@ -305,7 +308,7 @@ def old_readability(previous, number, drivers):
     if entry is None:
         return None
     judged = {}
-    if previous.get("schema") == 2:
+    if previous.get("schema") in (2, 3):
         for language, judgment in entry["readability"].items():
             if entry["drivers"].get(language) == drivers.get(language):
                 judged[language] = dict(judgment, previous_size=entry["size"][language])
@@ -355,7 +358,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path, inp
     if inputs is None:
         inputs = set()
     previous = load(previous_path, inputs)
-    if previous.get("schema") not in (1, 2):
+    if previous.get("schema") not in (1, 2, 3):
         raise ValueError("unsupported previous qualification schema")
     previous_entries = unique(previous["selectedEntries"], "id", "previous qualification problem")
     reviews = unique(load(reviews_path, inputs)["reviews"], "id", "review problem")
@@ -465,7 +468,7 @@ def build(runs, previous_path, reviews_path, authoring_path, catalogue_path, inp
         counts["qualifiedAfter"] += item["qualified"]
     verification = Counter(item["currentVerification"] for item in dispositions)
     return {
-        "tag": "WZAUDIT", "schema": 2,
+        "tag": "WZAUDIT", "schema": 3,
         "kind": "Cross-family algorithm comparison qualification; nonnormative",
         "status": ("Comparison evidence for the qualified solutions at the bound sources and run receipts. "
                    "No roadmap row is declared held by this record."),

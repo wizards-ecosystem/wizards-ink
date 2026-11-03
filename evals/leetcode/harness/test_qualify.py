@@ -91,7 +91,8 @@ class QualificationTests(unittest.TestCase):
         builds = {"family": "arrays", "complete": True, "source_bindings": self.bindings,
                   "compiler_inputs": self.old_identity, "input_bindings": inputs}
         self.build_path = self.json(self.root / "build.json", builds)
-        self.receipt = dict(family="arrays", complete=True, source_stable=True, tools_stable=True,
+        self.receipt = dict(tag="WZAUDIT", schema=compare_arrays.RUN_SCHEMA, family="arrays", complete=True,
+                            source_stable=True, tools_stable=True,
                             compiler_inputs_stable=True, binaries_stable=True, materialized_inputs_stable=True,
                             source_bindings=self.bindings, input_bindings=inputs,
                             build_receipt=qualify.binding(self.build_path), wzi_receipt=qualify.binding(self.wzi_path),
@@ -253,6 +254,13 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "two positions"):
             self.build()
         artifact.write_bytes(before)
+
+    def test_a_run_from_before_the_vm_only_routes_is_refused_by_its_schema(self):
+        self.receipt["schema"] = 1
+        self.receipt["records"][0]["correctness"].append(dict(self.entry["correctness"][0], language="wizzy-tree"))
+        self.json(self.run_path, self.receipt)
+        with self.assertRaisesRegex(ValueError, "run receipt schema 1 is not 2; an older run also checked the tree walker"):
+            self.build()
 
     def test_missing_mismatched_or_changed_build_receipt_is_refused(self):
         self.write(self.build_path, "{}")
