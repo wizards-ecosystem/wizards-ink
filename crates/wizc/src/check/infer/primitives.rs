@@ -9,6 +9,8 @@ use crate::compiler_control::materialize::{format_text, reserve_next, reserve_ve
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
+use super::obligations::CallParam;
+
 use super::{
     CheckResult, Checker, OpaqueNominal, PendingInout, materialize, obligations, resources,
 };
@@ -359,15 +361,13 @@ impl Checker<'_> {
     pub(super) fn push_copyable_obligation(
         &mut self,
         ty: Ty,
-        span: Span,
-        param: u32,
+        at: CallParam,
         why: &str,
         help: &str,
     ) -> CheckResult<()> {
         self.obligations.push_copyable(
             ty,
-            span,
-            param,
+            at,
             why,
             help,
             self.budget,
@@ -397,8 +397,7 @@ impl Checker<'_> {
         ty: Ty,
         args: Vec<Ty>,
         interface: InterfaceId,
-        param: u32,
-        span: Span,
+        at: CallParam,
         why: &str,
     ) -> CheckResult<()> {
         let mut parts = Vec::new();
@@ -411,9 +410,8 @@ impl Checker<'_> {
         let tuple = materialize::tuple_type(self.budget, parts)?;
         self.obligations.push_interface(
             tuple,
-            span,
+            at,
             interface,
-            param,
             why,
             self.budget,
             &mut self.resources.obligations,

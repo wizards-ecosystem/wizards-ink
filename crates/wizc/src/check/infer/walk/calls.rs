@@ -1,5 +1,5 @@
 use crate::ast::{self, ExprId};
-use crate::check::infer::obligations::widenable;
+use crate::check::infer::obligations::{CallParam, widenable};
 use crate::check::infer::primitives::ordinal_in;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
@@ -388,8 +388,10 @@ impl Checker<'_> {
                 subject,
                 args,
                 witness.interface,
-                witness.param,
-                span,
+                CallParam {
+                    span,
+                    param: witness.param,
+                },
                 &why,
             );
             crate::check::transaction::retire::finish(self.budget, why, result)?;

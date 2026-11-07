@@ -24,6 +24,13 @@ pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate i
 
 pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
 
+/// A callee's type parameter at one call, which a copy refusal and an interface bound share.
+#[derive(Clone, Copy)]
+pub(super) struct CallParam {
+    pub(super) span: Span,
+    pub(super) param: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Demand {
     Discarded,
@@ -295,24 +302,19 @@ impl Obligations {
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "an obligation's fields stay explicit, as `push_bound`'s do"
-    )]
     pub(super) fn push_copyable(
         &mut self,
         ty: Ty,
-        span: Span,
-        param: u32,
+        at: CallParam,
         why: &str,
         help: &str,
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
-        self.push_with(ty, span, budget, capacity, || {
+        self.push_with(ty, at.span, budget, capacity, || {
             Ok(Demand::Copyable {
-                param,
+                param: at.param,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
                 help: try_admit_fixed(budget, || copy_text(budget, help))?,
             })
@@ -320,25 +322,20 @@ impl Obligations {
     }
 
     /// `ty` is the conforming type and the interface's arguments as one tuple, so they resolve together.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "an obligation's fields stay explicit, as `push_bound`'s do"
-    )]
     pub(super) fn push_interface(
         &mut self,
         ty: Ty,
-        span: Span,
+        at: CallParam,
         interface: InterfaceId,
-        param: u32,
         why: &str,
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
-        self.push_with(ty, span, budget, capacity, || {
+        self.push_with(ty, at.span, budget, capacity, || {
             Ok(Demand::Interface {
                 interface,
-                param,
+                param: at.param,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
             })
         })
@@ -1532,7 +1529,7 @@ impl Checker<'_> {
             )?,
         };
         let ty = self.copy_ty(arg)?;
-        self.push_copyable_obligation(ty, span, index, &why, &help)
+        self.push_copyable_obligation(ty, CallParam { span, param: index }, &why, &help)
     }
 
     fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {

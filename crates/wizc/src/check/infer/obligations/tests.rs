@@ -108,7 +108,7 @@ impl Checker<'_> {
             Demand::SetElement => self.push_set_element_obligation(ty, span),
             Demand::Bound { wanted, why } => self.push_bound_obligation(ty, span, wanted, &why),
             Demand::Copyable { param, why, help } => {
-                self.push_copyable_obligation(ty, span, param, &why, &help)
+                self.push_copyable_obligation(ty, CallParam { span, param }, &why, &help)
             }
             Demand::Interface {
                 interface,
@@ -116,9 +116,8 @@ impl Checker<'_> {
                 why,
             } => self.obligations.push_interface(
                 ty,
-                span,
+                CallParam { span, param },
                 interface,
-                param,
                 &why,
                 self.budget,
                 &mut self.resources.obligations,

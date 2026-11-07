@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::check::infer::obligations::Demand;
+use crate::check::infer::obligations::{CallParam, Demand};
 use crate::check::traits::Trait;
 
 struct Fixture {
@@ -58,8 +58,7 @@ impl Fixture {
             ),
             Demand::Copyable { param, why, help } => self.obligations.push_copyable(
                 ty,
-                span,
-                param,
+                CallParam { span, param },
                 &why,
                 &help,
                 &self.control,
@@ -71,9 +70,8 @@ impl Fixture {
                 why,
             } => self.obligations.push_interface(
                 ty,
-                span,
+                CallParam { span, param },
                 interface,
-                param,
                 &why,
                 &self.control,
                 &mut self.obligation_capacity,

@@ -547,7 +547,7 @@ fn report_close_contract<M: DeclarationPolicy>(
                 "close-signature",
                 close.name_span,
                 format_args!(
-                    "cleanup runs this `close` for every `{}`, whatever its type arguments hold, so it takes the resource over type parameters of its own that ask no more than the resource's do",
+                    "cleanup runs this `close` for every `{}`, whatever its type arguments hold, so it takes the resource over exactly the resource's parameters, each its own and used once, asking no more than the resource's do",
                     info.name
                 ),
                 format_args!("write `{}`", CloseShape(info)),
