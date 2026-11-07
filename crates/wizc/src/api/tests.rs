@@ -542,6 +542,23 @@ fn a_module_qualifier_is_exactly_two_segments() {
 }
 
 #[test]
+fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
+    // The lexer's complaint inside the retracted hole is made, and the answer does not show it.
+    let source = "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n";
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+    let made =
+        session.modules[0].lexed.diagnostics.len() + session.modules[0].parsed.diagnostics.len();
+    let shown = session
+        .view()
+        .diagnostics_with_request(&request)
+        .unwrap()
+        .len();
+    assert!(made > shown);
+    assert_eq!(request.usage().diagnostics, shown as u64);
+}
+
+#[test]
 fn an_editor_probe_is_charged_no_diagnostics() {
     let limited = || {
         CompilerRequest::new(

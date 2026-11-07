@@ -34,41 +34,54 @@ impl ModuleData {
         Ok(count)
     }
 
+    /// What a checked module's answer shows: its frontend's diagnostics, then its table's.
+    pub(crate) fn visit_shown_diagnostics_in<'module_data>(
+        &'module_data self,
+        budget: &dyn Budget,
+        table: &'module_data [Diagnostic],
+        mut visit: impl FnMut(&'module_data Diagnostic) -> Result<(), CompilerError>,
+    ) -> Result<usize, CompilerError> {
+        let frontend = self.visit_frontend_diagnostics_in(budget, &mut visit)?;
+        for diagnostic in table {
+            budget.work(1)?;
+            visit(diagnostic)?;
+        }
+        frontend
+            .checked_add(table.len())
+            .ok_or_else(|| budget.overflow_error())
+    }
+
     pub(crate) fn syntax_diagnostics_in(
         &self,
         budget: &dyn Budget,
     ) -> Result<Vec<Diagnostic>, CompilerError> {
-        let mut found = crate::syntax::diagnostics_in(budget, &self.lexed, &self.parsed)?;
-        budget.work(1)?;
-        if found.is_empty() {
-            let mut capacity = 0;
-            admit_collection_growth(budget, capacity, self.lowered.diagnostics.len())?;
-            reserve_vec(
-                budget,
-                &mut found,
-                &mut capacity,
-                self.lowered.diagnostics.len(),
-            )?;
-            for diagnostic in &self.lowered.diagnostics {
-                budget.work(1)?;
-                let slot = RetirementPermit::new(budget, 1)?;
-                let diagnostic = diagnostics::copy(budget, diagnostic)?;
-                found.push(slot.create(|| diagnostic).into_inner());
-            }
-            let count = u64::try_from(found.len()).map_err(|_| budget.overflow_error())?;
-            budget.work(
-                count
-                    .checked_mul(2)
-                    .ok_or_else(|| budget.overflow_error())?,
-            )?;
-            budget.sort(
-                count,
-                count
-                    .checked_mul(8)
-                    .ok_or_else(|| budget.overflow_error())?,
-            )?;
-            found.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-        }
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        self.visit_frontend_diagnostics_in(budget, |diagnostic| {
+            let required = found
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            admit_collection_growth(budget, capacity, required)?;
+            reserve_vec(budget, &mut found, &mut capacity, required)?;
+            let slot = RetirementPermit::new(budget, 1)?;
+            let diagnostic = diagnostics::copy(budget, diagnostic)?;
+            found.push(slot.create(|| diagnostic).into_inner());
+            Ok(())
+        })?;
+        let count = u64::try_from(found.len()).map_err(|_| budget.overflow_error())?;
+        budget.work(
+            count
+                .checked_mul(2)
+                .ok_or_else(|| budget.overflow_error())?,
+        )?;
+        budget.sort(
+            count,
+            count
+                .checked_mul(8)
+                .ok_or_else(|| budget.overflow_error())?,
+        )?;
+        found.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
         budget.poll()?;
         Ok(found)
     }

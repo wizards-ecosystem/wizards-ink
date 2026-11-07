@@ -43,7 +43,12 @@ about.
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
    starts that count at zero, and a program opened or edited starts it before its sources are
-   analyzed, so that analysis counts with that program alone. A speculation, such as a checker
+   analyzed, so that analysis counts with that program alone. When the check ends, its count is set
+   to exactly what its answer shows, by the one definition the answer is rendered from: each
+   module's syntax diagnostics, without a lexer complaint inside a retracted interpolation hole, or
+   its lowering's when its syntax shows none, then its table. A cold check can still stop on
+   `diagnostics` before it ends when its frontend makes more than it shows, since the lexer charges
+   a complaint as it makes it and the parser retracts it later. A speculation, such as a checker
    transaction or a parser lookahead, is charged no answer limit, while its `work` and `storage` are
    charged as usual; what it keeps is charged once no speculation encloses it. An editor query reads
    text it does not publish when it checks a candidate to plan a completion, a fill or a rename,
@@ -54,9 +59,10 @@ about.
    bytes of the rejection it gives. What an accepted entry prints, a panic report and an execution
    error come from running the guest program after the compiler's answer is published; they are
    execution output, which no answer limit counts. A request that checks several versions or
-   programs, as `wzi fix` does when it applies canonical names, counts each answer alone, and a
-   reply that merges several programs' answers, as an editor's diagnostics after an edit to a shared
-   module do, is bounded by `answer_bytes`.
+   programs, as `wzi fix` does when it applies canonical names, counts each answer alone, and so
+   does an authority transition for each version it returns. A reply that merges several answers, as
+   an editor's diagnostics after an edit to a shared module do or an authority transition's two
+   versions, is bounded by `answer_bytes`.
 3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
    cancellation and allocation failure. They measure what this request really does: a program has
    one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
@@ -111,8 +117,9 @@ hostile input escapes the structural limits. No system surveyed for this record 
 Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program's meaning changes.
 The accounting version stays 1: it names the units a bill is counted in, not the bill's values,
 which have moved with the checker under it since it was introduced. A check's `work` does move here:
-a check on a hit or a miss also pays for counting the diagnostics its version holds, one unit per
-module and per table, and no whole-check bill is replayed.
+a check on a hit or a miss also pays for counting the diagnostics its answer shows, one unit per
+module, one for its frontend and one for each diagnostic it walks, and no whole-check bill is
+replayed.
 
 ## Acceptance
 

@@ -76,14 +76,18 @@ it, and its program limits count what its entry reaches. The entry is the `main`
 in sorted order when the project has none, so a file under `tests/` that the entry does not import counts toward
 neither. An answer limit counts what the answer contains, on every path. `diagnostics` counts what one
 checked program's answer holds, so a request that checks several versions or programs, as `wzi fix` can,
-counts each answer alone. A speculation is charged no answer limit. An editor query's reading of text it
+counts each answer alone, and an authority transition counts each version it returns alone. When a check ends,
+its count is set to exactly the diagnostics its answer shows, by the same definition the answer is rendered
+from; a cold check can still stop on `diagnostics` before it ends when its lexer makes a complaint the parser
+later retracts. A speculation is charged no answer limit. An editor query's reading of text it
 does not publish is one: a candidate check for a completion, a fill or a rename, the lexing of a prefix or of
 the head before a member access, and an unsaved edit read for its imports. An `impossible` prefix verdict is
 charged for the one diagnostic its argument holds, and a REPL entry is charged for the diagnostics and bytes of the
 rejection it gives, not for the attempts it discards. What an accepted entry prints, a panic report and an
 execution error are the guest program's execution output, given after the compiler's answer is published,
-and no answer limit counts them. A reply that merges several programs' diagnostics, as an editor's publication after
-an edit to a module two programs share does, is bounded by `answer_bytes`. A request limit
+and no answer limit counts them. A reply that merges several answers, as an editor's publication after an edit
+to a module two programs share does or an authority transition's two versions do, is bounded by
+`answer_bytes`. A request limit
 measures what this request really does: it is never a verdict and never cached, so an editor and a
 cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in
 whether a request stops near such a limit.

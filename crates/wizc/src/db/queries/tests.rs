@@ -186,7 +186,7 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
     .ast()
     .items
     .len() as u64;
-    let long = "w".repeat(4_096);
+    let long = format!("// {}", "w".repeat(4_096));
     for text in ["", long.as_str()] {
         let db = crate::db::Database::default();
         let setup = Request::new(CompilerProfile::default());
@@ -202,7 +202,7 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
         let before = warm.usage();
         warm.admit_program_inputs(&db, program).unwrap();
         let admission = warm.usage().checked_sub(before).unwrap();
-        // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, walk for what it holds, handle,
+        // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, walk for what it shows, handle,
         // and the program-order count: the two held modules, four collections, the sort, main, finding and walking the prelude, the end.
         assert_eq!(
             called.checked_sub(admission).unwrap(),
@@ -213,7 +213,7 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
                     + 4 * 9
                     + 2 * KNOWN_PHASE_WORK
                     + 1
-                    + 3
+                    + 2
                     + 1
                     + (1 + 2 * (1 + 5) + (1 + 2 * 2))
                     + 4

@@ -110,7 +110,7 @@ pub(super) fn checked_recording(
     let store = active.bound.store();
     let handle = ResultHandleProducer::prepare(meter)?;
     if let Some(published) = store.published_check(meter, version)? {
-        project::charge_held_diagnostics(meter, &published.modules, &published.checked)?;
+        project::charge_shown_diagnostics(meter, &published.modules, &published.checked)?;
         return Ok(handle.create(&published));
     }
     if !active.speculative {
@@ -119,7 +119,7 @@ pub(super) fn checked_recording(
     let producer = CheckedProgramProducer::prepare(meter)?;
     meter.charge_work(CHECK_PUBLICATION_WORK)?;
     let checked = producer.publish(work()?);
-    project::charge_held_diagnostics(meter, &checked.modules, &checked.checked)?;
+    project::charge_shown_diagnostics(meter, &checked.modules, &checked.checked)?;
     let result = handle.create(&checked);
     store.prepare_check(meter, version)?.publish(checked);
     Ok(result)

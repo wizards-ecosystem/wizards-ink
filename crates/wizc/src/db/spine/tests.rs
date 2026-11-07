@@ -22,8 +22,8 @@ const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_S
 /// What reading a cell costs: the result handle's slot and retirement, and the program record's resolution.
 const CELL_READ: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
 
-/// What a hit costs: the read, and the walk over `main` and two tables for what the version holds.
-const HIT: CompilerUsage = bill(CELL_READ.work + 3, CELL_READ.storage);
+/// What a hit costs: the read, and the walk over `main` and its frontend for what its answer shows.
+const HIT: CompilerUsage = bill(CELL_READ.work + 2, CELL_READ.storage);
 
 /// What a miss admits before its work: a read's bill, shells and handles, the revalidation.
 const MISS_ADMISSION: CompilerUsage = bill(

@@ -309,8 +309,7 @@ fn push_owner<T>(
 
 /// Each snapshot holds one version's diagnostics, reused or checked, so each is counted alone for what it holds.
 fn charge_version(meter: &CompilerControl, view: ProgramView<'_>) -> Result<(), CompilerError> {
-    meter.restart_diagnostics();
-    crate::project::charge_held_diagnostics(meter, view.modules, view.checked)
+    crate::project::charge_shown_diagnostics(meter, view.modules, view.checked)
 }
 
 fn snapshot(

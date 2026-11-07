@@ -332,13 +332,13 @@ fn check_admitted(
     let checked = checked
         .prepare_publish(request.control(), request.control().poll())
         .map(check::ReadyChecked::publish)?;
-    charge_held_diagnostics(request.control(), modules, &checked)?;
+    charge_shown_diagnostics(request.control(), modules, &checked)?;
     Ok(checked)
 }
 
-/// Phases a check reuses copy diagnostics without making them, so its count is brought up to what the
-/// answer holds; what the check made itself is already counted, and a speculation keeps none.
-pub(crate) fn charge_held_diagnostics(
+/// A checked program's count becomes exactly what its answer shows, whatever its phases charged as they
+/// ran or a reuse skipped; a speculation keeps none.
+pub(crate) fn charge_shown_diagnostics(
     control: &CompilerControl,
     modules: &[ModuleData],
     checked: &check::Checked,
@@ -347,16 +347,20 @@ pub(crate) fn charge_held_diagnostics(
         return Ok(());
     }
     let tables = checked.module_tables();
-    control.charge_work(u64_len(control, modules.len() + tables.len())?)?;
-    let in_modules = modules.iter().map(|module| {
-        module.lexed.diagnostics.len()
-            + module.parsed.diagnostics.len()
-            + module.lowered.diagnostics.len()
-    });
-    let in_tables = tables.iter().map(|table| table.diagnostics.len());
-    let held = u64_len(control, in_modules.chain(in_tables).sum())?;
+    if modules.len() > tables.len() {
+        return Err(control.stop_error(CompilerError::Invalidated));
+    }
+    let mut shown = 0usize;
+    for (module, table) in modules.iter().zip(tables) {
+        control.charge_work(1)?;
+        let held = module.visit_shown_diagnostics_in(control, &table.diagnostics, |_| Ok(()))?;
+        shown = shown
+            .checked_add(held)
+            .ok_or_else(|| control.overflow_error())?;
+    }
+    control.restart_diagnostics();
     control.charge(CompilerUsage {
-        diagnostics: held.saturating_sub(control.usage().diagnostics),
+        diagnostics: u64_len(control, shown)?,
         ..CompilerUsage::default()
     })
 }

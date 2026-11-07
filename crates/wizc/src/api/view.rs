@@ -2,7 +2,7 @@ use crate::check::Checked;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
-    retire_collection, retire_owned_text, text_eq,
+    retire_owned_text, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
@@ -211,15 +211,7 @@ impl<'modules> ProgramView<'modules> {
         let mut capacity = 0;
         for (index, module) in self.modules().enumerate() {
             meter.work(1)?;
-            let syntax = module.syntax_diagnostics_in(meter)?;
-            let semantic = &self.checked.module_tables[index].diagnostics;
             let from = all.len();
-            let required = from
-                .checked_add(syntax.len())
-                .and_then(|length| length.checked_add(semantic.len()))
-                .ok_or_else(|| meter.overflow_error())?;
-            admit_collection_growth(meter, capacity, required)?;
-            request.reserve_vec(&mut all, &mut capacity, required)?;
             let owned_lines = match self.indices {
                 Some(_) => None,
                 None => Some(SourceIndex::new(meter, &module.source)?),
@@ -236,25 +228,20 @@ impl<'modules> ProgramView<'modules> {
                     .as_ref()
                     .expect("a standalone projection owns its index"),
             };
-            let found_has_shell = !syntax.is_empty();
-            retire_collection(
-                meter,
-                syntax.into_iter(),
-                found_has_shell,
-                |budget, diagnostic| {
-                    let slot = RetirementPermit::new(budget, 1)?;
-                    let diagnostic = project_diagnostic(budget, lines, &module.path, diagnostic)?;
-                    all.push(slot.create(|| diagnostic).into_inner());
-                    budget.poll()
-                },
-            )?;
-            for diagnostic in semantic {
+            let table = &self.checked.module_tables[index].diagnostics;
+            module.visit_shown_diagnostics_in(meter, table, |diagnostic| {
+                let required = all
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| meter.overflow_error())?;
+                admit_collection_growth(meter, capacity, required)?;
+                request.reserve_vec(&mut all, &mut capacity, required)?;
                 let slot = RetirementPermit::new(meter, 1)?;
                 let diagnostic = diagnostics::copy(meter, diagnostic)?;
                 let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                 all.push(slot.create(|| diagnostic).into_inner());
-                meter.poll()?;
-            }
+                meter.poll()
+            })?;
             if let Some(lines) = owned_lines {
                 lines.retire(meter)?;
             }

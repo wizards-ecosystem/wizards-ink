@@ -13,7 +13,7 @@ mod provenance;
 mod read;
 
 pub(super) use analysis::{
-    PreviousCheck, charge_held_diagnostics, check_loaded_recording, check_path_role_with_request,
+    PreviousCheck, charge_shown_diagnostics, check_loaded_recording, check_path_role_with_request,
     check_role_with_request, module_input, prelude_with_request,
 };
 pub use analysis::{

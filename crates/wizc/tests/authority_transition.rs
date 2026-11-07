@@ -144,7 +144,38 @@ fn unknown_and_invalid_clauses_never_claim_compatibility() {
     // An unchanged replacement reuses the published answer, and `compare` checks it is charged for it.
     let mut current = session(UNKNOWN);
     let result = compare(&mut current, UNKNOWN, UNKNOWN);
-    assert!(!result.after.diagnostics.is_empty());
+    let held = result.after.diagnostics.len() as u64;
+    assert!(held != 0);
+    // The published version holds more than the candidate, so it alone sets the limit the transition needs.
+    for (diagnostics, accepted) in [(held, true), (held - 1, false)] {
+        let mut current = session(UNKNOWN);
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                diagnostics,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let answer = current.authority_transition_with_request(
+            &request,
+            "main.wzi",
+            BEFORE,
+            0,
+            name(UNKNOWN),
+            name(BEFORE),
+        );
+        match answer {
+            Ok(answer) => {
+                assert!(accepted, "limit {diagnostics}");
+                assert!((answer.after.diagnostics.len() as u64) < held);
+            }
+            Err(error) => {
+                assert!(!accepted, "limit {diagnostics}: {error}");
+                assert_eq!(error.code(), "compiler-answer-limit");
+            }
+        }
+    }
     let wrong = GROWTH.replace(" uses io", "");
     let before = BEFORE.replace(" uses io", "");
     let mut current = session(&before);
