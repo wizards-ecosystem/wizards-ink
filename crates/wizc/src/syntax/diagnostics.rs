@@ -117,6 +117,24 @@ fn collect<E>(
     Ok(collected)
 }
 
+/// How many of the lexer's diagnostics an unparsed hole retracts.
+pub(crate) fn retracted_in(
+    budget: &dyn Budget,
+    lexed: &Lexed,
+    parsed: &Parsed,
+) -> Result<usize, CompilerError> {
+    let mut count = 0usize;
+    for diagnostic in &lexed.diagnostics {
+        budget.work(1)?;
+        if retracted(diagnostic, parsed, |work| budget.work(work))? {
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+    }
+    Ok(count)
+}
+
 fn retracted<E>(
     diagnostic: &Diagnostic,
     parsed: &Parsed,

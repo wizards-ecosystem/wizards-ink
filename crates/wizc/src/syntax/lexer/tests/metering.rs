@@ -127,6 +127,7 @@ fn multiline_validation_pays_for_copy_sort_and_repeated_line_inspection() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
+            hole_diagnostics: 0,
             stack: Vec::new(),
         };
         lexer.validate_multiline_string(4, &[4, 8, 12], 14)?;
@@ -212,6 +213,7 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
+            hole_diagnostics: 0,
             stack: Vec::new(),
         };
         assert_eq!(lexer.bump()?, Some('a'));
@@ -243,13 +245,20 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
                 .iter()
                 .any(|token| token.kind == TokenKind::HoleRejected)
         );
-        assert!(usage.diagnostics > 0);
-        for (work, storage, diagnostics, succeeds) in [
+        // A complaint made inside a hole is the parser's to charge, so lexing charges only the others.
+        assert_eq!(
+            usage.diagnostics,
+            (lexed.diagnostics.len() - lexed.hole_diagnostics) as u64
+        );
+        let mut boundaries = vec![
             (usage.work, usage.storage, usage.diagnostics, true),
             (usage.work - 1, usage.storage, usage.diagnostics, false),
             (usage.work, usage.storage - 1, usage.diagnostics, false),
-            (usage.work, usage.storage, usage.diagnostics - 1, false),
-        ] {
+        ];
+        if usage.diagnostics > 0 {
+            boundaries.push((usage.work, usage.storage, usage.diagnostics - 1, false));
+        }
+        for (work, storage, diagnostics, succeeds) in boundaries {
             let limits = CompilerLimits {
                 work,
                 storage,
@@ -280,6 +289,7 @@ fn cancellation_at_a_failed_string_keeps_its_unpublished_owner_chain() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
+            hole_diagnostics: 0,
             stack: Vec::new(),
         };
         lexer.normal_token()?;

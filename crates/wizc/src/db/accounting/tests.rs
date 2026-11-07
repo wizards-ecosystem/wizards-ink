@@ -206,6 +206,7 @@ fn lexed() -> Arc<Lexed> {
             span: Span::new(0, 0),
         }],
         diagnostics: Vec::new(),
+        hole_diagnostics: 0,
     })
 }
 

@@ -45,6 +45,7 @@ fn fixture(
         Lexed {
             tokens: Vec::new(),
             diagnostics: lexical,
+            hole_diagnostics: 0,
         },
         Parsed {
             tree: SyntaxTree {

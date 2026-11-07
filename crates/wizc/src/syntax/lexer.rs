@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
@@ -8,6 +9,8 @@ use crate::syntax::token::{Token, TokenKind, keyword};
 pub struct Lexed {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,
+    /// How many diagnostics were made inside an interpolation hole, which the parser charges if it keeps the hole.
+    pub hole_diagnostics: usize,
 }
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
@@ -46,6 +49,7 @@ struct Lexer<'source, 'meter, 'db> {
     position: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
+    hole_diagnostics: usize,
     stack: Vec<Frame>,
 }
 
@@ -78,6 +82,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(Lexed {
             tokens: self.tokens,
             diagnostics: self.diagnostics,
+            hole_diagnostics: self.hole_diagnostics,
         })
     }
 
@@ -432,7 +437,7 @@ impl<'source> Lexer<'source, '_, '_> {
             .meter
             .format_text(format_args!("\\u{{{:X}}}", character as u32))?;
         self.meter.work(1)?;
-        let mut diagnostic = self.meter.diagnostic(
+        let mut diagnostic = self.diagnostic(
             "hidden-character",
             span,
             format_args!(
@@ -514,8 +519,7 @@ impl<'source> Lexer<'source, '_, '_> {
             "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
         };
         let mut diagnostic =
-            self.meter
-                .diagnostic("no-block-comments", span, format_args!("{message}"))?;
+            self.diagnostic("no-block-comments", span, format_args!("{message}"))?;
         let text = span.text(self.source);
         if closed && scan::line_end(self.meter, text, 0)? == text.len() {
             let inner = scan::trim(self.meter, &text[2..text.len() - 2])?;
@@ -919,7 +923,7 @@ impl<'source> Lexer<'source, '_, '_> {
         span: Span,
         message: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
-        let diagnostic = self.meter.diagnostic(code, span, message)?;
+        let diagnostic = self.diagnostic(code, span, message)?;
         self.push_diagnostic(diagnostic)
     }
 
@@ -986,7 +990,7 @@ impl<'source> Lexer<'source, '_, '_> {
         message: std::fmt::Arguments<'_>,
         fix: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
-        let mut diagnostic = self.meter.diagnostic(code, span, message)?;
+        let mut diagnostic = self.diagnostic(code, span, message)?;
         let mut fixit_capacity = 0;
         self.meter.fixit(
             &mut diagnostic,
@@ -1047,7 +1051,32 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
+    fn in_hole(&self) -> bool {
+        self.stack
+            .iter()
+            .any(|frame| matches!(frame, Frame::Hole { .. }))
+    }
+
+    /// A diagnostic inside a hole is a speculation until the parser keeps the hole.
+    fn diagnostic(
+        &self,
+        code: &'static str,
+        span: Span,
+        message: std::fmt::Arguments<'_>,
+    ) -> Result<Diagnostic, CompilerError> {
+        if !self.in_hole() {
+            return self.meter.diagnostic(code, span, message);
+        }
+        self.meter.enter_speculation();
+        let diagnostic = self.meter.diagnostic(code, span, message);
+        self.meter.leave_speculation();
+        diagnostic
+    }
+
     fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
+        if self.in_hole() {
+            self.hole_diagnostics += 1;
+        }
         let required = self
             .diagnostics
             .len()
@@ -1238,7 +1267,7 @@ impl<'source> Lexer<'source, '_, '_> {
         applicability: Applicability,
     ) -> Result<(), CompilerError> {
         let span = Span::new(start, self.position);
-        let mut diagnostic = self.meter.diagnostic(code, span, message)?;
+        let mut diagnostic = self.diagnostic(code, span, message)?;
         let mut fixit_capacity = 0;
         let replacement = self.meter.copy_text(replacement)?;
         self.meter.fixit(
@@ -1426,6 +1455,7 @@ pub(crate) fn lex_with(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, Co
         position: 0,
         tokens: Vec::new(),
         diagnostics: Vec::new(),
+        hole_diagnostics: 0,
         stack: Vec::new(),
     }
     .run()?;

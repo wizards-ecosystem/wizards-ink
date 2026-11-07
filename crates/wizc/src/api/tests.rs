@@ -556,6 +556,17 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
         .len();
     assert!(made > shown);
     assert_eq!(request.usage().diagnostics, shown as u64);
+    // So a cold check under exactly what it shows runs to completion.
+    let exact = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            diagnostics: shown as u64,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    Session::from_buffer_with_request(&exact, "main.wzi", source).unwrap();
+    assert_eq!(exact.usage().diagnostics, shown as u64);
 }
 
 #[test]

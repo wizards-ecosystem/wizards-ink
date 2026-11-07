@@ -78,8 +78,8 @@ neither. An answer limit counts what the answer contains, on every path. `diagno
 checked program's answer holds, so a request that checks several versions or programs, as `wzi fix` can,
 counts each answer alone, and an authority transition counts each version it returns alone. When a check ends,
 its count is set to exactly the diagnostics its answer shows, by the same definition the answer is rendered
-from; a cold check can still stop on `diagnostics` before it ends when its lexer makes a complaint the parser
-later retracts. A speculation is charged no answer limit. An editor query's reading of text it
+from, and its phases charge that same set as they run, so a cold check whose answer fits the limit runs to
+completion. A speculation is charged no answer limit. An editor query's reading of text it
 does not publish is one: a candidate check for a completion, a fill or a rename, the lexing of a prefix or of
 the head before a member access, and an unsaved edit read for its imports. An `impossible` prefix verdict is
 charged for the one diagnostic its argument holds, and a REPL entry is charged for the diagnostics and bytes of the

@@ -656,10 +656,32 @@ pub(crate) fn parse_with(
     );
     meter.nodes(1)?;
     meter.poll()?;
-    Ok(Parsed {
+    let parsed = Parsed {
         tree,
         diagnostics: parser.diagnostics,
         unparsed_holes: parser.unparsed_holes,
+    };
+    charge_kept_hole_diagnostics(lexed, &parsed, meter)?;
+    Ok(parsed)
+}
+
+/// The lexer made its diagnostics inside holes as a speculation: those in a hole this parse keeps are charged now.
+fn charge_kept_hole_diagnostics(
+    lexed: &Lexed,
+    parsed: &Parsed,
+    meter: &PhaseMeter<'_>,
+) -> Result<(), CompilerError> {
+    if lexed.hole_diagnostics == 0 || meter.speculating() {
+        return Ok(());
+    }
+    let retracted = super::diagnostics::retracted_in(meter, lexed, parsed)?;
+    let kept = lexed
+        .hole_diagnostics
+        .checked_sub(retracted)
+        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+    meter.charge(CompilerUsage {
+        diagnostics: u64::try_from(kept).map_err(|_| meter.overflow_error())?,
+        ..CompilerUsage::default()
     })
 }
 

@@ -46,9 +46,10 @@ about.
    analyzed, so that analysis counts with that program alone. When the check ends, its count is set
    to exactly what its answer shows, by the one definition the answer is rendered from: each
    module's syntax diagnostics, without a lexer complaint inside a retracted interpolation hole, or
-   its lowering's when its syntax shows none, then its table. A cold check can still stop on
-   `diagnostics` before it ends when its frontend makes more than it shows, since the lexer charges
-   a complaint as it makes it and the parser retracts it later. A speculation, such as a checker
+   its lowering's when its syntax shows none, then its table. Its phases charge that same set as
+   they run: the lexer's complaints inside an interpolation hole are a speculation charged when the
+   parser keeps the hole, and lowering's are a speculation when the syntax shows any, so a cold
+   check whose answer fits the limit runs to completion. A speculation, such as a checker
    transaction or a parser lookahead, is charged no answer limit, while its `work` and `storage` are
    charged as usual; what it keeps is charged once no speculation encloses it. An editor query reads
    text it does not publish when it checks a candidate to plan a completion, a fill or a rename,

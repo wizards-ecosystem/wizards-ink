@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::lower::{self, Lowered};
 use crate::project::{AnalysisIdentity, ModuleData};
@@ -31,7 +32,17 @@ pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
         let lex = lex(db, file)?;
         let parse = parse(db, file)?;
         let text = meter.source_text(source)?;
-        let value = lower::lower_with(&text, lexed(&lex), &parsed(&parse).tree, meter)?;
+        let (lexed, parsed) = (lexed(&lex), parsed(&parse));
+        // An answer shows lowering's diagnostics only when its syntax shows none; otherwise they are a speculation.
+        let shown = lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty();
+        if !shown {
+            meter.enter_speculation();
+        }
+        let value = lower::lower_with(&text, lexed, &parsed.tree, meter);
+        if !shown {
+            meter.leave_speculation();
+        }
+        let value = value?;
         Ok((
             PhaseValue::Lower(Arc::new(value)),
             PhaseDependencies::Lower { lex, parse },
