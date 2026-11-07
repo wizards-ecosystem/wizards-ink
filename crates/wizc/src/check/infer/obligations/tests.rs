@@ -107,11 +107,18 @@ impl Checker<'_> {
             Demand::MapKey => self.push_map_key_obligation(ty, span),
             Demand::SetElement => self.push_set_element_obligation(ty, span),
             Demand::Bound { wanted, why } => self.push_bound_obligation(ty, span, wanted, &why),
-            Demand::Copyable { why, help } => self.push_copyable_obligation(ty, span, &why, &help),
-            Demand::Interface { interface, why } => self.obligations.push_interface(
+            Demand::Copyable { param, why, help } => {
+                self.push_copyable_obligation(ty, span, param, &why, &help)
+            }
+            Demand::Interface {
+                interface,
+                param,
+                why,
+            } => self.obligations.push_interface(
                 ty,
                 span,
                 interface,
+                param,
                 &why,
                 self.budget,
                 &mut self.resources.obligations,

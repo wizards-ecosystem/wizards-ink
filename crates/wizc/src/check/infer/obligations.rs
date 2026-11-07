@@ -36,12 +36,14 @@ pub(super) enum Demand {
     },
     /// A function's copyable parameter, with the help that says what fits instead.
     Copyable {
+        param: u32,
         why: String,
         help: String,
     },
-    /// The obligation's type is a tuple of the conforming type and the interface's arguments.
+    /// The obligation's type is a tuple of the conforming type and the interface's arguments; `param` is the callee's type parameter it bounds.
     Interface {
         interface: InterfaceId,
+        param: u32,
         why: String,
     },
     /// An operator applied to what only a hole produces so far.
@@ -72,7 +74,7 @@ impl Retirement for Demand {
             Self::Bound { why, .. } | Self::Interface { why, .. } | Self::Unreached(why) => {
                 add(budget, 1, why.retirement_work_in(budget)?)
             }
-            Self::Copyable { why, help } => add(
+            Self::Copyable { why, help, .. } => add(
                 budget,
                 add(budget, 1, why.retirement_work_in(budget)?)?,
                 help.retirement_work_in(budget)?,
@@ -293,10 +295,15 @@ impl Obligations {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "an obligation's fields stay explicit, as `push_bound`'s do"
+    )]
     pub(super) fn push_copyable(
         &mut self,
         ty: Ty,
         span: Span,
+        param: u32,
         why: &str,
         help: &str,
         budget: &dyn Budget,
@@ -305,6 +312,7 @@ impl Obligations {
         budget.nodes(1)?;
         self.push_with(ty, span, budget, capacity, || {
             Ok(Demand::Copyable {
+                param,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
                 help: try_admit_fixed(budget, || copy_text(budget, help))?,
             })
@@ -312,11 +320,16 @@ impl Obligations {
     }
 
     /// `ty` is the conforming type and the interface's arguments as one tuple, so they resolve together.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "an obligation's fields stay explicit, as `push_bound`'s do"
+    )]
     pub(super) fn push_interface(
         &mut self,
         ty: Ty,
         span: Span,
         interface: InterfaceId,
+        param: u32,
         why: &str,
         budget: &dyn Budget,
         capacity: &mut u64,
@@ -325,6 +338,7 @@ impl Obligations {
         self.push_with(ty, span, budget, capacity, || {
             Ok(Demand::Interface {
                 interface,
+                param,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
             })
         })
@@ -468,18 +482,14 @@ impl Context<'_> {
         obligations: &[Obligation],
         copy: &Obligation,
     ) -> Result<bool, CompilerError> {
-        let Ty::Var(argument) = copy.ty else {
+        let Demand::Copyable { param, .. } = copy.demand else {
             return Ok(false);
         };
         for other in obligations {
             self.budget.work(1)?;
-            if other.span != copy.span || !matches!(other.demand, Demand::Interface { .. }) {
-                continue;
-            }
-            let Ty::Tuple(parts) = &other.ty else {
-                continue;
-            };
-            if !matches!(parts.first(), Some(Ty::Var(subject)) if *subject == argument) {
+            if other.span != copy.span
+                || !matches!(other.demand, Demand::Interface { param: bounded, .. } if bounded == param)
+            {
                 continue;
             }
             let found = self.evaluate(other)?;
@@ -562,10 +572,10 @@ impl Context<'_> {
             Demand::Bound { wanted, why } => {
                 self.missing_bound(&ty, *wanted, why, span, &mut diagnostics)?;
             }
-            Demand::Copyable { why, help } => {
+            Demand::Copyable { why, help, .. } => {
                 self.copyable(&ty, why, help, span, &mut diagnostics)?;
             }
-            Demand::Interface { interface, why } => {
+            Demand::Interface { interface, why, .. } => {
                 self.interface_requirement(&ty, *interface, why, span, &mut diagnostics)?;
             }
         }
@@ -1487,6 +1497,7 @@ impl Checker<'_> {
                     self.require_copyable(
                         arg,
                         what,
+                        index,
                         widenable.and_then(|names| names.get(index)),
                         span,
                     )?;
@@ -1500,9 +1511,11 @@ impl Checker<'_> {
         &mut self,
         arg: &Ty,
         what: &str,
+        index: usize,
         param: Option<&String>,
         span: Span,
     ) -> CheckResult<()> {
+        let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
         let why = format_text(self.budget, format_args!("`{what}` takes copyable values"))?;
         let help = match param {
             Some(param) => format_text(
@@ -1519,7 +1532,7 @@ impl Checker<'_> {
             )?,
         };
         let ty = self.copy_ty(arg)?;
-        self.push_copyable_obligation(ty, span, &why, &help)
+        self.push_copyable_obligation(ty, span, index, &why, &help)
     }
 
     fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {

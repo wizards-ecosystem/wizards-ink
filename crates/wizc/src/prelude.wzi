@@ -124,11 +124,7 @@ pub fn filled<T>(count: Int, value: T) -> List<T> {
     out
 }
 
-pub fn insert_if_absent<K: Hash, V>(
-    entries: inout Map<K, V>,
-    key: K,
-    value: V,
-) {
+pub fn insert_if_absent<K: Hash, V>(entries: inout Map<K, V>, key: K, value: V) {
     if !entries.contains_key(key) {
         entries[key] = value
     }

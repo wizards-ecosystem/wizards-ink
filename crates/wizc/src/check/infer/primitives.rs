@@ -360,12 +360,14 @@ impl Checker<'_> {
         &mut self,
         ty: Ty,
         span: Span,
+        param: u32,
         why: &str,
         help: &str,
     ) -> CheckResult<()> {
         self.obligations.push_copyable(
             ty,
             span,
+            param,
             why,
             help,
             self.budget,
@@ -395,6 +397,7 @@ impl Checker<'_> {
         ty: Ty,
         args: Vec<Ty>,
         interface: InterfaceId,
+        param: u32,
         span: Span,
         why: &str,
     ) -> CheckResult<()> {
@@ -410,6 +413,7 @@ impl Checker<'_> {
             tuple,
             span,
             interface,
+            param,
             why,
             self.budget,
             &mut self.resources.obligations,

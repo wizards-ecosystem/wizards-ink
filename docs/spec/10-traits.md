@@ -186,7 +186,9 @@ type, so a resource can conform.
   by `fn close<T: Eq>(b: Box<T>)`. Cleanup runs that `close` for every instance, whatever its
   arguments hold, so `fn close<T>(b: Box<T>)`, `fn close(b: Box<Int>)`,
   `fn close<T>(b: Box<Option<T>>)`, a repeated parameter as in `Pair<T, T>`, and a bound the
-  resource lacks, such as `T: Hash` for `Box<T: Eq>`, are each `close-signature`.
+  resource lacks, such as `T: Hash` for `Box<T: Eq>`, are each `close-signature`, and so is a
+  type parameter the argument does not use. Writing `Box<T>` in the signature already requires
+  `Box`'s own bounds of `T`, so in practice a `close` restates its resource's bounds exactly.
 - A list whose elements may be linear, such as a `List<T>` under `<resource T>`, cannot be
   sliced (`linear-slice`), so a slice is O(1) wherever it is allowed
   ([chapter 3](03-types.md)).

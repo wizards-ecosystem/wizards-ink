@@ -1,0 +1,13 @@
+resource Box<T: Eq> {
+    item: T
+}
+
+fn close(b: Box<Int>) {
+    match b {
+        Box(item: _) => {}
+    }
+}
+
+fn main() {
+    let _ = Box(item: "x")
+}

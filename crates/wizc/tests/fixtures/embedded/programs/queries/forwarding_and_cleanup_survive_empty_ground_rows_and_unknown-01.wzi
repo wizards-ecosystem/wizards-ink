@@ -1,3 +1,3 @@
-pub fn answer<T>(x: T, f: fn() -> Int) -> T {
+pub fn answer<resource T>(x: T, f: fn() -> Int) -> T {
     x
 }

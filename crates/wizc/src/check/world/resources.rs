@@ -461,24 +461,25 @@ fn copyable_at(bounds: &[TraitSet], at: usize) -> bool {
     bounds.get(at).is_some_and(|set| set.contains(&Trait::Copy))
 }
 
-/// Whether `close` takes its resource over distinct parameters of its own, each bounded by no more than the resource's parameter at that position.
+/// Whether `close` takes its resource over exactly its own parameters, distinct, each bounded by no more than the resource's parameter at that position.
 fn takes_every_instance(close: &FnInfo, info: &StructInfo, args: &[Ty]) -> bool {
-    args.iter().enumerate().all(|(field, arg)| {
-        let Ty::Param(index) = arg else {
-            return false;
-        };
-        let repeated = args[..field]
-            .iter()
-            .any(|earlier| matches!(earlier, Ty::Param(other) if other == index));
-        let allowed = info.bounds.get(field);
-        let demanded = close.bounds.get(*index as usize);
-        !repeated
-            && demanded.is_none_or(|demanded| {
-                demanded
-                    .iter()
-                    .all(|bound| allowed.is_some_and(|allowed| allowed.contains(bound)))
-            })
-    })
+    close.generic_names.len() == args.len()
+        && args.iter().enumerate().all(|(field, arg)| {
+            let Ty::Param(index) = arg else {
+                return false;
+            };
+            let repeated = args[..field]
+                .iter()
+                .any(|earlier| matches!(earlier, Ty::Param(other) if other == index));
+            let allowed = info.bounds.get(field);
+            let demanded = close.bounds.get(*index as usize);
+            !repeated
+                && demanded.is_none_or(|demanded| {
+                    demanded
+                        .iter()
+                        .all(|bound| allowed.is_some_and(|allowed| allowed.contains(bound)))
+                })
+        })
 }
 
 /// The `close` signature cleanup can run for every instance of `info`.

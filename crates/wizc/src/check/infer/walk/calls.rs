@@ -384,8 +384,14 @@ impl Checker<'_> {
             let subject = self.copy_ty(&generic_args[witness.param as usize])?;
             let args = materialize::instantiate_tys(self.budget, &witness.args, &generic_args)?;
             let why = format_text(self.budget, format_args!("`{}` needs it", info.name))?;
-            let result =
-                self.push_interface_obligation(subject, args, witness.interface, span, &why);
+            let result = self.push_interface_obligation(
+                subject,
+                args,
+                witness.interface,
+                witness.param,
+                span,
+                &why,
+            );
             crate::check::transaction::retire::finish(self.budget, why, result)?;
         }
         let params = materialize::sequence(self.budget, &info.params, |param| {

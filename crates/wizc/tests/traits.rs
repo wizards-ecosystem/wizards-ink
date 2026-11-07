@@ -605,6 +605,9 @@ fn generic_parameters_say_whether_they_take_a_resource() {
         include_str!(
             "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-11.wzi"
         ),
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-14.wzi"
+        ),
     ] {
         assert_eq!(codes(close), ["close-signature"], "{close}");
     }
@@ -619,11 +622,28 @@ fn generic_parameters_say_whether_they_take_a_resource() {
         refusal.fixits[0].message,
         "write `fn close<T: Eq>(value: Box<T>)`"
     );
-    let mut codes_beside = codes(include_str!(
+    let concrete = include_str!(
+        "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-13.wzi"
+    );
+    let [refusal] = diagnostics(concrete).try_into().unwrap();
+    assert_eq!(
+        refusal.fixits[0].message,
+        "write `fn close<T: Eq>(value: Box<T>)`"
+    );
+    clean(&concrete.replace("fn close(b: Box<Int>)", "fn close<T: Eq>(b: Box<T>)"));
+    let beside = include_str!(
         "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-12.wzi"
-    ));
+    );
+    let mut codes_beside = codes(beside);
     codes_beside.sort_unstable();
     assert_eq!(codes_beside, ["copyable-type-argument", "missing-bound"]);
+    assert_eq!(
+        codes(&beside.replace(
+            "both(File(fd: 1), File(fd: 2))",
+            "both<File, Int>(File(fd: 1), 2)"
+        )),
+        ["missing-bound"]
+    );
     assert_eq!(
         agreed_output(
             include_str!(
