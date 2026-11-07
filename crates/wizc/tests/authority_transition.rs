@@ -38,6 +38,10 @@ fn compare(session: &mut Session, before: &str, after: &str) -> Box<AuthorityTra
             name(after),
         )
         .unwrap();
+    assert_eq!(
+        request.usage().diagnostics,
+        result.after.diagnostics.len() as u64
+    );
     request.try_publish().unwrap();
     result
 }
@@ -137,6 +141,10 @@ fn unknown_and_invalid_clauses_never_claim_compatibility() {
     assert_eq!(result.public_compatibility, PublicCompatibility::Unassessed);
     assert_eq!(result.exercise.change, AuthorityChange::Incomplete);
     assert!(result.after.declaration.unwrap().callable.unknown);
+    // An unchanged replacement reuses the published answer, and `compare` checks it is charged for it.
+    let mut current = session(UNKNOWN);
+    let result = compare(&mut current, UNKNOWN, UNKNOWN);
+    assert!(!result.after.diagnostics.is_empty());
     let wrong = GROWTH.replace(" uses io", "");
     let before = BEFORE.replace(" uses io", "");
     let mut current = session(&before);

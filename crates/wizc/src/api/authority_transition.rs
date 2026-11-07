@@ -223,6 +223,7 @@ impl Session {
             replacement: copy_prepaid_text(meter, source)?,
             context,
         };
+        charge_version(meter, self.view())?;
         let (before, before_id) = snapshot(self.view(), request, index, before_offset)?;
         let headers = self.checked.authority_headers(meter, &self.modules)?;
         let prepared = self
@@ -231,6 +232,7 @@ impl Session {
         let candidate = Candidate(Some(prepared));
         let view = candidate.0.as_ref().expect("owned candidate").view();
         let result = (|| {
+            charge_version(meter, view)?;
             let (after, after_id) = snapshot(view, request, index, after_offset)?;
             let next_headers = view.checked.authority_headers(meter, view.modules)?;
             let difference = headers.difference(meter, &next_headers);
@@ -303,6 +305,12 @@ fn push_owner<T>(
 ) -> Result<(), CompilerError> {
     request.control().admit_retirement(1)?;
     push_admitting_shell(request.control(), output, capacity, value)
+}
+
+/// Each snapshot holds one version's diagnostics, reused or checked, so each is counted alone for what it holds.
+fn charge_version(meter: &CompilerControl, view: ProgramView<'_>) -> Result<(), CompilerError> {
+    meter.restart_diagnostics();
+    crate::project::charge_held_diagnostics(meter, view.modules, view.checked)
 }
 
 fn snapshot(

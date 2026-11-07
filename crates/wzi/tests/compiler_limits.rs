@@ -480,14 +480,16 @@ fn every_round_of_a_fix_counts_the_edges_of_one_program() {
 fn an_edit_shared_by_two_programs_counts_the_modules_of_each_alone() {
     let importing = include_str!("fixtures/compiler_limits/imports_shared.wzi");
     // Each program's answer holds four diagnostics, its own two uses of the reserved `shared` and the
-    // edit's two `no-semicolons`, so each fits a limit of four alone.
+    // edit's two `no-semicolons`, so each fits a limit of four alone and neither fits three.
     let semicolons = "pub fn value() -> Int {\n    let x = 2;\n    let y = x;\n    y\n}\n";
-    for (profile, edited) in [
+    for (profile, edited, accepted) in [
         (
             r#"{"modules":3}"#,
             include_str!("fixtures/compiler_limits/value_edited.wzi"),
+            true,
         ),
-        (r#"{"diagnostics":4}"#, semicolons),
+        (r#"{"diagnostics":4}"#, semicolons, true),
+        (r#"{"diagnostics":3}"#, semicolons, false),
     ] {
         let project = Project::new();
         std::fs::write(project.0.join("a.wzi"), importing).unwrap();
@@ -505,8 +507,13 @@ fn an_edit_shared_by_two_programs_counts_the_modules_of_each_alone() {
         ]);
         let output = project.run(&["serve", "--compiler-limits", profile], &script);
         let values = replies(&output);
-        for value in &values[1..4] {
+        for value in &values[1..3] {
             assert_eq!(value["ok"], true, "{profile}: {value}");
+        }
+        let edit = &values[3];
+        assert_eq!(edit["ok"], accepted, "{profile}: {edit}");
+        if !accepted {
+            assert_eq!(edit["error"]["code"], "compiler-answer-limit", "{edit}");
         }
     }
 }

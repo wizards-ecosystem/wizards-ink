@@ -43,19 +43,20 @@ about.
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
    starts that count at zero, and a program opened or edited starts it before its sources are
-   analyzed, so that analysis counts with that program alone. A speculation, such as a checker transaction or a parser lookahead,
-   is charged no answer limit, while its `work` and `storage` are charged as usual; what it keeps is
-   charged once no speculation encloses it. An editor query reads text it does not publish when it
-   checks a candidate to plan a completion, a fill or a rename, lexes the prefix before a position
-   or the head before a member access, or reads an unsaved edit for its imports; each of those is a
-   speculation, and an `impossible` prefix verdict is charged for the one diagnostic its argument
-   holds. Every attempt the REPL makes while it reads and answers an entry is a speculation too, so
-   the entry is charged once, for the diagnostics and bytes of the rejection it gives. What an accepted entry prints, a panic report and an execution error come from running the
-   guest program after the compiler's answer is published; they are execution output, which no
-   answer limit counts. A request that checks several versions or programs, as `wzi fix` does
-   when it applies canonical names, counts each answer alone, and a reply that merges several
-   programs' answers, as an editor's diagnostics after an edit to a shared module do, is bounded by
-   `answer_bytes`.
+   analyzed, so that analysis counts with that program alone. A speculation, such as a checker
+   transaction or a parser lookahead, is charged no answer limit, while its `work` and `storage` are
+   charged as usual; what it keeps is charged once no speculation encloses it. An editor query reads
+   text it does not publish when it checks a candidate to plan a completion, a fill or a rename,
+   lexes the prefix before a position or the head before a member access, or reads an unsaved edit
+   for its imports; each of those is a speculation, and an `impossible` prefix verdict is charged
+   for the one diagnostic its argument holds. Every attempt the REPL makes while it reads and
+   answers an entry is a speculation too, so the entry is charged once, for the diagnostics and
+   bytes of the rejection it gives. What an accepted entry prints, a panic report and an execution
+   error come from running the guest program after the compiler's answer is published; they are
+   execution output, which no answer limit counts. A request that checks several versions or
+   programs, as `wzi fix` does when it applies canonical names, counts each answer alone, and a
+   reply that merges several programs' answers, as an editor's diagnostics after an edit to a shared
+   module do, is bounded by `answer_bytes`.
 3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
    cancellation and allocation failure. They measure what this request really does: a program has
    one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
