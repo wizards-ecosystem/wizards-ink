@@ -648,15 +648,84 @@ pub(crate) struct ProgramModule<Name> {
     pub(crate) standard: bool,
 }
 
-/// Counts a program's modules and import edges in program order, whatever order they are held in: the
-/// entry, then its imports breadth-first in source order, then each module nothing reached with its own
-/// imports, then the prelude and the other standard modules. `facts` gives a module's import edges and
-/// local imports, none for a standard module, so a module is analyzed only once the count reaches it.
+/// What a module imports as the count walks it: its import edges, and the project-local and standard
+/// modules it names. A standard module names no local ones.
+pub(crate) struct ModuleImports {
+    edges: u64,
+    local: Vec<String>,
+    standard: Vec<&'static crate::standard::StandardSource>,
+}
+
+impl ModuleImports {
+    pub(crate) fn of(
+        request: &CompilerRequest,
+        module: &ast::Module,
+        edges: u64,
+        standard: bool,
+    ) -> Result<Self, CompilerError> {
+        let local = if standard {
+            Vec::new()
+        } else {
+            local_imports(request, module)?
+        };
+        Ok(Self {
+            edges,
+            local,
+            standard: standard_imports(request, module)?,
+        })
+    }
+}
+
+/// Counts the modules and import edges of the program `entry` reaches, in program order, whatever order
+/// the `len` modules are held in: the entry, then its local imports breadth-first in source order, then the
+/// prelude, then each standard module those modules import, in the order they import it. A held module
+/// the entry does not reach is not part of its program. `imports` is asked only once the count reaches a
+/// module, so a module is analyzed only then.
 pub(crate) fn count_in_program_order<Name: AsRef<str>>(
+    request: &CompilerRequest,
+    len: usize,
+    entry: usize,
+    mut module: impl FnMut(usize) -> Result<ProgramModule<Name>, CompilerError>,
+    mut imports: impl FnMut(usize) -> Result<ModuleImports, CompilerError>,
+) -> Result<(), CompilerError> {
+    let meter = request.control();
+    admit_collection_shell(meter)?;
+    let mut modules = Vec::new();
+    let mut capacity = 0;
+    let counted = (|| {
+        meter.reserve_vec(&mut modules, &mut capacity, len)?;
+        for index in 0..len {
+            meter.charge_work(1)?;
+            modules.push(module(index)?);
+        }
+        count_reached(request, &modules, entry, &mut imports)
+    })();
+    finish_collection(meter, modules, capacity != 0, counted, |meter, _| {
+        meter.work(1)
+    })
+}
+
+/// Where a module of `name` is held, among `names` sorted with standard modules after local ones.
+fn held_position(
+    meter: &CompilerControl,
+    names: &[(bool, &str, usize)],
+    standard: bool,
+    name: &str,
+) -> Result<Option<usize>, CompilerError> {
+    let lookup_work = u64::from(usize::BITS - names.len().leading_zeros()) + 1;
+    meter.work(lookup_work + u64_len(meter, name.len())?)?;
+    let first = names.partition_point(|&(held, held_name, _)| (held, held_name) < (standard, name));
+    Ok(match names.get(first) {
+        Some(&(held, held_name, found)) if held == standard && held_name == name => Some(found),
+        _ => None,
+    })
+}
+
+fn count_reached<Name: AsRef<str>>(
     request: &CompilerRequest,
     modules: &[ProgramModule<Name>],
     entry: usize,
-    mut facts: impl FnMut(usize) -> Result<(u64, Vec<String>), CompilerError>,
+    imports: &mut impl FnMut(usize) -> Result<ModuleImports, CompilerError>,
 ) -> Result<(), CompilerError> {
     let meter = request.control();
     let len = modules.len();
@@ -673,39 +742,40 @@ pub(crate) fn count_in_program_order<Name: AsRef<str>>(
     let mut queue = Vec::new();
     let mut queue_capacity = 0;
     meter.reserve_vec(&mut queue, &mut queue_capacity, len)?;
+    admit_collection_shell(meter)?;
+    let mut wanted: Vec<&'static str> = Vec::new();
+    let mut wanted_capacity = 0;
     let counted = (|| {
         let mut key_bytes = 0u64;
         for (index, module) in modules.iter().enumerate() {
             meter.charge_work(1)?;
             placed.push(false);
-            if !module.standard {
-                key_bytes = key_bytes
-                    .checked_add(u64_len(meter, module.name.as_ref().len())?)
-                    .ok_or_else(|| meter.overflow_error())?;
-                names.push((module.name.as_ref(), index));
-            }
+            key_bytes = key_bytes
+                .checked_add(u64_len(meter, module.name.as_ref().len())?)
+                .ok_or_else(|| meter.overflow_error())?;
+            names.push((module.standard, module.name.as_ref(), index));
         }
-        meter.sort(u64_len(meter, names.len())?, key_bytes)?;
+        meter.sort(u64_len(meter, len)?, key_bytes)?;
         names.sort_unstable();
-        let lookup_work = u64::from(usize::BITS - names.len().leading_zeros()) + 1;
-        let mut cursor = 0;
-        for root in std::iter::once(entry).chain(0..len) {
+        let find = |standard, name: &str| held_position(meter, &names, standard, name);
+        if entry < len && !modules[entry].standard {
+            placed[entry] = true;
+            queue.push(entry);
+        }
+        let (mut cursor, mut wanted_cursor, mut prelude) = (0, 0, true);
+        loop {
             meter.charge_work(1)?;
-            if root >= len || modules[root].standard || placed[root] {
-                continue;
-            }
-            placed[root] = true;
-            queue.push(root);
-            while let Some(&module) = queue.get(cursor) {
+            if let Some(&index) = queue.get(cursor) {
                 cursor += 1;
                 size.count_module(meter)?;
-                let (edges, imports) = facts(module)?;
+                let ModuleImports {
+                    edges,
+                    local,
+                    standard,
+                } = imports(index)?;
                 size.count_import_edges(meter, edges)?;
-                retire_collection(meter, imports.into_iter(), true, |meter, import| {
-                    meter.work(lookup_work + u64_len(meter, import.len())?)?;
-                    let first = names.partition_point(|(name, _)| *name < import.as_str());
-                    if let Some(&(name, found)) = names.get(first)
-                        && name == import
+                retire_collection(meter, local.into_iter(), true, |meter, import| {
+                    if let Some(found) = find(false, &import)?
                         && !placed[found]
                     {
                         placed[found] = true;
@@ -713,24 +783,34 @@ pub(crate) fn count_in_program_order<Name: AsRef<str>>(
                     }
                     retire_text(meter, &import)
                 })?;
-            }
-        }
-        for prelude in [true, false] {
-            for (index, module) in modules.iter().enumerate() {
-                meter.charge_work(1)?;
-                if !module.standard || (module.name.as_ref() == PRELUDE) != prelude {
-                    continue;
+                for source in standard {
+                    let required = next_len(meter, wanted.len())?;
+                    meter.reserve_vec(&mut wanted, &mut wanted_capacity, required)?;
+                    wanted.push(source.name);
                 }
-                size.count_module(meter)?;
-                let (edges, imports) = facts(index)?;
-                size.count_import_edges(meter, edges)?;
-                retire_collection(meter, imports.into_iter(), true, |meter, import| {
-                    retire_text(meter, &import)
-                })?;
+                continue;
+            }
+            let name = if prelude {
+                prelude = false;
+                PRELUDE
+            } else if let Some(&name) = wanted.get(wanted_cursor) {
+                wanted_cursor += 1;
+                name
+            } else {
+                break;
+            };
+            if let Some(found) = find(true, name)?
+                && !placed[found]
+            {
+                placed[found] = true;
+                queue.push(found);
             }
         }
         meter.poll()
     })();
+    let counted = finish_collection(meter, wanted, wanted_capacity != 0, counted, |meter, _| {
+        meter.work(1)
+    });
     let counted = finish_collection(meter, queue, queue_capacity != 0, counted, |meter, _| {
         meter.work(1)
     });

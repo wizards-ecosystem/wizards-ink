@@ -1,8 +1,7 @@
 use crate::ast;
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::{admit_collection_shell, finish_collection};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
-use crate::project::{self, ProgramModule};
+use crate::project::{self, ModuleImports, ProgramModule};
 
 use super::{Checked, check_program_with_prelude};
 
@@ -38,24 +37,24 @@ fn admit(
         program_targets: 1,
         ..CompilerUsage::default()
     })?;
-    admit_collection_shell(control)?;
-    let mut program = Vec::new();
-    let mut capacity = 0;
     // Supplied AST slots have no source identities and remain distinct by ordinal.
-    let counted = (|| {
-        control.reserve_vec(&mut program, &mut capacity, modules.len() + 1)?;
-        for (name, _) in modules {
-            control.charge_work(1)?;
-            program.push(ProgramModule {
-                name: name.as_str(),
-                standard: false,
-            });
-        }
-        program.push(ProgramModule {
-            name: project::PRELUDE,
-            standard: true,
-        });
-        project::count_in_program_order(request, &program, entry, |index| {
+    project::count_in_program_order(
+        request,
+        modules.len() + 1,
+        entry,
+        |index| {
+            Ok(match modules.get(index) {
+                Some((name, _)) => ProgramModule {
+                    name: name.as_str(),
+                    standard: false,
+                },
+                None => ProgramModule {
+                    name: project::PRELUDE,
+                    standard: true,
+                },
+            })
+        },
+        |index| {
             let module = modules.get(index).map_or(prelude, |(_, module)| *module);
             control.charge_work(1)?;
             let mut edges = 0u64;
@@ -67,18 +66,9 @@ fn admit(
                         .ok_or_else(|| control.overflow_error())?;
                 }
             }
-            let imports = if index < modules.len() {
-                project::local_imports(request, module)?
-            } else {
-                Vec::new()
-            };
-            Ok((edges, imports))
-        })
-    })();
-    let counted = finish_collection(control, program, capacity != 0, counted, |meter, _| {
-        meter.work(1)
-    });
-    counted?;
+            ModuleImports::of(request, module, edges, index >= modules.len())
+        },
+    )?;
     control.poll()
 }
 

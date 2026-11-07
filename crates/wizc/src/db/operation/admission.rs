@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::{admit_collection_shell, finish_collection};
 use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
 use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};
@@ -142,38 +141,33 @@ impl Request {
         implicit_prelude: Option<&ModuleData>,
     ) -> Result<(), CompilerError> {
         let meter = self.control();
-        admit_collection_shell(meter)?;
-        let mut program = Vec::new();
-        let mut capacity = 0;
-        let counted = (|| {
-            meter.reserve_vec(
-                &mut program,
-                &mut capacity,
-                modules.len() + usize::from(implicit_prelude.is_some()),
-            )?;
-            for module in modules.iter().chain(implicit_prelude) {
-                meter.work(1)?;
-                program.push(project::ProgramModule {
+        let held = |index: usize| {
+            modules
+                .get(index)
+                .or(implicit_prelude)
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))
+        };
+        project::count_in_program_order(
+            self,
+            modules.len() + usize::from(implicit_prelude.is_some()),
+            entry,
+            |index| {
+                let module = held(index)?;
+                Ok(project::ProgramModule {
                     name: module.name.as_str(),
                     standard: module.is_standard(),
-                });
-            }
-            project::count_in_program_order(self, &program, entry, |index| {
-                let module = modules
-                    .get(index)
-                    .or(implicit_prelude)
-                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                let imports = if module.is_standard() {
-                    Vec::new()
-                } else {
-                    project::local_imports(self, module.ast())?
-                };
-                Ok((module.ast().import_edges, imports))
-            })
-        })();
-        finish_collection(meter, program, capacity != 0, counted, |meter, _| {
-            meter.work(1)
-        })?;
+                })
+            },
+            |index| {
+                let module = held(index)?;
+                project::ModuleImports::of(
+                    self,
+                    module.ast(),
+                    module.ast().import_edges,
+                    module.is_standard(),
+                )
+            },
+        )?;
         let admission = |module: &ModuleData| {
             self.admit_module(
                 &module.path,

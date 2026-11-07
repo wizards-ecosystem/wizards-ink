@@ -32,7 +32,7 @@ pub use identity::{
 };
 pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with_request};
 pub(super) use loading::{
-    ModuleOrigin, ProgramModule, append_prelude_with_analyzer,
+    ModuleImports, ModuleOrigin, ProgramModule, append_prelude_with_analyzer,
     append_prelude_with_analyzer_capacity, count_in_program_order, load_program_with_analyzer,
     load_project_recoverable_with_analyzer, load_project_with_analyzer, local_imports,
     same_standard_imports, standard_imports,

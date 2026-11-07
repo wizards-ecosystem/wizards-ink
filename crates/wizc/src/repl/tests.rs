@@ -326,7 +326,14 @@ fn duplicate_name_spelling_retires_at_an_exact_boundary() {
     let measured = CompilerRequest::new(CompilerProfile::default());
     let taken = measured.format_temporary_text(format_args!("x")).unwrap();
     let construction = measured.usage();
-    let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+    let mut report = Rejection::new(
+        "duplicate-binding",
+        Rendered {
+            text: String::new(),
+            diagnostics: 0,
+        },
+        Some(taken),
+    );
     report.retire_taken_with_request(&measured).unwrap();
     let complete = measured.usage();
     assert_eq!(complete.work, construction.work + 1);
@@ -335,7 +342,14 @@ fn duplicate_name_spelling_retires_at_an_exact_boundary() {
     let exact = CompilerRequest::new(exact_profile(complete));
     let taken = exact.format_temporary_text(format_args!("x")).unwrap();
     assert_eq!(exact.usage(), construction);
-    let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+    let mut report = Rejection::new(
+        "duplicate-binding",
+        Rendered {
+            text: String::new(),
+            diagnostics: 0,
+        },
+        Some(taken),
+    );
     report.retire_taken_with_request(&exact).unwrap();
     assert_eq!(exact.usage(), complete);
     exact.try_publish().unwrap();
@@ -346,7 +360,14 @@ fn duplicate_name_spelling_retires_at_an_exact_boundary() {
     }));
     let taken = one_under.format_temporary_text(format_args!("x")).unwrap();
     assert_eq!(one_under.usage(), construction);
-    let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+    let mut report = Rejection::new(
+        "duplicate-binding",
+        Rendered {
+            text: String::new(),
+            diagnostics: 0,
+        },
+        Some(taken),
+    );
     let error = report.retire_taken_with_request(&one_under).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));
@@ -354,7 +375,14 @@ fn duplicate_name_spelling_retires_at_an_exact_boundary() {
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     let taken = cancelled.format_temporary_text(format_args!("x")).unwrap();
     let at_cancel = cancelled.usage();
-    let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+    let mut report = Rejection::new(
+        "duplicate-binding",
+        Rendered {
+            text: String::new(),
+            diagnostics: 0,
+        },
+        Some(taken),
+    );
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
         report.retire_taken_with_request(&cancelled),
@@ -421,12 +449,14 @@ fn syntax_rejection_report_has_exact_and_one_under_boundaries() {
     assert_eq!(
         rendered
             .1
+            .text
             .lines()
             .filter(|line| line.starts_with("error["))
             .count(),
         expected_diagnostics.len()
     );
-    assert_eq!(complete.answer_bytes, rendered.1.len() as u64);
+    assert_eq!(rendered.1.diagnostics, expected_diagnostics.len() as u64);
+    assert_eq!(complete.answer_bytes, rendered.1.text.len() as u64);
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(exact_profile(complete));
@@ -1681,7 +1711,7 @@ fn a_refused_rename_retires_its_fresh_names_at_an_exact_boundary() {
 }
 
 #[test]
-fn an_inferred_effect_clause_is_not_a_diagnostic_the_entry_holds() {
+fn an_entry_is_charged_only_for_the_diagnostics_its_answer_shows() {
     let limited = || {
         CompilerRequest::new(
             CompilerLimits {
@@ -1693,16 +1723,20 @@ fn an_inferred_effect_clause_is_not_a_diagnostic_the_entry_holds() {
         )
     };
     let mut repl = Repl::new();
-    let printed = repl.feed_with_request("print(\"hi\")", &limited(), &RootDatabase::default());
-    assert!(
-        matches!(&printed, Ok(Answer::Printed(text)) if text == "hi\n"),
-        "{}",
-        match printed {
-            Ok(Answer::Rejected(report)) => report.text,
-            Err(error) => error.to_string(),
-            Ok(_) => "another answer".to_string(),
+    for (entry, shown) in [
+        ("print(\"hi\")", "hi\n"),
+        ("1", "1\n"),
+        ("let x = 1", ""),
+        ("let x = 2", ""),
+        ("print(\"{x}\")", "2\n"),
+    ] {
+        match repl.feed_with_request(entry, &limited(), &RootDatabase::default()) {
+            Ok(Answer::Printed(text)) => assert_eq!(text, shown, "{entry}"),
+            Ok(Answer::Quiet) => assert_eq!("", shown, "{entry}"),
+            Ok(Answer::Rejected(report)) => panic!("{entry}: {}", report.text),
+            other => panic!("{entry}: {other:?}"),
         }
-    );
+    }
     assert!(matches!(
         repl.feed_with_request("missing()", &limited(), &RootDatabase::default()),
         Err(CompilerError::BudgetExceeded {

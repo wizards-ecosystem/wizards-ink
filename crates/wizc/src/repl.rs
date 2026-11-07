@@ -115,15 +115,23 @@ impl Repl {
         db: &RootDatabase,
     ) -> Result<Answer, CompilerError> {
         let previous_failure = self.last_failure.take();
-        let result = self
-            .feed_candidate(entry, request, db)
-            .and_then(|answer| match answer {
-                EntryAnswer::Prepared(answer) => {
-                    request.try_publish()?;
-                    Ok(answer)
+        // Every attempt an entry makes is a speculation: the entry is charged once, for the diagnostics its answer shows.
+        request.control().enter_speculation();
+        let candidate = self.feed_candidate(entry, request, db);
+        request.control().leave_speculation();
+        let result = candidate.and_then(|answer| match answer {
+            EntryAnswer::Prepared(answer) => {
+                if let Answer::Rejected(rejection) = &answer {
+                    request.control().charge(CompilerUsage {
+                        diagnostics: rejection.diagnostics,
+                        ..CompilerUsage::default()
+                    })?;
                 }
-                EntryAnswer::Published(answer) => Ok(answer),
-            });
+                request.try_publish()?;
+                Ok(answer)
+            }
+            EntryAnswer::Published(answer) => Ok(answer),
+        });
         if result.is_err() {
             self.last_failure = previous_failure;
         }
@@ -227,11 +235,6 @@ impl Repl {
 
         // Execution accepts only an error-free program, so a `main` that earned authority is rebuilt with its clause.
         let (modules, checked) = if clause.is_empty() {
-            if let Err(error) =
-                project::charge_held_diagnostics(request.control(), &modules, inferred.checked())
-            {
-                return finish_repl_modules(request, modules, Err(error.into()));
-            }
             (modules, inferred)
         } else {
             finish_repl_modules(request, modules, Ok(()))?;
@@ -426,8 +429,8 @@ impl Repl {
         db: &RootDatabase,
         modules: &[ModuleData],
     ) -> Result<(PreparedTemporaryChecked, String), CompileError> {
-        if let Some((code, text)) = render_repl_syntax_diagnostics(request, &modules[0])? {
-            return Err(Rejection::new(code, text, None).into());
+        if let Some((code, rendered)) = render_repl_syntax_diagnostics(request, &modules[0])? {
+            return Err(Rejection::new(code, rendered, None).into());
         }
         // A valid session holds no `return`, so this entry wrote it, whether or not it also fails to check.
         if returns_from_main(&modules[0].lowered.module) {
@@ -436,11 +439,7 @@ impl Repl {
             )?;
             return Err(Rejection::bare(text).into());
         }
-        // This check only finds the clause, so it is a speculation: what it reports is kept only if no clause is needed.
-        request.control().enter_speculation();
-        let inferred = project::check_modules_with_request(request, db, modules, 0);
-        request.control().leave_speculation();
-        let inferred = inferred?;
+        let inferred = project::check_modules_with_request(request, db, modules, 0)?;
         let inferred = inferred.prepare_temporary(request.control())?;
         let inferred_main = session_main(&inferred)?;
         let main_span = inferred.world.fn_info(inferred_main).span;
@@ -453,12 +452,7 @@ impl Repl {
                     && !(diagnostic.code == "missing-effect" && diagnostic.span == main_span)
             });
         if let Some(lead) = complaints.next() {
-            let shown = u64_len(request.control(), 1 + complaints.clone().count())?;
-            request.control().charge(CompilerUsage {
-                diagnostics: shown,
-                ..CompilerUsage::default()
-            })?;
-            let text = render_repl_diagnostics(
+            let rendered = render_repl_diagnostics(
                 request,
                 &modules[0],
                 std::iter::once(lead).chain(complaints),
@@ -471,7 +465,7 @@ impl Repl {
             } else {
                 None
             };
-            return Err(Rejection::new(lead.code, text, taken).into());
+            return Err(Rejection::new(lead.code, rendered, taken).into());
         }
         let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let withheld = self.allowance.missing(&inferred.world, ground);
@@ -787,15 +781,24 @@ pub struct Rejection {
     /// The leading diagnostic's code, when a diagnostic produced this.
     pub code: Option<&'static str>,
     pub text: String,
+    diagnostics: u64,
     /// The name the entry could not have, when the session already holds it.
     taken: Option<String>,
 }
 
+/// Diagnostics rendered for a person, and how many of them the text holds.
+#[derive(Debug, PartialEq)]
+struct Rendered {
+    text: String,
+    diagnostics: u64,
+}
+
 impl Rejection {
-    fn new(code: &'static str, text: String, taken: Option<String>) -> Self {
+    fn new(code: &'static str, rendered: Rendered, taken: Option<String>) -> Self {
         Self {
             code: Some(code),
-            text,
+            text: rendered.text,
+            diagnostics: rendered.diagnostics,
             taken,
         }
     }
@@ -805,6 +808,7 @@ impl Rejection {
         Self {
             code: None,
             text,
+            diagnostics: 0,
             taken: None,
         }
     }
@@ -1175,12 +1179,12 @@ fn check_with_clause(
         .iter()
         .filter(|diagnostic| diagnostic.severity == Severity::Error);
     if let Some(lead) = complaints.next() {
-        let text = render_repl_diagnostics(
+        let rendered = render_repl_diagnostics(
             request,
             &modules[0],
             std::iter::once(lead).chain(complaints),
         )?;
-        return Err(Rejection::new(lead.code, text, None).into());
+        return Err(Rejection::new(lead.code, rendered, None).into());
     }
     Ok(checked)
 }
@@ -1251,11 +1255,11 @@ fn names_identifier(
 fn render_repl_syntax_diagnostics(
     request: &CompilerRequest,
     module: &ModuleData,
-) -> Result<Option<(&'static str, String)>, CompilerError> {
+) -> Result<Option<(&'static str, Rendered)>, CompilerError> {
     let diagnostics = module.syntax_diagnostics_in(request.control())?;
     let rendered = match diagnostics.first() {
         Some(first) => render_repl_diagnostics(request, module, diagnostics.iter())
-            .map(|text| Some((first.code, text))),
+            .map(|rendered| Some((first.code, rendered))),
         None => Ok(None),
     };
     finish_repl_diagnostics(request, diagnostics, rendered)
@@ -1298,20 +1302,23 @@ fn render_repl_diagnostics<'diagnostics>(
     request: &CompilerRequest,
     module: &ModuleData,
     diagnostics: impl IntoIterator<Item = &'diagnostics Diagnostic>,
-) -> Result<String, CompilerError> {
+) -> Result<Rendered, CompilerError> {
     let source = crate::diagnostics::Source::new_with_request(request, "repl", &module.source)?;
     let rendered = request.run_external_callback(|| {
         let mut answer = request.answer()?;
-        let mut first = true;
+        let mut shown = 0u64;
         for diagnostic in diagnostics {
             request.work(1)?;
-            if !first {
+            if shown != 0 {
                 answer.push_str("\n\n")?;
             }
             source.render_into(diagnostic, &mut answer)?;
-            first = false;
+            shown += 1;
         }
-        answer.finish()
+        Ok(Rendered {
+            text: answer.finish()?,
+            diagnostics: shown,
+        })
     });
     source.retire().and(rendered)
 }

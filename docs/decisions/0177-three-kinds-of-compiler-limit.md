@@ -35,14 +35,15 @@ about.
 
 1. **Program limits are verdicts, and they are structural:** nesting, type size, source bytes,
    modules and import edges. Each depends only on the sources and the declared
-   profile, so every path under one profile answers the same. Modules and import edges are counted in
-   program order, so the limit named is the same on every path too.
+   profile, so every path under one profile answers the same. Modules and import edges count the
+   program an entry reaches, in program order, so the limit named is the same on every path too, and a
+   module the entry does not reach is not counted even when the same request checks it.
    [Chapter 9](../spec/09-modules.md#program-limits) states them and defines that order.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
-   starts that count at zero, and a speculative check, such as the REPL's search for an entry's
-   effect clause, keeps none. A request that checks several versions or programs, as `wzi fix` does
+   starts that count at zero, and a speculation keeps none. Every attempt the REPL makes for an entry
+   is a speculation, and the entry is charged once, for the diagnostics its answer shows. A request that checks several versions or programs, as `wzi fix` does
    when it applies canonical names, counts each answer alone, and a reply that merges several
    programs' answers, as an editor's diagnostics after an edit to a shared module do, is bounded by
    `answer_bytes`.
@@ -118,8 +119,10 @@ pins program order naming one limit from an entry file and from its project. The
 counting one way on open, edit and reopen is pinned by a test beside that fix, and
 `a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in `crates/wzi/tests/compiler_limits.rs` pins
 a request that checks twice counting each answer alone.
-`an_inferred_effect_clause_is_not_a_diagnostic_the_entry_holds` in `crates/wizc/src/repl/tests.rs` pins
-the REPL's speculative check keeping none.
+`a_program_is_counted_from_its_entry_whatever_order_it_is_held_in` in
+`crates/wizc/src/check/standalone/tests.rs` pins program order where held order differs, and
+`an_entry_is_charged_only_for_the_diagnostics_its_answer_shows` in `crates/wizc/src/repl/tests.rs` pins
+the REPL's discarded attempts keeping none.
 
 ## Rationale
 

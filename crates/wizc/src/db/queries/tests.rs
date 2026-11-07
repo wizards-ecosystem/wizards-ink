@@ -177,6 +177,15 @@ fn final_operation_poll_panic_does_not_select_or_clone_the_payload() {
 fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() {
     use crate::db::tests::{KNOWN_PHASE_WORK, warm_role_work};
 
+    let prelude_items = project::analyze_source(
+        project::PRELUDE,
+        project::PRELUDE,
+        crate::standard::PRELUDE_SOURCE.text.to_string(),
+    )
+    .unwrap()
+    .ast()
+    .items
+    .len() as u64;
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {
         let db = crate::db::Database::default();
@@ -194,7 +203,7 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
         warm.admit_program_inputs(&db, program).unwrap();
         let admission = warm.usage().checked_sub(before).unwrap();
         // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, walk for what it holds, handle,
-        // and the program-order count of main and the prelude: their names, four collections and the walk.
+        // and the program-order count: the two held modules, four collections, the sort, main, finding and walking the prelude, the end.
         assert_eq!(
             called.checked_sub(admission).unwrap(),
             CompilerUsage {
@@ -206,8 +215,15 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
                     + 1
                     + 3
                     + 1
-                    + (1 + 2 * 5 + (1 + 2 * 2))
-                    + (3 + 2 + 3 + (1 + 1) + 2 * 2 + 1 + 3 + 3 + (1 + 2 * 2)),
+                    + (1 + 2 * (1 + 5) + (1 + 2 * 2))
+                    + 4
+                    + 2
+                    + 2 * (2 + "main".len() as u64 + project::PRELUDE.len() as u64)
+                    + (1 + 1 + 1)
+                    + (1 + 3 + project::PRELUDE.len() as u64)
+                    + (1 + prelude_items + 1)
+                    + 1
+                    + 3 * (1 + 2 * 2),
                 storage: LOGICAL_SLOT_BYTES
                     + 2 * 4 * LOGICAL_SLOT_BYTES
                     + LOGICAL_SLOT_BYTES

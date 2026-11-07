@@ -47,7 +47,10 @@ fn supplied() -> ast::Module {
 #[test]
 fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
     let module = supplied();
-    let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
+    let modules = [
+        ("same".to_string(), &module),
+        ("missing".to_string(), &module),
+    ];
     let prelude = ast::Module::default();
     for extra in [0, 1] {
         let measured =
@@ -79,7 +82,10 @@ fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
 #[test]
 fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
     let module = supplied();
-    let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
+    let modules = [
+        ("same".to_string(), &module),
+        ("missing".to_string(), &module),
+    ];
     for (limits, field) in [
         (limits(1, 6, 1), LimitField::Modules),
         (limits(2, 5, 1), LimitField::ImportEdges),
@@ -98,6 +104,45 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
         assert_eq!(control.usage(), spent);
         assert_eq!(control.try_publish(), Err(error));
     }
+}
+
+#[test]
+fn a_program_is_counted_from_its_entry_whatever_order_it_is_held_in() {
+    let held = [
+        ("b", ""),
+        ("a", ""),
+        ("main", "import a\nimport b\nfn main() {}\n"),
+    ]
+    .map(|(name, source)| {
+        crate::project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
+    });
+    // Held order would pass two modules at main; from the entry, main's two edges pass one first.
+    let limits = limits(2, 1, 1);
+    let refused = Err(CompilerError::BudgetExceeded {
+        accounting_version: ACCOUNTING_VERSION,
+        limits,
+        field: LimitField::ImportEdges,
+    });
+    let modules = held
+        .iter()
+        .map(|module| (module.name.clone(), module.ast()))
+        .collect::<Vec<_>>();
+    let request = CompilerRequest::new(limits.validate().unwrap());
+    assert_eq!(
+        admit(&request, &modules, 2, &ast::Module::default()),
+        refused
+    );
+    let request = CompilerRequest::new(limits.validate().unwrap());
+    assert_eq!(
+        crate::project::check_modules_with_request(
+            &request,
+            &crate::RootDatabase::default(),
+            &held,
+            2
+        )
+        .map(|_| ()),
+        refused
+    );
 }
 
 #[test]

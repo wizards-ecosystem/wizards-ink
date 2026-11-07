@@ -3,10 +3,9 @@ use std::sync::Arc;
 #[cfg(test)]
 use crate::check::ReadyChecked;
 use crate::check::{Checked, InferenceArchive};
-use crate::compiler_control::materialize::{admit_collection_shell, finish_collection};
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::lower::Lowered;
-use crate::project::{self, ModuleData, ProgramModule};
+use crate::project::{self, ModuleData, ModuleImports, ProgramModule};
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
@@ -144,33 +143,28 @@ impl Request {
         db: &dyn Db,
         inputs: &ProgramInputs,
     ) -> Result<(), CompilerError> {
-        let meter = self.control();
         let store = db.arena_store();
-        admit_collection_shell(meter)?;
-        let mut modules = Vec::new();
-        let mut capacity = 0;
-        let counted = (|| {
-            meter.reserve_vec(&mut modules, &mut capacity, inputs.modules.len())?;
-            for &(module, _) in &inputs.modules {
-                let texts = store.resolve_module(meter, module.0)?;
-                modules.push(ProgramModule {
+        project::count_in_program_order(
+            self,
+            inputs.modules.len(),
+            inputs.entry,
+            |index| {
+                let texts = store.resolve_module(self.control(), inputs.modules[index].0.0)?;
+                Ok(ProgramModule {
                     name: texts.name,
                     standard: texts.standard,
-                });
-            }
-            project::count_in_program_order(self, &modules, inputs.entry, |index| {
+                })
+            },
+            |index| {
                 let analyzed = analyze_attached(db, inputs.modules[index].0)?;
-                let imports = if analyzed.is_standard() {
-                    Vec::new()
-                } else {
-                    project::local_imports(self, analyzed.ast())?
-                };
-                Ok((analyzed.ast().import_edges, imports))
-            })
-        })();
-        finish_collection(meter, modules, capacity != 0, counted, |meter, _| {
-            meter.work(1)
-        })
+                ModuleImports::of(
+                    self,
+                    analyzed.ast(),
+                    analyzed.ast().import_edges,
+                    analyzed.is_standard(),
+                )
+            },
+        )
     }
 
     fn source_query<T>(
