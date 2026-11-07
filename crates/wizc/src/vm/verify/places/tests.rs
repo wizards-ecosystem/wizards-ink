@@ -885,25 +885,43 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
 
 #[test]
 fn production_place_holes_are_refilled_before_they_are_read() {
-    let sources = [include_str!(
-        "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
-    )];
+    let sources = [
+        include_str!(
+            "../../../../tests/fixtures/embedded/programs/vm/production_place_holes_are_refilled_before_they_are_read-01.wzi"
+        ),
+        include_str!(
+            "../../../../tests/fixtures/embedded/programs/vm/tuple_assignment_swaps_agree-01.wzi"
+        ),
+    ];
     let mut takes = 0;
     let mut tuple_writes = 0;
     let mut consuming = 0;
     for source in sources {
         let program = compile_source(source).expect("production place holes are refilled");
-        for op in program.bodies.iter().flat_map(|body| &body.code) {
-            takes += usize::from(matches!(
-                op,
-                Op::Load(
-                    _,
-                    Operand {
-                        mode: Mode::Move,
-                        ..
-                    }
-                )
-            ));
+        let user = program
+            .bodies
+            .iter()
+            .find(|body| body.name == "main")
+            .expect("a user main")
+            .module;
+        for op in program
+            .bodies
+            .iter()
+            .filter(|body| body.module == user)
+            .flat_map(|body| &body.code)
+        {
+            if let Op::Call(_, _, _, _, writebacks) = op {
+                takes += program.writebacks[*writebacks as usize]
+                    .iter()
+                    .filter(|writeback| {
+                        writeback.source.mode == Mode::Move
+                            && matches!(
+                                program.paths[writeback.source.place.path as usize].last(),
+                                Some(Proj::Index(_))
+                            )
+                    })
+                    .count();
+            }
             tuple_writes += usize::from(matches!(op, Op::TupleWrite(..)));
             consuming += usize::from(matches!(
                 op,
