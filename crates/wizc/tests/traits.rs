@@ -561,7 +561,10 @@ fn generic_parameters_say_whether_they_take_a_resource() {
         refusal.message,
         "`wrap` takes copyable values, and `Handle` is a resource"
     );
-    assert!(refusal.fixits[0].message.contains("`<resource T>`"));
+    assert_eq!(
+        refusal.fixits[0].message,
+        "if `wrap` uses each value exactly once, its author can write `<resource T>`"
+    );
 
     let bounded = include_str!(
         "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-02.wzi"
@@ -586,6 +589,16 @@ fn generic_parameters_say_whether_they_take_a_resource() {
         )),
         ["linear-slice"]
     );
+    for close in [
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-07.wzi"
+        ),
+    ] {
+        assert_eq!(codes(close), ["close-signature"], "{close}");
+    }
     assert_eq!(
         agreed_output(
             include_str!(
@@ -1011,6 +1024,13 @@ fn a_part_without_an_encoding_is_named() {
         ),
         (
             include_str!(
+                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-05.wzi"
+            ),
+            "missing-bound",
+            "but `Conn` is a resource, which is not data and has no JSON encoding",
+        ),
+        (
+            include_str!(
                 "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-06.wzi"
             ),
             "missing-bound",
@@ -1094,17 +1114,6 @@ fn a_part_without_an_encoding_is_named() {
         assert_eq!(found[0].0, code, "{found:?}");
         assert!(found[0].1.contains(says), "{}", found[0].1);
     }
-    let resource = all_refusals(include_str!(
-        "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-05.wzi"
-    ));
-    assert_eq!(resource.len(), 2, "{resource:?}");
-    assert_eq!(resource[0].0, "copyable-type-argument");
-    assert!(
-        resource[1]
-            .1
-            .contains("but `Conn` is a resource, which is not data and has no JSON encoding"),
-        "{resource:?}"
-    );
 }
 
 /// Without the import a module lowers no codec source and pays exactly its own bill.

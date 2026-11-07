@@ -64,7 +64,8 @@ impl<'input> Walk<'input> {
             }
             let info = checker.world.enum_info(enumeration);
             let name = copy_text(checker.budget, &info.variants[index as usize].0)?;
-            let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
+            let generic_args =
+                checker.instantiate_for_call(expr, &info.bounds, &name, None, span)?;
             let payload = materialize::instantiate_tys(
                 checker.budget,
                 &info.variants[index as usize].1,
@@ -183,7 +184,8 @@ impl<'input> Walk<'input> {
             }
             let info = checker.world.struct_info(id);
             let name = copy_text(checker.budget, &info.name)?;
-            let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
+            let generic_args =
+                checker.instantiate_for_call(expr, &info.bounds, &name, None, span)?;
             let fields = materialize::sequence(checker.budget, &info.fields, |(name, ty)| {
                 checker.budget.nodes(1)?;
                 Ok((

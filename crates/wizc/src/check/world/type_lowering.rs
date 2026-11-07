@@ -115,7 +115,6 @@ impl HashablePosition {
         shown: &str,
         blamed: &str,
         culprit: &Ty,
-        missing: Trait,
     ) -> Result<Transferred<Diagnostic>, CompilerError> {
         let report = |code, message: fmt::Arguments<'_>| {
             retire::diagnostic(budget, Severity::Error, code, span, message)
@@ -124,10 +123,7 @@ impl HashablePosition {
             Self::MapKey => match culprit {
                 Ty::Param(_) => report(
                     "map-key-type",
-                    format_args!(
-                        "`{shown}` cannot be a map key: `{blamed}` needs a `{}` bound",
-                        missing.name()
-                    ),
+                    format_args!("`{shown}` cannot be a map key: `{blamed}` needs a `Hash` bound"),
                 ),
                 Ty::Float => report(
                     "map-key-type",
@@ -145,8 +141,7 @@ impl HashablePosition {
                 Ty::Param(_) => report(
                     "set-element-type",
                     format_args!(
-                        "`{shown}` cannot be a set element; `{blamed}` needs a `{}` bound",
-                        missing.name()
+                        "`{shown}` cannot be a set element; `{blamed}` needs a `Hash` bound"
                     ),
                 ),
                 Ty::Float => report(
@@ -536,17 +531,10 @@ impl World {
             span,
             position,
         } = requirement;
-        let missing = if !traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
-            Some(Trait::Hash)
-        } else if !traits::holds_from_in(budget, self, from, ty, Trait::Copy, bounds)? {
-            Some(Trait::Copy)
-        } else {
-            None
-        };
-        let Some(missing) = missing else {
+        if traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
             return Ok(None);
-        };
-        let culprit = match traits::blame_from_in(budget, self, from, ty, missing, bounds)? {
+        }
+        let culprit = match traits::blame_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
             Some(culprit) => culprit,
             None => ty.copy_in(budget)?,
         };
@@ -557,7 +545,7 @@ impl World {
         with_display_in(ty, &named, budget, |shown| {
             with_display_in(&culprit, &named, budget, |blamed| {
                 position
-                    .diagnostic(budget, span, shown, blamed, &culprit, missing)
+                    .diagnostic(budget, span, shown, blamed, &culprit)
                     .map(Some)
             })
         })

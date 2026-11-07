@@ -1419,15 +1419,18 @@ without a marker, so `Option<File>` and `Pair<File, Int>` need nothing from thei
 See docs/spec/10-traits.md and docs/spec/12-resources.md.",
     ),
     (
-        "copyable-close",
-        "A generic resource's `close` runs for every instance cleanup abandons, whatever its type
-argument holds, so its type parameter has to accept a resource:
+        "close-signature",
+        "A resource's `close` runs for every instance cleanup abandons, whatever its type arguments
+hold, so it takes the resource over type parameters of its own, each written `<resource T>`
+where the resource's parameter takes any type:
 
     resource Box<T> { item: T }
-    fn close<T>(b: Box<T>) { ... }             // refused: `Box<File>` could not be closed
+    fn close<T>(b: Box<T>) { ... }                  // refused: `Box<File>` could not be closed
+    fn close(b: Box<Int>) { ... }                   // refused: it would run for `Box<File>` too
+    fn close<T>(b: Box<Option<T>>) { ... }          // refused: the same
     fn close<resource T>(b: Box<T>) { ... }
 
-See docs/spec/12-resources.md.",
+See docs/spec/10-traits.md.",
     ),
     (
         "copy-bound",
@@ -1475,7 +1478,7 @@ may be a resource at some call.
 Take elements with `pop` or `remove`, or iterate the list by value. A function that slices takes
 a plain `<T>`, and a slice is O(1) wherever it is allowed.
 
-See docs/spec/03-types.md and docs/spec/12-resources.md.",
+See docs/spec/03-types.md and docs/spec/10-traits.md.",
     ),
     (
         "missing-bound",

@@ -566,7 +566,7 @@ fn partial_world_unwind_uses_admission_without_new_charges() {
 
 #[test]
 fn signature_checks_charge_admission_then_one_normal_traversal() {
-    let normal = control(2893, 20_976);
+    let normal = control(1454, 10_664);
     let checks = map_signature_check(&normal);
     assert_usage(&normal, 7, 352);
     let world = World::new();
@@ -576,9 +576,9 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         .validate_signature_types_in(&normal, ModuleId(0), checks, &mut diagnostics, &storage)
         .unwrap();
     assert!(diagnostics.is_empty());
-    assert_usage(&normal, 2893, 20_976);
+    assert_usage(&normal, 1454, 10_664);
 
-    let short = control(2892, 20_976);
+    let short = control(1453, 10_664);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(
@@ -591,7 +591,7 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
-    let short = control(2893, 20_975);
+    let short = control(1454, 10_663);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(

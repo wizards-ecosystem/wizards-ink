@@ -4,6 +4,7 @@ use crate::check::types::{FnId, Row};
 use crate::check::world::{TypeDef, ValueDef};
 use crate::compiler_control::materialize::{reserve_next, reserve_vec, text_eq};
 
+use super::obligations::widenable;
 use super::{CheckResult, Checker, Resolved, materialize};
 
 pub(super) enum FirstLabel<'args> {
@@ -61,7 +62,7 @@ impl Checker<'_> {
             ValueDef::Fns(set) => {
                 let id = set[0];
                 let info = world.fn_info(id);
-                let args = self.instantiate(&info.bounds, &info.name)?;
+                let args = self.instantiate(&info.bounds, &info.name, widenable(info))?;
                 let params = materialize::sequence(self.budget, &info.params, |param| {
                     self.instantiate_ty(&param.ty, &args)
                 })?;
@@ -83,7 +84,7 @@ impl Checker<'_> {
                 if set.len() == 1 {
                     let signature = world.builtin(set[0]);
                     let bounds = self.builtin_bounds(set[0])?;
-                    let args = self.instantiate(&bounds, signature.name)?;
+                    let args = self.instantiate(&bounds, signature.name, None)?;
                     let params = materialize::sequence(self.budget, &signature.params, |param| {
                         self.instantiate_ty(param, &args)
                     })?;
@@ -99,7 +100,7 @@ impl Checker<'_> {
             }
             ValueDef::Variant(enumeration, index) => {
                 let info = world.enum_info(enumeration);
-                let args = self.instantiate(&info.bounds, &info.name)?;
+                let args = self.instantiate(&info.bounds, &info.name, None)?;
                 let ty =
                     materialize::variant_value_type(self.budget, world, enumeration, index, &args)?;
                 Resolved::Value(NameRes::Variant(enumeration, index), ty)

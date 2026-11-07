@@ -592,7 +592,7 @@ impl Checker<'_> {
         self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
         let world = self.world;
         let info = world.struct_info(id);
-        let args = self.instantiate(&info.bounds, &info.name)?;
+        let args = self.instantiate(&info.bounds, &info.name, None)?;
         let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
             ty.instantiate_in(&args, self.budget)
         })?;
@@ -810,7 +810,7 @@ impl Checker<'_> {
         self.insert_name_resolution(expr, NameRes::Variant(enumeration, variant))?;
         let world = self.world;
         let info = world.enum_info(enumeration);
-        let args = self.instantiate(&info.bounds, &info.name)?;
+        let args = self.instantiate(&info.bounds, &info.name, None)?;
         materialize::variant_value_type(self.budget, world, enumeration, variant, &args)
     }
 
@@ -848,7 +848,7 @@ impl Checker<'_> {
         }
         self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
         let info = self.world.struct_info(id);
-        let args = self.instantiate(&info.bounds, &info.name)?;
+        let args = self.instantiate(&info.bounds, &info.name, None)?;
         let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
             ty.instantiate_in(&args, self.budget)
         })?;

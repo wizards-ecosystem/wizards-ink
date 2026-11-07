@@ -1,0 +1,21 @@
+fn letters(n: Int) -> List<String> {
+    var cs = List<String>()
+    for _ in 0..n {
+        cs.push("x")
+    }
+    cs
+}
+
+fn through_closure<T>(xs: List<T>, i: Int) -> Int {
+    let window = fn(ys: List<T>) -> Int { ys[i..(i + 1)].len() }
+    window(xs)
+}
+
+fn main() uses io {
+    let cs = letters(COUNT)
+    var total = 0
+    for i in 0..COUNT {
+        total += through_closure(cs, i)
+    }
+    print("{total}")
+}

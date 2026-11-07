@@ -537,7 +537,7 @@ impl<'input> Walk<'input> {
         let signature = checker.world.builtin(id);
         let bounds = checker.builtin_bounds(id)?;
         let generic_args =
-            checker.instantiate_for_call(call.expr, &bounds, signature.name, call.span)?;
+            checker.instantiate_for_call(call.expr, &bounds, signature.name, None, call.span)?;
         let params =
             materialize::instantiate_tys(checker.budget, &signature.params, &generic_args)?;
         let return_type = checker.instantiate_ty(&signature.return_type, &generic_args)?;

@@ -34,6 +34,11 @@ pub(super) enum Demand {
         wanted: Trait,
         why: String,
     },
+    /// A function's copyable parameter, with the help that says what fits instead.
+    Copyable {
+        why: String,
+        help: String,
+    },
     /// The obligation's type is a tuple of the conforming type and the interface's arguments.
     Interface {
         interface: InterfaceId,
@@ -52,6 +57,7 @@ impl Demand {
             Self::Interpolation(_) => Phase::Interpolation,
             Self::MapKey | Self::SetElement => Phase::HashMembership,
             Self::Bound { .. }
+            | Self::Copyable { .. }
             | Self::Interface { .. }
             | Self::Operator(_)
             | Self::Unreached(_) => Phase::Bounds,
@@ -66,6 +72,11 @@ impl Retirement for Demand {
             Self::Bound { why, .. } | Self::Interface { why, .. } | Self::Unreached(why) => {
                 add(budget, 1, why.retirement_work_in(budget)?)
             }
+            Self::Copyable { why, help } => add(
+                budget,
+                add(budget, 1, why.retirement_work_in(budget)?)?,
+                help.retirement_work_in(budget)?,
+            ),
             _ => Ok(1),
         }
     }
@@ -282,6 +293,24 @@ impl Obligations {
         })
     }
 
+    pub(super) fn push_copyable(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        why: &str,
+        help: &str,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(1)?;
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Demand::Copyable {
+                why: try_admit_fixed(budget, || copy_text(budget, why))?,
+                help: try_admit_fixed(budget, || copy_text(budget, help))?,
+            })
+        })
+    }
+
     /// `ty` is the conforming type and the interface's arguments as one tuple, so they resolve together.
     pub(super) fn push_interface(
         &mut self,
@@ -311,7 +340,7 @@ impl Obligations {
             assert!(
                 matches!(
                     obligation.demand,
-                    Demand::Bound { .. } | Demand::Interface { .. }
+                    Demand::Bound { .. } | Demand::Copyable { .. } | Demand::Interface { .. }
                 ),
                 "a discarded obligation that is a bound or an interface"
             );
@@ -357,6 +386,11 @@ impl Obligations {
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
             if obligation.demand.phase() == phase {
+                if matches!(obligation.demand, Demand::Copyable { .. })
+                    && context.interface_fails_beside(&self.0[start..], obligation)?
+                {
+                    continue;
+                }
                 let found = context.evaluate(obligation)?;
                 diagnostics.extend(context.budget, found)?;
             }
@@ -428,6 +462,45 @@ impl Context<'_> {
         output.push(self.budget, value)
     }
 
+    /// Whether an interface bound on the same argument of the same call fails, which already says the argument does not fit.
+    fn interface_fails_beside(
+        &self,
+        obligations: &[Obligation],
+        copy: &Obligation,
+    ) -> Result<bool, CompilerError> {
+        let argument = self.unifier.resolve_in(&copy.ty, self.budget)?;
+        for other in obligations {
+            self.budget.work(1)?;
+            if other.span != copy.span || !matches!(other.demand, Demand::Interface { .. }) {
+                continue;
+            }
+            let ty = self.unifier.resolve_in(&other.ty, self.budget)?;
+            let Ty::Tuple(parts) = &ty else {
+                continue;
+            };
+            let Some(subject) = parts.first() else {
+                continue;
+            };
+            if !subject.equal_with(&argument, &Controlled(self.budget))? {
+                continue;
+            }
+            let found = self.evaluate(other)?;
+            let failed = (|| {
+                for diagnostic in found.as_ref() {
+                    self.budget.work(1)?;
+                    if diagnostic.severity == Severity::Error {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            })();
+            if found.finish_in(self.budget, failed)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn evaluate(
         &self,
         obligation: &Obligation,
@@ -490,6 +563,9 @@ impl Context<'_> {
             }
             Demand::Bound { wanted, why } => {
                 self.missing_bound(&ty, *wanted, why, span, &mut diagnostics)?;
+            }
+            Demand::Copyable { why, help } => {
+                self.copyable(&ty, why, help, span, &mut diagnostics)?;
             }
             Demand::Interface { interface, why } => {
                 self.interface_requirement(&ty, *interface, why, span, &mut diagnostics)?;
@@ -638,14 +714,6 @@ impl Context<'_> {
         };
         let shown = display_prepaid_in(ty, &named, self.budget)?;
         let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
-        if wanted == Trait::Copy {
-            let diagnostic = shown.retire_in(self.budget, |shown| {
-                blamed.retire_in(self.budget, |blamed| {
-                    self.takes_copyable(why, shown, blamed, &culprit, span)
-                })
-            })?;
-            return self.append(diagnostics, diagnostic);
-        }
         let diagnostic = shown.retire_in(self.budget, |shown| {
             blamed.retire_in(self.budget, |blamed| {
                 let detail = match culprit {
@@ -687,9 +755,43 @@ impl Context<'_> {
         Ok(())
     }
 
+    fn copyable(
+        &self,
+        ty: &Ty,
+        why: &str,
+        help: &str,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if traits::holds_from_in(
+            self.budget,
+            self.world,
+            self.module,
+            ty,
+            Trait::Copy,
+            self.bounds,
+        )? {
+            return Ok(());
+        }
+        let culprit = self.culprit(ty, Trait::Copy)?;
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let shown = display_prepaid_in(ty, &named, self.budget)?;
+        let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
+        let diagnostic = shown.retire_in(self.budget, |shown| {
+            blamed.retire_in(self.budget, |blamed| {
+                self.takes_copyable(why, help, shown, blamed, &culprit, span)
+            })
+        })?;
+        self.append(diagnostics, diagnostic)
+    }
+
     fn takes_copyable(
         &self,
         why: &str,
+        help: &str,
         shown: &str,
         blamed: &str,
         culprit: &Ty,
@@ -718,13 +820,7 @@ impl Context<'_> {
             span,
         )?
         .create(format_args!("{why}, and {detail}"))?;
-        retire::push_lone_fixit(
-            self.budget,
-            &mut diagnostic,
-            format_args!(
-                "a function whose body uses each value exactly once can take it: its author writes `<resource T>`"
-            ),
-        )?;
+        retire::push_lone_fixit(self.budget, &mut diagnostic, format_args!("{help}"))?;
         Ok(diagnostic)
     }
 
@@ -1172,10 +1268,16 @@ impl Checker<'_> {
         self.push_bound_obligation(ty, span, wanted, why.as_ref())
     }
 
-    pub(super) fn instantiate(&mut self, bounds: &[TraitSet], what: &str) -> CheckResult<Vec<Ty>> {
+    /// `widenable` names the parameters of a function a program can edit, so a refused argument's help can name the one to mark.
+    pub(super) fn instantiate(
+        &mut self,
+        bounds: &[TraitSet],
+        what: &str,
+        widenable: Option<&[String]>,
+    ) -> CheckResult<Vec<Ty>> {
         let args = self.fresh_many(bounds.len())?;
         let span = self.span_hint;
-        self.require_bounds(&args, bounds, what, span)?;
+        self.require_bounds(&args, bounds, what, widenable, span)?;
         Ok(args)
     }
 
@@ -1194,11 +1296,12 @@ impl Checker<'_> {
         expr: ExprId,
         bounds: &[TraitSet],
         what: &str,
+        widenable: Option<&[String]>,
         span: Span,
     ) -> CheckResult<Vec<Ty>> {
         let written = self.call_type_args(expr)?;
         if written.is_empty() {
-            return self.instantiate(bounds, what);
+            return self.instantiate(bounds, what, widenable);
         }
         let found = written.len();
         let mut args = Vec::new();
@@ -1231,7 +1334,7 @@ impl Checker<'_> {
                 push(self.budget, &mut args, &mut capacity, ty)?;
             }
         }
-        self.require_bounds(&args, bounds, what, span)?;
+        self.require_bounds(&args, bounds, what, widenable, span)?;
         Ok(args)
     }
 
@@ -1372,24 +1475,53 @@ impl Checker<'_> {
         args: &[Ty],
         bounds: &[TraitSet],
         what: &str,
+        widenable: Option<&[String]>,
         span: Span,
     ) -> CheckResult<()> {
-        for (arg, wanted) in args.iter().zip(bounds) {
+        for (index, (arg, wanted)) in args.iter().zip(bounds).enumerate() {
             self.budget.work(1)?;
             for &bound in wanted {
                 self.budget.work(1)?;
-                if bound == Trait::Copy && wanted.implies_copy() {
-                    continue;
+                if bound != Trait::Copy {
+                    let why = format_text(self.budget, format_args!("`{what}` needs it"))?;
+                    self.require(arg, bound, span, why)?;
+                } else if !wanted.implies_copy() {
+                    self.require_copyable(
+                        arg,
+                        what,
+                        widenable.and_then(|names| names.get(index)),
+                        span,
+                    )?;
                 }
-                let why = if bound == Trait::Copy {
-                    format_text(self.budget, format_args!("`{what}` takes copyable values"))?
-                } else {
-                    format_text(self.budget, format_args!("`{what}` needs it"))?
-                };
-                self.require(arg, bound, span, why)?;
             }
         }
         Ok(())
+    }
+
+    fn require_copyable(
+        &mut self,
+        arg: &Ty,
+        what: &str,
+        param: Option<&String>,
+        span: Span,
+    ) -> CheckResult<()> {
+        let why = format_text(self.budget, format_args!("`{what}` takes copyable values"))?;
+        let help = match param {
+            Some(param) => format_text(
+                self.budget,
+                format_args!(
+                    "if `{what}` uses each value exactly once, its author can write `<resource {param}>`"
+                ),
+            )?,
+            None => format_text(
+                self.budget,
+                format_args!(
+                    "`{what}` comes with the language and takes only copyable values: consume the resources with a `for` loop, `pop` or `remove`"
+                ),
+            )?,
+        };
+        let ty = self.copy_ty(arg)?;
+        self.push_copyable_obligation(ty, span, &why, &help)
     }
 
     fn inside_rejected_variant_call(&self, span: Span) -> CheckResult<bool> {
@@ -1409,6 +1541,12 @@ impl Checker<'_> {
         }
         Ok(false)
     }
+}
+
+/// A function's type parameter names, when the function is in the program rather than the standard library, so its author can widen one.
+pub(super) fn widenable(info: &crate::check::world::FnInfo) -> Option<&[String]> {
+    (info.module.0 as usize >= crate::check::world::STD_MODULES)
+        .then_some(info.generic_names.as_slice())
 }
 
 pub(super) fn may_discard(ty: &Ty) -> bool {

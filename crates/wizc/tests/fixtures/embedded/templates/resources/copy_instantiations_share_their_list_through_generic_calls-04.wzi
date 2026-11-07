@@ -1,0 +1,41 @@
+struct Bag<T> {
+    items: List<T>
+}
+
+struct Count {
+    n: Int
+}
+
+conform Bag<T> to ConvertsTo<Count> {
+    fn convert(bag: Bag<T>) -> Count {
+        Count(n: bag.items[0..1].len())
+    }
+}
+
+fn letters(n: Int) -> List<String> {
+    var cs = List<String>()
+    for _ in 0..n {
+        cs.push("x")
+    }
+    cs
+}
+
+fn fails<T>(xs: List<T>) -> Result<Int, Bag<T>> {
+    Err(Bag(items: xs))
+}
+
+fn converted(xs: List<String>) -> Result<Int, Count> {
+    Ok(try fails(xs))
+}
+
+fn main() uses io {
+    let cs = letters(COUNT)
+    var total = 0
+    for _ in 0..COUNT {
+        total += match converted(cs) {
+            Ok(n) => n
+            Err(count) => count.n
+        }
+    }
+    print("{total}")
+}

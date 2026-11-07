@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprId};
+use crate::check::infer::obligations::widenable;
 use crate::check::infer::primitives::ordinal_in;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
@@ -371,7 +372,8 @@ impl Checker<'_> {
                 format_args!("`{}` is private to its module: mark it `pub`", info.name),
             )?;
         }
-        let generic_args = self.instantiate_for_call(expr, &info.bounds, &info.name, span)?;
+        let generic_args =
+            self.instantiate_for_call(expr, &info.bounds, &info.name, widenable(info), span)?;
         for witness in &info.witnesses {
             self.budget.work(1)?;
             let subject = self.copy_ty(&generic_args[witness.param as usize])?;
@@ -412,7 +414,7 @@ impl Checker<'_> {
     ) -> CheckResult<CallSignature> {
         let signature = self.world.builtin(id);
         let bounds = self.builtin_bounds(id)?;
-        let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, span)?;
+        let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, None, span)?;
         match signature.kind {
             Builtin::MapNew => {
                 self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?;
@@ -454,7 +456,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<CallSignature> {
         let info = &self.world.interface_info(interface).requirements[requirement as usize];
-        let generic_args = self.instantiate_for_call(expr, &[], &info.name, span)?;
+        let generic_args = self.instantiate_for_call(expr, &[], &info.name, None, span)?;
         let substitution = self.requirement_substitution(bound)?;
         let built = (|| {
             let views = materialize::sequence(self.budget, &info.params, |param| {

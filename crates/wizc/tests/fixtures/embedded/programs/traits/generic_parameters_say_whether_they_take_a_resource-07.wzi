@@ -1,0 +1,23 @@
+resource File {
+    fd: Int
+}
+
+fn close(f: File) {
+    match f {
+        File(fd: _) => {}
+    }
+}
+
+resource Box<T> {
+    item: T
+}
+
+fn close(b: Box<Int>) {
+    match b {
+        Box(item: _) => {}
+    }
+}
+
+fn main() {
+    let _ = Box(item: Some(File(fd: 1)))
+}

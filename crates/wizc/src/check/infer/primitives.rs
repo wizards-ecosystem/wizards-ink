@@ -356,6 +356,23 @@ impl Checker<'_> {
         )
     }
 
+    pub(super) fn push_copyable_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        why: &str,
+        help: &str,
+    ) -> CheckResult<()> {
+        self.obligations.push_copyable(
+            ty,
+            span,
+            why,
+            help,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+
     pub(super) fn push_bound_obligation(
         &mut self,
         ty: Ty,

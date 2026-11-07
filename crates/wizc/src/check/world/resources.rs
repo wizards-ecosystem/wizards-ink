@@ -2,6 +2,7 @@ pub(super) mod cleanup;
 mod formula;
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
@@ -456,6 +457,51 @@ fn settle<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<b
     Ok(true)
 }
 
+fn copyable_at(bounds: &[TraitSet], at: usize) -> bool {
+    bounds.get(at).is_some_and(|set| set.contains(&Trait::Copy))
+}
+
+/// Whether `close` takes its resource over distinct parameters of its own, each admitting a resource wherever the resource's parameter does.
+fn takes_every_instance(close: &FnInfo, info: &StructInfo, args: &[Ty]) -> bool {
+    args.iter().enumerate().all(|(field, arg)| {
+        let Ty::Param(index) = arg else {
+            return false;
+        };
+        let repeated = args[..field]
+            .iter()
+            .any(|earlier| matches!(earlier, Ty::Param(other) if other == index));
+        !repeated
+            && (!copyable_at(&close.bounds, *index as usize) || copyable_at(&info.bounds, field))
+    })
+}
+
+/// The `close` signature cleanup can run for every instance of `info`.
+struct CloseShape<'info>(&'info StructInfo);
+
+impl fmt::Display for CloseShape<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let info = self.0;
+        f.write_str("fn close<")?;
+        for (index, name) in info.generic_names.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            if !copyable_at(&info.bounds, index) {
+                f.write_str("resource ")?;
+            }
+            f.write_str(name)?;
+        }
+        write!(f, ">(value: {}<", info.name)?;
+        for (index, name) in info.generic_names.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            f.write_str(name)?;
+        }
+        f.write_str(">)")
+    }
+}
+
 fn report_close_contract<M: DeclarationPolicy>(
     meter: &M,
     staged: &mut M::DiagnosticStaging,
@@ -474,32 +520,19 @@ fn report_close_contract<M: DeclarationPolicy>(
         )?;
     }
     if let Some(Ty::Struct(_, args)) = close.params.first().map(|param| &param.ty) {
-        for (field, arg) in args.iter().enumerate() {
-            meter.work(1)?;
-            let Ty::Param(index) = arg else {
-                continue;
-            };
-            let copyable = |bounds: &[TraitSet], at: usize| {
-                bounds.get(at).is_some_and(|set| set.contains(&Trait::Copy))
-            };
-            if copyable(&close.bounds, *index as usize) && !copyable(&info.bounds, field) {
-                meter.staged_diagnostic_with_fixit(
-                    staged,
-                    "copyable-close",
-                    close.name_span,
-                    format_args!(
-                        "this `close` takes only a copyable `{}`, and cleanup runs it for every `{}`, whatever it holds",
-                        close.generic_names[*index as usize],
-                        info.name
-                    ),
-                    format_args!(
-                        "write `<resource {}>` on this `close`",
-                        close.generic_names[*index as usize]
-                    ),
-                    Applicability::MaybeIncorrect,
-                )?;
-                break;
-            }
+        meter.work(meter.add(args.len(), 1)?)?;
+        if !takes_every_instance(close, info, args) {
+            meter.staged_diagnostic_with_fixit(
+                staged,
+                "close-signature",
+                close.name_span,
+                format_args!(
+                    "cleanup runs this `close` for every `{}`, whatever its type arguments hold, so it takes the resource over type parameters of its own",
+                    info.name
+                ),
+                format_args!("write `{}`", CloseShape(info)),
+                Applicability::MaybeIncorrect,
+            )?;
         }
     }
     if info.public && !close.public {

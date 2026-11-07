@@ -56,6 +56,14 @@ impl Fixture {
                 &self.control,
                 &mut self.obligation_capacity,
             ),
+            Demand::Copyable { why, help } => self.obligations.push_copyable(
+                ty,
+                span,
+                &why,
+                &help,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
             Demand::Interface { interface, why } => self.obligations.push_interface(
                 ty,
                 span,
