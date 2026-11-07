@@ -107,8 +107,9 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
 }
 
 #[test]
-fn a_program_is_counted_from_its_entry_whatever_order_it_is_held_in() {
+fn a_module_the_entry_does_not_reach_is_not_counted() {
     let held = [
+        ("t", ""),
         ("b", ""),
         ("a", ""),
         ("main", "import a\nimport b\nfn main() {}\n"),
@@ -116,33 +117,20 @@ fn a_program_is_counted_from_its_entry_whatever_order_it_is_held_in() {
     .map(|(name, source)| {
         crate::project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
     });
-    // Held order would pass two modules at main; from the entry, main's two edges pass one first.
-    let limits = limits(2, 1, 1);
-    let refused = Err(CompilerError::BudgetExceeded {
-        accounting_version: ACCOUNTING_VERSION,
-        limits,
-        field: LimitField::ImportEdges,
-    });
+    // Main, its two imports and the prelude fill the limit; `t` is held but not reached.
+    let limits = limits(4, 2, 1);
     let modules = held
         .iter()
         .map(|module| (module.name.clone(), module.ast()))
         .collect::<Vec<_>>();
     let request = CompilerRequest::new(limits.validate().unwrap());
     assert_eq!(
-        admit(&request, &modules, 2, &ast::Module::default()),
-        refused
+        admit(&request, &modules, 3, &ast::Module::default()),
+        Ok(())
     );
     let request = CompilerRequest::new(limits.validate().unwrap());
-    assert_eq!(
-        crate::project::check_modules_with_request(
-            &request,
-            &crate::RootDatabase::default(),
-            &held,
-            2
-        )
-        .map(|_| ()),
-        refused
-    );
+    crate::project::check_modules_with_request(&request, &crate::RootDatabase::default(), &held, 3)
+        .unwrap();
 }
 
 #[test]

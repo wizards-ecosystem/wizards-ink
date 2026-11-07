@@ -403,7 +403,7 @@ fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
         Answer::Quiet
     ));
     let complete = measured.usage();
-    assert!(complete.answer_bytes > 0);
+    assert_eq!((complete.diagnostics, complete.answer_bytes), (0, 0));
 
     let exact = CompilerRequest::new(exact_profile(complete));
     let mut exact_repl = repl_with_x();
@@ -1711,34 +1711,49 @@ fn a_refused_rename_retires_its_fresh_names_at_an_exact_boundary() {
 }
 
 #[test]
-fn an_entry_is_charged_only_for_the_diagnostics_its_answer_shows() {
-    let limited = || {
+fn an_entry_is_charged_only_for_the_answer_it_gives() {
+    let limited = |diagnostics, answer_bytes| {
         CompilerRequest::new(
             CompilerLimits {
-                diagnostics: 0,
+                diagnostics,
+                answer_bytes,
                 ..CompilerLimits::V1
             }
             .validate()
             .unwrap(),
         )
     };
+    let unlimited = CompilerLimits::V1.answer_bytes;
     let mut repl = Repl::new();
-    for (entry, shown) in [
-        ("print(\"hi\")", "hi\n"),
-        ("1", "1\n"),
-        ("let x = 1", ""),
-        ("let x = 2", ""),
-        ("print(\"{x}\")", "2\n"),
+    for (entry, diagnostics, answer_bytes, shown) in [
+        ("print(\"hi\")", 0, unlimited, "hi\n"),
+        ("1", 0, unlimited, "1\n"),
+        ("1", 0, 1, "1\n"),
+        ("let x = 1", 0, unlimited, ""),
+        ("let x = 2", 0, unlimited, ""),
+        ("print(\"{x}\")", 0, unlimited, "2\n"),
     ] {
-        match repl.feed_with_request(entry, &limited(), &RootDatabase::default()) {
+        let request = limited(diagnostics, answer_bytes);
+        match repl.feed_with_request(entry, &request, &RootDatabase::default()) {
             Ok(Answer::Printed(text)) => assert_eq!(text, shown, "{entry}"),
             Ok(Answer::Quiet) => assert_eq!("", shown, "{entry}"),
             Ok(Answer::Rejected(report)) => panic!("{entry}: {}", report.text),
             other => panic!("{entry}: {other:?}"),
         }
     }
+    // A committed checker transaction keeps the receiver's mismatch; the answer shows it and the unknown method.
+    let request = limited(2, unlimited);
+    match repl.feed_with_request("(1 + \"a\").len()", &request, &RootDatabase::default()) {
+        Ok(Answer::Rejected(report)) => assert_eq!(report.diagnostics, 2, "{}", report.text),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(request.usage().diagnostics, 2);
     assert!(matches!(
-        repl.feed_with_request("missing()", &limited(), &RootDatabase::default()),
+        repl.feed_with_request(
+            "missing()",
+            &limited(0, unlimited),
+            &RootDatabase::default()
+        ),
         Err(CompilerError::BudgetExceeded {
             field: crate::compiler_control::LimitField::Diagnostics,
             ..

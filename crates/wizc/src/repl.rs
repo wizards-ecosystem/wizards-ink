@@ -115,15 +115,14 @@ impl Repl {
         db: &RootDatabase,
     ) -> Result<Answer, CompilerError> {
         let previous_failure = self.last_failure.take();
-        // Every attempt an entry makes is a speculation: the entry is charged once, for the diagnostics its answer shows.
-        request.control().enter_speculation();
-        let candidate = self.feed_candidate(entry, request, db);
-        request.control().leave_speculation();
+        // Every attempt an entry makes is a speculation: the answer limits are charged once, for the answer given.
+        let candidate = speculate(request, || self.feed_candidate(entry, request, db));
         let result = candidate.and_then(|answer| match answer {
             EntryAnswer::Prepared(answer) => {
                 if let Answer::Rejected(rejection) = &answer {
                     request.control().charge(CompilerUsage {
                         diagnostics: rejection.diagnostics,
+                        answer_bytes: u64_len(request.control(), rejection.text.len())?,
                         ..CompilerUsage::default()
                     })?;
                 }
@@ -1525,12 +1524,19 @@ fn items_len(items: &[String]) -> usize {
         .sum()
 }
 
+fn speculate<R>(request: &CompilerRequest, attempt: impl FnOnce() -> R) -> R {
+    request.control().enter_speculation();
+    let result = attempt();
+    request.control().leave_speculation();
+    result
+}
+
 fn incomplete_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,
     text: &str,
 ) -> Result<bool, CompilerError> {
-    let lexed = lex(request, db, text)?;
+    let lexed = speculate(request, || lex(request, db, text))?;
     let multiline_opens = lexed
         .tokens
         .iter()

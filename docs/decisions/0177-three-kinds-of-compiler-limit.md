@@ -42,8 +42,11 @@ about.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
-   starts that count at zero, and a speculation keeps none. Every attempt the REPL makes for an entry
-   is a speculation, and the entry is charged once, for the diagnostics its answer shows. A request that checks several versions or programs, as `wzi fix` does
+   starts that count at zero. A speculation, such as a checker transaction or a parser lookahead,
+   is charged no answer limit, while its `work` and `storage` are charged as usual; what it keeps is
+   charged once no speculation encloses it. Every attempt the REPL makes while it reads and answers
+   an entry is a speculation, so the entry is charged once, for the diagnostics and bytes of the
+   answer it gives. A request that checks several versions or programs, as `wzi fix` does
    when it applies canonical names, counts each answer alone, and a reply that merges several
    programs' answers, as an editor's diagnostics after an edit to a shared module do, is bounded by
    `answer_bytes`.
@@ -119,10 +122,11 @@ pins program order naming one limit from an entry file and from its project. The
 counting one way on open, edit and reopen is pinned by a test beside that fix, and
 `a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in `crates/wzi/tests/compiler_limits.rs` pins
 a request that checks twice counting each answer alone.
-`a_program_is_counted_from_its_entry_whatever_order_it_is_held_in` in
-`crates/wizc/src/check/standalone/tests.rs` pins program order where held order differs, and
-`an_entry_is_charged_only_for_the_diagnostics_its_answer_shows` in `crates/wizc/src/repl/tests.rs` pins
-the REPL's discarded attempts keeping none.
+`a_module_the_entry_does_not_reach_is_not_counted` in `crates/wizc/src/check/standalone/tests.rs`
+pins a held module outside the entry's program, through a supplied program and through
+`check_modules_with_request`, and `an_entry_is_charged_only_for_the_answer_it_gives` in
+`crates/wizc/src/repl/tests.rs` pins the REPL's discarded attempts and a committed checker transaction
+inside them charging no answer limit.
 
 ## Rationale
 

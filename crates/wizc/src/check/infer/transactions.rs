@@ -112,7 +112,7 @@ impl<'input> Transaction<'input> {
                 checker.settlement_work(checkpoint, rollback, self.enclosing_candidate.as_ref())?;
             checker.budget.work(work)?;
             let kept = checker.tables.diagnostics.len() - self.diagnostics_before;
-            if !rollback && !checker.tables.nested_after_commit() && kept != 0 {
+            if !rollback && !checker.budget.encloses_speculation() && kept != 0 {
                 checker.budget.charge(CompilerUsage {
                     diagnostics: u64::try_from(kept)
                         .map_err(|_| checker.budget.overflow_error())?,

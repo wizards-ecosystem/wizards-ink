@@ -81,7 +81,11 @@ impl<'control> CompilerAnswer<'control> {
             bytes,
             CompilerUsage {
                 work: u64::from(first_output_allocation),
-                answer_bytes,
+                answer_bytes: if self.control.speculating() {
+                    0
+                } else {
+                    answer_bytes
+                },
                 ..CompilerUsage::default()
             },
         )

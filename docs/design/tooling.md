@@ -72,10 +72,12 @@ the profile. `modules` counts the prelude. Both `modules` and `import_edges` cou
 reaches, in program order, as [chapter 9](../spec/09-modules.md#program-limits) defines it, so a program over
 both is refused for the one passed first on every path. Loading from an entry file stops at the first module
 past either limit. A project directory is not one program: request limits bound loading and checking all of
-it, and its program limits count what its `main` reaches, so a file under `tests/` that `main` does not import
-counts toward neither. An answer limit counts what the answer contains, on every path. `diagnostics` counts what one
+it, and its program limits count what its entry reaches. The entry is the `main` module, or the first source
+in sorted order when the project has none, so a file under `tests/` that the entry does not import counts toward
+neither. An answer limit counts what the answer contains, on every path. `diagnostics` counts what one
 checked program's answer holds, so a request that checks several versions or programs, as `wzi fix` can,
-counts each answer alone, and a REPL entry counts only what its answer shows, not the attempts it discards. A reply that merges several programs' diagnostics, as an editor's publication after
+counts each answer alone. A speculation is charged no answer limit, so a REPL entry is charged for the
+diagnostics and bytes of the answer it gives, not for the attempts it discards. A reply that merges several programs' diagnostics, as an editor's publication after
 an edit to a module two programs share does, is bounded by `answer_bytes`. A request limit
 measures what this request really does: it is never a verdict and never cached, so an editor and a
 cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in

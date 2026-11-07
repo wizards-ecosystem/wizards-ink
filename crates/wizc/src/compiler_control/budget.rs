@@ -34,6 +34,12 @@ pub(crate) trait Budget {
             .is_some_and(|depth| depth.0.load(Ordering::Relaxed) != 0)
     }
 
+    /// Whether a speculation encloses the innermost open one, so what that one keeps is not yet the answer's.
+    fn encloses_speculation(&self) -> bool {
+        self.speculation()
+            .is_some_and(|depth| depth.0.load(Ordering::Relaxed) > 1)
+    }
+
     fn work(&self, work: u64) -> Result<(), CompilerError> {
         self.charge(CompilerUsage {
             work,
