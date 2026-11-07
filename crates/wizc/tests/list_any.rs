@@ -243,7 +243,7 @@ fn any_requires_copy_and_preserves_effects_even_for_an_empty_list() {
             include_str!(
                 "fixtures/embedded/programs/list_any/any_requires_copy_and_preserves_effects_even_for_an_empty_list-01.wzi"
             ),
-            "missing-bound",
+            "copyable-type-argument",
         ),
         (
             include_str!(

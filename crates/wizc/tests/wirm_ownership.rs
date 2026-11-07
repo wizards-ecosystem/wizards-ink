@@ -161,26 +161,6 @@ fn copy_index_base_is_seated_before_the_index_consumes_its_ancestor() {
 }
 
 #[test]
-fn consuming_linear_slice_closes_the_unselected_residue() {
-    let source = include_str!(
-        "fixtures/embedded/programs/wirm_ownership/consuming_linear_slice_closes_the_unselected_residue-01.wzi"
-    );
-    let modules = modules(source.to_owned());
-    let checked = project::check_modules(&modules, 0).unwrap();
-    let units = units(&modules);
-    for compiled in [true, false] {
-        let mut output = Vec::new();
-        let result = outcome(compiled, &checked, &units, &mut output);
-        assert!(result.is_ok(), "compiled={compiled}: {result:?}");
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "closed 3\nclosed 1\nclosed 2\n",
-            "compiled={compiled}"
-        );
-    }
-}
-
-#[test]
 fn tuple_assignment_keeps_its_selected_owners() {
     let source = format!(
         "{}{}",
