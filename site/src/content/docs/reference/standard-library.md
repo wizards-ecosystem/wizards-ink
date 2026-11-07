@@ -20,6 +20,11 @@ are ordinary Wizzy functions in the prelude, so a callback passed to them may su
 any other code. So are the collection helpers `sum`, `last`, `reversed`, `to_set`,
 `to_list` (a range's integers as a list), `insert_if_absent` (a map entry that starts a
 group), and `inner` (the value inside a `Desc`, which makes `Heap<Desc<T>>` a max-heap).
+These generic helpers take copyable elements. List `map` is the exception on its output side:
+its callback may return a resource, so `paths.map(open)` builds a list of handles, and
+`map` on an optional value takes a resource too, since it uses its one value once. A list of
+resources is consumed with `for`
+([chapter 10 of the specification](../spec/10-traits/#copyable-and-resource-parameters)).
 The read-only queries whose receiver may hold a resource take it as a `read` parameter, so
 they leave it with the caller: `len` on `List`, `Deque` and `Map`, `contains_key` and `keys`
 on `Map`, `is_some` and `is_none` on `Option`, and `is_ok` and `is_err` on `Result`

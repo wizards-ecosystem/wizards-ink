@@ -63,7 +63,9 @@ A requirement has a name, parameter types with their by-value, `read` or `inout`
 authority ceiling, written over the interface's parameters and `Self`. A conformance's
 head is a nominal datatype id or an intrinsic type constructor, applied to the
 conformance's own parameters in order. A type parameter carries structural bounds and
-interface bounds `alpha : i<sigma*>`.
+interface bounds `alpha : i<sigma*>`. A function's or a conformance's parameter carries
+`Copy` unless it is declared `resource`; a datatype's or an interface's parameter carries
+only the bounds it writes.
 
 A datatype declaration fixes its type parameters, structural bounds, opacity bit,
 resource bit, and ordered constructors. A one-constructor declaration is a struct. The
@@ -290,21 +292,22 @@ points over the following equations:
   it never has `Ord`; `Heap` follows its element except it never has `Ord` or `Hash`;
 - `Fn` and `Channel` have only `Copy`; `Task(tau)` has only `Copy`, exactly when `tau`
   has it;
-- across its module boundary, an opaque non-resource has only `Copy`; an opaque resource
-  has none;
-- `Ord` implies `Eq`, `Hash` implies `Eq`, and `Data` implies `Transfer` and `Copy`.
+- across its module boundary, an opaque non-resource has only `Copy`, exactly when every
+  type argument has it; an opaque resource has none;
+- `Ord` implies `Eq`, `Hash` implies `Eq`, `Show`, `Eq`, `Ord` and `Hash` each imply `Copy`,
+  and `Data` implies `Transfer` and `Copy`.
 
 `Task(tau)` and `Channel(tau)` are well formed only when `Transfer(tau)`.
 
 A public opaque non-resource is well formed only if its hidden representation satisfies
-`Copy` for every substitution admitted by its declared bounds. Within the defining module,
+`Copy` for every substitution of `Copy` types for its parameters. Within the defining module,
 and for a private opaque declaration everywhere it is accessible, structural modes follow
 the hidden representation normally.
 
 `Linear(tau)` holds for a resource datatype, for `Task(tau')` when `tau'` is linear, and
 recursively for every tuple, datatype, list, deque, map value, option, or result that can
 contain a linear value. A map key and a set element cannot be linear because both require
-`Hash + Copy`. Because `Task` and `Channel` payloads require `Transfer`, identity-owned
+`Hash`, which implies `Copy`. Because `Task` and `Channel` payloads require `Transfer`, identity-owned
 storage cannot contain functions, task/channel handles, or linear values that lack
 `Transfer`; a `Data` payload crosses by copy, and a linear payload with `Transfer` crosses
 by move, with one owner at every instant.

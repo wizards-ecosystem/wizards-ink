@@ -361,9 +361,12 @@ holding one, is a deliberate thing and is left alone.
 
 ## Generics (restricted)
 
-Structs, enums, and functions may take type parameters. An **unbounded** parameter
-supports only what every type supports (being moved once, matched, and stored); a bound
-asks for more: `<T: Ord>`, `<K: Hash, V>`, `<T: Show + Eq>` ([chapter 10](10-traits.md)).
+Structs, enums, and functions may take type parameters. A struct's or an enum's parameter
+takes any type, and its structure decides whether the whole is linear
+([chapter 12](12-resources.md)). A function's parameter is copyable: `<T>` admits only types
+that can be duplicated, and `<resource T>` admits every type, its body moving each value
+once. A bound asks for more: `<T: Ord>`, `<K: Hash, V>`, `<T: Show + Eq>`
+([chapter 10](10-traits.md#copyable-and-resource-parameters)).
 
 ```wzi
 struct Pair<A, B> {
@@ -454,10 +457,12 @@ operator works on `Result`; failure handling belongs to `try`
   `any(f)` (whether `f` accepts an element, stopping at the first it accepts, and `false`
   for an empty list),
   on `List<Int>`: `sum()`, and on `List<String>`: `join(sep)`.
-  `any` requires `T: Copy`, visits elements from left to right, and calls no predicate
+  `any` takes copyable elements, visits them from left to right, and calls no predicate
   after a match. It is an ordinary by-value prelude function; callback effects,
   suspension and failures follow ordinary calls, including effects inferred when the
   list is empty.
+  `map(f)` takes copyable elements, and its callback may return a resource, so
+  `paths.map(open)` builds a list of handles; a list of resources is consumed with `for`.
   `filled(count: n, value: v)` builds a list of `n` copies
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)), and
   `insertion_point` is the first index at which a value could be inserted keeping a sorted
@@ -469,8 +474,10 @@ operator works on `Result`; failure handling belongs to `try`
   underlying buffer, so taking a slice is O(1) (a reference-count bump), and mutating a
   shared slice copies-on-write like any value. Write-back is `xs[a..b] = seg` or an
   inout path (`sort(&xs[2..8])`). A slice that outlives its source simply keeps the
-  buffer alive; there are no dangling views and no lifetime annotations. String slicing
-  is named and uses explicit character or byte units ([chapter 8](08-strings.md)).
+  buffer alive; there are no dangling views and no lifetime annotations. A list whose elements may
+  be linear, such as a `List<T>` under `<resource T>`, cannot be sliced (`linear-slice`), so a
+  slice is O(1) wherever it is allowed. String slicing is named and uses explicit character
+  or byte units ([chapter 8](08-strings.md)).
 - `Map<K, V>`: hash map, value semantics. Non-empty literal: `["a": 1, "b": 2]`;
   `Map<K, V>()` constructs an empty map, and it is the only way to write one: a literal
   with no entries names neither the collection nor its key and value types. An entry

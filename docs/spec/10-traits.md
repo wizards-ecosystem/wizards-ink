@@ -10,6 +10,7 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 [ADR-0071](../decisions/0071-identity-payloads-require-data.md),
 [ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
 [ADR-0082](../decisions/0082-linearity-is-structural.md),
+[ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md),
 [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md),
 [ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md),
 [ADR-0027](../decisions/0027-serialization.md), and
@@ -17,7 +18,8 @@ Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
 
 Wizzy has six traits. Nobody implements them, and there is no
 `trait` or `impl` keyword: they are **derived structurally** by the compiler, and their
-only surface syntax is a **bound** on a type parameter.
+only surface syntax is a **bound** on a type parameter. `Copy` has none: a function's
+`<T>` is copyable unless it is marked `resource` ([below](#copyable-and-resource-parameters)).
 
 | Trait | What it buys | Written as |
 | --- | --- | --- |
@@ -26,7 +28,7 @@ only surface syntax is a **bound** on a type parameter.
 | `Ord` | `< <= > >=`, `sort`, and ordering keys | `<T: Ord>` |
 | `Hash` | being a map key or set element | `<K: Hash>` |
 | `Transfer` | crossing to another task: copied when identity-free, otherwise moved | `<T: Transfer>` |
-| `Copy` | duplicating a value rather than moving it | `<T: Copy>` |
+| `Copy` | duplicating a value rather than moving it | never: a function's plain `<T>` has it |
 
 The compiler derives one more property the same way. `Data` means identity-free: the value
 holds no task or channel handle, function, resource, or root capability. It decides whether
@@ -52,7 +54,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Task<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | as `T` |
 | `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | resource | ✗ | ✗ | ✗ | ✗ | ✗ | as its fields | ✗ |
-| opaque type from another module | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ unless a resource |
+| opaque type from another module | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | as its arguments, unless a resource |
 | `Map<K, V>` | as `K`, `V` | as `K`, `V` | **✗** | as `K`, `V` | as `K`, `V` | as `K`, `V` | as `K`, `V` |
 | `Set<T>` | as `T` | as `T` | **✗** | as `T` | as `T` | as `T` | as `T` |
 | `Heap<T>` | as `T` | as `T` | **✗** | **✗** | as `T` | as `T` | as `T` |
@@ -87,7 +89,7 @@ and anything containing one. A `Data` type is also `Copy`, because identity-free
 duplicable. A `Copy` type need not be `Data`: functions and task/channel handles copy but
 may not cross an identity-owned payload. A type is `Data` exactly when it is both `Copy` and
 `Transfer`, so generic code that crosses tasks and keeps its value writes
-`<T: Copy + Transfer>`.
+`<T: Transfer>`, since a function's parameter is copyable already.
 
 `Transfer` says what may cross to another task. Every `Data` type has it, and crosses by
 copy. A resource, and any aggregate of resources, has it exactly when every part it can
@@ -102,7 +104,7 @@ handles remain legal.
 ## Bounds
 
 ```wzi
-fn largest<T: Ord + Copy>(xs: List<T>, fallback: T) -> T {
+fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
     var best = fallback
     for x in xs {
         if x > best {
@@ -112,7 +114,7 @@ fn largest<T: Ord + Copy>(xs: List<T>, fallback: T) -> T {
     best
 }
 
-fn tally<K: Hash + Copy>(keys: List<K>) -> Map<K, Int> {
+fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
     var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1
@@ -127,23 +129,63 @@ struct Keyed<K: Hash, V> {
 ```
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
-- A bound names one of the six traits or an interface ([below](#interfaces)), written as a
-  type: `<T: Describe>`, `<I: Iterator<Int>>`, `<T: shapes.Describe>`. A bound that names
-  neither is `unknown-trait`, and one that names a type is `not-an-interface`.
-- `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
+- A bound names one of `Show`, `Eq`, `Ord`, `Hash` and `Transfer`, or an interface
+  ([below](#interfaces)), written as a type: `<T: Describe>`, `<I: Iterator<Int>>`,
+  `<T: shapes.Describe>`. A bound that names neither is `unknown-trait`, and one that names
+  a type is `not-an-interface`. `Copy` is never written: `T: Copy` is `copy-bound`, and
+  `wzi fix` removes it.
+- `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`. `Show`, `Eq`,
+  `Ord` and `Hash` each imply `Copy`, because the table above gives none of them to a type
+  that is not `Copy`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
-- An unbounded parameter supports only what every type supports
-  ([chapter 3](03-types.md)), so it can be moved once, stored, returned, and matched.
-  Duplicating it requires `T: Copy`.
-- `Map<K, V>` carries built-in `K: Hash + Copy`, so the error lands on the type
+- `Map<K, V>` carries built-in `K: Hash`, so the error lands on the type
   (`Map<Float, Int>`), not on a lookup deep inside a body.
-- `Set<T>` likewise carries `T: Hash + Copy`, so `Set<Float>` and `Set<T>` in an unbounded
-  generic signature are rejected at the type.
+- `Set<T>` likewise carries `T: Hash`, so `Set<Float>` is rejected at the type.
 
 Bounds are checked wherever a generic is used, against the resolved type arguments:
 
 ```text
 error[missing-bound]: `Map<String, Int>` must be ordered here: `largest` needs it, but `Map<String, Int>` does not
+```
+
+### Copyable and `resource` parameters
+
+A function's or a conformance's type parameter is **copyable**: `<T>` admits only `Copy`
+types, so its body may duplicate a value freely. `<resource T>` admits every type, a
+resource included, and its body treats each value as possibly linear: it can be moved
+once, stored, returned, and matched, and not duplicated
+([chapter 12](12-resources.md)).
+
+```wzi
+fn twice<T>(x: T) -> (T, T) {
+    (x, x)
+}
+
+fn pass<resource T>(x: T) -> T {
+    x
+}
+```
+
+A struct's, an enum's, or an interface's parameter takes any type, with no marker: its
+structure decides whether the whole is linear, so `Option<File>`, `List<File>`,
+`Iterator<File>` and `Pair<File, Int>` need nothing from their declarations. `resource` on
+such a parameter is `resource-type-parameter`. An interface's `Self` likewise takes any
+type, so a resource can conform.
+
+- A type argument that may hold a resource, passed where a function takes copyable values,
+  is `copyable-type-argument`. Its help says that the function's author can write
+  `<resource T>` when the body uses each value once.
+- A `resource` parameter cannot also carry `Show`, `Eq`, `Ord` or `Hash`
+  (`resource-with-copy-bound`): those imply `Copy`, and no resource has them.
+- A generic resource's `close` takes `<resource T>` (`copyable-close`), because cleanup runs
+  it for every instance, whatever its argument holds.
+- A plain `<T>` function forwards no cleanup, so it is an ordinary function value. A
+  `<resource T>` function that may abandon a value forwards that value's cleanup the way a
+  higher-order call forwards its callback, so it is refused as a value
+  (`effect-polymorphic-value`).
+
+```text
+error[copyable-type-argument]: `wrap` takes copyable values, and `Handle` is a resource
 ```
 
 ## `sort` and `sort_by_key`
@@ -428,7 +470,7 @@ asking for an encoding of one of its types is `missing-bound` saying so. The enc
 | `Float` | a number token: the shortest text that reads back as the same `Float` |
 | `Bytes` | an array of its byte values, each an integer from 0 to 255 |
 | `List<T>` | an array |
-| `Map<String, V>`, with `V: Copy` | an object, in the map's order |
+| `Map<String, V>`, with a copyable `V` | an object, in the map's order |
 | struct | an object of its fields under their external names, in declaration order |
 | enum | a one-key object `{"Variant": payload}` |
 | `Option<T>` | `null` for `None`; see below for `Some` |

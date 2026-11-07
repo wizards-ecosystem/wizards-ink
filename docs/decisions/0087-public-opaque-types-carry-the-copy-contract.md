@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-08-29
 - Amends: [ADR-0081](0081-opaque-types-seal-construction.md)
+- Amended by: [ADR-0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md) (a type parameter is unrestricted, so the contract is checked with every parameter copyable, and outside its module the type is copyable exactly when its arguments are)
 
 ## Problem
 

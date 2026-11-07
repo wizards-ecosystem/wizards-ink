@@ -299,6 +299,12 @@ fn double(n: Int) -> Int { n * 2 }
 let y = apply_twice(double, 5)     // 20
 ```
 
+A generic function is a value once its type arguments are known from the expected type:
+for `fn twice<T>(x: T) -> (T, T)`, `let pair: fn(Int) -> (Int, Int) = twice` names
+`twice<Int>`. A function whose `<resource T>` value may be abandoned is called, not passed
+(`effect-polymorphic-value`), because its cleanup depends on the type argument
+([chapter 10](10-traits.md#copyable-and-resource-parameters)).
+
 Anonymous functions (closures) use the same keyword and infer their parameter types when
 the context provides them:
 

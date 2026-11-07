@@ -101,8 +101,9 @@ Using the value never silently copies it. The following are rejected:
 - Moving one inside a `match` guard: a guard runs on arms that are not taken.
 - Moving one from the right of `&&`, `||` or `??`, or from an `assert` message: those
   may never run, and a value moved on one path only is neither usable nor droppable.
-- Passing one to generic code that requires `T: Copy`. An unbounded generic parameter may
-  consume or forward its value once; duplicating it states the `Copy` bound.
+- Passing one to a function's plain `<T>`, which admits only copyable types
+  (`copyable-type-argument`). A `<resource T>` parameter may consume or forward its value
+  once ([chapter 10](10-traits.md#copyable-and-resource-parameters)).
 - Moving out of an `inout` parameter: that value is the caller's.
 - A **module-level** `let`, which lives forever and can be read as often as anyone likes.
 
@@ -209,7 +210,7 @@ moved: the moved place itself, or an ancestor whose remaining parts are only non
 data, which the replacement discards
 ([ADR-0168](../decisions/0168-a-value-whose-linear-parts-moved-may-be-replaced.md)). A
 part counts as moved through ordinary structs and tuples field by field; an enum, a
-collection or a type parameter not known to be `Copy` counts only when it was moved whole.
+collection or a `resource` type parameter counts only when it was moved whole.
 Assignment cannot overwrite a live linear place or an ancestor that still holds one
 (`resource-overwritten`): consume or explicitly abandon every live linear part first. This
 keeps normal-path cleanup written down and prevents a replacement from silently

@@ -137,12 +137,12 @@ Their signatures remain governed by the current spec and prelude inventory.
 | Closures | `xs.filter(fn(x) { x > 1 }).map(fn(x) { x * 10 })`; a callback passed straight to `map`, `filter`, `sort_by_key` may mutate captured `var`s |
 | Loops | `for x in xs`, `for i in 0..n`, `for i in 0..=n`, `while cond`, `while let PAT = e`, `loop { ... break }`; `break`/`continue` take no label |
 | Comparisons and bits | `0 <= i < n` chains in one direction; `a & b`, `a ^ b`, `x >> 1`, `x.count_ones()`; there is no `&=` or `\|=` |
-| List helpers | `xs.sum()` (List<Int>), `xs.count(f)`, `xs.any(f)`, `xs.all(f)`, `xs.last()`, `xs.reversed()`, `xs.to_set()`, `(a..b).to_list()`; `xs[a..b]` shares the list's storage, and the [cost model](../../docs/design/memory.md#cost-model) names the generic paths where a slice still copies (WZA-011) |
+| List helpers | `xs.sum()` (List<Int>), `xs.count(f)`, `xs.any(f)`, `xs.all(f)`, `xs.last()`, `xs.reversed()`, `xs.to_set()`, `(a..b).to_list()`; `xs[a..b]` shares the list's storage in O(1) wherever a slice is allowed (WZA-011, [cost model](../../docs/design/memory.md#cost-model)) |
 | Imports | `import std.env` and `import std.fs`; an `as env` alias that repeats the last segment is a warning |
 | Early exit | `return` anywhere; `return` and `break` are `Never`, so `let v = opt ?? return None` |
 | Tests | `test "name" { assert cond }`; `assert a == b` prints both sides on failure; `assert cond, "msg {x}"` |
 | Structs | `struct P { x: Int, y: Int }` on separate lines; `P(x: 1, y: 2)`; `var p = ...; p.x = 3`; functions taking `inout P` are dot-callable: `p.record(4)` |
-| Generics | `fn largest<T: Ord + Copy>(xs: List<T>, fallback: T) -> T`; bounds `Show`, `Eq`, `Ord`, `Hash`, `Copy` |
+| Generics | `fn largest<T: Ord>(xs: List<T>, fallback: T) -> T`; a function's `<T>` is copyable and `<resource T>` takes resources; bounds `Show`, `Eq`, `Ord`, `Hash`, `Transfer` |
 
 ## Verified gotchas
 

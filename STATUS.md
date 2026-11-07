@@ -68,10 +68,10 @@ its behavior stops. WZA numbers name findings of the
 compiler. The [audit qualification](evals/leetcode/qualification.json) was rebuilt at `80cf76c`:
 all ten comparison families and the full catalogue ran, and 130 of 150 tasks are qualified.
 Catalogue task LC271 is a premium LeetCode problem; it passes and stays unqualified.
-A direct call whose type arguments are all `Copy` runs the callee's Copy plan, so a shared list
-passes and slices there without a copy (WZA-011); the calls that still run the general plan are the
-[cost model's](docs/design/memory.md#cost-model), and `wzi explain-memory` names each with its
-reason. That residual disagrees with spec/03's O(1) slice law and is recorded for the owner.
+A function's plain `<T>` is copyable, so a shared list passes to it and slices there without a
+copy (WZA-011); slicing a list whose elements may be linear is refused, so spec/03's O(1) slice law
+holds wherever a slice is allowed
+([ADR-0179](docs/decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)).
 G-029, G-092, G-110 and G-120 keep their later delivery stages open. G-030's acceptance is the
 study's executable answer keys; the six-reader study is G-136, a Gate 2 item
 ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no

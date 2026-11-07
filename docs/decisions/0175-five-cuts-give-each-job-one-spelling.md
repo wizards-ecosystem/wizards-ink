@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-02
+- Amended by: [ADR-0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md) (generic code that crosses tasks and keeps its value writes `<T: Transfer>`, since a function's `<T>` is copyable)
 - Amends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (the named bit
   functions it let remain as library functions are gone; its endian accessors, raw-float
   helpers and wrapping and saturating families live in standard modules),

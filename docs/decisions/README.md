@@ -93,7 +93,7 @@ decision instead.
 | [0079](0079-one-explicit-type-application.md) | One explicit `callee<T...>(args...)` form; structural function values are positional |
 | [0080](0080-uses-projects-nominal-captures.md) | `uses` is the authority projection of nominal capture facts |
 | [0081](0081-opaque-types-seal-construction.md) | `opaque` nominal types expose a name and operations, not construction or representation |
-| [0082](0082-linearity-is-structural.md) | Resources make aggregates linear; `Copy` and cleanup derive structurally |
+| [0082](0082-linearity-is-structural.md) | Resources make aggregates linear; `Copy` and cleanup derive structurally; its generic clauses superseded by ADR-0179 |
 | [0083](0083-one-runtime-driver.md) | One production/simulation driver; deterministic scopes (removed by ADR-0182) and process exit are explicit |
 | [0084](0084-information-flow-is-not-authority.md) | Per-value information flow is separate from authority; exact flows replace heuristics |
 | [0085](0085-the-core-gate-is-an-executable-relation.md) | The Core gate requires complete executable rules and rule-to-fixture traceability |
@@ -190,6 +190,7 @@ decision instead.
 | [0176](0176-performance-numbers-are-information-not-doors.md) | A performance number is information: measured and reported as a comparison on a named machine, it opens and closes no door, and a declared row keeps its history |
 | [0177](0177-three-kinds-of-compiler-limit.md) | A compiler limit is a program limit, which is a verdict; an answer limit, which counts what the answer contains on every path; or a request limit, which protects the host and is never a verdict or cached |
 | [0178](0178-standard-library-gaps-are-decided-per-gap.md) | Library gaps are decided per gap: `(a..b).reversed()` is an opaque `Stride`, G-083 owns the small gaps, map entries stay `insert_if_absent` plus the keyed place, builders need no feature, and graph algorithm helpers wait for a consumer |
+| [0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md) | A function's or conformance's `<T>` is copyable and `<resource T>` opts in; type and interface parameters stay unrestricted, `Copy` is no longer written as a bound, slicing a maybe-linear list is refused, and the per-`Copy`-pattern plan is gone |
 | [0180](0180-two-engines-with-separate-jobs.md) | Two engines with separate jobs: the VM runs `wzi run`, the REPL and `wzi test`, `wzi build` becomes ahead-of-time native under G-109, there is no tiered JIT, and the tree walker leaves the product and stays a test-only reference |
 | [0181](0181-for-inout-leaves-the-language.md) | `for inout` leaves the language: an index loop does its job, and a place-yielding mechanism stays G-096's question |
 | [0182](0182-scope-deterministic-leaves-the-language.md) | `scope deterministic` leaves the language and `deterministic` stops being a keyword; simulation, replay and behavior facets stay, and schedule independence under multicore is a decision point owned by M6's design |

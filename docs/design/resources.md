@@ -111,9 +111,11 @@ uniquely, it isn't a `resource`.
 
 Every nominal resource type needs exactly one `fn close(r: T)` in its own module, and that is
 the linear leaf operation. Aggregates derive cleanup from their components and need no
-hand-written close. `Copy` names the generic ability to duplicate a value; resources and
-their containing aggregates do not have it, while `Data` remains the stronger identity-
-payload property and implies `Copy` and `Transfer`.
+hand-written close. `Copy` names the ability to duplicate a value; resources and their
+containing aggregates do not have it, while `Data` remains the stronger identity-payload
+property and implies `Copy` and `Transfer`. A function's `<T>` admits only `Copy` types, and
+generic code that takes a resource says so with `<resource T>`
+([ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)).
 
 The compiler tracks live linear leaves through aggregates, branches, partial moves,
 reassembly, and partially evaluated expressions. Every linear expression result has a
