@@ -1,0 +1,9 @@
+resource Box<T> {
+    item: T
+}
+
+fn close<T>(b: Box<T>) {
+    match b {
+        Box(item: _) => {}
+    }
+}

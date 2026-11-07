@@ -1422,13 +1422,18 @@ See docs/spec/10-traits.md and docs/spec/12-resources.md.",
         "close-signature",
         "A resource's `close` runs for every instance cleanup abandons, whatever its type arguments
 hold, so it takes the resource over type parameters of its own, each written `<resource T>`
-where the resource's parameter takes any type:
+where the resource's parameter takes any type, and with no bound the resource's parameter
+does not imply:
 
     resource Box<T> { item: T }
     fn close<T>(b: Box<T>) { ... }                  // refused: `Box<File>` could not be closed
     fn close(b: Box<Int>) { ... }                   // refused: it would run for `Box<File>` too
     fn close<T>(b: Box<Option<T>>) { ... }          // refused: the same
     fn close<resource T>(b: Box<T>) { ... }
+
+    resource Sorted<T: Eq> { item: T }
+    fn close<T: Hash>(s: Sorted<T>) { ... }         // refused: `Float` is `Eq` but has no `Hash`
+    fn close<T: Eq>(s: Sorted<T>) { ... }
 
 See docs/spec/10-traits.md.",
     ),

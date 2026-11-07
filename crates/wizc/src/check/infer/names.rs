@@ -62,7 +62,7 @@ impl Checker<'_> {
             ValueDef::Fns(set) => {
                 let id = set[0];
                 let info = world.fn_info(id);
-                let args = self.instantiate(&info.bounds, &info.name, widenable(info))?;
+                let args = self.instantiate(&info.bounds, &info.name, widenable(world, info))?;
                 let params = materialize::sequence(self.budget, &info.params, |param| {
                     self.instantiate_ty(&param.ty, &args)
                 })?;

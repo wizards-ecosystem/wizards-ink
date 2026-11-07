@@ -1,0 +1,16 @@
+resource Box<T: Eq> {
+    item: T
+}
+
+fn close<T: Hash>(b: Box<T>) {
+    match b {
+        Box(item: x) => {
+            var s = Set<T>()
+            s.add(x)
+        }
+    }
+}
+
+fn main() {
+    let _ = Box(item: 1.5)
+}

@@ -372,8 +372,13 @@ impl Checker<'_> {
                 format_args!("`{}` is private to its module: mark it `pub`", info.name),
             )?;
         }
-        let generic_args =
-            self.instantiate_for_call(expr, &info.bounds, &info.name, widenable(info), span)?;
+        let generic_args = self.instantiate_for_call(
+            expr,
+            &info.bounds,
+            &info.name,
+            widenable(self.world, info),
+            span,
+        )?;
         for witness in &info.witnesses {
             self.budget.work(1)?;
             let subject = self.copy_ty(&generic_args[witness.param as usize])?;

@@ -260,4 +260,16 @@ fn any_requires_copy_and_preserves_effects_even_for_an_empty_list() {
             .collect();
         assert!(codes.contains(&expected), "{codes:?}");
     }
+    let checked = project::check_modules(
+        &modules(include_str!(
+            "fixtures/embedded/programs/list_any/any_requires_copy_and_preserves_effects_even_for_an_empty_list-01.wzi"
+        )),
+        0,
+    )
+    .unwrap();
+    let refusal = &checked.module_tables()[0].diagnostics[0];
+    assert_eq!(
+        refusal.fixits[0].message,
+        "`any` comes with the language and takes only copyable values: consume the resources with a `for` loop, `pop` or `remove`"
+    );
 }

@@ -461,7 +461,7 @@ fn copyable_at(bounds: &[TraitSet], at: usize) -> bool {
     bounds.get(at).is_some_and(|set| set.contains(&Trait::Copy))
 }
 
-/// Whether `close` takes its resource over distinct parameters of its own, each admitting a resource wherever the resource's parameter does.
+/// Whether `close` takes its resource over distinct parameters of its own, each bounded by no more than the resource's parameter at that position.
 fn takes_every_instance(close: &FnInfo, info: &StructInfo, args: &[Ty]) -> bool {
     args.iter().enumerate().all(|(field, arg)| {
         let Ty::Param(index) = arg else {
@@ -470,8 +470,14 @@ fn takes_every_instance(close: &FnInfo, info: &StructInfo, args: &[Ty]) -> bool 
         let repeated = args[..field]
             .iter()
             .any(|earlier| matches!(earlier, Ty::Param(other) if other == index));
+        let allowed = info.bounds.get(field);
+        let demanded = close.bounds.get(*index as usize);
         !repeated
-            && (!copyable_at(&close.bounds, *index as usize) || copyable_at(&info.bounds, field))
+            && demanded.is_none_or(|demanded| {
+                demanded
+                    .iter()
+                    .all(|bound| allowed.is_some_and(|allowed| allowed.contains(bound)))
+            })
     })
 }
 
@@ -486,10 +492,23 @@ impl fmt::Display for CloseShape<'_> {
             if index > 0 {
                 f.write_str(", ")?;
             }
+            let bounds = info.bounds.get(index);
             if !copyable_at(&info.bounds, index) {
                 f.write_str("resource ")?;
             }
             f.write_str(name)?;
+            let mut joint = ": ";
+            for bound in bounds.into_iter().flatten() {
+                let implied = *bound == Trait::Copy
+                    || bounds
+                        .into_iter()
+                        .flatten()
+                        .any(|source| source.implied().contains(bound));
+                if !implied {
+                    write!(f, "{joint}{}", bound.name())?;
+                    joint = " + ";
+                }
+            }
         }
         write!(f, ">(value: {}<", info.name)?;
         for (index, name) in info.generic_names.iter().enumerate() {
@@ -527,7 +546,7 @@ fn report_close_contract<M: DeclarationPolicy>(
                 "close-signature",
                 close.name_span,
                 format_args!(
-                    "cleanup runs this `close` for every `{}`, whatever its type arguments hold, so it takes the resource over type parameters of its own",
+                    "cleanup runs this `close` for every `{}`, whatever its type arguments hold, so it takes the resource over type parameters of its own that ask no more than the resource's do",
                     info.name
                 ),
                 format_args!("write `{}`", CloseShape(info)),

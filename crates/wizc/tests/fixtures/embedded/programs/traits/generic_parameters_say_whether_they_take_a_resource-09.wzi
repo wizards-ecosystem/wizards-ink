@@ -1,0 +1,17 @@
+resource Box<T> {
+    item: T
+}
+
+fn close<resource T: Transfer>(b: Box<T>) {
+    match b {
+        Box(item: _) => {}
+    }
+}
+
+fn one() -> Int {
+    1
+}
+
+fn main() {
+    let _ = Box(item: one)
+}

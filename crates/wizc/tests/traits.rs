@@ -596,9 +596,34 @@ fn generic_parameters_say_whether_they_take_a_resource() {
         include_str!(
             "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-07.wzi"
         ),
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-09.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-10.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-11.wzi"
+        ),
     ] {
         assert_eq!(codes(close), ["close-signature"], "{close}");
     }
+    let bounded = diagnostics(include_str!(
+        "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-08.wzi"
+    ));
+    let [refusal] = bounded.as_slice() else {
+        panic!("one refusal: {bounded:?}")
+    };
+    assert_eq!(refusal.code, "close-signature");
+    assert_eq!(
+        refusal.fixits[0].message,
+        "write `fn close<T: Eq>(value: Box<T>)`"
+    );
+    let mut codes_beside = codes(include_str!(
+        "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-12.wzi"
+    ));
+    codes_beside.sort_unstable();
+    assert_eq!(codes_beside, ["copyable-type-argument", "missing-bound"]);
     assert_eq!(
         agreed_output(
             include_str!(

@@ -468,20 +468,18 @@ impl Context<'_> {
         obligations: &[Obligation],
         copy: &Obligation,
     ) -> Result<bool, CompilerError> {
-        let argument = self.unifier.resolve_in(&copy.ty, self.budget)?;
+        let Ty::Var(argument) = copy.ty else {
+            return Ok(false);
+        };
         for other in obligations {
             self.budget.work(1)?;
             if other.span != copy.span || !matches!(other.demand, Demand::Interface { .. }) {
                 continue;
             }
-            let ty = self.unifier.resolve_in(&other.ty, self.budget)?;
-            let Ty::Tuple(parts) = &ty else {
+            let Ty::Tuple(parts) = &other.ty else {
                 continue;
             };
-            let Some(subject) = parts.first() else {
-                continue;
-            };
-            if !subject.equal_with(&argument, &Controlled(self.budget))? {
+            if !matches!(parts.first(), Some(Ty::Var(subject)) if *subject == argument) {
                 continue;
             }
             let found = self.evaluate(other)?;
@@ -1544,9 +1542,13 @@ impl Checker<'_> {
 }
 
 /// A function's type parameter names, when the function is in the program rather than the standard library, so its author can widen one.
-pub(super) fn widenable(info: &crate::check::world::FnInfo) -> Option<&[String]> {
-    (info.module.0 as usize >= crate::check::world::STD_MODULES)
-        .then_some(info.generic_names.as_slice())
+pub(super) fn widenable<'info>(
+    world: &World,
+    info: &'info crate::check::world::FnInfo,
+) -> Option<&'info [String]> {
+    (info.module.0 as usize >= crate::check::world::STD_MODULES
+        && !world.is_standard_module(info.module))
+    .then_some(info.generic_names.as_slice())
 }
 
 pub(super) fn may_discard(ty: &Ty) -> bool {
