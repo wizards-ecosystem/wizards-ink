@@ -76,8 +76,11 @@ it, and its program limits count what its entry reaches. The entry is the `main`
 in sorted order when the project has none, so a file under `tests/` that the entry does not import counts toward
 neither. An answer limit counts what the answer contains, on every path. `diagnostics` counts what one
 checked program's answer holds, so a request that checks several versions or programs, as `wzi fix` can,
-counts each answer alone. A speculation is charged no answer limit, so a REPL entry is charged for the
-diagnostics and bytes of the answer it gives, not for the attempts it discards. A reply that merges several programs' diagnostics, as an editor's publication after
+counts each answer alone. A speculation is charged no answer limit: an editor's candidate check for a
+completion, a fill or a rename is one, and a REPL entry is charged for the diagnostics and bytes of the
+rejection it gives, not for the attempts it discards. What an accepted entry prints, a panic report and an
+execution error are the guest program's execution output, given after the compiler's answer is published,
+and no answer limit counts them. A reply that merges several programs' diagnostics, as an editor's publication after
 an edit to a module two programs share does, is bounded by `answer_bytes`. A request limit
 measures what this request really does: it is never a verdict and never cached, so an editor and a
 cold `wzi check` under one profile report the same verdicts and diagnostics and can differ only in

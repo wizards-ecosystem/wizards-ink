@@ -107,30 +107,50 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
 }
 
 #[test]
-fn a_module_the_entry_does_not_reach_is_not_counted() {
+fn a_program_is_what_its_entry_reaches_counted_in_program_order() {
     let held = [
-        ("t", ""),
         ("b", ""),
         ("a", ""),
         ("main", "import a\nimport b\nfn main() {}\n"),
+        ("t", ""),
     ]
     .map(|(name, source)| {
         crate::project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
     });
-    // Main, its two imports and the prelude fill the limit; `t` is held but not reached.
-    let limits = limits(4, 2, 1);
     let modules = held
         .iter()
         .map(|module| (module.name.clone(), module.ast()))
         .collect::<Vec<_>>();
-    let request = CompilerRequest::new(limits.validate().unwrap());
-    assert_eq!(
-        admit(&request, &modules, 3, &ast::Module::default()),
-        Ok(())
-    );
-    let request = CompilerRequest::new(limits.validate().unwrap());
-    crate::project::check_modules_with_request(&request, &crate::RootDatabase::default(), &held, 3)
-        .unwrap();
+    // Held order would pass two modules at main; program order passes one edge there first. Main, its
+    // imports and the prelude fill four modules, since `t` is held but not reached.
+    for (limits, answer) in [
+        (limits(2, 1, 1), Some(LimitField::ImportEdges)),
+        (limits(4, 2, 1), None),
+    ] {
+        let expected = answer.map_or(Ok(()), |field| {
+            Err(CompilerError::BudgetExceeded {
+                accounting_version: ACCOUNTING_VERSION,
+                limits,
+                field,
+            })
+        });
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        assert_eq!(
+            admit(&request, &modules, 2, &ast::Module::default()),
+            expected
+        );
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        assert_eq!(
+            crate::project::check_modules_with_request(
+                &request,
+                &crate::RootDatabase::default(),
+                &held,
+                2
+            )
+            .map(|_| ()),
+            expected
+        );
+    }
 }
 
 #[test]

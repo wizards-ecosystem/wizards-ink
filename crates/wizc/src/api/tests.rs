@@ -540,3 +540,24 @@ fn a_module_qualifier_is_exactly_two_segments() {
         finish_member_access(request.control(), access, Ok(())).unwrap();
     }
 }
+
+#[test]
+fn a_probe_check_is_charged_no_diagnostics() {
+    let source = "fn main() {\n    \n}\n";
+    let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    let session = Session::from_modules(vec![module], 0).unwrap();
+    let request = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            diagnostics: 0,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    // The probe writes a hole, which its check reports; the answer is the hole, not that diagnostic.
+    let offset = source.find("\n}").unwrap() as u32;
+    session
+        .hole_at_with_request(&request, "main.wzi", offset)
+        .unwrap();
+    assert_eq!(request.usage().diagnostics, 0);
+}

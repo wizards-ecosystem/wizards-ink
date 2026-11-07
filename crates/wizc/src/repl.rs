@@ -116,7 +116,9 @@ impl Repl {
     ) -> Result<Answer, CompilerError> {
         let previous_failure = self.last_failure.take();
         // Every attempt an entry makes is a speculation: the answer limits are charged once, for the answer given.
-        let candidate = speculate(request, || self.feed_candidate(entry, request, db));
+        let candidate = request
+            .control()
+            .speculate(|| self.feed_candidate(entry, request, db));
         let result = candidate.and_then(|answer| match answer {
             EntryAnswer::Prepared(answer) => {
                 if let Answer::Rejected(rejection) = &answer {
@@ -1524,19 +1526,12 @@ fn items_len(items: &[String]) -> usize {
         .sum()
 }
 
-fn speculate<R>(request: &CompilerRequest, attempt: impl FnOnce() -> R) -> R {
-    request.control().enter_speculation();
-    let result = attempt();
-    request.control().leave_speculation();
-    result
-}
-
 fn incomplete_with_request(
     request: &CompilerRequest,
     db: &RootDatabase,
     text: &str,
 ) -> Result<bool, CompilerError> {
-    let lexed = speculate(request, || lex(request, db, text))?;
+    let lexed = request.control().speculate(|| lex(request, db, text))?;
     let multiline_opens = lexed
         .tokens
         .iter()

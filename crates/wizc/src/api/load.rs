@@ -284,8 +284,10 @@ impl Session {
             let result = (|| {
                 self.push_candidate_files(request, db, &mut changed, &mut files, &mut capacity)?;
                 let program = Program::new(request, db, &files, entry)?;
-                let (pair, version) =
-                    request.checked_program_reusing_for_role(db, program, role, Some(&previous))?;
+                // A candidate's check decides the answer and is never shown, so it is a speculation.
+                let (pair, version) = meter.speculate(|| {
+                    request.checked_program_reusing_for_role(db, program, role, Some(&previous))
+                })?;
                 let versions = Versions::new(meter, db, version)?;
                 let result = ask(ProgramView::new(&pair.modules, &pair.checked));
                 if let Some(inference) = &pair.inference {

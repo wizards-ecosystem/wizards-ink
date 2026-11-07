@@ -108,6 +108,14 @@ impl CompilerControl {
         super::materialize::format_text(self, arguments)
     }
 
+    /// Runs an attempt whose answer is not given, so it is charged no answer limit.
+    pub(crate) fn speculate<R>(&self, attempt: impl FnOnce() -> R) -> R {
+        self.enter_speculation();
+        let result = attempt();
+        self.leave_speculation();
+        result
+    }
+
     /// Starts the count of one program's answer: each check a request runs holds only its own diagnostics.
     /// A speculation keeps none, so it leaves the count of the answer around it alone.
     pub(crate) fn restart_diagnostics(&self) {
