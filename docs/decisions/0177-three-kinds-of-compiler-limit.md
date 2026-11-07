@@ -42,7 +42,8 @@ about.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
-   starts that count at zero. A speculation, such as a checker transaction or a parser lookahead,
+   starts that count at zero, and a program opened or edited starts it before its sources are
+   analyzed, so that analysis counts with that program alone. A speculation, such as a checker transaction or a parser lookahead,
    is charged no answer limit, while its `work` and `storage` are charged as usual; what it keeps is
    charged once no speculation encloses it. An editor query reads text it does not publish when it
    checks a candidate to plan a completion, a fill or a rename, lexes the prefix before a position

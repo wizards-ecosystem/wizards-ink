@@ -223,6 +223,8 @@ impl Session {
             }));
         }
         request.work(1)?;
+        // The edited program's answer starts here, as an opened one's does, so its analysis counts with it alone.
+        meter.restart_diagnostics();
         let db = self.db.database();
         let module_file = ModuleFile::new(request, db, &published.path, source, &published.name)?;
         let analyzed = request.analyze_for_role(db, module_file, &self.role)?;

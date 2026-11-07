@@ -478,25 +478,36 @@ fn every_round_of_a_fix_counts_the_edges_of_one_program() {
 
 #[test]
 fn an_edit_shared_by_two_programs_counts_the_modules_of_each_alone() {
-    let project = Project::new();
     let importing = include_str!("fixtures/compiler_limits/imports_shared.wzi");
-    std::fs::write(project.0.join("a.wzi"), importing).unwrap();
-    std::fs::write(project.0.join("b.wzi"), importing).unwrap();
-    std::fs::write(
-        project.0.join("shared.wzi"),
-        include_str!("fixtures/compiler_limits/value.wzi"),
-    )
-    .unwrap();
-    let script = lines(&[
-        json!({"id":1,"method":"open","params":{"file":"a.wzi"}}),
-        json!({"id":2,"method":"open","params":{"file":"b.wzi"}}),
-        json!({"id":3,"method":"edit","params":{"file":"shared.wzi","source":include_str!("fixtures/compiler_limits/value_edited.wzi")}}),
-        json!({"id":4,"method":"shutdown"}),
-    ]);
-    let output = project.run(&["serve", "--compiler-limits", r#"{"modules":3}"#], &script);
-    let values = replies(&output);
-    for value in &values[1..4] {
-        assert_eq!(value["ok"], true, "{value}");
+    // Each program's answer holds four diagnostics, its own two uses of the reserved `shared` and the
+    // edit's two `no-semicolons`, so each fits a limit of four alone.
+    let semicolons = "pub fn value() -> Int {\n    let x = 2;\n    let y = x;\n    y\n}\n";
+    for (profile, edited) in [
+        (
+            r#"{"modules":3}"#,
+            include_str!("fixtures/compiler_limits/value_edited.wzi"),
+        ),
+        (r#"{"diagnostics":4}"#, semicolons),
+    ] {
+        let project = Project::new();
+        std::fs::write(project.0.join("a.wzi"), importing).unwrap();
+        std::fs::write(project.0.join("b.wzi"), importing).unwrap();
+        std::fs::write(
+            project.0.join("shared.wzi"),
+            include_str!("fixtures/compiler_limits/value.wzi"),
+        )
+        .unwrap();
+        let script = lines(&[
+            json!({"id":1,"method":"open","params":{"file":"a.wzi"}}),
+            json!({"id":2,"method":"open","params":{"file":"b.wzi"}}),
+            json!({"id":3,"method":"edit","params":{"file":"shared.wzi","source":edited}}),
+            json!({"id":4,"method":"shutdown"}),
+        ]);
+        let output = project.run(&["serve", "--compiler-limits", profile], &script);
+        let values = replies(&output);
+        for value in &values[1..4] {
+            assert_eq!(value["ok"], true, "{profile}: {value}");
+        }
     }
 }
 
