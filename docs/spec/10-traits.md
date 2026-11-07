@@ -179,11 +179,14 @@ type, so a resource can conform.
   same argument also fails, only that bound is reported.
 - A `resource` parameter cannot also carry `Show`, `Eq`, `Ord` or `Hash`
   (`resource-with-copy-bound`): those imply `Copy`, and no resource has them.
-- A resource's `close` takes the resource applied to distinct type parameters of its own, each
-  `<resource T>` where the resource's parameter takes any type: `resource Box<T>` is closed by
-  `fn close<resource T>(b: Box<T>)`. Cleanup runs that `close` for every instance, whatever its
-  arguments hold, so `fn close<T>(b: Box<T>)`, `fn close(b: Box<Int>)` and
-  `fn close<T>(b: Box<Option<T>>)` are each `close-signature`.
+- A resource's `close` takes the resource applied to distinct type parameters of its own, and
+  each asks no more than the resource's parameter at that position: `<resource T>` where the
+  resource's parameter takes any type, and no bound the resource does not imply.
+  `resource Box<T>` is closed by `fn close<resource T>(b: Box<T>)`, and `resource Box<T: Eq>`
+  by `fn close<T: Eq>(b: Box<T>)`. Cleanup runs that `close` for every instance, whatever its
+  arguments hold, so `fn close<T>(b: Box<T>)`, `fn close(b: Box<Int>)`,
+  `fn close<T>(b: Box<Option<T>>)`, a repeated parameter as in `Pair<T, T>`, and a bound the
+  resource lacks, such as `T: Hash` for `Box<T: Eq>`, are each `close-signature`.
 - A list whose elements may be linear, such as a `List<T>` under `<resource T>`, cannot be
   sliced (`linear-slice`), so a slice is O(1) wherever it is allowed
   ([chapter 3](03-types.md)).

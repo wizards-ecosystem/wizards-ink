@@ -73,8 +73,8 @@ help: if `wrap` uses each value exactly once, its author can write `<resource T>
 ```
 
 A generic resource's `close` runs for every instance cleanup abandons, so a `close` whose
-parameter is copyable only, or whose argument is not the resource over its own distinct parameters,
-is `close-signature`. Slicing a list whose elements may be linear
+parameter is copyable only, whose argument is not the resource over its own distinct parameters,
+or whose parameter asks a bound the resource's does not imply, is `close-signature`. Slicing a list whose elements may be linear
 is `linear-slice`, which makes the law unconditional: where a slice is allowed, it is O(1).
 
 The prelude decides each generic by what it does. List `map` is `map<T, resource U>`: a
