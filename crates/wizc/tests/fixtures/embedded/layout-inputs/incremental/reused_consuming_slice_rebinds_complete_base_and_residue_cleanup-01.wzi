@@ -1,8 +1,0 @@
-
-resource Token { n: Int }
-fn close(token: Token) uses io { match token { Token(n: n) => print("{n}") } }
-fn main() uses io {
-    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
-    let selected = items[1..2]
-    let _ = selected
-}

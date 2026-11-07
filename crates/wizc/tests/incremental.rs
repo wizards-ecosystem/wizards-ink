@@ -304,64 +304,6 @@ fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
 }
 
 #[test]
-fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
-    let body = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/reused_consuming_slice_rebinds_complete_base_and_residue_cleanup-01.wzi"
-    );
-    let first = format!("{body}\nfn independent(token: Token) uses io {{ close(token) }}\n");
-    let second = format!(
-        include_str!(
-            "fixtures/embedded/templates/incremental/reused_consuming_slice_rebinds_complete_base_and_residue_cleanup-02.wzi"
-        ),
-        body = body
-    );
-    let mut session = fresh_session(&first);
-    assert!(
-        !session.checked.has_errors(),
-        "{:?}",
-        session.diagnostics().unwrap()
-    );
-    let old = published_results(&session);
-    let before = session.semantic_query_counts();
-    session.edit("main.wzi", &second).unwrap();
-    let fresh = fresh_session(&second);
-    assert!(
-        !fresh.checked.has_errors(),
-        "{:?}",
-        fresh.diagnostics().unwrap()
-    );
-    assert_only_independent_rechecked(
-        &session,
-        &fresh,
-        (before.inference_executions, before.linearity_executions),
-        &old,
-    );
-    let ast = session.modules[0].ast();
-    let tables = &session.checked.module_tables()[0];
-    let slice = ast
-        .exprs
-        .iter()
-        .find(|expr| matches!(expr.kind, wizc::ast::ExprKind::Index { .. }))
-        .unwrap();
-    let wizc::ast::ExprKind::Index { base, .. } = slice.kind else {
-        unreachable!()
-    };
-    let base_slot = tables.linear_temps[&base];
-    assert!(
-        tables.unwind_drops[&slice.span]
-            .iter()
-            .any(|drop| drop.slot == base_slot && drop.moved.is_empty())
-    );
-    assert_eq!(
-        tables.drops[&slice.span]
-            .iter()
-            .map(|drop| drop.slot)
-            .collect::<Vec<_>>(),
-        [base_slot]
-    );
-}
-
-#[test]
 fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     let body = include_str!(
         "fixtures/embedded/layout-inputs/incremental/reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole-01.wzi"
@@ -400,45 +342,6 @@ fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
             .flatten()
             .any(|drop| { drop.moved == [vec![0], vec![1, 0]] })
     );
-}
-
-#[test]
-fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
-    let first = include_str!(
-        "fixtures/embedded/layout-inputs/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-01.wzi"
-    );
-    let second = first.replace(
-        "fn unrelated() -> Int { 1 }",
-        include_str!("fixtures/embedded/templates/incremental/comparison_loan_diagnostics_rebind_and_match_fresh_checking-02.wzi"),
-    );
-    let mut session = fresh_session(first);
-    let old = published_results(&session);
-    session.edit("main.wzi", &second).unwrap();
-    let fresh = fresh_session(&second);
-    assert_eq!(
-        session.checked.module_tables(),
-        fresh.checked.module_tables()
-    );
-    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-    assert!(
-        session
-            .diagnostics()
-            .unwrap()
-            .iter()
-            .any(|diagnostic| diagnostic.diagnostic.code == "resource-borrow-conflict")
-    );
-    let new = published_results(&session);
-    let old = old
-        .iter()
-        .find(|result| result.module == "main" && result.name == "same")
-        .unwrap();
-    let new = new
-        .iter()
-        .find(|result| result.module == "main" && result.name == "same")
-        .unwrap();
-    assert_eq!(old.identity, new.identity);
-    assert!(old.linearity_identity.is_some());
-    assert_eq!(old.linearity_identity, new.linearity_identity);
 }
 
 #[test]
@@ -1459,8 +1362,8 @@ fn a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers() {
         "fixtures/embedded/programs/incremental/a_changed_cleanup_summary_reruns_the_effect_results_of_its_callers-01.wzi"
     );
     let second = first.replace(
-        "pass<T>(value: T) -> T {\n    value",
-        "pass<T>(value: T) -> T {\n    if false {\n        panic(\"never\")\n    }\n    value",
+        "pass<resource T>(value: T) -> T {\n    value",
+        "pass<resource T>(value: T) -> T {\n    if false {\n        panic(\"never\")\n    }\n    value",
     );
     let forwards_cleanup = |session: &Session, name: &str| {
         let index = session

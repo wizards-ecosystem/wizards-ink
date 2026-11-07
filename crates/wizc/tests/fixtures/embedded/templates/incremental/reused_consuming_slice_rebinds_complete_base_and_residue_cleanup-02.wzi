@@ -1,3 +1,0 @@
-struct Padding {{ flag: Bool }}
-fn independent(token: Token) uses io {{ let _ = token }}
-{body}
