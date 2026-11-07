@@ -503,6 +503,45 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn remaining_corpus_inout_call_trap_keeps_its_vacancy_position() {
+    use crate::vm::code::PlanKind;
+    let (program, native) = remaining_fixture(
+        "tests/fixtures/embedded/programs/wirm_ownership/failed_inout_call_closes_its_element_before_the_collection-01.wzi",
+        "closed 1\nclosed 2\n",
+        Some("division by zero"),
+    );
+    let (id, body) = program
+        .bodies
+        .iter()
+        .enumerate()
+        .find(|(_, body)| body.name == "main")
+        .unwrap();
+    let id = BodyId(id as u32);
+    let pc = body
+        .code
+        .iter()
+        .position(
+            |op| matches!(op, Op::Call(_, Callee::Fn(_), _, _, writebacks) if *writebacks != 0),
+        )
+        .unwrap();
+    let PlanKind::PendingCall { resume } = program.cleanups[body.unwind[pc] as usize].kind else {
+        panic!("the inout call unwinds through a pending call plan")
+    };
+    let vacancies = &program.cleanups[resume as usize].vacancies;
+    assert_eq!(vacancies.len(), 1);
+    let [Proj::Index(index)] = program.paths[vacancies[0].path as usize].as_slice() else {
+        panic!("the actual vacancy has an index")
+    };
+    let owners = owning_registers(body, &program);
+    let initialized = initialized_registers(body, &program);
+    assert!(!owners[pc][*index as usize]);
+    assert!(initialized[pc].as_ref().unwrap()[*index as usize]);
+    // Native leaves calls with writebacks to the VM, whose resume plan retires this vacancy.
+    assert!(!native.supports_region(id, pc));
+}
+
+#[test]
 fn remaining_corpus_cleanup_masks_walk_mixed_paths_and_refuse_dead_operands() {
     use crate::vm::code::{CleanupPlan, PlanKind};
     let mut program = program(

@@ -14,5 +14,7 @@ fn fail(token: inout Token) uses io {
 
 fn main() uses io {
     var tokens = [Token(n: 1), Token(n: 2)]
-    fail(&tokens[0])
+    for i in 0..tokens.len() {
+        fail(&tokens[i])
+    }
 }
