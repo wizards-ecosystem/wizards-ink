@@ -12,7 +12,7 @@
 ## Problem
 
 Under ADR-0082 an unbounded `<T>` meant "possibly a resource". A body could move such a value
-once, and duplicating it needed `T: Copy`. Most generic code duplicates: 12 of the 16 generic
+once, and duplicating it needed `T: Copy`. Most generic code duplicates: 12 of the 15 generic
 functions in the prelude wrote `Copy`, because Wizzy has no stored borrow and `for` over a
 `read` parameter is refused, so reading a value twice means copying it.
 
@@ -20,7 +20,7 @@ The default also cost every program that never used a resource. A body compiled 
 maybe-linear `T` must scan a `List<T>` argument for live resources when it is abandoned, and
 a slice of such a list cannot share storage. To keep `List<String>` arguments O(1), the
 compiler planned a second body for every generic function as if each parameter were `Copy`,
-and chose between the two plans per call (`copy_variants`, 938 lines and 492 lines of tests,
+and chose between the two plans per call (`copy_variants`, 938 lines and 496 lines of tests,
 with about 150 lines of consumers in the VM, the tree walker, the native tier, the verifier,
 coverage and `wzi explain-memory`). Requirement calls, a resource's `close`, and declined
 plans still ran the general plan, so the cost model needed a list of exceptions.
@@ -69,11 +69,12 @@ A type argument that may hold a resource, passed where a function takes copyable
 
 ```text
 error[copyable-type-argument]: `wrap` takes copyable values, and `Handle` is a resource
-help: a function whose body uses each value exactly once can take it: its author writes `<resource T>`
+help: if `wrap` uses each value exactly once, its author can write `<resource T>`
 ```
 
 A generic resource's `close` runs for every instance cleanup abandons, so a `close` whose
-parameter is copyable only is `copyable-close`. Slicing a list whose elements may be linear
+parameter is copyable only, or whose argument is not the resource over its own distinct parameters,
+is `close-signature`. Slicing a list whose elements may be linear
 is `linear-slice`, which makes the law unconditional: where a slice is allowed, it is O(1).
 
 The prelude decides each generic by what it does. List `map` is `map<T, resource U>`: a

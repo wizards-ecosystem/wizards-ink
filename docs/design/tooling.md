@@ -430,19 +430,6 @@ and the cleanup record keeps the failure message. JSON names every declared site
 its span and counts. Human output prints the seed and, for each kind, the source lines
 of declared sites whose failure path never ran; sites in the prelude or without a source
 span are counted rather than listed. Incomplete cleanup is printed as a coverage failure.
-A generic function's body planned for `Copy` type arguments
-([cost model](memory.md#cost-model)) declares no sites of its own: what runs there counts
-for the general body's site with the same span and kind, so a general-body site with no
-`Copy` counterpart, such as a drop only a resource instantiation runs, stays unexercised
-when only `Copy` callers reach it. The fold pairs instructions by span and kind, in order:
-where the two bodies hold a different number of instructions of one kind at one span, such
-as liveness releases on different paths, a count can be credited to a sibling instruction at
-that span, and the surplus of the longer body is not credited. Span-level execution is
-unaffected. Failure sites pair the same way by kind and origin span; a `Copy` site beyond
-the general body's count at its kind and span counts at the first general site that has
-them, so a sibling site at that span keeps only its own counts; the human report, which
-lists sites by source line, is unaffected. A failure observation in a `Copy` body whose
-kind and origin span appear nowhere in the general body is counted as an origin error.
 
 `wzi test --fault-matrix` first runs each selected test through `ProductionDriver`, so the
 ordinary run can perform its authorized host effects. It then runs a separate simulated

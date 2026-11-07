@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-02
-- Amended by: [ADR-0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md) (generic code that crosses tasks and keeps its value writes `<T: Transfer>`, since a function's `<T>` is copyable)
+- Amended by: [ADR-0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md) (generic code that crosses tasks and keeps its value writes `<T: Transfer>`, since a function's `<T>` is copyable; taking a slice never copies the list, since a maybe-linear list cannot be sliced)
 - Amends: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (the named bit
   functions it let remain as library functions are gone; its endian accessors, raw-float
   helpers and wrapping and saturating families live in standard modules),
@@ -103,6 +103,10 @@ not frozen, so cuts land before the freeze and additions can wait.
 
 - Memory: a list slice no longer passes through a generic call. In a body on the general plan,
   slicing a `List<T>` still copies the list ([design/memory.md](../design/memory.md#cost-model)).
+
+  > Superseded by [ADR-0179](0179-a-function-type-parameter-is-copyable-unless-marked-resource.md):
+  > a list whose elements may be linear cannot be sliced, so taking a slice never copies the list.
+
 - Panics: a panic in a list slice names the caller's line, with no prelude frame.
 - Compile cost: each compile parses a smaller prelude and builds two more standard modules, so
   compile charges move a little for every program, and user module numbers start two later.

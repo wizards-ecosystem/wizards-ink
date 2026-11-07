@@ -173,12 +173,20 @@ such a parameter is `resource-type-parameter`. An interface's `Self` likewise ta
 type, so a resource can conform.
 
 - A type argument that may hold a resource, passed where a function takes copyable values,
-  is `copyable-type-argument`. Its help says that the function's author can write
-  `<resource T>` when the body uses each value once.
+  is `copyable-type-argument`. Its help names the parameter the function's author can mark,
+  as in `<resource V>`, when the body uses each value once. For a function that comes with the
+  language, it points at a `for` loop, `pop` or `remove` instead. When an interface bound on the
+  same argument also fails, only that bound is reported.
 - A `resource` parameter cannot also carry `Show`, `Eq`, `Ord` or `Hash`
   (`resource-with-copy-bound`): those imply `Copy`, and no resource has them.
-- A generic resource's `close` takes `<resource T>` (`copyable-close`), because cleanup runs
-  it for every instance, whatever its argument holds.
+- A resource's `close` takes the resource applied to distinct type parameters of its own, each
+  `<resource T>` where the resource's parameter takes any type: `resource Box<T>` is closed by
+  `fn close<resource T>(b: Box<T>)`. Cleanup runs that `close` for every instance, whatever its
+  arguments hold, so `fn close<T>(b: Box<T>)`, `fn close(b: Box<Int>)` and
+  `fn close<T>(b: Box<Option<T>>)` are each `close-signature`.
+- A list whose elements may be linear, such as a `List<T>` under `<resource T>`, cannot be
+  sliced (`linear-slice`), so a slice is O(1) wherever it is allowed
+  ([chapter 3](03-types.md)).
 - A plain `<T>` function forwards no cleanup, so it is an ordinary function value. A
   `<resource T>` function that may abandon a value forwards that value's cleanup the way a
   higher-order call forwards its callback, so it is refused as a value
