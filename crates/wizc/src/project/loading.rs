@@ -8,8 +8,8 @@ use crate::ast;
 use crate::compiler_control::CompilerControl;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    admit_collection_shell, copy_prepaid_text, next_len, retire_collection, retire_text, text_eq,
-    u64_len,
+    admit_collection_shell, copy_prepaid_text, finish_collection, next_len, retire_collection,
+    retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, ProgramSize, canonical_sort_work,
@@ -59,26 +59,23 @@ struct LoadedModules<'load, 'analyzer> {
     modules: &'load mut Vec<ModuleData>,
     capacity: &'load mut u64,
     analyze: &'load mut ModuleAnalyzer<'analyzer>,
-    size: ProgramSize,
+    // Only a program loaded from its entry is loaded in program order, so only it is counted as it loads.
+    size: Option<ProgramSize>,
 }
 
 impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     fn new(
-        request: &CompilerRequest,
         modules: &'load mut Vec<ModuleData>,
         capacity: &'load mut u64,
         analyze: &'load mut ModuleAnalyzer<'analyzer>,
-    ) -> Result<Self, CompilerError> {
-        let mut size = ProgramSize::default();
-        for module in modules.iter() {
-            count_module(request, &mut size, module)?;
-        }
-        Ok(Self {
+        size: Option<ProgramSize>,
+    ) -> Self {
+        Self {
             modules,
             capacity,
             analyze,
             size,
-        })
+        }
     }
 
     fn analyze_module(
@@ -94,7 +91,10 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
-        count_module(request, &mut self.size, &module)?;
+        if let Some(size) = &mut self.size {
+            size.count_module(request.control())?;
+            size.count_import_edges(request.control(), module.ast().import_edges)?;
+        }
         push(request, self.modules, self.capacity, module)
     }
 
@@ -149,8 +149,12 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<Vec<ModuleData>, CompilerError> {
         let request = self.request;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
-        let mut loaded_modules =
-            LoadedModules::new(request, &mut modules, &mut module_capacity, analyze)?;
+        let mut loaded_modules = LoadedModules::new(
+            &mut modules,
+            &mut module_capacity,
+            analyze,
+            Some(ProgramSize::default()),
+        );
         let source = self.read_with(entry, || {
             self.access.read_entry(request, entry, self.failure)
         })?;
@@ -374,8 +378,10 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
         let request = self.request;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
-        let loaded = LoadedModules::new(request, &mut modules, &mut module_capacity, analyze)
-            .and_then(|mut project| self.load_project_modules(root, &mut project));
+        let loaded = self.load_project_modules(
+            root,
+            &mut LoadedModules::new(&mut modules, &mut module_capacity, analyze, None),
+        );
         match loaded {
             Ok(entry) => Ok((modules, entry)),
             Err(error) if request.poll().is_ok() => {
@@ -633,7 +639,107 @@ pub(crate) fn append_prelude_with_analyzer_capacity(
     capacity: &mut u64,
     analyze: &mut ModuleAnalyzer<'_>,
 ) -> Result<(), CompilerError> {
-    LoadedModules::new(request, modules, capacity, analyze)?.append_prelude(request)
+    LoadedModules::new(modules, capacity, analyze, None).append_prelude(request)
+}
+
+/// One module of a program as its limits see it: its name and whether it is standard.
+pub(crate) struct ProgramModule<Name> {
+    pub(crate) name: Name,
+    pub(crate) standard: bool,
+}
+
+/// Counts a program's modules and import edges in program order, whatever order they are held in: the
+/// entry, then its imports breadth-first in source order, then each module nothing reached with its own
+/// imports, then the prelude and the other standard modules. `facts` gives a module's import edges and
+/// local imports, none for a standard module, so a module is analyzed only once the count reaches it.
+pub(crate) fn count_in_program_order<Name: AsRef<str>>(
+    request: &CompilerRequest,
+    modules: &[ProgramModule<Name>],
+    entry: usize,
+    mut facts: impl FnMut(usize) -> Result<(u64, Vec<String>), CompilerError>,
+) -> Result<(), CompilerError> {
+    let meter = request.control();
+    let len = modules.len();
+    let mut size = ProgramSize::default();
+    admit_collection_shell(meter)?;
+    let mut placed = Vec::new();
+    let mut placed_capacity = 0;
+    meter.reserve_vec(&mut placed, &mut placed_capacity, len)?;
+    admit_collection_shell(meter)?;
+    let mut names = Vec::new();
+    let mut names_capacity = 0;
+    meter.reserve_vec(&mut names, &mut names_capacity, len)?;
+    admit_collection_shell(meter)?;
+    let mut queue = Vec::new();
+    let mut queue_capacity = 0;
+    meter.reserve_vec(&mut queue, &mut queue_capacity, len)?;
+    let counted = (|| {
+        let mut key_bytes = 0u64;
+        for (index, module) in modules.iter().enumerate() {
+            meter.charge_work(1)?;
+            placed.push(false);
+            if !module.standard {
+                key_bytes = key_bytes
+                    .checked_add(u64_len(meter, module.name.as_ref().len())?)
+                    .ok_or_else(|| meter.overflow_error())?;
+                names.push((module.name.as_ref(), index));
+            }
+        }
+        meter.sort(u64_len(meter, names.len())?, key_bytes)?;
+        names.sort_unstable();
+        let lookup_work = u64::from(usize::BITS - names.len().leading_zeros()) + 1;
+        let mut cursor = 0;
+        for root in std::iter::once(entry).chain(0..len) {
+            meter.charge_work(1)?;
+            if root >= len || modules[root].standard || placed[root] {
+                continue;
+            }
+            placed[root] = true;
+            queue.push(root);
+            while let Some(&module) = queue.get(cursor) {
+                cursor += 1;
+                size.count_module(meter)?;
+                let (edges, imports) = facts(module)?;
+                size.count_import_edges(meter, edges)?;
+                retire_collection(meter, imports.into_iter(), true, |meter, import| {
+                    meter.work(lookup_work + u64_len(meter, import.len())?)?;
+                    let first = names.partition_point(|(name, _)| *name < import.as_str());
+                    if let Some(&(name, found)) = names.get(first)
+                        && name == import
+                        && !placed[found]
+                    {
+                        placed[found] = true;
+                        queue.push(found);
+                    }
+                    retire_text(meter, &import)
+                })?;
+            }
+        }
+        for prelude in [true, false] {
+            for (index, module) in modules.iter().enumerate() {
+                meter.charge_work(1)?;
+                if !module.standard || (module.name.as_ref() == PRELUDE) != prelude {
+                    continue;
+                }
+                size.count_module(meter)?;
+                let (edges, imports) = facts(index)?;
+                size.count_import_edges(meter, edges)?;
+                retire_collection(meter, imports.into_iter(), true, |meter, import| {
+                    retire_text(meter, &import)
+                })?;
+            }
+        }
+        meter.poll()
+    })();
+    let counted = finish_collection(meter, queue, queue_capacity != 0, counted, |meter, _| {
+        meter.work(1)
+    });
+    let counted = finish_collection(meter, names, names_capacity != 0, counted, |meter, _| {
+        meter.work(1)
+    });
+    finish_collection(meter, placed, placed_capacity != 0, counted, |meter, _| {
+        meter.work(1)
+    })
 }
 
 /// Project-local modules imports name, by the module or by a type inside it ([ADR-0093]).
@@ -792,15 +898,6 @@ fn push<T>(
     request.control().reserve_vec(values, capacity, required)?;
     values.push(value);
     Ok(())
-}
-
-fn count_module(
-    request: &CompilerRequest,
-    size: &mut ProgramSize,
-    module: &ModuleData,
-) -> Result<(), CompilerError> {
-    size.count_module(request.control())?;
-    size.count_import_edges(request.control(), module.ast().import_edges)
 }
 
 fn has_standard(

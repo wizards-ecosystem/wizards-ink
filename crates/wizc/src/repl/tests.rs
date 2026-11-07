@@ -1679,3 +1679,35 @@ fn a_refused_rename_retires_its_fresh_names_at_an_exact_boundary() {
     assert_eq!(refused(&cancelled, true), Err(CompilerError::Cancelled));
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
+
+#[test]
+fn an_inferred_effect_clause_is_not_a_diagnostic_the_entry_holds() {
+    let limited = || {
+        CompilerRequest::new(
+            CompilerLimits {
+                diagnostics: 0,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    };
+    let mut repl = Repl::new();
+    let printed = repl.feed_with_request("print(\"hi\")", &limited(), &RootDatabase::default());
+    assert!(
+        matches!(&printed, Ok(Answer::Printed(text)) if text == "hi\n"),
+        "{}",
+        match printed {
+            Ok(Answer::Rejected(report)) => report.text,
+            Err(error) => error.to_string(),
+            Ok(_) => "another answer".to_string(),
+        }
+    );
+    assert!(matches!(
+        repl.feed_with_request("missing()", &limited(), &RootDatabase::default()),
+        Err(CompilerError::BudgetExceeded {
+            field: crate::compiler_control::LimitField::Diagnostics,
+            ..
+        })
+    ));
+}

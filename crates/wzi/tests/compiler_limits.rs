@@ -530,3 +530,47 @@ fn a_fix_counts_the_diagnostics_of_the_one_answer_it_gives() {
         );
     }
 }
+
+#[test]
+fn a_program_limit_names_one_field_from_a_file_and_from_its_project() {
+    let shapes: [(&[(&str, &str)], &str); 2] = [
+        (
+            &[("main", "import a\nimport b\n"), ("a", ""), ("b", "")],
+            r#"{"modules":2,"import_edges":1}"#,
+        ),
+        (
+            &[
+                ("main", "import b\nimport c\n"),
+                ("b", "import d\n"),
+                ("c", "import d\n"),
+                ("d", ""),
+            ],
+            r#"{"modules":3,"import_edges":3}"#,
+        ),
+    ];
+    for (modules, profile) in shapes {
+        let project = Project::new();
+        std::fs::create_dir(project.0.join("src")).unwrap();
+        for (name, imports) in modules {
+            let body = if *name == "main" {
+                "fn main() {}\n"
+            } else {
+                "pub fn value() -> Int { 1 }\n"
+            };
+            std::fs::write(
+                project.0.join("src").join(format!("{name}.wzi")),
+                format!("{imports}{body}"),
+            )
+            .unwrap();
+        }
+        for args in [&["check", "src/main.wzi"][..], &["check"]] {
+            let args = [args, &["--compiler-limits", profile]].concat();
+            let refused = project.run(&args, &[]);
+            assert!(
+                text(&refused).contains("`import_edges` limit of"),
+                "{args:?}: {}",
+                text(&refused)
+            );
+        }
+    }
+}

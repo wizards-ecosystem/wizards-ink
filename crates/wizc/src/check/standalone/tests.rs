@@ -48,27 +48,31 @@ fn supplied() -> ast::Module {
 fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
     let module = supplied();
     let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
+    let prelude = ast::Module::default();
     for extra in [0, 1] {
-        let profile = CompilerLimits {
-            source_bytes: 0,
-            operation_source_bytes: 0,
-            work: 11,
-            storage: 0,
-            ..limits(3 + extra, 6 + extra, 1 + extra)
-        }
-        .validate()
-        .unwrap();
-        let control = CompilerControl::new(profile);
-        admit(&control, &modules, &ast::Module::default()).unwrap();
+        let measured =
+            CompilerRequest::new(limits(3 + extra, 6 + extra, 1 + extra).validate().unwrap());
+        admit(&measured, &modules, 0, &prelude).unwrap();
+        let usage = measured.usage();
         assert_eq!(
-            control.usage(),
-            CompilerUsage {
-                program_targets: 1,
-                work: 11,
-                ..CompilerUsage::default()
-            }
+            (usage.program_targets, usage.operation_source_bytes),
+            (1, 0)
         );
-        control.try_publish().unwrap();
+        measured.try_publish().unwrap();
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                source_bytes: 0,
+                operation_source_bytes: 0,
+                work: usage.work,
+                storage: usage.storage,
+                ..limits(3 + extra, 6 + extra, 1 + extra)
+            }
+            .validate()
+            .unwrap(),
+        );
+        admit(&exact, &modules, 0, &prelude).unwrap();
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
     }
 }
 
@@ -81,16 +85,16 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
         (limits(2, 5, 1), LimitField::ImportEdges),
         (limits(2, 6, 0), LimitField::ProgramTargets),
     ] {
-        let control = CompilerControl::new(limits.validate().unwrap());
+        let control = CompilerRequest::new(limits.validate().unwrap());
         let error = CompilerError::BudgetExceeded {
             accounting_version: ACCOUNTING_VERSION,
             limits,
             field,
         };
         let prelude = ast::Module::default();
-        assert_eq!(admit(&control, &modules, &prelude), Err(error.clone()));
+        assert_eq!(admit(&control, &modules, 0, &prelude), Err(error.clone()));
         let spent = control.usage();
-        assert_eq!(admit(&control, &[], &prelude), Err(error.clone()));
+        assert_eq!(admit(&control, &[], 0, &prelude), Err(error.clone()));
         assert_eq!(control.usage(), spent);
         assert_eq!(control.try_publish(), Err(error));
     }
@@ -100,10 +104,10 @@ fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
 fn cancelled_ast_admission_does_not_charge_or_publish() {
     let module = supplied();
     let modules = [("main".to_string(), &module)];
-    let control = CompilerControl::new(limits(1, 3, 1).validate().unwrap());
+    let control = CompilerRequest::new(limits(1, 3, 1).validate().unwrap());
     assert!(control.cancel_handle().cancel());
     assert_eq!(
-        admit(&control, &modules, &ast::Module::default()),
+        admit(&control, &modules, 0, &ast::Module::default()),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(control.usage(), CompilerUsage::default());

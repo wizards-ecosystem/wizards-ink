@@ -189,6 +189,15 @@ declared compiler profile, so every tool gives the same answer under one profile
 The last three values are the default profile's and its ceilings: `--compiler-limits` may lower them
 ([tooling](../design/tooling.md#declared-compiler-profile)).
 
+Modules and import edges are counted in program order: the entry, then the modules it imports
+breadth-first in the order the imports are written, then each module not yet reached, in the order
+the program lists them, with what it imports, then the prelude, then the other standard modules.
+Each module counts once, with all its imports, and a program over both limits is refused for the
+one it passes first in that order.
+
+The answer limits are not program limits. `diagnostics` counts what one checked program's answer
+holds, and a reply that merges several programs' answers is bounded by `answer_bytes`.
+
 ## Standard surface inventory
 
 The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated

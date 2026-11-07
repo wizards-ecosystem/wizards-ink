@@ -13,8 +13,8 @@ mod provenance;
 mod read;
 
 pub(super) use analysis::{
-    PreviousCheck, check_loaded_recording, check_path_role_with_request, check_role_with_request,
-    module_input, prelude_with_request,
+    PreviousCheck, charge_held_diagnostics, check_loaded_recording, check_path_role_with_request,
+    check_role_with_request, module_input, prelude_with_request,
 };
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
@@ -32,9 +32,10 @@ pub use identity::{
 };
 pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with_request};
 pub(super) use loading::{
-    ModuleOrigin, append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
-    load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
-    local_imports, same_standard_imports, standard_imports,
+    ModuleOrigin, ProgramModule, append_prelude_with_analyzer,
+    append_prelude_with_analyzer_capacity, count_in_program_order, load_program_with_analyzer,
+    load_project_recoverable_with_analyzer, load_project_with_analyzer, local_imports,
+    same_standard_imports, standard_imports,
 };
 #[doc(hidden)]
 pub use loading::{

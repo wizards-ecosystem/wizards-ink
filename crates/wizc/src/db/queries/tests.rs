@@ -193,7 +193,8 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
         let before = warm.usage();
         warm.admit_program_inputs(&db, program).unwrap();
         let admission = warm.usage().checked_sub(before).unwrap();
-        // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, walk for what it holds, handle.
+        // Beyond admission: the handle, binding visit, role, two seeds, two analyses, cell, walk for what it holds, handle,
+        // and the program-order count of main and the prelude: their names, four collections and the walk.
         assert_eq!(
             called.checked_sub(admission).unwrap(),
             CompilerUsage {
@@ -204,8 +205,13 @@ fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() 
                     + 2 * KNOWN_PHASE_WORK
                     + 1
                     + 3
-                    + 1,
-                storage: LOGICAL_SLOT_BYTES + 2 * 4 * LOGICAL_SLOT_BYTES + LOGICAL_SLOT_BYTES,
+                    + 1
+                    + (1 + 2 * 5 + (1 + 2 * 2))
+                    + (3 + 2 + 3 + (1 + 1) + 2 * 2 + 1 + 3 + 3 + (1 + 2 * 2)),
+                storage: LOGICAL_SLOT_BYTES
+                    + 2 * 4 * LOGICAL_SLOT_BYTES
+                    + LOGICAL_SLOT_BYTES
+                    + 4 * 4 * LOGICAL_SLOT_BYTES,
                 ..CompilerUsage::default()
             },
             "{} bytes",

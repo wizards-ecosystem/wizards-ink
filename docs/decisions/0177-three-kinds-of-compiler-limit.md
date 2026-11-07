@@ -35,13 +35,17 @@ about.
 
 1. **Program limits are verdicts, and they are structural:** nesting, type size, source bytes,
    modules and import edges. Each depends only on the sources and the declared
-   profile, so every path under one profile answers the same.
-   [Chapter 9](../spec/09-modules.md#program-limits) states them.
+   profile, so every path under one profile answers the same. Modules and import edges are counted in
+   program order, so the limit named is the same on every path too.
+   [Chapter 9](../spec/09-modules.md#program-limits) states them and defines that order.
 2. **Answer limits count what the answer contains, on every path:** `diagnostics` and
    `answer_bytes`. An answer reused from a cell is charged for what it holds, as a freshly computed
-   one is. `diagnostics` counts the answer of one checked program: each check a request runs starts
-   that count at zero, so a request that checks several versions or programs, as `wzi fix` does
-   when it applies canonical names, counts each answer alone.
+   one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
+   starts that count at zero, and a speculative check, such as the REPL's search for an entry's
+   effect clause, keeps none. A request that checks several versions or programs, as `wzi fix` does
+   when it applies canonical names, counts each answer alone, and a reply that merges several
+   programs' answers, as an editor's diagnostics after an edit to a shared module do, is bounded by
+   `answer_bytes`.
 3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
    cancellation and allocation failure. They measure what this request really does: a program has
    one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
@@ -108,10 +112,14 @@ module and per table, and no whole-check bill is replayed.
 `every_round_of_a_fix_counts_the_edges_of_one_program` in `crates/wzi/tests/compiler_limits.rs` pins it across the
 versions one request looks at, as `an_edit_shared_by_two_programs_counts_the_modules_of_each_alone` does across
 the programs one request admits. `a_program_over_import_edges_stops_while_loading` in
-`crates/wizc/src/project/loading/tests.rs` pins the loader stopping at the same verdict. The `diagnostics` limit
+`crates/wizc/src/project/loading/tests.rs` pins the loader stopping at the same verdict, and
+`a_program_limit_names_one_field_from_a_file_and_from_its_project` in `crates/wzi/tests/compiler_limits.rs`
+pins program order naming one limit from an entry file and from its project. The `diagnostics` limit
 counting one way on open, edit and reopen is pinned by a test beside that fix, and
 `a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in `crates/wzi/tests/compiler_limits.rs` pins
 a request that checks twice counting each answer alone.
+`an_inferred_effect_clause_is_not_a_diagnostic_the_entry_holds` in `crates/wizc/src/repl/tests.rs` pins
+the REPL's speculative check keeping none.
 
 ## Rationale
 

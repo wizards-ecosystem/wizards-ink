@@ -109,7 +109,11 @@ impl CompilerControl {
     }
 
     /// Starts the count of one program's answer: each check a request runs holds only its own diagnostics.
+    /// A speculation keeps none, so it leaves the count of the answer around it alone.
     pub(crate) fn restart_diagnostics(&self) {
+        if self.speculating() {
+            return;
+        }
         self.operation
             .state
             .lock()
@@ -249,8 +253,8 @@ impl Budget for CompilerControl {
     }
 }
 
-/// One program's modules and import edges so far, in its module order, with its prelude where it
-/// falls: a program over both limits is refused for the one its modules pass first.
+/// One program's modules and import edges so far, counted in program order, so a program over both
+/// limits is refused for the one passed first.
 #[derive(Default)]
 pub(crate) struct ProgramSize {
     modules: u64,

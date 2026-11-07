@@ -3,8 +3,8 @@ use std::path::Path;
 use crate::RootDatabase;
 use crate::check;
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::text_eq;
-use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::compiler_control::materialize::{text_eq, u64_len};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest, CompilerUsage};
 use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 
 use super::identity::is_virtual_uri_in;
@@ -306,6 +306,7 @@ fn check_admitted(
     for module in modules {
         module.validate_analysis(request.control())?;
     }
+    request.control().restart_diagnostics();
     for module in modules {
         request.control().charge_work(1)?;
         request.admit_source(&module.path, &module.source)?;
@@ -328,9 +329,36 @@ fn check_admitted(
     request.control().poll()?;
     let checked = check_loaded(request.control(), modules, entry, fallback.as_ref())
         .map_err(|error| request.control().stop_error(error))?;
-    checked
+    let checked = checked
         .prepare_publish(request.control(), request.control().poll())
-        .map(check::ReadyChecked::publish)
+        .map(check::ReadyChecked::publish)?;
+    charge_held_diagnostics(request.control(), modules, &checked)?;
+    Ok(checked)
+}
+
+/// Phases a check reuses copy diagnostics without making them, so its count is brought up to what the
+/// answer holds; what the check made itself is already counted, and a speculation keeps none.
+pub(crate) fn charge_held_diagnostics(
+    control: &CompilerControl,
+    modules: &[ModuleData],
+    checked: &check::Checked,
+) -> Result<(), CompilerError> {
+    if control.speculating() {
+        return Ok(());
+    }
+    let tables = checked.module_tables();
+    control.charge_work(u64_len(control, modules.len() + tables.len())?)?;
+    let in_modules = modules.iter().map(|module| {
+        module.lexed.diagnostics.len()
+            + module.parsed.diagnostics.len()
+            + module.lowered.diagnostics.len()
+    });
+    let in_tables = tables.iter().map(|table| table.diagnostics.len());
+    let held = u64_len(control, in_modules.chain(in_tables).sum())?;
+    control.charge(CompilerUsage {
+        diagnostics: held.saturating_sub(control.usage().diagnostics),
+        ..CompilerUsage::default()
+    })
 }
 
 fn standard_position(

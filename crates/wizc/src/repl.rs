@@ -16,7 +16,7 @@ use crate::compiler_control::materialize::{
     PrepaidTextBuffer, RetirementPermit, finish_owned, reserve_vec, retire_owned_text, retire_text,
     text_eq, u64_len,
 };
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
 use crate::db::SourceFile;
 use crate::diagnostics::{Diagnostic, Severity, TextEdit};
 use crate::execution::ExecutionProfile;
@@ -227,6 +227,11 @@ impl Repl {
 
         // Execution accepts only an error-free program, so a `main` that earned authority is rebuilt with its clause.
         let (modules, checked) = if clause.is_empty() {
+            if let Err(error) =
+                project::charge_held_diagnostics(request.control(), &modules, inferred.checked())
+            {
+                return finish_repl_modules(request, modules, Err(error.into()));
+            }
             (modules, inferred)
         } else {
             finish_repl_modules(request, modules, Ok(()))?;
@@ -431,7 +436,11 @@ impl Repl {
             )?;
             return Err(Rejection::bare(text).into());
         }
-        let inferred = project::check_modules_with_request(request, db, modules, 0)?;
+        // This check only finds the clause, so it is a speculation: what it reports is kept only if no clause is needed.
+        request.control().enter_speculation();
+        let inferred = project::check_modules_with_request(request, db, modules, 0);
+        request.control().leave_speculation();
+        let inferred = inferred?;
         let inferred = inferred.prepare_temporary(request.control())?;
         let inferred_main = session_main(&inferred)?;
         let main_span = inferred.world.fn_info(inferred_main).span;
@@ -444,6 +453,11 @@ impl Repl {
                     && !(diagnostic.code == "missing-effect" && diagnostic.span == main_span)
             });
         if let Some(lead) = complaints.next() {
+            let shown = u64_len(request.control(), 1 + complaints.clone().count())?;
+            request.control().charge(CompilerUsage {
+                diagnostics: shown,
+                ..CompilerUsage::default()
+            })?;
             let text = render_repl_diagnostics(
                 request,
                 &modules[0],
