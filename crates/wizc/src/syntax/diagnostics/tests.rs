@@ -51,7 +51,8 @@ fn fixture(
                 .map(|hole| hole.start)
         })
         .collect();
-    let unparsed_holes = unparsed_holes.into_iter().map(|hole| hole.start).collect();
+    let mut unparsed_holes: Vec<u32> = unparsed_holes.into_iter().map(|hole| hole.start).collect();
+    unparsed_holes.sort_unstable();
     (
         Lexed {
             tokens: Vec::new(),

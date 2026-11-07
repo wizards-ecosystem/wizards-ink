@@ -427,6 +427,19 @@ impl Parser<'_, '_, '_> {
     fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
         self.discard_diagnostics(diagnostics_kept)?;
         let first_unparsed = self.unparsed_holes.len();
+        // Every hole opened inside this one goes unparsed with it, in the part already read as in the rest.
+        let mut at = self.position;
+        while at > 0 {
+            at -= 1;
+            self.meter.work(1)?;
+            let token = self.lexed.tokens[self.significant[at]];
+            if token.span.start <= brace.start {
+                break;
+            }
+            if token.kind == T::HoleOpen {
+                self.record_unparsed(token.span.start)?;
+            }
+        }
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {

@@ -123,6 +123,9 @@ pub(crate) fn kept_in_holes(
     lexed: &Lexed,
     parsed: &Parsed,
 ) -> Result<usize, CompilerError> {
+    if !lexed.holes.iter().any(Option::is_some) {
+        return Ok(0);
+    }
     let mut count = 0usize;
     for (index, hole) in lexed.holes.iter().enumerate() {
         budget.work(1)?;
@@ -145,13 +148,9 @@ fn retracted<E>(
     let Some(brace) = lexed.holes.get(index).copied().flatten() else {
         return Ok(false);
     };
-    for hole in &parsed.unparsed_holes {
-        work(2)?;
-        if *hole == brace {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let holes = &parsed.unparsed_holes;
+    work(u64::from(usize::BITS - holes.len().leading_zeros()) + 1)?;
+    Ok(holes.binary_search(&brace).is_ok())
 }
 
 #[cfg(test)]

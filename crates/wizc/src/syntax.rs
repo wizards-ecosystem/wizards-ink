@@ -62,10 +62,23 @@ pub fn parse_with_request(
     source: &str,
 ) -> Result<Arc<parser::Parsed>, CompilerError> {
     crate::db::single_source_with_request(request, source, |request, db, file| {
-        request.parse(db, file)
+        parsed_answer(request, db, file)
     })
 }
 
 pub fn parse(source: &str) -> Result<Arc<parser::Parsed>, CompilerError> {
-    crate::db::single_source(source, |request, db, file| request.parse(db, file))
+    crate::db::single_source(source, |request, db, file| parsed_answer(request, db, file))
+}
+
+/// A parse given as the answer is made as a speculation and charged for the complaints it holds, not its
+/// lexer's.
+fn parsed_answer(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    file: SourceFile,
+) -> Result<Arc<parser::Parsed>, CompilerError> {
+    let meter = request.control();
+    let parsed = meter.speculate(|| request.parse(db, file))?;
+    charge_answer(meter, parsed.diagnostics.len())?;
+    Ok(parsed)
 }

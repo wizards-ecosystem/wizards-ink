@@ -121,10 +121,11 @@ Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program
 The accounting version stays 1: it names the units a bill is counted in, not the bill's values,
 which have moved with the checker under it since it was introduced. A check's `work` does move here:
 a check on a hit or a miss also pays for counting the diagnostics its answer shows, one unit per
-module, one for its frontend and one for each diagnostic it walks, plus two for each unparsed hole
-that a complaint made inside a hole is checked against, and no whole-check bill is replayed. A parse
-whose lexer made complaints inside holes walks them once more at that cost, to charge those its kept
-holes hold.
+module, one for its frontend and one for each diagnostic it walks, plus, for each complaint made
+inside a hole, a binary search of the unparsed holes' braces that the parse sorts once, and no
+whole-check bill is replayed. A parse whose lexer made complaints inside holes walks them once more
+at that cost, to charge those its kept holes hold, and an unparsed hole walks back over the part of
+it already read to mark the holes nested there.
 
 ## Acceptance
 

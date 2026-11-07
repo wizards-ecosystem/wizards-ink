@@ -106,8 +106,8 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
 pub struct Parsed {
     pub tree: SyntaxTree,
     pub diagnostics: Vec<Diagnostic>,
-    /// The braces of holes read as code and found not to be an expression, with the holes nested in them;
-    /// the lexical complaints made inside are retracted ([ADR-0047]).
+    /// The braces, in order, of holes read as code and found not to be an expression, with every hole
+    /// nested in them; the lexical complaints made inside are retracted ([ADR-0047]).
     pub unparsed_holes: Vec<u32>,
 }
 
@@ -656,11 +656,18 @@ pub(crate) fn parse_with(
         "lossless syntax-tree invariant"
     );
     meter.nodes(1)?;
+    let mut unparsed_holes = parser.unparsed_holes;
+    let holes = u64::try_from(unparsed_holes.len()).map_err(|_| meter.overflow_error())?;
+    meter.sort(
+        holes,
+        holes.checked_mul(4).ok_or_else(|| meter.overflow_error())?,
+    )?;
+    unparsed_holes.sort_unstable();
     meter.poll()?;
     let parsed = Parsed {
         tree,
         diagnostics: parser.diagnostics,
-        unparsed_holes: parser.unparsed_holes,
+        unparsed_holes,
     };
     charge_kept_hole_diagnostics(lexed, &parsed, meter)?;
     Ok(parsed)

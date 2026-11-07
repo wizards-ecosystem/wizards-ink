@@ -297,6 +297,33 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
             diagnostics: held - 1,
             ..CompilerLimits::V1
         }));
+        // A parse given as the answer is charged for its own complaints, not its lexer's.
+        let parse = |diagnostics| {
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    diagnostics,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let answer = crate::syntax::parse_with_request(&request, source);
+            (answer, request.usage().diagnostics)
+        };
+        let (parsed, charged) = parse(CompilerLimits::V1.diagnostics);
+        let held = parsed.unwrap().diagnostics.len() as u64;
+        assert!(held != 0);
+        assert_eq!(charged, held);
+        assert!(parse(held).0.is_ok());
+        assert!(
+            parse(held - 1)
+                .0
+                .unwrap_err()
+                .is_limit_stop_under(CompilerLimits {
+                    diagnostics: held - 1,
+                    ..CompilerLimits::V1
+                })
+        );
     }
 }
 

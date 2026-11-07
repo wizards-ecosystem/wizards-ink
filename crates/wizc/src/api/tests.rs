@@ -556,6 +556,17 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
         ),
         (indented("{1 2$}"), true, true),
         (indented("{1 2}"), false, true),
+        // The nested hole was read before the outer one failed, and goes unparsed with it.
+        (
+            "fn main() {\n    let s = \"{\"{\"\\q\"}\" 2}\"\n}\n".to_string(),
+            true,
+            false,
+        ),
+        (
+            "fn main() {\n    let s = \"{\"{/* c */1}\" 2}\"\n}\n".to_string(),
+            true,
+            false,
+        ),
     ] {
         let request = CompilerRequest::new(CompilerProfile::default());
         let session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();
