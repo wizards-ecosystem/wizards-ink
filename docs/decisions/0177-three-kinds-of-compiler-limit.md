@@ -44,10 +44,12 @@ about.
    one is. `diagnostics` counts what one checked program's answer holds: each check a request runs
    starts that count at zero. A speculation, such as a checker transaction or a parser lookahead,
    is charged no answer limit, while its `work` and `storage` are charged as usual; what it keeps is
-   charged once no speculation encloses it. An editor's candidate check, made to plan a completion,
-   a fill or a rename, is a speculation. So is every attempt the REPL makes while it reads and
-   answers an entry, so the entry is charged once, for the diagnostics and bytes of the rejection it
-   gives. What an accepted entry prints, a panic report and an execution error come from running the
+   charged once no speculation encloses it. An editor query reads text it does not publish when it
+   checks a candidate to plan a completion, a fill or a rename, lexes the prefix before a position
+   or the head before a member access, or reads an unsaved edit for its imports; each of those is a
+   speculation, and an `impossible` prefix verdict is charged for the one diagnostic its argument
+   holds. Every attempt the REPL makes while it reads and answers an entry is a speculation too, so
+   the entry is charged once, for the diagnostics and bytes of the rejection it gives. What an accepted entry prints, a panic report and an execution error come from running the
    guest program after the compiler's answer is published; they are execution output, which no
    answer limit counts. A request that checks several versions or programs, as `wzi fix` does
    when it applies canonical names, counts each answer alone, and a reply that merges several
@@ -130,8 +132,10 @@ a request that checks twice counting each answer alone.
 module outside the entry's program, through a supplied program and through
 `check_modules_with_request`. `an_entry_is_charged_only_for_the_answer_it_gives` in
 `crates/wizc/src/repl/tests.rs` pins the REPL's discarded attempts and a committed checker transaction
-inside them charging no answer limit, and `a_probe_check_is_charged_no_diagnostics` in
-`crates/wizc/src/api/tests.rs` pins an editor's candidate check.
+inside them charging no answer limit. `an_editor_probe_is_charged_no_diagnostics` in
+`crates/wizc/src/api/tests.rs` pins a candidate check, a member access cold and repeated, and an
+edit's imports, and the prefix tests in `crates/wizc/src/api/prefix/tests.rs` pin each verdict
+charging exactly the diagnostics it holds.
 
 ## Rationale
 

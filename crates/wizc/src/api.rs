@@ -216,7 +216,8 @@ impl Session {
                 root: request.copy_shared_text(&self.role.root)?,
                 purpose: AnalysisPurpose::ImportDiscovery,
             };
-            let module = request.analyze_for_role(database, module_file, &role)?;
+            let module =
+                meter.speculate(|| request.analyze_for_role(database, module_file, &role))?;
             Ok(Some(project::local_imports(request, module.ast())?))
         })
     }

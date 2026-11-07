@@ -542,22 +542,52 @@ fn a_module_qualifier_is_exactly_two_segments() {
 }
 
 #[test]
-fn a_probe_check_is_charged_no_diagnostics() {
-    let source = "fn main() {\n    \n}\n";
+fn an_editor_probe_is_charged_no_diagnostics() {
+    let limited = || {
+        CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                diagnostics: 0,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    };
+    let source = "fn answer() -> Int {\n    \n}\n";
     let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
     let session = Session::from_modules(vec![module], 0).unwrap();
-    let request = CompilerRequest::new(
-        crate::compiler_control::CompilerLimits {
-            diagnostics: 0,
-            ..crate::compiler_control::CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
     // The probe writes a hole, which its check reports; the answer is the hole, not that diagnostic.
+    let request = limited();
     let offset = source.find("\n}").unwrap() as u32;
-    session
-        .hole_at_with_request(&request, "main.wzi", offset)
-        .unwrap();
+    assert!(
+        session
+            .hole_at_with_request(&request, "main.wzi", offset)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(request.usage().diagnostics, 0);
+
+    // The head before a member access lexes a `no-semicolons`, cold and then from the session's store.
+    let source = "fn main() {\n    let a = 1;\n    a.\n}\n";
+    let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    let session = Session::from_modules(vec![module], 0).unwrap();
+    let offset = (source.find("a.\n").unwrap() + 2) as u32;
+    for _ in 0..2 {
+        let request = limited();
+        session
+            .members_with_request(&request, "main.wzi", offset)
+            .unwrap();
+        assert_eq!(request.usage().diagnostics, 0);
+    }
+
+    // An edit's imports are read from a source that is not yet published, and the answer is its imports.
+    let request = limited();
+    let edited = "import a;\nfn main() {}\n";
+    assert_eq!(
+        session
+            .local_imports_after_edit_with_request(&request, "main.wzi", edited)
+            .unwrap(),
+        Some(vec!["a".to_string()])
+    );
     assert_eq!(request.usage().diagnostics, 0);
 }

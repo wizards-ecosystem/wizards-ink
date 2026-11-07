@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
     PrepaidTextBuffer, admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
     push_admitting_shell, reserve_vec, retire_collection, retire_owned_text, retire_text, text_eq,
 };
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest};
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest, CompilerUsage};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};
 use crate::project::ModuleData;
 use crate::span::Span;
@@ -306,9 +306,16 @@ impl Session {
         }
         let module = &self.modules[index];
         let prefix = &module.source[..offset as usize];
-        let lexed = crate::syntax::lex_with_request(request, prefix)?;
+        let lexed = request
+            .control()
+            .speculate(|| crate::syntax::lex_with_request(request, prefix))?;
         let decided = (|| {
             if let Some(argument) = self.lexical_argument(request, index, &lexed)? {
+                // The prefix is lexed as a speculation; the one diagnostic the answer holds is charged here.
+                request.control().charge(CompilerUsage {
+                    diagnostics: 1,
+                    ..CompilerUsage::default()
+                })?;
                 return Ok(Decision {
                     verdict: PrefixVerdict::Impossible,
                     witness: None,

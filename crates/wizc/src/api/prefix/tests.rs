@@ -19,6 +19,11 @@ fn ask(session: &Session, offset: usize) -> PrefixTypability {
         .prefix_typability_with_request(&request, "main.wzi", offset as u32, 0)
         .unwrap()
         .unwrap();
+    // The answer holds a diagnostic only in its argument, and that is all it is charged.
+    assert_eq!(
+        request.usage().diagnostics,
+        u64::from(answer.argument.is_some())
+    );
     request.try_publish().unwrap();
     answer
 }
@@ -109,6 +114,15 @@ fn a_dangling_operand_and_open_blocks_close_with_a_literal() {
     assert_eq!(answer.witness.as_deref(), Some(" 0\n\n}"));
     assert_eq!(answer.scope.revision, 0);
     assert_eq!(answer.scope.offset as usize, after(source, "x + "));
+
+    let source = "fn main() uses io {\n    print(\"a\")\n}\n";
+    let answer = ask(&self::session(source), after(source, "print(\"a"));
+    assert_eq!(
+        answer.verdict,
+        PrefixVerdict::Possible,
+        "{:?}",
+        answer.reason
+    );
 }
 
 #[test]
@@ -127,9 +141,9 @@ fn an_unused_prefix_binding_is_used_by_the_witness() {
 
 #[test]
 fn a_semicolon_before_the_last_newline_is_a_sound_negative() {
-    let source = "fn main() {\n    let count = 3;\n    let _ = count\n}\n";
+    let source = "fn main() {\n    let count = 3;\n    let more = count;\n    let _ = more\n}\n";
     let session = session(source);
-    let answer = ask(&session, after(source, "let count = 3;\n"));
+    let answer = ask(&session, after(source, "let more = count;\n"));
     assert_eq!(answer.verdict, PrefixVerdict::Impossible);
     let argument = answer.argument.unwrap();
     assert_eq!(argument.diagnostic.diagnostic.code, "no-semicolons");
