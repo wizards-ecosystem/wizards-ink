@@ -38,7 +38,7 @@ fn program() -> (Vec<ModuleData>, Checked) {
         Diagnostic::error("retracted", Span::new(5, 9), "hidden"),
         diagnostic,
     ];
-    Arc::make_mut(&mut modules[0].lexed).holes = vec![Some(5), None];
+    Arc::make_mut(&mut modules[0].lexed).holes = vec![(0, 5)];
     Arc::make_mut(&mut modules[0].parsed).unparsed_holes = vec![5];
     for (index, code) in [(0, "suppressed-lower"), (1, "a-lower")] {
         modules[index].lowered = Arc::new(crate::lower::Lowered {

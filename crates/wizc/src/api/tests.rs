@@ -567,6 +567,13 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
             true,
             false,
         ),
+        // `[` raises the hole's nesting, so its `}` stays inside and the hole runs to the end: both complaints
+        // are made in that one unparsed hole and go with it.
+        (
+            "fn main() {\n    let s = \"{[: 1} {\"\\q\"}\" + \"{\"x\n}\n".to_string(),
+            true,
+            false,
+        ),
     ] {
         let request = CompilerRequest::new(CompilerProfile::default());
         let session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();

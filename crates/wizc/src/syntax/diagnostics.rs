@@ -123,13 +123,10 @@ pub(crate) fn kept_in_holes(
     lexed: &Lexed,
     parsed: &Parsed,
 ) -> Result<usize, CompilerError> {
-    if !lexed.holes.iter().any(Option::is_some) {
-        return Ok(0);
-    }
     let mut count = 0usize;
-    for (index, hole) in lexed.holes.iter().enumerate() {
+    for &(_, brace) in &lexed.holes {
         budget.work(1)?;
-        if hole.is_some() && !retracted(lexed, index, parsed, |work| budget.work(work))? {
+        if !unparsed(brace, parsed, |work| budget.work(work))? {
             count = count
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
@@ -145,12 +142,30 @@ fn retracted<E>(
     parsed: &Parsed,
     mut work: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
-    let Some(brace) = lexed.holes.get(index).copied().flatten() else {
+    if lexed.holes.is_empty() {
+        return Ok(false);
+    }
+    work(search_work(lexed.holes.len()))?;
+    let Ok(found) = lexed
+        .holes
+        .binary_search_by_key(&index, |&(made, _)| made as usize)
+    else {
         return Ok(false);
     };
-    let holes = &parsed.unparsed_holes;
-    work(u64::from(usize::BITS - holes.len().leading_zeros()) + 1)?;
-    Ok(holes.binary_search(&brace).is_ok())
+    unparsed(lexed.holes[found].1, parsed, work)
+}
+
+fn unparsed<E>(
+    brace: u32,
+    parsed: &Parsed,
+    mut work: impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    work(search_work(parsed.unparsed_holes.len()))?;
+    Ok(parsed.unparsed_holes.binary_search(&brace).is_ok())
+}
+
+fn search_work(len: usize) -> u64 {
+    u64::from(usize::BITS - len.leading_zeros()) + 1
 }
 
 #[cfg(test)]

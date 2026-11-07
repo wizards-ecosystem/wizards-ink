@@ -49,23 +49,23 @@ about.
    its lowering's when its syntax shows none, then its table. Its phases charge that same set as
    they run: the lexer's complaints inside an interpolation hole are a speculation charged when the
    parser keeps the hole, and lowering's are a speculation when the syntax shows any, so a cold
-   check whose answer fits the limit runs to completion. A complaint is retracted by the hole it was
-   made in, as the lexer records it, when that hole is not parsed. A lexing or a lowering given as
-   the answer is made as a speculation and charged for the diagnostics it holds. A speculation, such
-   as a checker transaction or a parser lookahead, is charged no answer limit, while its `work` and
-   `storage` are charged as usual; what it keeps is charged once no speculation encloses it. An
-   editor query reads text it does not publish when it checks a candidate to plan a completion, a
-   fill or a rename, lexes the prefix before a position or the head before a member access, or reads
-   an unsaved edit for its imports; each of those is a speculation, and an `impossible` prefix
-   verdict is charged for the one diagnostic its argument holds. Every attempt the REPL makes while
-   it reads and answers an entry is a speculation too, so the entry is charged once, for the
-   diagnostics and bytes of the rejection it gives. What an accepted entry prints, a panic report
-   and an execution error come from running the guest program after the compiler's answer is
-   published; they are execution output, which no answer limit counts. A request that checks several
-   versions or programs, as `wzi fix` does when it applies canonical names, counts each answer
-   alone, and so does an authority transition for each version it returns. A reply that merges
-   several answers, as an editor's diagnostics after an edit to a shared module do or an authority
-   transition's two versions, is bounded by `answer_bytes`.
+   check whose answer fits the limit runs to completion. A complaint is retracted when the hole the
+   lexer records it was made in, or any hole enclosing that one, is not parsed. A lexing, a parse or
+   a lowering given as the answer is made as a speculation and charged for the diagnostics it holds.
+   A speculation, such as a checker transaction or a parser lookahead, is charged no answer limit,
+   while its `work` and `storage` are charged as usual; what it keeps is charged once no speculation
+   encloses it. An editor query reads text it does not publish when it checks a candidate to plan a
+   completion, a fill or a rename, lexes the prefix before a position or the head before a member
+   access, or reads an unsaved edit for its imports; each of those is a speculation, and an
+   `impossible` prefix verdict is charged for the one diagnostic its argument holds. Every attempt
+   the REPL makes while it reads and answers an entry is a speculation too, so the entry is charged
+   once, for the diagnostics and bytes of the rejection it gives. What an accepted entry prints, a
+   panic report and an execution error come from running the guest program after the compiler's
+   answer is published; they are execution output, which no answer limit counts. A request that
+   checks several versions or programs, as `wzi fix` does when it applies canonical names, counts
+   each answer alone, and so does an authority transition for each version it returns. A reply that
+   merges several answers, as an editor's diagnostics after an edit to a shared module do or an
+   authority transition's two versions, is bounded by `answer_bytes`.
 3. **Request limits protect the host:** `work`, `storage`, `operation_source_bytes`, `program_targets`,
    cancellation and allocation failure. They measure what this request really does: a program has
    one target, so `program_targets` counts the distinct programs one request admits. They are never verdicts and are
@@ -121,11 +121,13 @@ Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program
 The accounting version stays 1: it names the units a bill is counted in, not the bill's values,
 which have moved with the checker under it since it was introduced. A check's `work` does move here:
 a check on a hit or a miss also pays for counting the diagnostics its answer shows, one unit per
-module, one for its frontend and one for each diagnostic it walks, plus, for each complaint made
-inside a hole, a binary search of the unparsed holes' braces that the parse sorts once, and no
-whole-check bill is replayed. A parse whose lexer made complaints inside holes walks them once more
-at that cost, to charge those its kept holes hold, and an unparsed hole walks back over the part of
-it already read to mark the holes nested there.
+module, one for its frontend and one for each diagnostic it walks, and no whole-check bill is
+replayed. When its lexer made complaints inside holes, each lexical complaint it walks also pays
+floor(log2 k) + 2 units to find whether it was made in a hole, among the k made there, and one made
+there pays floor(log2 n) + 2 more to find its hole among the n unparsed ones, which the parse sorts
+once. A parse with complaints made inside holes walks those once more at one unit each plus that
+search, to charge the ones its kept holes hold, and an unparsed hole pays one unit and a recorded
+brace for each hole read inside it that no inner unparsed hole already took.
 
 ## Acceptance
 

@@ -37,6 +37,8 @@ fn cursor_fixture<'source, 'meter, 'db>(
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
+        entered_holes: Vec::new(),
+        entered_capacity: 0,
         newlines_significant: true,
         depth: 0,
         depth_refusals: 0,

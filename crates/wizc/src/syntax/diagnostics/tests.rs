@@ -44,11 +44,12 @@ fn fixture(
 ) -> (Lexed, Parsed) {
     let holes = lexical
         .iter()
-        .map(|diagnostic| {
+        .enumerate()
+        .filter_map(|(index, diagnostic)| {
             unparsed_holes
                 .iter()
                 .find(|hole| diagnostic.span.start >= hole.start && diagnostic.span.end <= hole.end)
-                .map(|hole| hole.start)
+                .map(|hole| (index as u32, hole.start))
         })
         .collect();
     let mut unparsed_holes: Vec<u32> = unparsed_holes.into_iter().map(|hole| hole.start).collect();
@@ -113,6 +114,15 @@ fn rejected_hole_diagnostics_end_before_the_following_statement() {
     .unwrap();
     visited.sort_unstable();
     assert_eq!(visited, ["no-semicolons", "unparsed-hole"]);
+
+    // A hole that fails inside a hole that fails is marked once, though both went unparsed.
+    let source = "fn f() {\nlet s = \"{\"{x y}\" y}\"\n}\n";
+    let parsed = crate::syntax::parse(source).unwrap();
+    let braces: Vec<u32> = source
+        .match_indices("\"{")
+        .map(|(at, _)| at as u32 + 1)
+        .collect();
+    assert_eq!(parsed.unparsed_holes, braces);
 }
 
 #[test]

@@ -148,6 +148,9 @@ struct Parser<'source, 'meter, 'db> {
     diagnostics: Vec<Diagnostic>,
     diagnostic_capacity: u64,
     unparsed_holes: Vec<u32>,
+    /// The braces of holes read so far that no unparsed hole has yet taken.
+    entered_holes: Vec<u32>,
+    entered_capacity: u64,
     hole_capacity: u64,
     newlines_significant: bool,
     depth: u32,
@@ -494,10 +497,18 @@ impl<'source> Parser<'source, '_, '_> {
             matches!(kind, T::RParen | T::RBracket | T::RBrace) || (angles && kind == T::Gt)
         };
         let mut open = 0u32;
+        let mut holes = 0u32;
         while !self.at_eof()? {
             let kind = self.nth(0)?;
             if matches!(kind, T::HoleRejected | T::StringRejected) {
                 return Ok(());
+            }
+            // The close of a hole this is read in belongs to that hole.
+            match kind {
+                T::HoleClose if holes == 0 => return Ok(()),
+                T::HoleClose => holes -= 1,
+                T::HoleOpen => holes += 1,
+                _ => {}
             }
             if opens(kind) {
                 open += 1;
@@ -643,6 +654,8 @@ pub(crate) fn parse_with(
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
+        entered_holes: Vec::new(),
+        entered_capacity: 0,
         newlines_significant: true,
         depth: 0,
         depth_refusals: 0,

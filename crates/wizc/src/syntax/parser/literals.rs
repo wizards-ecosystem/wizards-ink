@@ -38,6 +38,7 @@ pub(super) enum Frame {
         brace: Span,
         saved_newlines: bool,
         diagnostics_kept: usize,
+        entered: usize,
     },
 }
 
@@ -96,7 +97,11 @@ impl Parser<'_, '_, '_> {
                 brace,
                 saved_newlines,
                 diagnostics_kept,
-            } => self.hole_end(mark, brace, saved_newlines, diagnostics_kept, work)?,
+                entered,
+            } => {
+                let kept = (diagnostics_kept, entered);
+                self.hole_end(mark, brace, saved_newlines, kept, work)?;
+            }
         }
         Ok(())
     }
@@ -314,6 +319,14 @@ impl Parser<'_, '_, '_> {
                 let saved_newlines = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 let diagnostics_kept = self.diagnostics.len();
+                let entered = self.entered_holes.len();
+                let required = next_len(self.meter, entered)?;
+                self.meter.reserve_vec(
+                    &mut self.entered_holes,
+                    &mut self.entered_capacity,
+                    required,
+                )?;
+                self.entered_holes.push(brace.start);
                 self.meter.enter_speculation();
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
@@ -322,6 +335,7 @@ impl Parser<'_, '_, '_> {
                         brace,
                         saved_newlines,
                         diagnostics_kept,
+                        entered,
                     }),
                     Step::Literal(Frame::StringAfterHole { mark, rejected }),
                 ])?;
@@ -370,7 +384,7 @@ impl Parser<'_, '_, '_> {
         mark: MarkOpened,
         brace: Span,
         saved_newlines: bool,
-        diagnostics_kept: usize,
+        (diagnostics_kept, entered): (usize, usize),
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         let formatted = self.at(T::FormatSpec)?;
@@ -381,7 +395,7 @@ impl Parser<'_, '_, '_> {
         let unparsed = rejected && !(formatted && self.at(T::HoleRejected)?);
         self.meter.leave_speculation();
         if unparsed {
-            self.unparsed_hole(brace, diagnostics_kept)?;
+            self.unparsed_hole(brace, diagnostics_kept, entered)?;
         } else {
             self.charge_kept_diagnostics(diagnostics_kept)?;
         }
@@ -408,9 +422,14 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         let mut depth = 1usize;
         let mut braces = 0usize;
+        let mut holes = 0usize;
         while !self.at_eof()? {
             match self.nth(0)? {
                 T::HoleRejected | T::StringRejected => break,
+                // The close of the hole this map is read in belongs to that hole.
+                T::HoleClose if holes == 0 => break,
+                T::HoleClose => holes -= 1,
+                T::HoleOpen => holes += 1,
                 T::LBracket | T::LParen => depth += 1,
                 T::LBrace => braces += 1,
                 T::RBracket | T::RParen if depth == 1 => break,
@@ -424,22 +443,22 @@ impl Parser<'_, '_, '_> {
         self.end_delimited(delimited, T::RBracket, MapExpr, work)
     }
 
-    fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
+    fn unparsed_hole(
+        &mut self,
+        brace: Span,
+        diagnostics_kept: usize,
+        entered: usize,
+    ) -> Result<(), CompilerError> {
         self.discard_diagnostics(diagnostics_kept)?;
         let first_unparsed = self.unparsed_holes.len();
-        // Every hole opened inside this one goes unparsed with it, in the part already read as in the rest.
-        let mut at = self.position;
-        while at > 0 {
-            at -= 1;
-            self.meter.work(1)?;
-            let token = self.lexed.tokens[self.significant[at]];
-            if token.span.start <= brace.start {
-                break;
-            }
-            if token.kind == T::HoleOpen {
-                self.record_unparsed(token.span.start)?;
-            }
+        // Every hole opened inside this one goes unparsed with it: those already read are still entered, and
+        // an inner hole that went unparsed itself took its own off.
+        for index in entered..self.entered_holes.len() {
+            let nested = self.entered_holes[index];
+            self.record_unparsed(nested)?;
         }
+        self.meter.work(1)?;
+        self.entered_holes.truncate(entered);
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {
@@ -475,9 +494,7 @@ impl Parser<'_, '_, '_> {
             Applicability::MaybeIncorrect,
         )?;
         self.push_diagnostic(diagnostic)?;
-        if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
-            self.record_unparsed(brace.start)?;
-        } else {
+        if !(self.at(T::HoleClose)? || self.at(T::HoleRejected)?) {
             self.meter.work(1)?;
             self.unparsed_holes.truncate(first_unparsed);
         }

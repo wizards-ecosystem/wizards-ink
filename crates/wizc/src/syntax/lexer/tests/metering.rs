@@ -250,7 +250,7 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
         // A complaint made inside a hole is the parser's to charge, so lexing charges only the others.
         assert_eq!(
             usage.diagnostics,
-            lexed.holes.iter().filter(|hole| hole.is_none()).count() as u64
+            (lexed.diagnostics.len() - lexed.holes.len()) as u64
         );
         let mut boundaries = vec![
             (usage.work, usage.storage, usage.diagnostics, true),

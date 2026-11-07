@@ -1,5 +1,6 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::next_len;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
@@ -9,8 +10,9 @@ use crate::syntax::token::{Token, TokenKind, keyword};
 pub struct Lexed {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,
-    /// For each diagnostic, the brace of the interpolation hole it was made in: an unparsed hole retracts it.
-    pub holes: Vec<Option<u32>>,
+    /// Each diagnostic made inside an interpolation hole, by its index, with the brace of the innermost
+    /// hole open when it was made: an unparsed hole retracts it.
+    pub holes: Vec<(u32, u32)>,
 }
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
@@ -50,7 +52,7 @@ struct Lexer<'source, 'meter, 'db> {
     position: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
-    holes: Vec<Option<u32>>,
+    holes: Vec<(u32, u32)>,
     hole_capacity: u64,
     stack: Vec<Frame>,
 }
@@ -1088,9 +1090,14 @@ impl<'source> Lexer<'source, '_, '_> {
             &mut self.diagnostic_capacity,
             required,
         )?;
-        self.meter
-            .reserve_vec(&mut self.holes, &mut self.hole_capacity, required)?;
-        self.holes.push(self.hole());
+        if let Some(brace) = self.hole() {
+            let index =
+                u32::try_from(self.diagnostics.len()).map_err(|_| self.meter.overflow_error())?;
+            let made = next_len(self.meter, self.holes.len())?;
+            self.meter
+                .reserve_vec(&mut self.holes, &mut self.hole_capacity, made)?;
+            self.holes.push((index, brace));
+        }
         self.diagnostics.push(diagnostic);
         Ok(())
     }
