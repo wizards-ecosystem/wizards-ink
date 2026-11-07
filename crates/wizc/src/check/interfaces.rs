@@ -55,7 +55,7 @@ fn show<T: Describe>(value: T) -> String {
     value.describe()
 }
 
-fn all<T: Describe + Copy>(values: List<T>) -> String {
+fn all<T: Describe>(values: List<T>) -> String {
     values.map(fn(value) { show(Pair(first: value, second: value)) }).join(\", \")
 }
 
@@ -102,7 +102,7 @@ fn show<T: Shown<String>>(value: T) -> String {
     value.shown(\"\")
 }
 
-fn wrap<T: Shown<String> + Copy>(value: T) -> String {
+fn wrap<T: Shown<String>>(value: T) -> String {
     show(Pair(first: value, second: value))
 }
 ";
@@ -656,7 +656,7 @@ fn an_interface_bound_goes_where_a_call_can_go_through_it() {
 #[test]
 fn a_call_on_a_bounded_parameter_reaches_the_requirement() {
     let source = with_describe(
-        "fn twice<T: Describe + Copy>(value: T) -> String {
+        "fn twice<T: Describe>(value: T) -> String {
     \"{value.describe()} {describe(value)} {describe(value: value)}\"
 }
 ",
@@ -979,7 +979,7 @@ conform Point to Describe {{
     }}
 }}
 
-conform List<T: Copy> to Pick<T> {{
+conform List<T> to Pick<T> {{
     fn pick(items: List<T>, index: Int) -> T {{
         items[index]
     }}
@@ -1141,7 +1141,7 @@ resource Holder<T> {
     value: T
 }
 
-fn close<T: Describe>(holder: Holder<T>) uses io {
+fn close<resource T: Describe>(holder: Holder<T>) uses io {
     match holder {
         Holder(value: value) => print(\"closing {value.describe()}\")
     }
@@ -1166,7 +1166,7 @@ resource Holder<T> {
     value: T
 }
 
-conform Holder<T: Describe> to Closer {
+conform Holder<resource T: Describe> to Closer {
     fn close(holder: Holder<T>) uses io {
         match holder {
             Holder(value: value) => print(\"closing {value.describe()}\")

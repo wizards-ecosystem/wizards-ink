@@ -23,7 +23,7 @@ fn area(x: Int) -> Int {
     }
 }
 
-fn unwrap_or<T: Copy>(o: T?, fallback: T) -> T {
+fn unwrap_or<T>(o: T?, fallback: T) -> T {
     match o {
         Some(v) => v
         None => fallback

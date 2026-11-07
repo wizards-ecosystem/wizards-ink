@@ -222,19 +222,6 @@ fn runs_everywhere(
     }
 }
 
-/// How many calls enter a Copy body once a program is checked and compiled.
-fn copy_calls(body: &str) -> usize {
-    let source = format!("{LEDGER}{body}");
-    let modules = modules(source);
-    let checked = project::check_modules(&modules, 0).unwrap();
-    let program = vm::compile(&checked, &units(&modules)).unwrap();
-    program
-        .bodies()
-        .iter()
-        .map(|body| body.copy_calls.len())
-        .sum()
-}
-
 fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {
     let modules = modules(source.to_string());
     let checked = project::check_modules(&modules, 0).unwrap();
@@ -1553,19 +1540,19 @@ fn tuple_assignment_preserves_linear_ownership() {
 }
 
 #[test]
-fn unbounded_generics_move_once_and_copy_is_an_explicit_bound() {
+fn resource_generics_move_once_and_plain_generics_copy() {
     assert_eq!(
         codes(include_str!(
-            "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-01.wzi"
+            "fixtures/embedded/programs/resources/resource_generics_move_once_and_plain_generics_copy-01.wzi"
         )),
         vec!["use-after-move"]
     );
     clean(include_str!(
-        "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-02.wzi"
+        "fixtures/embedded/programs/resources/resource_generics_move_once_and_plain_generics_copy-02.wzi"
     ));
     assert_eq!(
         output(include_str!(
-            "fixtures/embedded/programs/resources/unbounded_generics_move_once_and_copy_is_an_explicit_bound-03.wzi"
+            "fixtures/embedded/programs/resources/resource_generics_move_once_and_plain_generics_copy-03.wzi"
         )),
         "closed generic\n"
     );
@@ -2365,20 +2352,17 @@ fn generic_calls_close_resource_lists_once() {
     let ordinary = include_str!(
         "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-01.wzi"
     );
-    assert!(copy_calls(ordinary) > 0);
     assert_eq!(
         output(ordinary),
-        "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
-         closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n"
+        "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed wrapped\n\
+         closure 1\nclosed relayed\n"
     );
     let closures_and_defaults = include_str!(
         "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
     );
-    assert!(copy_calls(closures_and_defaults) > 0);
     assert_eq!(
         output(closures_and_defaults),
-        "names 1 2 3\nclosed second\nclosed first\nledgers 1\nclosed extra\nclosed kept\n\
-         padded 2\nclosed alone\ndefaulted 1\n"
+        "names 1 2 3\nclosed extra\nclosed kept\npadded 2\nclosed alone\ndefaulted 1\n"
     );
     for (source, expected) in [
         (
@@ -2406,7 +2390,6 @@ fn generic_calls_close_resource_lists_once() {
             "names 1\nclosed second\nclosed first\nclosed held\n",
         ),
     ] {
-        assert!(copy_calls(source) > 0);
         let (output, panic) = both_outputs(source);
         assert_eq!(output, expected);
         assert!(panic.starts_with("panic: too many"), "{panic}");
@@ -2442,7 +2425,6 @@ fn generic_calls_close_resource_lists_once() {
             "closed held\n",
         ),
     ] {
-        assert!(copy_calls(source) > 0);
         let (output, panic) = both_outputs_with_profile(source, Some(profile));
         assert_eq!(output, expected);
         assert!(
@@ -2453,23 +2435,22 @@ fn generic_calls_close_resource_lists_once() {
 }
 
 #[test]
-fn cancellation_closes_resources_around_a_copy_frame() {
+fn cancellation_closes_resources_around_a_generic_frame() {
     for source in [
         include_str!(
-            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-01.wzi"
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_generic_frame-01.wzi"
         ),
         include_str!(
-            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_copy_frame-02.wzi"
+            "fixtures/embedded/programs/resources/cancellation_closes_resources_around_a_generic_frame-02.wzi"
         ),
     ] {
-        assert!(copy_calls(source) > 0);
         let (output, panic) = vm_output(source);
         assert_eq!(output, "closed held second\nclosed held first\n");
         assert!(panic.starts_with("panic: child failed\n"), "{panic}");
     }
 }
 
-/// A shared `List<String>` through an unbounded generic function and prelude `slice`, on both backends.
+/// A shared `List<String>` through a copyable generic function and a slice, on both backends.
 #[test]
 fn copy_instantiations_share_their_list_through_generic_calls() {
     let template = include_str!(

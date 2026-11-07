@@ -121,7 +121,6 @@ pub(crate) fn observe<'modules>(
             &checked.module_tables,
             definition,
             Some(offset),
-            None,
         )?;
         retire::finish(budget, module_plan, Ok(()))?;
         Ok(observed)

@@ -2,7 +2,7 @@ use crate::ast::{self, ExprId, ExprKind};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{
-    Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
+    self, Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
 use crate::check::types::materialize::Controlled;
@@ -638,6 +638,14 @@ impl Context<'_> {
         };
         let shown = display_prepaid_in(ty, &named, self.budget)?;
         let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
+        if wanted == Trait::Copy {
+            let diagnostic = shown.retire_in(self.budget, |shown| {
+                blamed.retire_in(self.budget, |blamed| {
+                    self.takes_copyable(why, shown, blamed, &culprit, span)
+                })
+            })?;
+            return self.append(diagnostics, diagnostic);
+        }
         let diagnostic = shown.retire_in(self.budget, |shown| {
             blamed.retire_in(self.budget, |blamed| {
                 let detail = match culprit {
@@ -677,6 +685,47 @@ impl Context<'_> {
         self.append(diagnostics, diagnostic)?;
 
         Ok(())
+    }
+
+    fn takes_copyable(
+        &self,
+        why: &str,
+        shown: &str,
+        blamed: &str,
+        culprit: &Ty,
+        span: Span,
+    ) -> Result<Transferred<Diagnostic>, CompilerError> {
+        let detail = match culprit {
+            Ty::Param(_) if shown == blamed => {
+                format_text(self.budget, format_args!("`{blamed}` is marked `resource`"))?
+            }
+            Ty::Param(_) => format_text(
+                self.budget,
+                format_args!("`{shown}` holds `{blamed}`, which is marked `resource`"),
+            )?,
+            _ if shown == blamed => {
+                format_text(self.budget, format_args!("`{blamed}` is a resource"))?
+            }
+            _ => format_text(
+                self.budget,
+                format_args!("`{shown}` holds the resource `{blamed}`"),
+            )?,
+        };
+        let mut diagnostic = retire::prepare_diagnostic(
+            self.budget,
+            Severity::Error,
+            "copyable-type-argument",
+            span,
+        )?
+        .create(format_args!("{why}, and {detail}"))?;
+        retire::push_lone_fixit(
+            self.budget,
+            &mut diagnostic,
+            format_args!(
+                "a function whose body uses each value exactly once can take it: its author writes `<resource T>`"
+            ),
+        )?;
+        Ok(diagnostic)
     }
 
     fn interface_requirement(
@@ -1327,14 +1376,17 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         for (arg, wanted) in args.iter().zip(bounds) {
             self.budget.work(1)?;
-            for &wanted in wanted {
+            for &bound in wanted {
                 self.budget.work(1)?;
-                self.require(
-                    arg,
-                    wanted,
-                    span,
-                    format_text(self.budget, format_args!("`{what}` needs it"))?,
-                )?;
+                if bound == Trait::Copy && wanted.implies_copy() {
+                    continue;
+                }
+                let why = if bound == Trait::Copy {
+                    format_text(self.budget, format_args!("`{what}` takes copyable values"))?
+                } else {
+                    format_text(self.budget, format_args!("`{what}` needs it"))?
+                };
+                self.require(arg, bound, span, why)?;
             }
         }
         Ok(())

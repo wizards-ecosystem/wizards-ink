@@ -27,7 +27,7 @@ fn show<T: Describe>(value: T) -> String {
     value.describe()
 }
 
-fn twice<T: Describe + Copy>(value: T) -> String {
+fn twice<T: Describe>(value: T) -> String {
     show(Pair(a: value, b: value))
 }
 

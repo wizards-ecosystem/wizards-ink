@@ -1,0 +1,3 @@
+fn first<resource T>(xs: List<T>) -> List<T> {
+    xs[0..1]
+}

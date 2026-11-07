@@ -14,11 +14,11 @@ regenerated and reviewed.
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none |
 | `prelude` | `Channel` | `type Channel<T: Transfer>` | type | none | none |
 | `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none |
-| `prelude` | `Deque` | `fn Deque<T>() -> Deque<T>` | primitive | none | none |
+| `prelude` | `Deque` | `fn Deque<resource T>() -> Deque<T>` | primitive | none | none |
 | `prelude` | `Deque` | `type Deque<T>` | type | none | none |
-| `prelude` | `Desc` | `fn Desc<T>(T) -> Desc<T>` | variant | none | none |
+| `prelude` | `Desc` | `fn Desc<resource T>(T) -> Desc<T>` | variant | none | none |
 | `prelude` | `Desc` | `type Desc<T>` | type | none | none |
-| `prelude` | `Err` | `fn Err<T, U>(U) -> Result<T, U>` | variant | none | none |
+| `prelude` | `Err` | `fn Err<resource T, resource U>(U) -> Result<T, U>` | variant | none | none |
 | `prelude` | `Float` | `fn Float(Float32) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Float64) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Int) -> Float` | primitive | none | none |
@@ -97,19 +97,19 @@ regenerated and reviewed.
 | `prelude` | `Int8` | `fn Int8(Uint8) -> Int8` | primitive | none | none |
 | `prelude` | `Int8` | `type Int8` | type | none | none |
 | `prelude` | `Iterator` | `interface Iterator<Item> { fn next(inout Self) -> Option<Item> }` | interface | none | none |
-| `prelude` | `List` | `fn List<T>() -> List<T>` | primitive | none | none |
+| `prelude` | `List` | `fn List<resource T>() -> List<T>` | primitive | none | none |
 | `prelude` | `List` | `type List<T>` | type | none | none |
-| `prelude` | `Map` | `fn Map<T: Hash + Copy, U>() -> Map<T, U>` | primitive | none | none |
-| `prelude` | `Map` | `type Map<K: Hash + Copy, V>` | type | none | none |
+| `prelude` | `Map` | `fn Map<T: Hash, resource U>() -> Map<T, U>` | primitive | none | none |
+| `prelude` | `Map` | `type Map<K: Hash, V>` | type | none | none |
 | `prelude` | `None` | `None<T>: Option<T>` | variant | none | none |
-| `prelude` | `Ok` | `fn Ok<T, U>(T) -> Result<T, U>` | variant | none | none |
+| `prelude` | `Ok` | `fn Ok<resource T, resource U>(T) -> Result<T, U>` | variant | none | none |
 | `prelude` | `Option` | `type Option<T>` | type | none | none |
 | `prelude` | `ParseError` | `type ParseError` | type | none | none |
 | `prelude` | `Range` | `type Range` | type | none | none |
 | `prelude` | `Result` | `type Result<T, E>` | type | none | none |
-| `prelude` | `Set` | `fn Set<T: Hash + Copy>() -> Set<T>` | primitive | none | none |
-| `prelude` | `Set` | `type Set<T: Hash + Copy>` | type | none | none |
-| `prelude` | `Some` | `fn Some<T>(T) -> Option<T>` | variant | none | none |
+| `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
+| `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
+| `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
 | `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none |
 | `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none |
@@ -174,13 +174,13 @@ regenerated and reviewed.
 | `prelude` | `abs` | `fn abs(Int16) -> Int16` | primitive | none | none |
 | `prelude` | `abs` | `fn abs(Int32) -> Int32` | primitive | none | none |
 | `prelude` | `abs` | `fn abs(Int8) -> Int8` | primitive | none | none |
-| `prelude` | `add` | `fn add<T: Hash + Copy>(inout Set<T>, T) -> ()` | primitive | none | none |
-| `prelude` | `all` | `fn all<T: Copy>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
-| `prelude` | `any` | `fn any<T: Copy>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
-| `prelude` | `back` | `fn back<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `add` | `fn add<T: Hash>(inout Set<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `all` | `fn all<T>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
+| `prelude` | `any` | `fn any<T>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
+| `prelude` | `back` | `fn back<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `byte_count` | `fn byte_count(String) -> Int` | primitive | none | none |
 | `prelude` | `byte_slice` | `fn byte_slice(String, Range) -> String` | primitive | none | none |
-| `prelude` | `channel` | `fn channel<T: Transfer>(Int) -> Channel<T>` | primitive | none | state |
+| `prelude` | `channel` | `fn channel<resource T: Transfer>(Int) -> Channel<T>` | primitive | none | state |
 | `prelude` | `character` | `fn character(Int) -> Option<String>` | primitive | none | none |
 | `prelude` | `chars` | `fn chars(String) -> List<String>` | primitive | none | none |
 | `prelude` | `checked_abs` | `fn checked_abs(Int) -> Option<Int>` | primitive | none | none |
@@ -371,15 +371,15 @@ regenerated and reviewed.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint16) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint32) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none |
-| `prelude` | `close` | `fn close<T>(Channel<T>) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
 | `prelude` | `concat` | `fn concat(Bytes, Bytes) -> Bytes` | primitive | none | none |
-| `prelude` | `concat` | `fn concat<T>(List<T>, List<T>) -> List<T>` | primitive | none | none |
+| `prelude` | `concat` | `fn concat<resource T>(List<T>, List<T>) -> List<T>` | primitive | none | none |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | none | none |
-| `prelude` | `contains` | `fn contains<T: Hash + Copy>(Set<T>, T) -> Bool` | primitive | none | none |
-| `prelude` | `contains_key` | `fn contains_key<T: Hash + Copy, U>(read Map<T, U>, T) -> Bool` | primitive | none | none |
-| `prelude` | `count` | `fn count<T: Copy>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback |
+| `prelude` | `contains` | `fn contains<T: Hash>(Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `contains_key` | `fn contains_key<T: Hash, resource U>(read Map<T, U>, T) -> Bool` | primitive | none | none |
+| `prelude` | `count` | `fn count<T>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback |
 | `prelude` | `count_ones` | `fn count_ones(Int) -> Int` | primitive | none | none |
 | `prelude` | `count_ones` | `fn count_ones(Int128) -> Int` | primitive | none | none |
 | `prelude` | `count_ones` | `fn count_ones(Int16) -> Int` | primitive | none | none |
@@ -391,43 +391,43 @@ regenerated and reviewed.
 | `prelude` | `count_ones` | `fn count_ones(Uint64) -> Int` | primitive | none | none |
 | `prelude` | `count_ones` | `fn count_ones(Uint8) -> Int` | primitive | none | none |
 | `prelude` | `decode_utf8` | `fn decode_utf8(Bytes) -> Result<String, Utf8Error>` | primitive | none | none |
-| `prelude` | `difference` | `fn difference<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
+| `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate |
-| `prelude` | `filled` | `fn filled<T: Copy>(Int, T) -> List<T>` | Wizzy | none | none |
-| `prelude` | `filter` | `fn filter<T: Copy>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | none | forwards callback |
-| `prelude` | `first_entry` | `fn first_entry<T: Hash + Copy, U: Copy>(Map<T, U>) -> Option<(T, U)>` | primitive | none | none |
-| `prelude` | `front` | `fn front<T: Copy>(Deque<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `filled` | `fn filled<T>(Int, T) -> List<T>` | Wizzy | none | none |
+| `prelude` | `filter` | `fn filter<T>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | none | forwards callback |
+| `prelude` | `first_entry` | `fn first_entry<T: Hash, U>(Map<T, U>) -> Option<(T, U)>` | primitive | none | none |
+| `prelude` | `front` | `fn front<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none |
-| `prelude` | `get` | `fn get<T: Copy>(List<T>, Int) -> Option<T>` | primitive | none | none |
+| `prelude` | `get` | `fn get<T>(List<T>, Int) -> Option<T>` | primitive | none | none |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none |
-| `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash + Copy, V: Copy>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
+| `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
 | `prelude` | `insertion_point` | `fn insertion_point<T: Ord>(List<T>, T) -> Int` | primitive | none | none |
-| `prelude` | `intersect` | `fn intersect<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
+| `prelude` | `intersect` | `fn intersect<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `is_ascii_alpha` | `fn is_ascii_alpha(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_alphanumeric` | `fn is_ascii_alphanumeric(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_digit` | `fn is_ascii_digit(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_space` | `fn is_ascii_space(String) -> Bool` | primitive | none | none |
-| `prelude` | `is_err` | `fn is_err<T, U>(read Result<T, U>) -> Bool` | primitive | none | none |
-| `prelude` | `is_none` | `fn is_none<T>(read Option<T>) -> Bool` | primitive | none | none |
-| `prelude` | `is_ok` | `fn is_ok<T, U>(read Result<T, U>) -> Bool` | primitive | none | none |
-| `prelude` | `is_some` | `fn is_some<T>(read Option<T>) -> Bool` | primitive | none | none |
+| `prelude` | `is_err` | `fn is_err<resource T, resource U>(read Result<T, U>) -> Bool` | primitive | none | none |
+| `prelude` | `is_none` | `fn is_none<resource T>(read Option<T>) -> Bool` | primitive | none | none |
+| `prelude` | `is_ok` | `fn is_ok<resource T, resource U>(read Result<T, U>) -> Bool` | primitive | none | none |
+| `prelude` | `is_some` | `fn is_some<resource T>(read Option<T>) -> Bool` | primitive | none | none |
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none |
-| `prelude` | `join` | `fn join<T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T |
-| `prelude` | `keys` | `fn keys<T: Hash + Copy, U>(read Map<T, U>) -> List<T>` | primitive | none | none |
-| `prelude` | `last` | `fn last<T: Copy>(List<T>) -> Option<T>` | Wizzy | none | none |
+| `prelude` | `join` | `fn join<resource T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T |
+| `prelude` | `keys` | `fn keys<T: Hash, resource U>(read Map<T, U>) -> List<T>` | primitive | none | none |
+| `prelude` | `last` | `fn last<T>(List<T>) -> Option<T>` | Wizzy | none | none |
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<T: Hash + Copy, U>(read Map<T, U>) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<T: Hash + Copy>(Set<T>) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<T>(Heap<T>) -> Int` | primitive | none | forwards cleanup T |
-| `prelude` | `len` | `fn len<T>(read Deque<T>) -> Int` | primitive | none | none |
-| `prelude` | `len` | `fn len<T>(read List<T>) -> Int` | primitive | none | none |
+| `prelude` | `len` | `fn len<T: Hash, resource U>(read Map<T, U>) -> Int` | primitive | none | none |
+| `prelude` | `len` | `fn len<T: Hash>(Set<T>) -> Int` | primitive | none | none |
+| `prelude` | `len` | `fn len<resource T>(Heap<T>) -> Int` | primitive | none | forwards cleanup T |
+| `prelude` | `len` | `fn len<resource T>(read Deque<T>) -> Int` | primitive | none | none |
+| `prelude` | `len` | `fn len<resource T>(read List<T>) -> Int` | primitive | none | none |
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none |
-| `prelude` | `map` | `fn map<T, U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup T + U |
-| `prelude` | `map` | `fn map<T, U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
+| `prelude` | `map` | `fn map<T, resource U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
+| `prelude` | `map` | `fn map<resource T, resource U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int128, Int128) -> Int128` | primitive | none | none |
@@ -439,7 +439,7 @@ regenerated and reviewed.
 | `prelude` | `max` | `fn max(Uint32, Uint32) -> Uint32` | primitive | none | none |
 | `prelude` | `max` | `fn max(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `prelude` | `max` | `fn max(Uint8, Uint8) -> Uint8` | primitive | none | none |
-| `prelude` | `max` | `fn max<T: Ord + Copy>(List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `max` | `fn max<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `min` | `fn min(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int128, Int128) -> Int128` | primitive | none | none |
@@ -451,51 +451,51 @@ regenerated and reviewed.
 | `prelude` | `min` | `fn min(Uint32, Uint32) -> Uint32` | primitive | none | none |
 | `prelude` | `min` | `fn min(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `prelude` | `min` | `fn min(Uint8, Uint8) -> Uint8` | primitive | none | none |
-| `prelude` | `min` | `fn min<T: Ord + Copy>(List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `min` | `fn min<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | none | none |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | none | none |
-| `prelude` | `peek` | `fn peek<T: Ord + Copy>(Heap<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `peek` | `fn peek<T: Ord>(Heap<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop` | `fn pop<T: Ord>(inout Heap<T>) -> Option<T>` | primitive | none | none |
-| `prelude` | `pop` | `fn pop<T>(inout List<T>) -> Option<T>` | primitive | none | none |
-| `prelude` | `pop_back` | `fn pop_back<T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
-| `prelude` | `pop_back_while` | `fn pop_back_while<T: Copy>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
-| `prelude` | `pop_front` | `fn pop_front<T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
-| `prelude` | `pop_front_while` | `fn pop_front_while<T: Copy>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
+| `prelude` | `pop` | `fn pop<resource T>(inout List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `pop_back` | `fn pop_back<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `pop_back_while` | `fn pop_back_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
+| `prelude` | `pop_front` | `fn pop_front<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `pop_front_while` | `fn pop_front_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state |
 | `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | none | none |
-| `prelude` | `push` | `fn push<T>(inout List<T>, T) -> ()` | primitive | none | none |
-| `prelude` | `push_back` | `fn push_back<T>(inout Deque<T>, T) -> ()` | primitive | none | none |
-| `prelude` | `push_front` | `fn push_front<T>(inout Deque<T>, T) -> ()` | primitive | none | none |
-| `prelude` | `receive` | `fn receive<T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
-| `prelude` | `remove` | `fn remove<T: Hash + Copy, U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
-| `prelude` | `remove` | `fn remove<T: Hash + Copy>(inout Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `push` | `fn push<resource T>(inout List<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `push_back` | `fn push_back<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `push_front` | `fn push_front<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
+| `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
+| `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
-| `prelude` | `reversed` | `fn reversed<T: Copy>(List<T>) -> List<T>` | Wizzy | none | none |
-| `prelude` | `send` | `fn send<T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
+| `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
+| `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | none | none |
-| `prelude` | `sort_by_key` | `fn sort_by_key<T: Copy, K: Ord + Copy>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | none | forwards callback |
+| `prelude` | `sort_by_key` | `fn sort_by_key<T, K: Ord>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `sorted` | `fn sorted<T: Ord>(List<T>) -> List<T>` | primitive | none | none |
 | `prelude` | `split` | `fn split(String, String) -> List<String>` | primitive | none | none |
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | none | none |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `sum` | `fn sum(List<Int>) -> Int` | Wizzy | none | none |
-| `prelude` | `swap` | `fn swap<T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
+| `prelude` | `swap` | `fn swap<resource T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none |
-| `prelude` | `to_set` | `fn to_set<T: Hash + Copy>(List<T>) -> Set<T>` | Wizzy | none | none |
+| `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none |
 | `prelude` | `trim` | `fn trim(String) -> String` | primitive | none | none |
-| `prelude` | `union` | `fn union<T: Hash + Copy>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
-| `prelude` | `unwrap` | `fn unwrap<T, U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U |
-| `prelude` | `unwrap` | `fn unwrap<T>(Option<T>) -> T` | primitive | none | none |
-| `prelude` | `unwrap_or` | `fn unwrap_or<T, U>(Result<T, U>, T) -> T` | primitive | none | forwards cleanup T + U |
-| `prelude` | `unwrap_or` | `fn unwrap_or<T>(Option<T>, T) -> T` | primitive | none | forwards cleanup T |
-| `prelude` | `values` | `fn values<T: Hash + Copy, U: Copy>(Map<T, U>) -> List<U>` | primitive | none | none |
+| `prelude` | `union` | `fn union<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
+| `prelude` | `unwrap` | `fn unwrap<resource T, resource U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U |
+| `prelude` | `unwrap` | `fn unwrap<resource T>(Option<T>) -> T` | primitive | none | none |
+| `prelude` | `unwrap_or` | `fn unwrap_or<resource T, resource U>(Result<T, U>, T) -> T` | primitive | none | forwards cleanup T + U |
+| `prelude` | `unwrap_or` | `fn unwrap_or<resource T>(Option<T>, T) -> T` | primitive | none | forwards cleanup T |
+| `prelude` | `values` | `fn values<T: Hash, U>(Map<T, U>) -> List<U>` | primitive | none | none |
 | `std.bytes` | `push_float32_be` | `fn push_float32_be(inout Bytes, Float32) -> ()` | primitive | none | none |
 | `std.bytes` | `push_float32_le` | `fn push_float32_le(inout Bytes, Float32) -> ()` | primitive | none | none |
 | `std.bytes` | `push_float64_be` | `fn push_float64_be(inout Bytes, Float64) -> ()` | primitive | none | none |

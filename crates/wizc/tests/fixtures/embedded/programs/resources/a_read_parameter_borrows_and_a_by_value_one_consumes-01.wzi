@@ -26,15 +26,15 @@ fn first_name(ledger: read Ledger) -> String {
     ledger.name
 }
 
-fn count<T>(items: read List<T>) -> Int {
+fn count<resource T>(items: read List<T>) -> Int {
     items.len()
 }
 
-fn through<T: Tally>(items: read T) -> Int {
+fn through<resource T: Tally>(items: read T) -> Int {
     items.tally() + count_twice(items)
 }
 
-fn count_twice<T>(items: read T) -> Int {
+fn count_twice<resource T>(items: read T) -> Int {
     2
 }
 

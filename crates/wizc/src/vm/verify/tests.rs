@@ -9,7 +9,7 @@ use crate::project;
 use crate::span::Span;
 use crate::vm::code::{CleanupDrop, Mode, Operand, Place, Writeback};
 
-const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
+const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      let count = fn(ys: List<T>) -> Int { ys.len() }\n\
      count(xs)\n\
      }\n\
@@ -50,7 +50,6 @@ fn program(code: Vec<Op>) -> Program {
 
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
-            copy_calls: Vec::new(),
             retires_argument: false,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
@@ -152,39 +151,6 @@ fn refused(program: &Program) -> &'static str {
     }
 }
 
-/// The closure instruction of `body`, with its pc and target.
-fn closure_op(program: &Program, body: BodyId) -> (usize, BodyId) {
-    program
-        .body(body)
-        .code
-        .iter()
-        .enumerate()
-        .find_map(|(pc, op)| match *op {
-            Op::Closure(_, target, _) => Some((pc, target)),
-            _ => None,
-        })
-        .expect("the body creates a closure")
-}
-
-/// The general body of `name` and its first default fill, with its pc.
-fn general_default(program: &Program, name: &str) -> (BodyId, usize, Reg, BodyId) {
-    (0..program.bodies().len())
-        .map(|index| BodyId(index as u32))
-        .filter(|body| program.body(*body).name == name && !program.copy_of.contains_key(body))
-        .find_map(|body| {
-            program
-                .body(body)
-                .code
-                .iter()
-                .enumerate()
-                .find_map(|(pc, op)| match *op {
-                    Op::CallDefault(dst, default) => Some((body, pc, dst, default)),
-                    _ => None,
-                })
-        })
-        .expect("the general body fills a default")
-}
-
 pub(super) fn fixture_body(name: &str, registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
         failure_metadata: None,
@@ -218,7 +184,6 @@ pub(super) fn fixture_body(name: &str, registers: u32, params: u32, code: Vec<Op
 
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
-        copy_calls: Vec::new(),
         retires_argument: false,
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
@@ -1056,61 +1021,8 @@ fn snapshots_refuse_borrow_and_nonempty_source_places() {
 }
 
 #[test]
-fn a_closure_and_a_default_run_the_plan_of_their_creator() {
-    let program = compile_source(COPY_PLANS);
-    assert_eq!(verify_program(&program), Ok(()));
-    let copy = *program
-        .copy_of
-        .keys()
-        .find(|body| program.body(**body).name == "pick")
-        .expect("pick has a Copy body");
-    let general = program.copy_of[&copy];
-    let (general_pc, general_closure) = closure_op(&program, general);
-    let (copy_pc, copy_closure) = closure_op(&program, copy);
-    assert_ne!(general_closure, copy_closure);
-    for (body, pc, target) in [
-        (general, general_pc, copy_closure),
-        (copy, copy_pc, general_closure),
-    ] {
-        let mut changed = compile_source(COPY_PLANS);
-        let Op::Closure(dst, _, captures) = changed.bodies[body.0 as usize].code[pc] else {
-            unreachable!()
-        };
-        changed.bodies[body.0 as usize].code[pc] = Op::Closure(dst, target, captures);
-        assert_eq!(
-            refused(&changed),
-            "a closure runs the plan of the body that creates it"
-        );
-    }
-    let main = (0..program.bodies().len())
-        .map(|index| BodyId(index as u32))
-        .find(|body| program.body(*body).name == "main")
-        .unwrap();
-    let (pc, default) = program
-        .body(main)
-        .code
-        .iter()
-        .enumerate()
-        .find_map(|(pc, op)| match *op {
-            Op::CallDefault(_, default) => Some((pc, default)),
-            _ => None,
-        })
-        .expect("main fills a default");
-    assert!(program.copy_of.contains_key(&default));
-    let mut changed = compile_source(COPY_PLANS);
-    let Op::CallDefault(dst, _) = changed.bodies[main.0 as usize].code[pc] else {
-        unreachable!()
-    };
-    changed.bodies[main.0 as usize].code[pc] = Op::CallDefault(dst, program.copy_of[&default]);
-    assert_eq!(
-        refused(&changed),
-        "a default runs the plan of the call it fills"
-    );
-}
-
-#[test]
-fn a_call_window_past_the_register_range_is_refused_behind_a_default() {
-    let mut changed = compile_source(COPY_PLANS);
+fn a_call_window_past_the_register_range_is_refused() {
+    let mut changed = compile_source(DEFAULTS);
     let main = (0..changed.bodies().len())
         .find(|index| changed.bodies[*index].name == "main")
         .unwrap();
@@ -1125,116 +1037,31 @@ fn a_call_window_past_the_register_range_is_refused_behind_a_default() {
     changed.bodies[main].code[call] = Op::Call(dst, callee, u32::MAX, 2, writebacks);
     assert_eq!(
         refused(&changed),
-        "a default runs the plan of the call it fills"
+        "an operand window fits the register frame"
     );
 }
 
 #[test]
-fn a_map_failure_names_the_first_bad_entry_in_key_order() {
-    for _ in 0..32 {
-        let mut program = compile_source(COPY_PLANS);
-        program
-            .default_fns
-            .insert(BodyId(0), crate::check::types::FnId(u32::MAX));
-        program
-            .default_fns
-            .insert(BodyId(u32::MAX), crate::check::types::FnId(0));
-        assert_eq!(
-            refused(&program),
-            "a default body names an existing function"
-        );
-    }
-}
-
-#[test]
-fn a_default_is_received_by_a_call_of_its_function_under_its_plan() {
-    let program = compile_source(COPY_PLANS);
-    let (wrap, pc, dst, general) = general_default(&program, "wrap");
-    assert!(!program.body(wrap).enters_copy(pc + 1));
-    let copy = *program
-        .copy_of
+fn a_default_fill_declares_the_ownership_it_transfers() {
+    let program = compile_source(DEFAULTS);
+    let main = (0..program.bodies().len())
+        .map(|index| BodyId(index as u32))
+        .find(|body| program.body(*body).name == "main")
+        .unwrap();
+    let pc = program
+        .body(main)
+        .code
         .iter()
-        .find_map(|(copy, of)| (*of == general).then_some(copy))
-        .expect("the default has a Copy body");
-    let mut filled = compile_source(COPY_PLANS);
-    filled.bodies[wrap.0 as usize].code[pc] = Op::CallDefault(dst, copy);
-    assert_eq!(
-        refused(&filled),
-        "a default runs the plan of the call it fills"
-    );
-    let pick = program.default_fns[&general];
-    let other = (0..program.fns.len() as u32)
-        .map(crate::check::types::FnId)
-        .find(|function| {
-            *function != pick
-                && program.body(program.fns[function.0 as usize]).module
-                    == program.body(general).module
-        })
-        .expect("another function in the module");
-    let mut split = compile_source(COPY_PLANS);
-    split.default_fns.insert(copy, other);
-    assert_eq!(
-        refused(&split),
-        "a default body belongs to its function's module and plan pair"
-    );
-    let mut renamed = compile_source(COPY_PLANS);
-    renamed.default_fns.insert(copy, other);
-    renamed.default_fns.insert(general, other);
-    assert_eq!(
-        refused(&renamed),
-        "a default runs the plan of the call it fills"
-    );
-    let (main, main_pc, _, main_default) = general_default(&program, "main");
-    let start = program.body(main).code[main_pc..]
-        .iter()
-        .find_map(|op| match *op {
-            Op::Call(_, Callee::Fn(_), start, ..) => Some(start),
-            _ => None,
-        })
-        .expect("main calls pick");
-    let mut outside = compile_source(COPY_PLANS);
-    outside.bodies[main.0 as usize].code[main_pc] = Op::CallDefault(start - 1, main_default);
-    assert_eq!(
-        refused(&outside),
-        "a default runs the plan of the call it fills"
-    );
-    let mut lost = compile_source(COPY_PLANS);
-    lost.bodies[main.0 as usize].result_ownership[main_pc] = crate::vm::code::OwnershipClass::None;
+        .position(|op| matches!(op, Op::CallDefault(..)))
+        .expect("main fills a default");
+    let mut lost = compile_source(DEFAULTS);
+    lost.bodies[main.0 as usize].result_ownership[pc] = crate::vm::code::OwnershipClass::None;
     assert_eq!(
         verify_program(&lost),
         Err(ExecutionError::InvalidBytecode {
             body: Some(main.0),
-            pc: Some(main_pc as u32),
+            pc: Some(pc as u32),
             invariant: "ownership declarations agree with transferred payloads",
         })
-    );
-}
-
-#[test]
-fn a_copy_closure_map_names_its_site_and_its_general_body() {
-    let program = compile_source(COPY_PLANS);
-    let (&site, &copy) = program
-        .copy_closure_bodies
-        .iter()
-        .next()
-        .expect("a Copy closure");
-    let mut moved = compile_source(COPY_PLANS);
-    let other = program.copy_of[&copy];
-    moved.copy_closure_bodies.insert(site, BodyId(0));
-    moved.copy_of.insert(BodyId(0), other);
-    assert_ne!(
-        program.body(BodyId(0)).site,
-        Some((crate::check::types::ModuleId(site.0), site.1))
-    );
-    assert_eq!(
-        refused(&moved),
-        "a Copy closure map agrees with its body's site"
-    );
-    let mut unplanned = compile_source(COPY_PLANS);
-    let elsewhere = *program.fns.iter().find(|body| **body != other).unwrap();
-    unplanned.copy_of.insert(copy, elsewhere);
-    assert_eq!(
-        refused(&unplanned),
-        "a Copy closure body is planned from its site's general body"
     );
 }

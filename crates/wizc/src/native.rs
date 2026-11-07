@@ -438,10 +438,10 @@ impl NativeProgram {
                 continue;
             }
             let caller = program.body(body_id);
-            for (pc, op) in caller.code.iter().copied().enumerate() {
+            for op in caller.code.iter().copied() {
                 match op {
                     Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                        if let Some(body) = program.call_body(caller, pc, callee) {
+                        if let Some(body) = program.callee_body(callee) {
                             work.push(body);
                         }
                     }

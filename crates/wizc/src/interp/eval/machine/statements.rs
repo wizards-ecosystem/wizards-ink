@@ -247,7 +247,7 @@ impl Machine<'_, '_> {
                     body,
                 } => {
                     let slot = self.interp.tables(module).iter_slots[&iterable];
-                    let linear = self.ownership().linear_expr(iterable);
+                    let linear = self.frame_tables().linear_expr(iterable);
                     self.conts.push(Cont::IterStart {
                         pat,
                         body,

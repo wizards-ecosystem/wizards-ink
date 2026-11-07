@@ -11,7 +11,7 @@ pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values};
 pub use collections::{WzMap, WzSet};
 pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
-    slice_string, take_iter_element, take_list_slice,
+    slice_string, take_iter_element,
 };
 pub(crate) use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
@@ -845,8 +845,6 @@ pub struct ClosureValue {
     pub module: ModuleId,
     pub site: ClosureId,
     pub captures: Vec<Capture>,
-    /// Whether the frame that created it ran a Copy plan, which its body then runs too.
-    pub copy: bool,
 }
 
 impl HeapPayload for ClosureValue {

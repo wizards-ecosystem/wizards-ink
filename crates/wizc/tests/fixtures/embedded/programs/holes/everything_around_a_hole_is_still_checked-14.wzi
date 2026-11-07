@@ -8,7 +8,7 @@ fn close(l: Ledger) {
     }
 }
 
-fn id<T>(x: T) -> T {
+fn id<resource T>(x: T) -> T {
     x
 }
 

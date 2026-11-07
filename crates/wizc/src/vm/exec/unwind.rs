@@ -991,7 +991,6 @@ fn close_call(close: FnId, arg: Reg) -> Invocation {
         start: arg,
         count: 1,
         writebacks: 0,
-        copy: false,
     }
 }
 

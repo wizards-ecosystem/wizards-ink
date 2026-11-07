@@ -35,6 +35,12 @@ impl TraitSet {
         ordinary(self.insert_with(value, &Ordinary))
     }
 
+    /// Whether another bound in the set already implies `Copy`, so a missing `Copy` is never the first thing to say.
+    pub fn implies_copy(&self) -> bool {
+        self.iter()
+            .any(|bound| bound.implied().contains(&Trait::Copy))
+    }
+
     pub fn iter(&self) -> Iter {
         BitIter::new(self.bits, &ALL)
     }

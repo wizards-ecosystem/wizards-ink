@@ -76,7 +76,12 @@ impl Lowerer<'_, '_, '_> {
         let mut capacity = 0;
         for param in self.nodes(list, |kind| kind == N::GenericParam)? {
             self.meter.work(1)?;
-            let Some(name) = self.first_ident(param)? else {
+            let resource = self.token_of(param, T::Resource)?.map(|token| token.span);
+            let name = self
+                .idents(param)?
+                .into_iter()
+                .nth(usize::from(resource.is_some()));
+            let Some(name) = name else {
                 continue;
             };
             let mut bounds = Vec::new();
@@ -91,7 +96,11 @@ impl Lowerer<'_, '_, '_> {
                 self.meter,
                 &mut params,
                 &mut capacity,
-                GenericParam { name, bounds },
+                GenericParam {
+                    name,
+                    resource,
+                    bounds,
+                },
             )?;
         }
         Ok(params)

@@ -113,9 +113,9 @@ pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Ve
         })
         .collect();
     clear_to_fixpoint(direct, program, |direct, body| {
-        !body.code.iter().enumerate().all(|(pc, op)| match *op {
+        !body.code.iter().all(|op| match *op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => program
-                .call_body(body, pc, callee)
+                .callee_body(callee)
                 .is_some_and(|target| direct[target.0 as usize]),
             _ => true,
         })
@@ -124,13 +124,13 @@ pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Ve
 
 pub(super) fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool> {
     clear_to_fixpoint(direct_bodies.to_vec(), program, |read_only, body| {
-        body.code.iter().copied().enumerate().any(|(pc, op)| {
+        body.code.iter().copied().any(|op| {
             if aggregate_construction(op, program).is_some() {
                 return true;
             }
             match op {
                 Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
-                    .call_body(body, pc, callee)
+                    .callee_body(callee)
                     .is_none_or(|target| !read_only[target.0 as usize]),
                 Op::Call(..) | Op::Spawn(..) => true,
                 Op::CallDefault(_, body) => !read_only[body.0 as usize],
@@ -289,7 +289,7 @@ pub(super) fn op_is_native(
             local(dst)
                 && window_is_local(body, start, count)
                 && program
-                    .call_body(body, pc, callee)
+                    .callee_body(callee)
                     .is_some_and(|target| direct_bodies[target.0 as usize])
         }
         Op::Call(_, Callee::Builtin(_), _, _, _) => {
@@ -343,7 +343,6 @@ pub(super) fn scalar_closure_plan(
         body,
         module,
         site,
-        copy: program.copy_of.contains_key(&body),
         captures,
         result_scalar: program.body(body).result_scalar,
     })
@@ -555,8 +554,7 @@ fn every_call_passes_tree(
             else {
                 continue;
             };
-            if program.call_body(caller_body, pc, callee) != Some(BodyId(target as u32))
-                || param >= count as usize
+            if program.callee_body(callee) != Some(BodyId(target as u32)) || param >= count as usize
             {
                 continue;
             }
@@ -701,7 +699,7 @@ fn tree_transfer(facts: &TreeFacts<'_>, body: &Body, pc: usize, input: &[bool]) 
         }
         Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
             outgoing[dst as usize] = program
-                .call_body(body, pc, callee)
+                .callee_body(callee)
                 .is_some_and(|target| facts.results[target.0 as usize]);
         }
         Op::Release(reg) => outgoing[reg as usize] = false,
@@ -738,7 +736,7 @@ fn tree_argument(facts: &TreeFacts<'_>, body_id: BodyId, mut before: usize, mut 
             }
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) => {
                 return program
-                    .call_body(body, pc, callee)
+                    .callee_body(callee)
                     .is_some_and(|target| facts.results[target.0 as usize]);
             }
             Op::Load(_, local_operand!(src, path, _)) if path != 0 => {

@@ -15,7 +15,6 @@ pub(super) struct ScalarClosurePlan {
     pub(super) body: BodyId,
     pub(super) module: ModuleId,
     pub(super) site: ClosureId,
-    pub(super) copy: bool,
     pub(super) captures: Vec<ScalarCapture>,
     pub(super) result_scalar: Option<ScalarType>,
 }
@@ -37,7 +36,6 @@ impl NativeScalarClosure {
         GuestValue::Closure(Heap::new(ClosureValue {
             module: self.plan.module,
             site: self.plan.site,
-            copy: self.plan.copy,
             captures: self
                 .captures
                 .iter()

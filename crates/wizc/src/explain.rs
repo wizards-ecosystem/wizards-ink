@@ -1390,14 +1390,92 @@ See docs/spec/02-bindings-and-mutation.md.",
         "\
 This type cannot be a map key.
 
-A key needs `Hash` and `Copy`, which are derived structurally: a type has either
-trait exactly when everything it is built from has that trait. `Float` has no
+A key needs `Hash`, which includes `Eq` and copyability, all derived structurally: a type has
+`Hash` exactly when everything it is built from has it. `Float` has no
 `Hash`, so neither it nor anything containing one can be a key. Float's no-`Hash` boundary is deliberate: choose and normalize
 an `Int` or `String` key that represents identity in this program.
 
 Function types, tasks and channels have no `Hash`.
 
 See docs/spec/10-traits.md.",
+    ),
+    (
+        "copyable-type-argument",
+        "A function's or a conformance's `<T>` means a copyable type, and this type argument may hold
+a resource:
+
+    fn wrap<T>(value: T) -> Wrapper<T> { Wrapper(inner: value) }
+
+    wrap(file)    // `wrap` takes copyable values, and `File` is a resource
+
+If the body uses each value exactly once, the function can take a resource. Its author writes
+`resource` on the parameter, and the body is then checked as if the value might be linear:
+
+    fn wrap<resource T>(value: T) -> Wrapper<T> { Wrapper(inner: value) }
+
+A `<resource T>` still accepts `Int`. Struct, enum and interface parameters take any type
+without a marker, so `Option<File>` and `Pair<File, Int>` need nothing from their authors.
+
+See docs/spec/10-traits.md and docs/spec/12-resources.md.",
+    ),
+    (
+        "copyable-close",
+        "A generic resource's `close` runs for every instance cleanup abandons, whatever its type
+argument holds, so its type parameter has to accept a resource:
+
+    resource Box<T> { item: T }
+    fn close<T>(b: Box<T>) { ... }             // refused: `Box<File>` could not be closed
+    fn close<resource T>(b: Box<T>) { ... }
+
+See docs/spec/12-resources.md.",
+    ),
+    (
+        "copy-bound",
+        "`Copy` is not a bound a program writes. A function's or a conformance's `<T>` is copyable
+already, and a struct's, an enum's or an interface's parameter is whatever its argument is.
+
+    fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }    // refused
+    fn twice<T>(x: T) -> (T, T) { (x, x) }
+
+`wzi fix` removes the bound.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "resource-with-copy-bound",
+        "`Show`, `Eq`, `Ord` and `Hash` hold only for copyable types, so nothing that has one of them is
+a resource, and a parameter cannot be `resource` and carry one.
+
+    fn log<resource T: Show>(x: T) { ... }    // refused
+
+Remove `resource` if the function needs the operation, or remove the bound if it needs to take
+a resource.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "resource-type-parameter",
+        "A struct's, an enum's or an interface's parameter takes any type already, so `resource` says
+nothing there. The type's structure decides its linearity: `Pair<File, Int>` is linear because
+a `File` is inside it, and `Pair<Int, Int>` is not.
+
+    struct Pair<resource A, B> { ... }    // refused
+    struct Pair<A, B> { ... }
+
+`wzi fix` removes the marker. The marker belongs on a function's or a conformance's parameter.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "linear-slice",
+        "A slice shares its list's storage in O(1), and a linear element cannot be shared, so a list whose
+elements may be linear cannot be sliced. That includes a `List<T>` under `<resource T>`, since `T`
+may be a resource at some call.
+
+Take elements with `pop` or `remove`, or iterate the list by value. A function that slices takes
+a plain `<T>`, and a slice is O(1) wherever it is allowed.
+
+See docs/spec/03-types.md and docs/spec/12-resources.md.",
     ),
     (
         "missing-bound",
@@ -1423,9 +1501,9 @@ See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
         "\
 This type cannot be stored in a Set.
 
-A set element needs `Hash`, which includes `Eq`, and `Copy`, both derived
+A set element needs `Hash`, which includes `Eq` and copyability, all derived
 structurally. `Float`, functions, tasks and channels have no `Hash`, so neither they
-nor anything containing one can be a set element. Add `Hash + Copy` bounds to a type parameter, or store a
+nor anything containing one can be a set element. Add a `Hash` bound to a type parameter, or store a
 stable Int or String identity instead.
 
 See docs/spec/03-types.md and docs/spec/10-traits.md.",
@@ -2259,7 +2337,8 @@ constructors, and destructuring patterns may not. Use the public operations name
 the diagnostic. Inside the defining module the same declaration remains fully
 transparent.
 
-Across the boundary an ordinary opaque value retains `Copy` and exposes none of
+Across the boundary an ordinary opaque value is copyable exactly when its type arguments
+are, and exposes none of
 `Show`, `Eq`, `Ord`, `Hash`, `Data`, or `Transfer`; an opaque resource does not have `Copy` either.
 
 See docs/spec/09-modules.md and
@@ -2271,9 +2350,9 @@ docs/decisions/0081-opaque-types-seal-construction.md.",
 A public ordinary opaque type promises `Copy` across its module boundary, but its hidden
 representation can contain a linear value.
 
-Keep the hidden representation structurally copyable, including `Copy` bounds on every
-type parameter it stores. Model linear hidden state as an `opaque resource` with public
-operations from its defining module.
+Keep the hidden representation structurally copyable once its type parameters are: outside
+its module, the type is copyable exactly when its type arguments are. Model linear hidden
+state as an `opaque resource` with public operations from its defining module.
 
 See docs/decisions/0081-opaque-types-seal-construction.md and
 docs/decisions/0082-linearity-is-structural.md.",

@@ -1,4 +1,4 @@
-fn tally<K: Hash + Copy>(keys: List<K>) -> Map<K, Int> {
+fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
     var out = Map<K, Int>()
     for k in keys {
         out[k] = (out[k] ?? 0) + 1

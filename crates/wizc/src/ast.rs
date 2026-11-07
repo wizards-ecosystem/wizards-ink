@@ -292,6 +292,7 @@ pub struct UsesClause {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Name,
+    pub resource: Option<Span>,
     pub bounds: Vec<TypeId>,
 }
 

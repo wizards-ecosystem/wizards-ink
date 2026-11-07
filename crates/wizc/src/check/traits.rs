@@ -68,7 +68,8 @@ impl Trait {
     /// Traits a bound implies directly.
     pub fn implied(self) -> &'static [Self] {
         match self {
-            Self::Ord | Self::Hash => &[Self::Eq],
+            Self::Show | Self::Eq => &[Self::Copy],
+            Self::Ord | Self::Hash => &[Self::Eq, Self::Copy],
             _ => &[],
         }
     }

@@ -473,6 +473,35 @@ fn report_close_contract<M: DeclarationPolicy>(
             ),
         )?;
     }
+    if let Some(Ty::Struct(_, args)) = close.params.first().map(|param| &param.ty) {
+        for (field, arg) in args.iter().enumerate() {
+            meter.work(1)?;
+            let Ty::Param(index) = arg else {
+                continue;
+            };
+            let copyable = |bounds: &[TraitSet], at: usize| {
+                bounds.get(at).is_some_and(|set| set.contains(&Trait::Copy))
+            };
+            if copyable(&close.bounds, *index as usize) && !copyable(&info.bounds, field) {
+                meter.staged_diagnostic_with_fixit(
+                    staged,
+                    "copyable-close",
+                    close.name_span,
+                    format_args!(
+                        "this `close` takes only a copyable `{}`, and cleanup runs it for every `{}`, whatever it holds",
+                        close.generic_names[*index as usize],
+                        info.name
+                    ),
+                    format_args!(
+                        "write `<resource {}>` on this `close`",
+                        close.generic_names[*index as usize]
+                    ),
+                    Applicability::MaybeIncorrect,
+                )?;
+                break;
+            }
+        }
+    }
     if info.public && !close.public {
         meter.staged_diagnostic_with_fixit(
             staged,

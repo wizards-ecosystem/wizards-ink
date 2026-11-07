@@ -15,7 +15,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
         let drops = self
-            .ownership()
+            .frame_tables()
             .drops(span)
             .map(<[_]>::to_vec)
             .unwrap_or_default()
@@ -73,7 +73,7 @@ impl Machine<'_, '_> {
             unreachable!("only panics unwind frames")
         };
         let module = self.module();
-        let ownership = self.ownership();
+        let tables = self.frame_tables();
         let drops = self
             .frames
             .last_mut()
@@ -81,7 +81,7 @@ impl Machine<'_, '_> {
             .entry_drops
             .take()
             .unwrap_or_else(|| {
-                ownership
+                tables
                     .unwind_drops(panic.unwind_span)
                     .map(<[_]>::to_vec)
                     .unwrap_or_default()
@@ -139,7 +139,6 @@ impl Machine<'_, '_> {
             caller_module,
             span,
             admission: CallAdmission::Cleanup,
-            copy: false,
         })
     }
 }

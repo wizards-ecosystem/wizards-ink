@@ -11,7 +11,7 @@ const RECOVERED: &str = include_str!(
 #[test]
 fn rejected_named_functions_keep_lossless_headers_defaults_and_nested_bodies() {
     use crate::syntax::kind::NodeKind;
-    let source = "fn main() {\nfn helper<T: Copy>(x: read T, y: inout Int, z: Int = {\nfn nested(v: Int) -> Int { v }\n0\n}) -> T uses io { x }\nlet after = 1\n}\nfn next() {}\n";
+    let source = "fn main() {\nfn helper<T>(x: read T, y: inout Int, z: Int = {\nfn nested(v: Int) -> Int { v }\n0\n}) -> T uses io { x }\nlet after = 1\n}\nfn next() {}\n";
     let lexed = crate::syntax::lex(source).unwrap();
     let parsed = crate::syntax::parse(source).unwrap();
     assert_eq!(parsed.tree.reconstruct(&lexed, source), source);

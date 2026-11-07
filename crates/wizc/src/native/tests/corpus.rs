@@ -630,7 +630,6 @@ fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
                         body: BodyId(1),
                         module: ModuleId(0),
                         site: ClosureId::new(ItemId::Main, 0),
-                        copy: false,
                         captures: vec![ScalarCapture {
                             reg: 2,
                             moved: false,
@@ -711,7 +710,6 @@ fn remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished() {
                 body: BodyId(1),
                 module: ModuleId(0),
                 site: ClosureId::new(ItemId::Main, 0),
-                copy: false,
                 captures: vec![ScalarCapture {
                     reg: 2,
                     moved: false,

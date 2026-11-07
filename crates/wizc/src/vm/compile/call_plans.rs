@@ -6,7 +6,7 @@ use super::{Compiler, moved_or_copied};
 
 impl Compiler<'_> {
     pub(super) fn pre_call_drops(&self, expr: ExprId) -> Vec<CleanupDrop> {
-        self.ownership()
+        self.frame_tables()
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
@@ -15,11 +15,11 @@ impl Compiler<'_> {
     }
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
-        let ownership = self.ownership();
-        let entries = match ownership.writeback_drops(expr, ordinal) {
+        let tables = self.frame_tables();
+        let entries = match tables.writeback_drops(expr, ordinal) {
             Some(drops) => drops.iter().map(CleanupDrop::from).collect(),
             // A call after a statement that diverged is compiled but never reached.
-            None if ownership.pre_call_drops(expr).is_none() => Vec::new(),
+            None if tables.pre_call_drops(expr).is_none() => Vec::new(),
             None => panic!("checked writeback delivery state"),
         };
         self.intern_plan(CleanupPlan::scope(entries))
@@ -40,7 +40,7 @@ impl Compiler<'_> {
         if let Some(plan) = self.frame_mut().span_plans.get(&span) {
             return *plan;
         }
-        let plan = match self.ownership().unwind_drops(span) {
+        let plan = match self.frame_tables().unwind_drops(span) {
             Some(drops) => {
                 let entries = drops.iter().map(CleanupDrop::from).collect();
                 self.intern_plan(CleanupPlan::scope(entries))

@@ -113,7 +113,10 @@ fn a_type_parameter_has_exactly_its_bounds() {
     assert!(!holds(&world, &Ty::Param(0), Trait::Hash, &bounds));
     assert!(!holds(&world, &Ty::Param(0), Trait::Show, &bounds));
     assert!(!holds(&world, &Ty::Param(0), Trait::Transfer, &bounds));
-    assert!(!holds(&world, &Ty::Param(0), Trait::Copy, &bounds));
+    assert!(
+        holds(&world, &Ty::Param(0), Trait::Copy, &bounds),
+        "Ord induces Copy"
+    );
 }
 
 #[test]

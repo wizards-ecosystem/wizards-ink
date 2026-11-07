@@ -85,7 +85,6 @@ struct DefaultSeat {
     default: ExprId,
     param: usize,
     slot: Reg,
-    copy: Option<FnId>,
     span: Span,
 }
 
@@ -295,7 +294,7 @@ impl<'checked> Compiler<'checked> {
         span: Span,
     ) {
         let module = self.module();
-        let moved = self.ownership().linear_expr(operand);
+        let moved = self.frame_tables().linear_expr(operand);
         self.declare_value(window, module, error_ty);
         self.emit_field(window, value, moved_or_copied(moved), 0, span);
         if moved {
@@ -323,15 +322,11 @@ impl<'checked> Compiler<'checked> {
                     Some(steps) => self.pass_dictionaries(window + 1, &steps, span, &[]),
                     None => 0,
                 };
-                let pc = self.emit_pending(
+                self.emit_pending(
                     Op::Call(converted, Callee::Fn(id), window, 1 + passed, 0),
                     span,
                     &[],
                 );
-                let from_copy = self.frame().copy_variant.is_some();
-                if self.checked.copy_call(module, expr, from_copy) {
-                    self.frame_mut().copy_calls.push(pc as u32);
-                }
             }
             CallTarget::Requirement {
                 interface,
@@ -481,7 +476,7 @@ impl<'checked> Compiler<'checked> {
     /// Whether `param` is `read` and its argument linear, so the call borrows and the caller keeps it.
     fn read_borrows(&self, target: &CallTarget, param: u32, arg: ExprId) -> bool {
         self.checked.world.param_is_read(target, param as usize)
-            && self.ownership().linear_expr(arg)
+            && self.frame_tables().linear_expr(arg)
     }
 
     fn borrowed_receiver(&mut self, state: CallState, base: ExprId) {
@@ -636,18 +631,6 @@ impl<'checked> Compiler<'checked> {
             state.read_temps,
         );
         let mut pending = self.pre_call_drops(expr);
-        let copy = match state.resolution.target {
-            CallTarget::Fn(id)
-                if self.checked.copy_call(
-                    self.module(),
-                    expr,
-                    self.frame().copy_variant.is_some(),
-                ) =>
-            {
-                Some(id)
-            }
-            _ => None,
-        };
         if let CallTarget::StructUpdate(_) = state.resolution.target {
             self.struct_update(
                 expr,
@@ -660,10 +643,10 @@ impl<'checked> Compiler<'checked> {
             self.release(mark);
             return;
         }
-        let seated = self.seat_arguments(&state, copy, &mut pending);
+        let seated = self.seat_arguments(&state, &mut pending);
         let writebacks = std::mem::take(&mut state.writebacks);
         let writebacks = self.writeback_table(&state, writebacks, &pending);
-        self.emit_call(&state, writebacks, copy, &pending);
+        self.emit_call(&state, writebacks, &pending);
         for &reg in state.lent.iter().chain(&seated.lent) {
             self.note_ownership(reg, OwnershipClass::None);
         }
@@ -962,7 +945,6 @@ impl<'checked> Compiler<'checked> {
     fn seat_arguments(
         &mut self,
         state: &CallState,
-        copy: Option<FnId>,
         pending: &mut Vec<CleanupDrop>,
     ) -> SeatedArguments {
         let (resolution, filled, borrowed, given) = (
@@ -1004,7 +986,6 @@ impl<'checked> Compiler<'checked> {
                         default: *default,
                         param,
                         slot,
-                        copy,
                         span,
                     };
                     if let Some(owner) = self.seat_default(resolution.target, &seat, pending) {
@@ -1049,13 +1030,7 @@ impl<'checked> Compiler<'checked> {
         self.program.push_writebacks(writebacks)
     }
 
-    fn emit_call(
-        &mut self,
-        state: &CallState,
-        writebacks: u32,
-        copy: Option<FnId>,
-        pending: &[CleanupDrop],
-    ) {
+    fn emit_call(&mut self, state: &CallState, writebacks: u32, pending: &[CleanupDrop]) {
         let (expr, window, dst, span) = (state.expr, state.window, state.dst, state.span);
         let resolution = &state.resolution;
         let count = resolution.args.len() as u32;
@@ -1088,14 +1063,11 @@ impl<'checked> Compiler<'checked> {
                 Some(steps) => self.pass_dictionaries(window + count, steps, span, pending),
                 None => 0,
             };
-            let pc = self.emit_pending(
+            self.emit_pending(
                 Op::Call(dst, callee, window, count + passed, writebacks),
                 span,
                 pending,
             );
-            if copy.is_some() {
-                self.frame_mut().copy_calls.push(pc as u32);
-            }
         }
     }
 
@@ -1134,7 +1106,6 @@ impl<'checked> Compiler<'checked> {
             default,
             param,
             slot,
-            copy,
             span,
         } = *seat;
         let (callee_module, bounds_key) = match target {
@@ -1144,10 +1115,8 @@ impl<'checked> Compiler<'checked> {
             }
             _ => unreachable!("only named functions have default arguments"),
         };
-        let body = self.default_body(callee_module, default, bounds_key, copy);
-        let bounds = self
-            .copy_bounds(copy)
-            .unwrap_or(&self.tables(callee_module).bodies[&bounds_key].param_bounds);
+        let body = self.default_body(callee_module, default, bounds_key);
+        let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
         let ownership = self
             .tables(callee_module)
             .expr_tys

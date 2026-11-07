@@ -11,7 +11,7 @@ pub fn identity<T>(value: T) -> T {
     value
 }
 
-pub fn unwrap_or<T: Copy>(choice: Choice<T>, fallback: T) -> T {
+pub fn unwrap_or<T>(choice: Choice<T>, fallback: T) -> T {
     match choice {
         Choice.Value(value) => value
         Choice.Empty => fallback

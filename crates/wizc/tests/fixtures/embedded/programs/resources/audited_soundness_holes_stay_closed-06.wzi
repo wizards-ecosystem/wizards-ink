@@ -1,4 +1,4 @@
-fn sink<T>(x: T) -> Int {
+fn sink<resource T>(x: T) -> Int {
     0
 }
 

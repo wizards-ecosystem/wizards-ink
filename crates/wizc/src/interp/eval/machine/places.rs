@@ -215,7 +215,7 @@ impl Machine<'_, '_> {
                 self.clear_tuple_target_aliases(&nested);
                 continue;
             }
-            if !self.ownership().linear_expr(*target) {
+            if !self.frame_tables().linear_expr(*target) {
                 continue;
             }
             let place = self
@@ -239,7 +239,7 @@ impl Machine<'_, '_> {
             return Self::swap_tuple_path(local, path, value);
         }
         let slot = self
-            .ownership()
+            .frame_tables()
             .linear_temp(source)
             .expect("a moved tuple source has a temporary");
         let frame = self.frames.last_mut().expect("active frame");

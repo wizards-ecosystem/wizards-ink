@@ -1,0 +1,23 @@
+resource Handle {
+    id: Int
+}
+
+fn close(h: Handle) {
+    match h {
+        Handle(id: _) => {}
+    }
+}
+
+struct Wrapper<T> {
+    inner: T
+}
+
+fn wrap<T>(value: T) -> Wrapper<T> {
+    Wrapper(inner: value)
+}
+
+fn main() {
+    match wrap(Handle(id: 1)) {
+        Wrapper(inner: h) => close(h)
+    }
+}

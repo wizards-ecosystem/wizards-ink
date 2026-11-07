@@ -1179,88 +1179,36 @@ fn every_corpus_program_runs_natively_like_the_vm() {
     on_a_large_stack(corpus_runs_natively_like_the_vm);
 }
 
-/// The native tier honours the same choice, on ordinary and failing exits, through defaults, closures and tasks.
+/// Resource lists through generic calls close once on the native tier, on ordinary and failing exits.
 #[test]
-fn copy_calls_agree_with_the_native_tier() {
+fn generic_resource_calls_agree_with_the_native_tier() {
     let ledger = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
-    let template = include_str!(
-        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-01.wzi"
-    );
-    let paths = include_str!(
-        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-02.wzi"
-    );
-    let tasks = include_str!(
-        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-03.wzi"
-    );
-    let conversions = include_str!(
-        "fixtures/embedded/templates/resources/copy_instantiations_share_their_list_through_generic_calls-04.wzi"
-    );
     for (source, expected, failure) in [
         (
-            format!(
-                "{ledger}{}",
-                include_str!(
-                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-01.wzi"
-                )
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-01.wzi"
             ),
-            "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed right\n\
-             closed left\nwindow 1\nclosed wrapped\nclosure 1\nclosed middle\nclosed relayed\n",
+            "names 3 3 b\nclosed second\nclosed first\nledgers 2\nrelayed 1\nclosed wrapped\n\
+             closure 1\nclosed relayed\n",
             None,
         ),
         (
-            format!(
-                "{ledger}{}",
-                include_str!(
-                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-02.wzi"
-                )
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-02.wzi"
             ),
             "names 2\nclosed second\nclosed first\nclosed held\n",
             Some("too many"),
         ),
         (
-            format!(
-                "{ledger}{}",
-                include_str!(
-                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-03.wzi"
-                )
+            include_str!(
+                "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
             ),
-            "closed held\n",
-            Some("too many"),
-        ),
-        (template.replace("COUNT", "64"), "4160\n", None),
-        (paths.replace("COUNT", "64"), "64\n", None),
-        (conversions.replace("COUNT", "64"), "64\n", None),
-        (tasks.replace("COUNT", "64"), "64\n", None),
-        (
-            format!(
-                "{ledger}{}",
-                include_str!(
-                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-06.wzi"
-                )
-            ),
-            "names 1 2 3\nclosed second\nclosed first\nledgers 1\nclosed extra\nclosed kept\n\
-             padded 2\nclosed alone\ndefaulted 1\n",
+            "names 1 2 3\nclosed extra\nclosed kept\npadded 2\nclosed alone\ndefaulted 1\n",
             None,
         ),
-        (
-            format!(
-                "{ledger}{}",
-                include_str!(
-                    "fixtures/embedded/programs/resources/generic_calls_close_resource_lists_once-08.wzi"
-                )
-            ),
-            "names 1\nclosed second\nclosed first\nclosed held\n",
-            Some("too many"),
-        ),
     ] {
-        let compiled = compiled_group(&source, &[]).expect("the fixture is a program");
-        assert!(
-            compiled
-                .program
-                .bodies()
-                .iter()
-                .any(|body| !body.copy_calls.is_empty())
-        );
+        let compiled =
+            compiled_group(&format!("{ledger}{source}"), &[]).expect("the fixture is a program");
         let native = NativeProgram::compile(&compiled.program).expect("the fixture lowers");
         let vm = compiled.run(None);
         wizc::native::reset_transitions();

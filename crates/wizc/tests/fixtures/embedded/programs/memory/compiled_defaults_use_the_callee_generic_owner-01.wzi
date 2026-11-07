@@ -8,11 +8,11 @@ fn close(value: Ledger) uses io {
     }
 }
 
-fn choose<T: Copy>(values: List<T> = []) -> Int {
+fn choose<T>(values: List<T> = []) -> Int {
     values.len()
 }
 
-fn bridge<U, V: Copy>(_unused: U, value: V) -> Int {
+fn bridge<resource U, V>(_unused: U, value: V) -> Int {
     let _ = value
     let read = fn() -> Int { choose<V>() }
     read()

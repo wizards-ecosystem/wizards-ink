@@ -3,11 +3,11 @@ struct Cargo<T> {
     ledger: Ledger
 }
 
-fn size<T>(values: List<T>) -> Int {
+fn size<resource T>(values: List<T>) -> Int {
     values.len()
 }
 
-fn mixed<T: Copy>(values: List<Cargo<T>>) -> Int uses io {
+fn mixed<T>(values: List<Cargo<T>>) -> Int uses io {
     values.len()
 }
 

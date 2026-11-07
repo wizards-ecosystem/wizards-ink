@@ -727,13 +727,11 @@ fn every_recursive_heap_payload_drops_iteratively_on_a_small_stack() {
                         module: ModuleId(0),
                         site: ClosureId::new(crate::ast::ItemId::Main, 0),
                         captures: vec![Capture::Snapshot(value)],
-                        copy: false,
                     })),
                     7 => Value::Closure(Heap::new(ClosureValue {
                         module: ModuleId(0),
                         site: ClosureId::new(crate::ast::ItemId::Main, 0),
                         captures: vec![Capture::Cell(Heap::new(RefCell::new(value)))],
-                        copy: false,
                     })),
                     8 => Value::Task(Heap::new(RefCell::new(TaskResult::Done(value)))),
                     _ => Value::Chan(Heap::new(RefCell::new(ChanState {

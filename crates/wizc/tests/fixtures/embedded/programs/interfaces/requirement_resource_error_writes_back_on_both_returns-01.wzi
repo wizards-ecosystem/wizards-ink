@@ -23,11 +23,13 @@ conform Ledger to Record {
     }
 }
 
-fn invoke<T: Record>(ledger: inout T, fail: Bool) -> Result<Int, String> uses io {
+fn invoke<resource T: Record>(ledger: inout T, fail: Bool) -> Result<Int, String>
+    uses io
+{
     ledger.record(fail)
 }
 
-fn relay<T: Record>(ledger: inout T, fail: Bool) -> Result<Int, String> uses io {
+fn relay<resource T: Record>(ledger: inout T, fail: Bool) -> Result<Int, String> uses io {
     invoke(&ledger, fail)
 }
 

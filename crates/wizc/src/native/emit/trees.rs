@@ -361,7 +361,7 @@ pub(in crate::native) fn direct_scalar_kind_at(
         }
         match op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                let body = context.program.call_body(context.body, pc, callee)?;
+                let body = context.program.callee_body(callee)?;
                 return context.program.body(body).result_scalar;
             }
             Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {

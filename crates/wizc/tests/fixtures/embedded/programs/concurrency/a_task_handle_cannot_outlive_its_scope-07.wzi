@@ -2,7 +2,7 @@ fn work() -> Int {
     1
 }
 
-fn holding<T: Copy>(keep: fn(Task<Int>) -> T) -> T {
+fn holding<T>(keep: fn(Task<Int>) -> T) -> T {
     scope {
         let worker = spawn work()
         keep(worker)

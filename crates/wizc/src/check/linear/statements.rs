@@ -23,7 +23,7 @@ impl<'budget> Walk<'budget> {
             }
             StmtKind::Assign { target, value, .. } => {
                 self.budget.lookup(4)?;
-                let gives_linear = self.linear_entry(*value)?.is_some();
+                let gives_linear = self.linear_entry(*value).is_some();
                 work.push(|| Frame::Assignment {
                     target: *target,
                     value: *value,
@@ -71,7 +71,7 @@ impl<'budget> Walk<'budget> {
         source: Option<(ExprId, Path)>,
         work: &mut Work<'budget>,
     ) -> Result<()> {
-        self.check_comparison_mutation(target)?;
+        self.check_mutation(target)?;
         let span = self.expr_span(target)?;
         if let Some((root, path)) = self.place(target)? {
             if let PlaceRoot::Local(slot) = root {
@@ -160,7 +160,7 @@ impl<'budget> Walk<'budget> {
         for (index, target) in targets.iter().enumerate().rev() {
             self.budget.work(1)?;
             self.budget.lookup(4)?;
-            let gives_linear = self.linear_entry(*target)?.is_some();
+            let gives_linear = self.linear_entry(*target).is_some();
             let child_source = self.tuple_element_source(source.as_ref(), index)?;
             work.push(|| Frame::AssignTarget {
                 target: *target,

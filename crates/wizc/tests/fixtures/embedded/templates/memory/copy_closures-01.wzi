@@ -2,12 +2,12 @@ struct Entry {
     value: Int
 }
 
-fn copy_tail<T: Copy>(values: List<T>) -> T? {
+fn copy_tail<T>(values: List<T>) -> T? {
     let read = fn() -> T? { values.get(values.len() - 1) }
     read()
 }
 
-fn nested_tail<T: Copy>(values: List<T>) -> T? {
+fn nested_tail<T>(values: List<T>) -> T? {
     let outer =
         fn() -> T? {
             let inner = fn() -> T? { values.get(values.len() - 1) }

@@ -19,8 +19,6 @@ struct BodyPlan {
     params: Vec<ParamDecl>,
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
-    /// The function whose Copy plan this body runs.
-    copy_variant: Option<FnId>,
     result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
@@ -31,7 +29,6 @@ pub(super) enum Pending {
     Fn {
         id: BodyId,
         fn_id: FnId,
-        copy: bool,
     },
     /// A test, a constant, a default argument: a body with no parameters.
     Body {
@@ -40,7 +37,6 @@ pub(super) enum Pending {
         body: ExprId,
         bounds_key: ExprId,
         lexical_fn: Option<FnId>,
-        copy_variant: Option<FnId>,
     },
     Closure {
         id: BodyId,
@@ -49,7 +45,6 @@ pub(super) enum Pending {
         body: ExprId,
         params: u32,
         lexical_fn: Option<FnId>,
-        copy_variant: Option<FnId>,
     },
 }
 
@@ -65,7 +60,6 @@ impl Compiler<'_> {
             self.pending.push(Pending::Fn {
                 id,
                 fn_id: FnId(index as u32),
-                copy: false,
             });
         }
         for index in 0..checked.world.tests.len() {
@@ -78,7 +72,6 @@ impl Compiler<'_> {
                 body: info.body,
                 bounds_key: info.body,
                 lexical_fn: None,
-                copy_variant: None,
             });
         }
         for index in 0..checked.world.consts.len() {
@@ -91,27 +84,7 @@ impl Compiler<'_> {
                 body: info.value,
                 bounds_key: info.value,
                 lexical_fn: None,
-                copy_variant: None,
             });
-        }
-    }
-
-    pub(super) fn reserve_copy_bodies(&mut self) {
-        let checked = self.checked;
-        for index in 0..checked.world.fns.len() {
-            let fn_id = FnId(index as u32);
-            let copy = checked.copy_bounds(fn_id).map(|_| {
-                let info = &checked.world.fns[index];
-                let id = self.reserve(info.name.clone(), info.module, info.span);
-                self.program.copy_of.insert(id, self.program.fns[index]);
-                self.pending.push(Pending::Fn {
-                    id,
-                    fn_id,
-                    copy: true,
-                });
-                id
-            });
-            self.program.copy_fns.push(copy);
         }
     }
 
@@ -121,18 +94,12 @@ impl Compiler<'_> {
         }
     }
 
-    /// The body for a closure expression, compiled once and shared, under the named Copy plan if any.
-    pub(super) fn closure_body(
-        &mut self,
-        module: ModuleId,
-        expr: ExprId,
-        copy_variant: Option<FnId>,
-    ) -> BodyId {
-        let key = (module.0, expr.0, copy_variant.is_some());
+    /// The body for a closure expression, compiled once and shared.
+    pub(super) fn closure_body(&mut self, module: ModuleId, expr: ExprId) -> BodyId {
+        let key = (module.0, expr.0);
         if let Some(id) = self.closures.get(&key) {
             return *id;
         }
-        let general = copy_variant.map(|_| self.closure_body(module, expr, None));
         let ExprKind::Closure { params, body, .. } = &self.ast(module).expr(expr).kind else {
             unreachable!("closure body of a non-closure")
         };
@@ -140,9 +107,6 @@ impl Compiler<'_> {
         let span = self.ast(module).expr(expr).span;
         let id = self.reserve("fn(..)".to_string(), module, span);
         self.closures.insert(key, id);
-        if let Some(general) = general {
-            self.program.copy_of.insert(id, general);
-        }
         let lexical_fn = self.frame_mut().lexical_fn;
         self.pending.push(Pending::Closure {
             id,
@@ -151,41 +115,31 @@ impl Compiler<'_> {
             body,
             params,
             lexical_fn,
-            copy_variant,
         });
         id
     }
 
-    /// A default argument runs in its callee's module and frame, under the callee's Copy plan when entered.
+    /// A default argument runs in its callee's module and frame.
     pub(super) fn default_body(
         &mut self,
         module: ModuleId,
         expr: ExprId,
         bounds_key: ExprId,
-        copy_variant: Option<FnId>,
     ) -> BodyId {
-        let key = (module.0, expr.0, copy_variant.is_some());
+        let key = (module.0, expr.0);
         if let Some(id) = self.defaults.get(&key) {
             return *id;
         }
-        let general = copy_variant.map(|_| self.default_body(module, expr, bounds_key, None));
         let span = self.ast(module).expr(expr).span;
         let id = self.reserve("default".to_string(), module, span);
         self.defaults.insert(key, id);
-        if let Some(general) = general {
-            self.program.copy_of.insert(id, general);
-        }
         let lexical_fn = self.lexical_fns.get(&(module, bounds_key)).copied();
-        if let Some(function) = lexical_fn {
-            self.program.default_fns.insert(id, function);
-        }
         self.pending.push(Pending::Body {
             id,
             module,
             body: expr,
             bounds_key,
             lexical_fn,
-            copy_variant,
         });
         id
     }
@@ -210,7 +164,6 @@ impl Compiler<'_> {
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
-            copy_calls: Vec::new(),
             retires_argument: false,
         });
         BodyId(self.program.bodies.len() as u32 - 1)
@@ -218,18 +171,14 @@ impl Compiler<'_> {
 
     fn compile_pending(&mut self, job: &Pending) {
         let (id, plan) = match *job {
-            Pending::Fn { id, fn_id, copy } => (id, self.function_plan(fn_id, copy)),
+            Pending::Fn { id, fn_id } => (id, self.function_plan(fn_id)),
             Pending::Body {
                 id,
                 module,
                 body,
                 bounds_key,
                 lexical_fn,
-                copy_variant,
-            } => (
-                id,
-                self.body_plan(module, body, bounds_key, lexical_fn, copy_variant),
-            ),
+            } => (id, self.body_plan(module, body, bounds_key, lexical_fn)),
             Pending::Closure {
                 id,
                 module,
@@ -237,28 +186,20 @@ impl Compiler<'_> {
                 body,
                 params,
                 lexical_fn,
-                copy_variant,
             } => (
                 id,
-                self.closure_plan(module, expr, body, params, lexical_fn, copy_variant),
+                self.closure_plan(module, expr, body, params, lexical_fn),
             ),
         };
         self.compile_body(id, plan);
     }
 
-    fn function_plan(&self, fn_id: FnId, copy: bool) -> BodyPlan {
+    fn function_plan(&self, fn_id: FnId) -> BodyPlan {
         let info = self.checked.world.fn_info(fn_id);
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
         let result_scalar = scalar_type(&info.return_type);
-        let copy_variant = copy.then_some(fn_id);
-        let bounds = match copy_variant {
-            Some(function) => self
-                .checked
-                .copy_bounds(function)
-                .expect("a Copy body has its bounds"),
-            None => &info.bounds,
-        };
+        let bounds = &info.bounds;
         BodyPlan {
             module,
             body,
@@ -278,7 +219,6 @@ impl Compiler<'_> {
                 .collect(),
             dictionaries: Some(params),
             lexical_fn: Some(fn_id),
-            copy_variant,
             result_scalar,
             span,
             closure: None,
@@ -292,7 +232,6 @@ impl Compiler<'_> {
         body: ExprId,
         bounds_key: ExprId,
         lexical_fn: Option<FnId>,
-        copy_variant: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(body).span;
         let result_scalar = self
@@ -308,7 +247,6 @@ impl Compiler<'_> {
             params: Vec::new(),
             dictionaries: None,
             lexical_fn,
-            copy_variant,
             result_scalar,
             span,
             closure: None,
@@ -323,7 +261,6 @@ impl Compiler<'_> {
         body: ExprId,
         params: u32,
         lexical_fn: Option<FnId>,
-        copy_variant: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(expr).span;
         let result_scalar = self
@@ -345,14 +282,12 @@ impl Compiler<'_> {
                     ownership: self.ownership_class(
                         module,
                         ty,
-                        self.copy_bounds(copy_variant)
-                            .unwrap_or(&self.tables(module).bodies[&expr].param_bounds),
+                        &self.tables(module).bodies[&expr].param_bounds,
                     ),
                 })
                 .collect(),
             dictionaries: None,
             lexical_fn,
-            copy_variant,
             result_scalar,
             span,
             closure: Some(expr),
@@ -384,15 +319,10 @@ impl Compiler<'_> {
             bounds_key,
             dictionaries,
             lexical_fn,
-            copy_variant,
             ..
         } = *plan;
         let info = self.tables(module).bodies.get(&info_key);
-        let param_bounds =
-            match copy_variant.and_then(|function| self.checked.copy_bounds(function)) {
-                Some(bounds) => bounds.to_vec(),
-                None => self.tables(module).bodies[&bounds_key].param_bounds.clone(),
-            };
+        let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
         let slots = info.map_or(0, |info| info.slots);
         let slot_ownership = info
             .map(|info| {
@@ -452,8 +382,6 @@ impl Compiler<'_> {
             param_bounds,
             dictionaries,
             lexical_fn,
-            copy_variant,
-            copy_calls: Vec::new(),
         }
     }
 
@@ -494,7 +422,6 @@ impl Compiler<'_> {
             info_key,
             params,
             lexical_fn,
-            copy_variant,
             result_scalar,
             closure,
             ..
@@ -534,7 +461,6 @@ impl Compiler<'_> {
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
-        target.copy_calls = frame.copy_calls;
         target.retires_argument = closure.is_none()
             && lexical_fn.is_some_and(|function| {
                 self.checked.world.fn_info(function).body == body
@@ -542,13 +468,7 @@ impl Compiler<'_> {
             });
         if let Some(site) = closure_site {
             target.site = Some((module, site));
-            if copy_variant.is_some() {
-                self.program
-                    .copy_closure_bodies
-                    .insert((module.0, site), id);
-            } else {
-                self.program.closure_bodies.insert((module.0, site), id);
-            }
+            self.program.closure_bodies.insert((module.0, site), id);
         }
         crate::vm::memory::annotate_disposition(
             &mut self.program,

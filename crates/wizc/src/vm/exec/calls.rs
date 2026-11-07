@@ -81,11 +81,10 @@ impl Vm<'_> {
             start,
             count,
             writebacks,
-            copy,
         } = call;
         match self.program.resolve_callee(callee) {
             Callee::Fn(id) => {
-                let body = self.program.call_target(id, copy);
+                let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
                 let args = self.collect_slots(base, start, count);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
@@ -282,7 +281,6 @@ impl Vm<'_> {
             module,
             site,
             captures: captured,
-            copy: self.program.copy_of.contains_key(&body),
         }))
     }
 

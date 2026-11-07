@@ -1741,7 +1741,9 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
         "fixtures/embedded/programs/check/opaque_types_are_transparent_only_to_their_defining_module-07.wzi"
     ));
     assert!(
-        resource.iter().any(|(code, _)| code == "missing-bound"),
+        resource
+            .iter()
+            .any(|(code, _)| code == "copyable-type-argument"),
         "{resource:?}"
     );
 
@@ -1962,7 +1964,7 @@ fn opaque_copy_contract_is_checked_at_the_declaration() {
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"
     );
     let codes = checked_codes(source);
-    assert_eq!(code_count(&codes, "opaque-copy-contract"), 4, "{codes:?}");
+    assert_eq!(code_count(&codes, "opaque-copy-contract"), 3, "{codes:?}");
 
     let vault = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-02.wzi"

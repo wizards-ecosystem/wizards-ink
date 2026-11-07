@@ -48,7 +48,7 @@ conform Counter to Advance {
     }
 }
 
-fn invoke<T: Advance>(value: inout T, fail: Bool) -> Int uses io {
+fn invoke<resource T: Advance>(value: inout T, fail: Bool) -> Int uses io {
     value.advance(fail)
 }
 

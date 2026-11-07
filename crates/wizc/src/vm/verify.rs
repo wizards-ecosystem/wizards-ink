@@ -124,15 +124,10 @@ impl BodyVerifier<'_> {
             "cell slots are ascending and distinct",
         )?;
         if let Some((module, closure)) = body.site {
-            let registered = match self.site.body.map(BodyId) {
-                Some(id) if self.program.copy_of.contains_key(&id) => {
-                    &self.program.copy_closure_bodies
-                }
-                _ => &self.program.closure_bodies,
-            };
             self.site.require(
                 module == body.module
-                    && registered.get(&(module.0, closure)) == self.site.body.map(BodyId).as_ref(),
+                    && self.program.closure_bodies.get(&(module.0, closure))
+                        == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
             )?;
         }
@@ -155,10 +150,6 @@ impl BodyVerifier<'_> {
     }
 
     fn closure(&self, target: BodyId, index: u32) -> Result<(), ExecutionError> {
-        self.site.require(
-            self.program.copy_of.contains_key(&target) == self.runs_copy_plan(),
-            "a closure runs the plan of the body that creates it",
-        )?;
         let body = self.body(target)?;
         self.site.require(
             body.site.is_some(),
@@ -188,12 +179,6 @@ impl BodyVerifier<'_> {
             target as usize <= self.body.code.len(),
             "a branch names an instruction or the body end",
         )
-    }
-
-    fn runs_copy_plan(&self) -> bool {
-        self.site
-            .body
-            .is_some_and(|body| self.program.copy_of.contains_key(&BodyId(body)))
     }
 
     fn capture(&self, index: u32) -> Result<(), ExecutionError> {
@@ -532,35 +517,6 @@ impl BodyVerifier<'_> {
         Ok(path)
     }
 
-    /// Whether the call receiving this default, directly or lent from `owner`, runs its plan.
-    fn default_plan_agrees(&self, owner: Reg, default: BodyId) -> bool {
-        let Some(&function) = self.program.default_fns.get(&default) else {
-            return !self.program.copy_of.contains_key(&default);
-        };
-        let Some(pc) = self.site.pc else {
-            return false;
-        };
-        let mut held = vec![owner];
-        for (offset, op) in self.body.code[pc as usize + 1..].iter().enumerate() {
-            match *op {
-                Op::Load(dst, local_operand!(src, Mode::Borrow)) if held.contains(&src) => {
-                    held.push(dst);
-                }
-                Op::Call(_, callee, start, count, _)
-                    if held
-                        .iter()
-                        .any(|reg| (start..start.saturating_add(count)).contains(reg)) =>
-                {
-                    return callee == Callee::Fn(function)
-                        && self.body.enters_copy(pc as usize + 1 + offset)
-                            == self.program.copy_of.contains_key(&default);
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
     #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
     #[expect(
         clippy::unnested_or_patterns,
@@ -721,10 +677,6 @@ impl BodyVerifier<'_> {
                 self.site.require(
                     self.body(body)?.params.is_empty(),
                     "a default body has no parameters",
-                )?;
-                self.site.require(
-                    self.default_plan_agrees(dst, body),
-                    "a default runs the plan of the call it fills",
                 )?;
             }
             Op::Format(dst, src, spec) => {
@@ -889,11 +841,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     dictionary_declarations(program)?;
     builtin_declarations(program)?;
     body_maps(program)?;
-    copy_functions(program)?;
-    default_bodies(program)?;
-    copy_closures(program)?;
-    copy_bodies(program)?;
-    copy_call_sites(program)?;
     argumentless_bodies(program)?;
     closure_maps(program)?;
     instructions(program)?;
@@ -1096,132 +1043,6 @@ fn body_maps(program: &Program) -> Result<(), ExecutionError> {
             body.0,
             "a body map names an existing body",
         )?;
-    }
-    Ok(())
-}
-
-fn copy_functions(program: &Program) -> Result<(), ExecutionError> {
-    let site = CodeLocation::default();
-    site.require(
-        program.copy_fns.len() <= program.fns.len(),
-        "a function has at most one Copy body",
-    )?;
-    for (function, copy) in program.copy_fns.iter().enumerate() {
-        if let Some(copy) = copy {
-            site.require(
-                program.copy_of.get(copy) == Some(&program.fns[function]),
-                "a function's Copy body is planned from its general body",
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
-    let site = CodeLocation::default();
-    for (default, &function) in in_key_order(&program.default_fns) {
-        let general = site.get(
-            &program.fns,
-            function.0,
-            "a default body names an existing function",
-        )?;
-        let owner = site.get(
-            &program.bodies,
-            default.0,
-            "a default map names an existing body",
-        )?;
-        site.require(
-            owner.module == program.bodies[general.0 as usize].module
-                && program
-                    .copy_of
-                    .get(default)
-                    .is_none_or(|planned| program.default_fns.get(planned) == Some(&function)),
-            "a default body belongs to its function's module and plan pair",
-        )?;
-    }
-    Ok(())
-}
-
-fn copy_closures(program: &Program) -> Result<(), ExecutionError> {
-    let site = CodeLocation::default();
-    for (&(module, closure), body) in in_key_order(&program.copy_closure_bodies) {
-        let copy = site.get(
-            &program.bodies,
-            body.0,
-            "a Copy closure map names an existing body",
-        )?;
-        site.require(
-            copy.site == Some((ModuleId(module), closure)),
-            "a Copy closure map agrees with its body's site",
-        )?;
-        site.require(
-            program.copy_of.contains_key(body)
-                && program.copy_of.get(body) == program.closure_bodies.get(&(module, closure)),
-            "a Copy closure body is planned from its site's general body",
-        )?;
-    }
-    Ok(())
-}
-
-fn copy_bodies(program: &Program) -> Result<(), ExecutionError> {
-    let site = CodeLocation::default();
-    for (copy, general) in in_key_order(&program.copy_of) {
-        site.require(
-            !program.copy_of.contains_key(general),
-            "a Copy body is planned from a general body",
-        )?;
-        let copy = site.get(
-            &program.bodies,
-            copy.0,
-            "a Copy body names an existing body",
-        )?;
-        let general = site.get(
-            &program.bodies,
-            general.0,
-            "a Copy body's general body exists",
-        )?;
-        let shape = |body: &Body| {
-            (
-                body.params
-                    .iter()
-                    .map(|param| param.mode)
-                    .collect::<Vec<_>>(),
-                body.scalar_types
-                    .get(..body.params.len())
-                    .map(<[_]>::to_vec),
-                body.result_scalar,
-                body.cells
-                    .iter()
-                    .filter(|cell| (**cell as usize) < body.params.len())
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )
-        };
-        site.require(
-            shape(copy) == shape(general),
-            "a Copy body is entered exactly as its general body is",
-        )?;
-    }
-    Ok(())
-}
-
-fn copy_call_sites(program: &Program) -> Result<(), ExecutionError> {
-    for (index, body) in program.bodies.iter().enumerate() {
-        let site = CodeLocation::in_body(index);
-        site.require(
-            body.copy_calls.windows(2).all(|pair| pair[0] < pair[1]),
-            "Copy call sites are recorded once, in order",
-        )?;
-        for &pc in &body.copy_calls {
-            site.require(
-                matches!(
-                    body.code.get(pc as usize),
-                    Some(Op::Call(_, Callee::Fn(function), ..))
-                        if program.copy_fns.get(function.0 as usize).copied().flatten().is_some()
-                ),
-                "a Copy call site names a function with a Copy body",
-            )?;
-        }
     }
     Ok(())
 }

@@ -9,11 +9,11 @@ fn close(l: Ledger) uses io {
     }
 }
 
-fn relay<T: Transfer>(ch: Channel<T>, value: T) {
+fn relay<resource T: Transfer>(ch: Channel<T>, value: T) {
     ch.send(value)
 }
 
-fn twice<T: Copy>(value: T) -> (T, T) {
+fn twice<T>(value: T) -> (T, T) {
     (value, value)
 }
 

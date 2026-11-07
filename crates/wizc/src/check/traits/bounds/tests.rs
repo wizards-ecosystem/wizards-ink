@@ -91,16 +91,31 @@ fn trait_name_lookup_has_exact_key_admission_and_cancellation() {
 fn closure_admits_each_unique_member_and_preserves_implications() {
     let cases: &[(&[Trait], &[Trait], u64, u64)] = &[
         (&[], &[], 3, 64),
-        (&[Trait::Show], &[Trait::Show], 11, 128),
-        (&[Trait::Ord], &[Trait::Eq, Trait::Ord], 19, 192),
-        (&[Trait::Hash], &[Trait::Eq, Trait::Hash], 19, 192),
-        (&[Trait::Copy], &[Trait::Copy], 11, 128),
-        (&[Trait::Ord, Trait::Ord], &[Trait::Eq, Trait::Ord], 21, 192),
+        (&[Trait::Show], &[Trait::Show, Trait::Copy], 19, 192),
         (
-            &[Trait::Ord, Trait::Hash],
-            &[Trait::Eq, Trait::Ord, Trait::Hash],
+            &[Trait::Ord],
+            &[Trait::Eq, Trait::Ord, Trait::Copy],
             29,
             256,
+        ),
+        (
+            &[Trait::Hash],
+            &[Trait::Eq, Trait::Hash, Trait::Copy],
+            29,
+            256,
+        ),
+        (&[Trait::Copy], &[Trait::Copy], 11, 128),
+        (
+            &[Trait::Ord, Trait::Ord],
+            &[Trait::Eq, Trait::Ord, Trait::Copy],
+            31,
+            256,
+        ),
+        (
+            &[Trait::Ord, Trait::Hash],
+            &[Trait::Eq, Trait::Ord, Trait::Hash, Trait::Copy],
+            41,
+            320,
         ),
     ];
     for &(input, expected, work, storage) in cases {
@@ -172,10 +187,10 @@ fn builtin_bound_builders_admit_metadata_output_and_closed_temporaries() {
             Builtin::SetNew,
             1,
             vec![TraitSet::from([Trait::Eq, Trait::Hash, Trait::Copy])],
-            61,
+            75,
             5,
-            71,
-            672,
+            85,
+            736,
         ),
     ] {
         let index = world

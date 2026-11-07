@@ -125,14 +125,8 @@ impl Machine<'_, '_> {
                     let CallTarget::Fn(id) = state.resolution.target else {
                         unreachable!("only named functions have default parameters")
                     };
-                    let copy = self.interp.checked.copy_call(
-                        self.module(),
-                        state.expr,
-                        self.frame().copy_variant.is_some(),
-                    );
                     let module = self.interp.world().fn_info(id).module;
-                    let mut frame = self.interp.new_frame(module, default);
-                    frame.copy_variant = copy.then_some(id);
+                    let frame = self.interp.new_frame(module, default);
                     self.frames.push(frame);
                     self.conts.push(Cont::DefaultFrame(state));
                     return Action::Eval(default);
@@ -168,11 +162,6 @@ impl Machine<'_, '_> {
                 if let Some(steps) = self.interp.tables(module).dictionaries.get(&state.expr) {
                     params.extend(self.dictionaries(steps));
                 }
-                let copy = self.interp.checked.copy_call(
-                    module,
-                    state.expr,
-                    self.frame().copy_variant.is_some(),
-                );
                 self.enter_named(NamedCall {
                     id,
                     args: params,
@@ -181,7 +170,6 @@ impl Machine<'_, '_> {
                     caller_module: module,
                     span: state.span,
                     admission: CallAdmission::Guest,
-                    copy,
                 })
             }
             CallTarget::Builtin(id) => self.call_builtin(state, id, module),
@@ -245,7 +233,6 @@ impl Machine<'_, '_> {
             caller_module,
             span,
             admission,
-            copy,
         } = call;
         let info = self.interp.world().fn_info(id);
         assert_eq!(
@@ -274,7 +261,6 @@ impl Machine<'_, '_> {
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
         frame.dictionaries = Some(patterns.len() as u32);
-        frame.copy_variant = copy.then_some(id);
         for (index, value) in args.into_iter().enumerate() {
             frame.write_slot(index as u32, value);
         }
@@ -351,7 +337,7 @@ impl Machine<'_, '_> {
         self.interp
             .world()
             .param_is_read(&state.resolution.target, param)
-            && self.ownership().linear_expr(arg)
+            && self.frame_tables().linear_expr(arg)
     }
 
     /// A binding or a field path through one, which a `read` parameter borrows where it stands.
@@ -398,7 +384,7 @@ impl Machine<'_, '_> {
             if let Err(signal) = self.interp.with_place(self.frame(), place, |_| ()) {
                 let module = self.module();
                 let drops = self
-                    .ownership()
+                    .frame_tables()
                     .pre_call_drops(state.expr)
                     .expect("checked call has a pending caller plan")
                     .iter()
@@ -561,7 +547,6 @@ impl Machine<'_, '_> {
             caller_module: module,
             span: state.span,
             admission: CallAdmission::Guest,
-            copy: false,
         })
     }
 
@@ -584,7 +569,6 @@ impl Machine<'_, '_> {
                     caller_module: module,
                     span,
                     admission: CallAdmission::Guest,
-                    copy: false,
                 })
             }
             Value::Builtin(id) => {
@@ -663,7 +647,7 @@ impl Machine<'_, '_> {
 
     fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
         let drops = self
-            .ownership()
+            .frame_tables()
             .writeback_drops(call, ordinal)
             .expect("checked failed-delivery ordinal has a caller plan")
             .iter()
@@ -687,16 +671,10 @@ impl Machine<'_, '_> {
 
     fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
         let sig = self.interp.world().builtin(id);
-        let copy = self
-            .frame()
-            .copy_variant
-            .and_then(|function| self.interp.checked.copy_bounds(function));
-        let bounds = copy.unwrap_or_else(|| {
-            self.frame().body.map_or(&[][..], |key| {
-                self.interp.tables(self.module()).bodies[&key]
-                    .param_bounds
-                    .as_slice()
-            })
+        let bounds = self.frame().body.map_or(&[][..], |key| {
+            self.interp.tables(self.module()).bodies[&key]
+                .param_bounds
+                .as_slice()
         });
         let actual = self
             .interp
@@ -735,14 +713,6 @@ impl Machine<'_, '_> {
             captures: closure.captures.clone(),
             ..self.interp.new_frame(closure.module, expr)
         };
-        if closure.copy {
-            frame.copy_variant = Some(
-                self.interp
-                    .checked
-                    .copy_owner(closure.module, expr)
-                    .expect("a Copy closure belongs to a Copy plan"),
-            );
-        }
         let param_count = args.len() as u32;
         for (index, value) in args.into_iter().enumerate() {
             frame.write_slot(index as u32, value);

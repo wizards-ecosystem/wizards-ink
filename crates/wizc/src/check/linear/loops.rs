@@ -278,7 +278,7 @@ impl<'budget> Walk<'budget> {
 
     fn linear_iterator(&self, iterable: ExprId) -> Result<Option<(u32, &'budget Ty, Span)>> {
         self.budget.lookup(4)?;
-        let Some(ty) = self.linear_entry(iterable)? else {
+        let Some(ty) = self.linear_entry(iterable) else {
             return Ok(None);
         };
         self.budget.lookup(4)?;

@@ -36,7 +36,7 @@ fn option_choose<T>(_item: T?, sample: T) -> T {
     sample
 }
 
-fn map_choose<K: Hash + Copy, V>(_items: Map<K, V>, _key: K, sample: V) -> V {
+fn map_choose<K: Hash, V>(_items: Map<K, V>, _key: K, sample: V) -> V {
     sample
 }
 

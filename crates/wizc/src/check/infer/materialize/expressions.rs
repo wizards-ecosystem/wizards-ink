@@ -271,6 +271,7 @@ fn copy_rejected_function(
             record(budget)?;
             Ok(ast::GenericParam {
                 name: copy_name(budget, &generic.name)?,
+                resource: generic.resource,
                 bounds: sequence(budget, &generic.bounds, |bound| Ok(*bound))?,
             })
         })?,

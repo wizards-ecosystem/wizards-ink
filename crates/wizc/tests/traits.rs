@@ -543,6 +543,61 @@ fn a_bound_is_checked_where_the_generic_is_used() {
 }
 
 #[test]
+fn generic_parameters_say_whether_they_take_a_resource() {
+    let diagnostics = |source: &str| {
+        let loaded = project::with_prelude(group(source, &[])).unwrap();
+        project::check_modules(&loaded, 0).unwrap().module_tables()[0]
+            .diagnostics
+            .clone()
+    };
+    let wrapped = diagnostics(include_str!(
+        "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-01.wzi"
+    ));
+    let [refusal] = wrapped.as_slice() else {
+        panic!("one refusal: {wrapped:?}")
+    };
+    assert_eq!(refusal.code, "copyable-type-argument");
+    assert_eq!(
+        refusal.message,
+        "`wrap` takes copyable values, and `Handle` is a resource"
+    );
+    assert!(refusal.fixits[0].message.contains("`<resource T>`"));
+
+    let bounded = include_str!(
+        "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-02.wzi"
+    );
+    let [refusal] = diagnostics(bounded).try_into().unwrap();
+    assert_eq!(refusal.code, "copy-bound");
+    let fixed = wizc::diagnostics::apply(bounded, &refusal.fixits[0].edits)
+        .unwrap()
+        .unwrap();
+    assert!(fixed.starts_with("fn twice<T: Show>(x: T)"), "{fixed}");
+    clean(&fixed);
+
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-03.wzi"
+        )),
+        ["resource-with-copy-bound", "resource-type-parameter"]
+    );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-05.wzi"
+        )),
+        ["linear-slice"]
+    );
+    assert_eq!(
+        agreed_output(
+            include_str!(
+                "fixtures/embedded/programs/traits/generic_parameters_say_whether_they_take_a_resource-04.wzi"
+            ),
+            &[]
+        ),
+        "4\n"
+    );
+}
+
+#[test]
 fn a_bound_flows_through_a_generic_struct() {
     clean(include_str!(
         "fixtures/embedded/programs/traits/a_bound_flows_through_a_generic_struct-01.wzi"
@@ -956,13 +1011,6 @@ fn a_part_without_an_encoding_is_named() {
         ),
         (
             include_str!(
-                "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-05.wzi"
-            ),
-            "missing-bound",
-            "but `Conn` is a resource, which is not data and has no JSON encoding",
-        ),
-        (
-            include_str!(
                 "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-06.wzi"
             ),
             "missing-bound",
@@ -1046,6 +1094,17 @@ fn a_part_without_an_encoding_is_named() {
         assert_eq!(found[0].0, code, "{found:?}");
         assert!(found[0].1.contains(says), "{}", found[0].1);
     }
+    let resource = all_refusals(include_str!(
+        "fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-05.wzi"
+    ));
+    assert_eq!(resource.len(), 2, "{resource:?}");
+    assert_eq!(resource[0].0, "copyable-type-argument");
+    assert!(
+        resource[1]
+            .1
+            .contains("but `Conn` is a resource, which is not data and has no JSON encoding"),
+        "{resource:?}"
+    );
 }
 
 /// Without the import a module lowers no codec source and pays exactly its own bill.
@@ -1360,7 +1419,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (30, 30),
+            (32, 32),
         ),
         (
             "derived serializer",
@@ -1370,7 +1429,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (1155, 1147),
+            (1134, 1126),
         ),
         (
             "logger sink",
@@ -1460,7 +1519,7 @@ fn interface_crucibles_attribute_their_backends() {
                 ),
                 &[],
             ),
-            (32, 32),
+            (34, 34),
         ),
     ] {
         assert_eq!(found, expected, "{name}");

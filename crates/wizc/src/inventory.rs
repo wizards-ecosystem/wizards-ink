@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::check::effects::FnEffects;
-use crate::check::traits::TraitSet;
+use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{BuiltinId, FnId, TypeNames, WithParams, with_display_in};
 use crate::check::world::{
     self, InterfaceInfo, RequirementNames, ValueDef, builtin_behavior, builtin_cleanup_params,
@@ -524,8 +524,8 @@ fn type_signature(name: &str) -> &'static str {
         "Bytes" => "type Bytes",
         "Range" => "type Range",
         "List" => "type List<T>",
-        "Map" => "type Map<K: Hash + Copy, V>",
-        "Set" => "type Set<T: Hash + Copy>",
+        "Map" => "type Map<K: Hash, V>",
+        "Set" => "type Set<T: Hash>",
         "Deque" => "type Deque<T>",
         "Heap" => "type Heap<T: Ord>",
         "Option" => "type Option<T>",
@@ -689,7 +689,7 @@ fn variant_signature(
             params: generic_names,
         };
         signature.append_format(budget, format_args!("fn {name}"))?;
-        append_generics(budget, &mut signature, generic_names, &[])?;
+        append_function_generics(budget, &mut signature, generic_names, &[])?;
         signature.append(budget, "(")?;
         for (index, ty) in payload.iter().enumerate() {
             budget.work(1)?;
@@ -810,7 +810,7 @@ fn function_signature<'params>(
 ) -> Result<String, CompilerError> {
     let mut signature = PrepaidTextBuffer::default();
     signature.append_format(budget, format_args!("fn {name}"))?;
-    append_generics(budget, &mut signature, generic_names, bounds)?;
+    append_function_generics(budget, &mut signature, generic_names, bounds)?;
     signature.append(budget, "(")?;
     for (index, (mode, ty)) in params.into_iter().enumerate() {
         budget.work(1)?;
@@ -898,6 +898,26 @@ fn append_generics(
     names: &[String],
     bounds: &[TraitSet],
 ) -> Result<(), CompilerError> {
+    append_generic_list(budget, output, names, bounds, false)
+}
+
+/// A function's header, where a parameter without `Copy` is spelled `resource`.
+fn append_function_generics(
+    budget: &dyn Budget,
+    output: &mut PrepaidTextBuffer,
+    names: &[String],
+    bounds: &[TraitSet],
+) -> Result<(), CompilerError> {
+    append_generic_list(budget, output, names, bounds, true)
+}
+
+fn append_generic_list(
+    budget: &dyn Budget,
+    output: &mut PrepaidTextBuffer,
+    names: &[String],
+    bounds: &[TraitSet],
+    marked: bool,
+) -> Result<(), CompilerError> {
     if names.is_empty() {
         return budget.poll();
     }
@@ -907,14 +927,18 @@ fn append_generics(
         if index != 0 {
             output.append(budget, ", ")?;
         }
+        let written = bounds.get(index);
+        if marked && !written.is_some_and(|set| set.contains(&Trait::Copy) || set.implies_copy()) {
+            output.append(budget, "resource ")?;
+        }
         output.append(budget, name)?;
-        let Some(written) = bounds.get(index) else {
+        let Some(written) = written else {
             continue;
         };
         let mut wrote_bound = false;
         for bound in written {
             budget.work(1)?;
-            let mut implied = false;
+            let mut implied = *bound == Trait::Copy;
             for source in written {
                 budget.work(1)?;
                 if source.implied().contains(bound) {

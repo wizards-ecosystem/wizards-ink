@@ -13,11 +13,11 @@ fn boxed(n: Int) -> Box<Int> {
     Box(item: n)
 }
 
-fn weight<T: Copy>(x: T) -> Int {
+fn weight<T>(x: T) -> Int {
     1
 }
 
-fn measure<T: Copy>(b: Box<T>) -> Int {
+fn measure<T>(b: Box<T>) -> Int {
     weight(b.item)
 }
 
@@ -39,11 +39,11 @@ fn boxed(n: Int) -> Box<Int> {
     Box(item: n)
 }
 
-fn weight<T: Copy>(x: T) -> Int {
+fn weight<T>(x: T) -> Int {
     1
 }
 
-fn measure<T: Copy>(b: Box<T>) -> Int {
+fn measure<T>(b: Box<T>) -> Int {
     weight(b.item)
 }
 
@@ -98,11 +98,11 @@ fn boxed(n: Int) -> Box<Int> {
     Box(item: n)
 }
 
-fn weight<T: Copy>(x: T) -> Int {
+fn weight<T>(x: T) -> Int {
     1
 }
 
-fn measure<T: Copy>(b: Box<T>) -> Int {
+fn measure<T>(b: Box<T>) -> Int {
     weight(b.item)
 }
 

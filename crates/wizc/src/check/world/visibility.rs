@@ -1,5 +1,5 @@
 use crate::check::infer::TableStorage;
-use crate::check::traits::Trait;
+use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
@@ -9,7 +9,10 @@ use crate::span::Span;
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, joined_text};
+use super::{
+    EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, joined_text,
+    prepare_bounds_drop,
+};
 
 impl World {
     /// An ordinary opaque type publicly promises `Copy`, so that promise is checked where the representation is known.
@@ -77,7 +80,9 @@ impl World {
                 }
                 let ty =
                     generic_nominal_type(meter, info.generics, StructId(index as u32), Ty::Struct)?;
-                let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &info.bounds)?;
+                let bounds = all_copyable(meter, info.generics)?;
+                let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &bounds)?;
+                prepare_bounds_drop(&bounds, meter)?;
                 if !holds {
                     report_opaque_copy_contract(meter, staged, &info.name, info.name_span)?;
                 }
@@ -89,7 +94,9 @@ impl World {
                 }
                 let ty =
                     generic_nominal_type(meter, info.generics, EnumId(index as u32), Ty::Enum)?;
-                let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &info.bounds)?;
+                let bounds = all_copyable(meter, info.generics)?;
+                let holds = meter.holds_trait(self, module_id, &ty, Trait::Copy, &bounds)?;
+                prepare_bounds_drop(&bounds, meter)?;
                 if !holds {
                     report_opaque_copy_contract(meter, staged, &info.name, info.name_span)?;
                 }
@@ -341,6 +348,16 @@ impl World {
         }
         Ok(())
     }
+}
+
+/// The contract's assumption: outside its module an opaque type is copyable exactly when its arguments are.
+fn all_copyable<M: DeclarationPolicy>(meter: &M, generics: u32) -> Result<Vec<TraitSet>, M::Error> {
+    let mut bounds = materialize::vector(meter)?;
+    meter.grow(&mut bounds, &mut 0, generics as usize)?;
+    for _ in 0..generics {
+        bounds.push(meter.close_traits(&[Trait::Copy])?);
+    }
+    Ok(bounds)
 }
 
 fn generic_nominal_type<M: Producer, Id: Copy>(

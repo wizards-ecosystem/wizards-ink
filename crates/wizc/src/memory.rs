@@ -7,15 +7,15 @@ use std::fmt::{self, Write as _};
 
 use crate::api::{Location, Session};
 use crate::ast::{ExprId, ExprKind};
-use crate::check::types::{FnId, ModuleId};
+use crate::check::NameRes;
+use crate::check::types::FnId;
 use crate::check::world::Builtin;
-use crate::check::{CallTarget, Decline, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::interp::{ExecutionError, ModuleUnit};
 use crate::span::Span;
 use crate::vm::code::{
-    Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place,
-    Program, Proj, Root,
+    Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Program,
+    Proj, Root,
 };
 
 const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide about.\n\n\
@@ -32,11 +32,7 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
          side writes, and runtime observations count each crossing as a move or\n\
          a copy. A sliced value is made in O(1) and keeps its source's whole\n\
          storage alive while it lives; the runtime counters report the bytes a\n\
-         `Bytes` slice retains and the bytes a separating write copies. A general\n\
-         line is a call that runs its callee's general ownership plan rather than\n\
-         the one planned for `Copy` type arguments, so cleaning up a `List<T>`\n\
-         argument there is O(n); a resource's `close` that cleanup calls runs the\n\
-         general plan too, but it is not a call site and has no line.\n\n\
+         `Bytes` slice retains and the bytes a separating write copies.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\
@@ -48,16 +44,14 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
 /// One place the engine decided not to copy, or a value it hands to another task.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Decision {
-    /// `threaded`, `written`, `sliced`, `sent`, `captured` or `general`; [`render`] explains each.
+    /// `threaded`, `written`, `sliced`, `sent` or `captured`; [`render`] explains each.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
     /// How many hops of the path are uniquified on the way to the leaf.
     pub hops: usize,
-    /// For a threaded argument, what it was handed to; for a general call, what it calls.
+    /// For a threaded argument, what it was handed to.
     pub callee: Option<String>,
-    /// For a general call: `requirement` or `declined`.
-    pub reason: Option<&'static str>,
     /// For a crossing ([ADR-0132]): `move`, `move-if-unshared` or `copy`.
     pub crossing: Option<&'static str>,
     pub at: Location,
@@ -106,23 +100,15 @@ impl std::error::Error for ExplainError {
     }
 }
 
-struct GeneralCall {
-    module: ModuleId,
-    span: Span,
-    callee: String,
-    reason: &'static str,
-}
-
 struct BodyScan<'scan> {
     session: &'scan Session,
     program: &'scan Program,
     body: &'scan Body,
     module_index: usize,
-    copy_plan: bool,
 }
 
 impl BodyScan<'_> {
-    fn decisions(&self, general: &mut Vec<GeneralCall>) -> Result<Vec<Decision>, ExplainError> {
+    fn decisions(&self) -> Result<Vec<Decision>, ExplainError> {
         let world = &self.session.checked.world;
         let mut decisions = Vec::new();
         for (pc, (op, span)) in self.body.code.iter().zip(&self.body.spans).enumerate() {
@@ -137,9 +123,6 @@ impl BodyScan<'_> {
                 }
                 Op::Call(_, callee, _, _, writebacks) => {
                     self.push_threaded(callee, *writebacks as usize, &mut decisions)?;
-                    if !self.copy_plan {
-                        self.push_general(*span, general, &mut decisions)?;
-                    }
                 }
                 Op::ReadPath(_, Operand { place, .. })
                     if matches!(
@@ -234,27 +217,6 @@ impl BodyScan<'_> {
         Ok(())
     }
 
-    fn push_general(
-        &self,
-        span: Span,
-        general: &mut Vec<GeneralCall>,
-        decisions: &mut Vec<Decision>,
-    ) -> Result<(), ExplainError> {
-        let Some(found) = general
-            .iter()
-            .position(|call| call.module == self.body.module && call.span == span)
-        else {
-            return Ok(());
-        };
-        let call = general.swap_remove(found);
-        decisions.push(Decision {
-            callee: Some(call.callee),
-            reason: Some(call.reason),
-            ..self.decision("general", 0, call.span)?
-        });
-        Ok(())
-    }
-
     fn decision(
         &self,
         kind: &'static str,
@@ -269,7 +231,6 @@ impl BodyScan<'_> {
                 .filter(|proj| !matches!(proj, Proj::Slice(..)))
                 .count(),
             callee: None,
-            reason: None,
             crossing: None,
             at: self.session.location_of(self.module_index, span)?,
         })
@@ -298,7 +259,6 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
 
     let world = &session.checked.world;
     let derived = derived_bodies(session, &program);
-    let mut general = general_calls(session);
     let mut reports = Vec::new();
     for (body_index, body) in program.bodies.iter().enumerate() {
         if world.is_prelude(body.module) || derived.contains(&body_index) {
@@ -315,9 +275,8 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
             program: &program,
             body,
             module_index,
-            copy_plan: program.copy_of.contains_key(&BodyId(body_index as u32)),
         };
-        let decisions = scan.decisions(&mut general)?;
+        let decisions = scan.decisions()?;
         if decisions.is_empty() {
             continue;
         }
@@ -452,46 +411,6 @@ fn derived_bodies(session: &Session, program: &Program) -> Vec<usize> {
         .collect()
 }
 
-fn general_calls(session: &Session) -> Vec<GeneralCall> {
-    let world = &session.checked.world;
-    session
-        .checked
-        .general_calls()
-        .filter_map(|(module, call, reason)| {
-            let index = session.index_of_module(module)?;
-            let callee = match session
-                .checked
-                .tables(module)
-                .call_resolutions
-                .get(&call)?
-                .target
-            {
-                CallTarget::Fn(id) => world.fn_info(id).name.clone(),
-                CallTarget::Requirement {
-                    interface,
-                    requirement,
-                    ..
-                } => world.interface_info(interface).requirements[requirement as usize]
-                    .name
-                    .clone(),
-                _ => return None,
-            };
-            let reason = match reason {
-                Decline::Requirement => "requirement",
-                Decline::Callee => "declined",
-                Decline::Unchecked | Decline::Unplanned => return None,
-            };
-            let span = session.modules[index].ast().expr(call).span;
-            Some(GeneralCall {
-                module,
-                span,
-                callee,
-                reason,
-            })
-        })
-        .collect()
-}
-
 fn short(at: &Location) -> String {
     format!("{}:{}", at.file, at.start.line + 1)
 }
@@ -507,12 +426,6 @@ fn decision_summary(decision: &Decision) -> String {
         ("threaded", None) => "moved out and put back".to_string(),
         ("sent", _) => format!("sent to another task, {crossed}"),
         ("captured", _) => format!("taken by a spawned task, {crossed}"),
-        ("general", Some(callee)) if decision.reason == Some("requirement") => format!(
-            "runs the general plan of `{callee}`: the dictionary names its implementation at run time"
-        ),
-        ("general", Some(callee)) => {
-            format!("runs the general plan of `{callee}`: the checker declined its Copy plan")
-        }
         ("sliced", _) => {
             "a window over shared storage, which it keeps alive while it lives".to_string()
         }

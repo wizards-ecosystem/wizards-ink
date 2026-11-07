@@ -1,0 +1,37 @@
+resource Handle {
+    id: Int
+}
+
+fn close(h: Handle) {
+    match h {
+        Handle(id: _) => {}
+    }
+}
+
+struct Handles {
+    items: List<Handle>
+}
+
+conform Handles to Iterator<Handle> {
+    fn next(items: inout Handles) -> Handle? {
+        items.items.pop()
+    }
+}
+
+fn twice<T>(x: T) -> (T, T) {
+    (x, x)
+}
+
+fn pass<resource T>(x: T) -> T {
+    x
+}
+
+fn main() uses io {
+    let pair: fn(Int) -> (Int, Int) = twice
+    let (a, b) = pair(pass(2))
+    var handles = Handles(items: [Handle(id: 1), Handle(id: 2)])
+    while let Some(h) = handles.next() {
+        close(h)
+    }
+    print("{a + b}")
+}

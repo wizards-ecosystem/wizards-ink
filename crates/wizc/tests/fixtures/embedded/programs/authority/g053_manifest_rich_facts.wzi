@@ -16,7 +16,7 @@ pub fn twice(step: fn() -> Int) -> Int {
     step() + step()
 }
 
-pub fn consume<T>(value: T) {
+pub fn consume<resource T>(value: T) {
     let _ = value
 }
 

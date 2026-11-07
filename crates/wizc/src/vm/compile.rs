@@ -54,8 +54,6 @@ struct FrameBuilder {
     /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
-    copy_variant: Option<FnId>,
-    copy_calls: Vec<u32>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -100,8 +98,8 @@ struct Compiler<'checked> {
     frames: Vec<FrameBuilder>,
     work: Vec<walk::Step<'checked>>,
     pending: Vec<bodies::Pending>,
-    closures: HashMap<(u32, u32, bool), BodyId>,
-    defaults: HashMap<(u32, u32, bool), BodyId>,
+    closures: HashMap<(u32, u32), BodyId>,
+    defaults: HashMap<(u32, u32), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
 }
 
@@ -126,9 +124,8 @@ impl<'checked> Compiler<'checked> {
         self.checked.tables(module)
     }
 
-    fn ownership(&self) -> crate::check::Ownership<'checked> {
-        let frame = self.frame();
-        self.checked.ownership(frame.module, frame.copy_variant)
+    fn frame_tables(&self) -> &'checked ModuleTables {
+        self.tables(self.frame().module)
     }
 
     fn frame_mut(&mut self) -> &mut FrameBuilder {
@@ -158,10 +155,6 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn copy_bounds(&self, copy_variant: Option<FnId>) -> Option<&'checked [TraitSet]> {
-        copy_variant.and_then(|function| self.checked.copy_bounds(function))
-    }
-
     fn move_all_into(&mut self, start: Reg, values: Vec<Reg>, span: Span) {
         for (index, value) in values.into_iter().enumerate() {
             self.move_into(start + index as u32, value, span);
@@ -178,7 +171,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn source_mode(&self, expr: ExprId) -> OperandMode {
-        moved_or_copied(self.ownership().linear_expr(expr))
+        moved_or_copied(self.frame_tables().linear_expr(expr))
     }
 
     fn resolved_name(&mut self, expr: ExprId, dst: Reg, span: Span) {
@@ -290,24 +283,19 @@ impl<'checked> Compiler<'checked> {
     /// Each scope above `depth` closes after what it acquired and before what it found live.
     fn leave_scopes(&mut self, at: Span, depth: u32) {
         let open = self.frame_mut().scopes.len();
-        let Some(drops) = self.ownership().drops(at) else {
+        let Some(drops) = self.frame_tables().drops(at) else {
             for _ in depth as usize..open {
                 self.emit(Op::ScopeExit, at);
             }
             return;
         };
-        // A body with a Copy counterpart keeps the same instructions in both for the coverage fold.
-        let counterpart = self
-            .frame_mut()
-            .lexical_fn
-            .is_some_and(|function| self.checked.copy_bounds(function).is_some());
         let mut entries: Vec<CleanupDrop> = drops.iter().map(CleanupDrop::from).collect();
         for scope in (depth as usize..open).rev() {
             let found = self.frame_mut().scopes[scope].clone();
             let (inner, outer): (Vec<_>, Vec<_>) = entries
                 .into_iter()
                 .partition(|drop| !found.contains(&drop.slot));
-            if !inner.is_empty() || counterpart {
+            if !inner.is_empty() {
                 self.emit_cleanup(inner, at);
             }
             self.emit(Op::ScopeExit, at);
@@ -336,10 +324,10 @@ impl<'checked> Compiler<'checked> {
         discard: bool,
         mut entries: Vec<CleanupDrop>,
     ) {
-        let ownership = self.ownership();
-        let result = ownership.linear_temp(expr);
+        let tables = self.frame_tables();
+        let result = tables.linear_temp(expr);
         entries.extend(
-            ownership
+            tables
                 .drops(at)
                 .into_iter()
                 .flatten()
@@ -352,7 +340,7 @@ impl<'checked> Compiler<'checked> {
         let cleanup = self.intern_plan(CleanupPlan::scope(entries));
         let mark = self.mark();
         let scratch = self.temp();
-        if !discard && ownership.linear_expr(expr) {
+        if !discard && tables.linear_expr(expr) {
             let continuation = self.scope_plan(at);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
             if !remaining.iter().any(|drop| drop.slot == value) {
@@ -428,9 +416,6 @@ fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, Executi
     );
     let mut compiler = new_compiler(checked, units)?;
     compiler.reserve_checked_bodies();
-    compiler.compile_pending_bodies();
-    // A Copy default body was reserved in the first pass, when a Copy call first filled it.
-    compiler.reserve_copy_bodies();
     compiler.compile_pending_bodies();
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();

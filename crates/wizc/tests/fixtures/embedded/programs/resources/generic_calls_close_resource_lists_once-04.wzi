@@ -1,4 +1,4 @@
-fn descend<T>(xs: List<T>, remaining: Int) -> Int {
+fn descend<resource T>(xs: List<T>, remaining: Int) -> Int {
     if remaining > 0 {
         return descend(xs, remaining - 1)
     }

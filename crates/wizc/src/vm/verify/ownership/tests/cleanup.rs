@@ -398,25 +398,3 @@ fn formatting_cannot_overwrite_its_live_linear_input() {
         "linear ownership is explicitly disposed exactly once",
     );
 }
-
-#[test]
-fn generic_interpolation_emits_explicit_disposal_after_rendering() {
-    for source in [
-        r#"fn label<T: Show>(x: T) -> String { "{x}" }
-fn main() uses io { print(label(7)) }"#,
-        r#"fn label<T: Show>(x: T) -> String { "{x:>8}" }
-fn main() uses io { print(label(7)) }"#,
-        r#"fn label<A: Show, B: Show>(a: A, b: B) -> String { "a={a}, b={b}" }
-fn main() uses io { print(label(7, "x")) }"#,
-    ] {
-        let program = source_program(source);
-        let body = program
-            .bodies
-            .iter()
-            .find(|body| body.name == "label")
-            .unwrap();
-        assert!(body.code.iter().any(|op| matches!(op, Op::Cleanup(..))));
-        assert!(body.code.iter().any(|op| matches!(op, Op::Concat(..))));
-        assert_eq!(ownership::verify(&program), Ok(()));
-    }
-}

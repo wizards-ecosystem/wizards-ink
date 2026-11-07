@@ -1,12 +1,12 @@
-fn unbounded<T>(xs: List<T>) -> Int {
+fn unbounded<resource T>(xs: List<T>) -> Int {
     xs.len()
 }
 
-fn inner<T>(xs: List<T>) -> List<T> {
+fn inner<resource T>(xs: List<T>) -> List<T> {
     xs
 }
 
-fn relay<T>(xs: List<T>) -> List<T> {
+fn relay<resource T>(xs: List<T>) -> List<T> {
     inner(xs)
 }
 
@@ -20,10 +20,6 @@ fn main() uses io {
     print("ledgers {unbounded([Ledger(name: "first"), Ledger(name: "second")])}")
     let kept = relay([Ledger(name: "relayed")])
     print("relayed {kept.len()}")
-    let middle = window(
-        [Ledger(name: "left"), Ledger(name: "middle"), Ledger(name: "right")],
-    )
-    print("window {middle.len()}")
     let wrapped = fn(xs: List<Ledger>) -> Int { unbounded(xs) }
     print("closure {wrapped([Ledger(name: "wrapped")])}")
 }

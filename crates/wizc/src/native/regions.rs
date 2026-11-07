@@ -48,7 +48,7 @@ pub(super) fn native_computation_entries(
         .iter()
         .enumerate()
         .map(|(pc, op)| {
-            reachable[pc] && native[pc] && pc >= capture_prefix && !setup_op(body, program, pc, *op)
+            reachable[pc] && native[pc] && pc >= capture_prefix && !setup_op(body, program, *op)
         })
         .collect();
     let mut work: Vec<_> = (0..body.code.len()).filter(|pc| computation[*pc]).collect();
@@ -224,10 +224,10 @@ fn reachable_instructions(successors: &[Vec<usize>]) -> Vec<bool> {
     reachable
 }
 
-fn setup_op(body: &Body, program: &Program, pc: usize, op: Op) -> bool {
+fn setup_op(body: &Body, program: &Program, op: Op) -> bool {
     match op {
         Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-            call_only_stages(body, program, pc, callee, start, count)
+            call_only_stages(body, program, callee, start, count)
         }
         Op::Int(..)
         | Op::Float(..)
@@ -257,10 +257,9 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
     caller
         .code
         .iter()
-        .enumerate()
-        .filter_map(|(pc, op)| match *op {
+        .filter_map(|op| match *op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                program.call_body(caller, pc, callee)
+                program.callee_body(callee)
             }
             _ => None,
         })
@@ -306,18 +305,11 @@ fn entry_intervenes(
 fn call_only_stages(
     body: &Body,
     program: &Program,
-    pc: usize,
     callee: Callee,
     start: Reg,
     count: u32,
 ) -> bool {
-    let params = match callee {
-        Callee::Fn(_) => program
-            .call_body(body, pc, callee)
-            .map(|target| program.body(target).params.as_slice()),
-        _ => program.call_params(callee),
-    };
-    let Some(params) = params else {
+    let Some(params) = program.call_params(callee) else {
         return true;
     };
     if params.len() != count as usize {

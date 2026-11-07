@@ -721,8 +721,7 @@ fn closures_reject_linear_capture_roots_and_allow_copy_roots() {
         (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ [0].map(fn(y: Int) -> Int {{ token.n + x + y }})[0] }})\n}}\n"), true),
         (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ token.n + token.n + x }})\n}}\n"), true),
         (format!("{prefix}fn main() {{\nlet token = Token(n: 1)\nlet _ = [0].map(fn(x: Int) -> Int {{ close(token)\nx }})\n}}\n"), true),
-        ("fn sample<T: Eq>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), true),
-        ("fn sample<T: Eq + Copy>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), false),
+        ("fn sample<T: Eq>(value: T) {\nlet _ = [0].map(fn(x: Int) -> Bool { value == value })\n}\nfn main() { sample(7) }\n".into(), false),
         ("fn main() {\nvar count = 0\nlet _ = [0].map(fn(x: Int) -> Int { count += x\ncount })\n}\n".into(), false),
     ] {
         let module = crate::project::analyze_source("main", "main.wzi", source.clone()).unwrap();

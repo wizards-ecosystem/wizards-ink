@@ -729,7 +729,7 @@ fn pattern_string_holes_share_the_expression_continuations() {
 
 #[test]
 fn rejected_functions_keep_signature_children_without_item_or_closure_identity() {
-    let source = "fn main() {\nfn helper<T: Copy>(x: read T, y: inout Int, z: Int = unknown) -> T uses io { x }\nhelper(1)\n}\n";
+    let source = "fn main() {\nfn helper<T: Show>(x: read T, y: inout Int, z: Int = unknown) -> T uses io { x }\nhelper(1)\n}\n";
     let lexed = crate::syntax::lex(source).unwrap();
     let parsed = crate::syntax::parse(source).unwrap();
     assert_eq!(

@@ -3,7 +3,7 @@ use std::fmt;
 use crate::ast;
 use crate::check::effects::EffectSet;
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::transaction::retire::TransferredVec;
+use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::materialize::{Controlled, Materializer};
 use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
 use crate::check::world::builtins::is_reserved_type_name;
@@ -17,11 +17,115 @@ use crate::check::world::{
     prepare_ty_drop, prepare_ty_vector_drop,
 };
 use crate::compiler_control::CompilerError;
-use crate::diagnostics::Diagnostic;
+use crate::compiler_control::diagnostics::{new_edits, push_edit};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 use super::materialize;
 use super::{BoundWitness, Head, equal_tys};
+
+fn report_generic_spelling(
+    meter: &Controlled<'_>,
+    module: &ast::Module,
+    param: &ast::GenericParam,
+    place: InterfaceBounds,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<(), CompilerError> {
+    if let (Some(marker), InterfaceBounds::Refused) = (param.resource, place) {
+        report_removal(
+            meter,
+            diagnostics,
+            "resource-type-parameter",
+            marker,
+            format_args!(
+                "a struct's, an enum's or an interface's parameter takes any type already, and its structure decides whether the whole is linear"
+            ),
+            Span::new(marker.start, param.name.span.start),
+            format_args!("remove `resource`"),
+        )?;
+    }
+    for (index, bound) in param.bounds.iter().enumerate() {
+        meter.work(1)?;
+        let type_ref = module.ty(*bound);
+        let ast::TypeRefKind::Path { segments, args } = &type_ref.kind else {
+            continue;
+        };
+        let ([name], true) = (segments.as_slice(), args.is_empty()) else {
+            continue;
+        };
+        let Some(written) = Trait::parse_in(meter.0, &name.text)? else {
+            continue;
+        };
+        if written == Trait::Copy {
+            let span = type_ref.span;
+            let removed = if index > 0 {
+                Span::new(module.ty(param.bounds[index - 1]).span.end, span.end)
+            } else if let Some(next) = param.bounds.get(1) {
+                Span::new(span.start, module.ty(*next).span.start)
+            } else {
+                Span::new(param.name.span.end, span.end)
+            };
+            report_removal(
+                meter,
+                diagnostics,
+                "copy-bound",
+                span,
+                format_args!(
+                    "`Copy` is not written: a function's or a conformance's `<T>` is copyable already, and a type's parameter is whatever its argument is"
+                ),
+                removed,
+                format_args!("remove the `Copy` bound"),
+            )?;
+        } else if param.resource.is_some() && written.implied().contains(&Trait::Copy) {
+            let mut diagnostic = retire::diagnostic(
+                meter.0,
+                Severity::Error,
+                "resource-with-copy-bound",
+                type_ref.span,
+                format_args!(
+                    "`{}` holds only for copyable types, so `{}` cannot be both `resource` and `{}`",
+                    written.name(),
+                    param.name.text,
+                    written.name()
+                ),
+            )?;
+            retire::push_lone_fixit(
+                meter.0,
+                &mut diagnostic,
+                format_args!("remove `resource`, or remove the bound"),
+            )?;
+            diagnostics.push(meter.0, diagnostic)?;
+        }
+    }
+    Ok(())
+}
+
+fn report_removal(
+    meter: &Controlled<'_>,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+    code: &'static str,
+    span: Span,
+    message: fmt::Arguments<'_>,
+    removed: Span,
+    help: fmt::Arguments<'_>,
+) -> Result<(), CompilerError> {
+    let mut diagnostic = retire::diagnostic(meter.0, Severity::Error, code, span, message)?;
+    let mut edits = new_edits(meter.0)?;
+    let edited = push_edit(meter.0, &mut edits, &mut 0, removed, format_args!("")).and_then(|()| {
+        retire::push_diagnostic_fixit(
+            meter.0,
+            &mut diagnostic,
+            &mut 0,
+            help,
+            edits,
+            Applicability::MachineApplicable,
+        )
+    });
+    if let Err(error) = edited {
+        return diagnostic.finish_in(meter.0, Err(error));
+    }
+    diagnostics.push(meter.0, diagnostic)
+}
 
 /// A conformance's header as signature lowering reads it, with the implementations its block supplies.
 pub(in crate::check::world) struct ConformanceUpdate {
@@ -88,6 +192,7 @@ impl World {
         for (index, param) in generics.iter().enumerate() {
             meter.work(1)?;
             let param_index = meter.index(meter.add(offset as usize, index)?)?;
+            report_generic_spelling(meter, scope.module, param, place, output.diagnostics)?;
             for bound in &param.bounds {
                 meter.work(1)?;
                 let Some((id, args)) =
@@ -724,7 +829,7 @@ impl World {
                 BoundSite::Bound => report(
                     "unknown-trait",
                     format_args!(
-                        "no trait or interface `{path}`: the six derived traits are Show, Eq, Ord, Hash, Transfer, and Copy, and a program declares an interface with `interface`"
+                        "no trait or interface `{path}`: a bound names one of the derived traits Show, Eq, Ord, Hash, and Transfer, and a program declares an interface with `interface`"
                     ),
                 ),
                 BoundSite::Conformance => report(

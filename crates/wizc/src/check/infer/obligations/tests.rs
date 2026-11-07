@@ -328,7 +328,7 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
     let module = crate::project::analyze_source(
         "main",
         "main.wzi",
-        "fn bounded<T: Hash + Copy>(value: T) -> T { value }\nfn main() {}".into(),
+        "fn bounded<T: Hash>(value: T) -> T { value }\nfn main() {}".into(),
     )
     .unwrap();
     assert!(module.syntax_diagnostics().is_empty());
@@ -387,7 +387,7 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
     else {
         panic!("generic function value")
     };
-    let expected_bounds: Vec<_> = [Trait::Eq, Trait::Hash, Trait::Copy]
+    let expected_bounds: Vec<_> = [Trait::Eq, Trait::Hash]
         .into_iter()
         .map(|wanted| Obligation {
             ty: Ty::Var(0),
@@ -558,18 +558,6 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
             Demand::SetElement,
             Ty::Float,
             vec![],
-            Some("set-element-type"),
-        ),
-        (
-            Demand::MapKey,
-            Ty::Param(0),
-            vec![Trait::Hash],
-            Some("map-key-type"),
-        ),
-        (
-            Demand::SetElement,
-            Ty::Param(0),
-            vec![Trait::Hash],
             Some("set-element-type"),
         ),
         (

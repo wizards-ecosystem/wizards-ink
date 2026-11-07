@@ -358,12 +358,12 @@ fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
     let world = World::new();
     let trace = StopBudget::new(None);
     assert_eq!(resolve_and_retire_set_bounds(&world, &trace), Ok(()));
-    assert_eq!(trace.admitted.borrow().as_slice(), &[1; 10]);
-    assert_eq!(trace.polls.get(), 23);
-    assert_eq!(trace.control.usage().work, 71);
-    assert_eq!(trace.control.usage().storage, 672);
+    assert_eq!(trace.admitted.borrow().as_slice(), &[1; 11]);
+    assert_eq!(trace.polls.get(), 25);
+    assert_eq!(trace.control.usage().work, 85);
+    assert_eq!(trace.control.usage().storage, 736);
 
-    for target in lifecycle_targets(10, 23) {
+    for target in lifecycle_targets(11, 25) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

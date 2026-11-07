@@ -51,7 +51,7 @@ conform Auth to Middleware {
 
 // Two layers compose into one: the outer layer runs first on the way in and
 // last on the way out.
-conform Stack<A: Middleware + Copy, B: Middleware + Copy> to Middleware {
+conform Stack<A: Middleware, B: Middleware> to Middleware {
     fn before(stack: Stack<A, B>, request: Request) -> Result<Request, Response> uses io {
         let passed = try stack.outer.before(request)
         stack.inner.before(passed)
@@ -62,7 +62,7 @@ conform Stack<A: Middleware + Copy, B: Middleware + Copy> to Middleware {
     }
 }
 
-fn serve<M: Middleware + Copy>(
+fn serve<M: Middleware>(
     layer: M,
     request: Request,
     handler: fn(Request) -> Response,

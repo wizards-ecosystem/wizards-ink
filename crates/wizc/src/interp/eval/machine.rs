@@ -17,7 +17,7 @@ use crate::interp::Panic;
 use crate::interp::eval::{Flow, Frame, Interp, Place, Proj, Signal, Slot, hole_message};
 use crate::interp::value::{
     Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_values, format_value, numeric_unary,
-    render_display, slice_sequence, take_list_slice,
+    render_display, slice_sequence,
 };
 use crate::numeric::NumOp;
 use crate::span::Span;
@@ -110,7 +110,6 @@ struct NamedCall {
     caller_module: ModuleId,
     span: Span,
     admission: CallAdmission,
-    copy: bool,
 }
 
 struct ValueCall {
@@ -349,7 +348,6 @@ enum Cont {
         span: Span,
     },
     IndexValue {
-        expr: ExprId,
         kind: IndexKind,
         base: Value,
         module: ModuleId,
@@ -516,8 +514,8 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         self.frame().module
     }
 
-    fn ownership(&self) -> crate::check::Ownership<'checked> {
-        self.interp.ownership(self.frame())
+    fn frame_tables(&self) -> &'checked crate::check::ModuleTables {
+        self.interp.tables(self.module())
     }
 
     fn begin_expr(&mut self, expr: ExprId, own: bool) -> Action {
@@ -686,7 +684,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             next: 0,
             key: None,
             displaced: Vec::new(),
-            cleanup_displaced: self.ownership().linear_expr(expr),
+            cleanup_displaced: self.frame_tables().linear_expr(expr),
             span,
         })
     }
@@ -848,7 +846,6 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 span,
             } => self.resume_index_base(expr, index, value, module, span),
             Cont::IndexValue {
-                expr,
                 kind,
                 base,
                 module,
@@ -856,7 +853,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             } => match kind {
                 IndexKind::ListIndex => self.index_list(base, &value, module, span),
                 IndexKind::MapKey => self.index_map(base, &value),
-                IndexKind::ListSlice => self.index_slice(expr, base, &value, module, span),
+                IndexKind::ListSlice => self.index_slice(&base, &value, module, span),
             },
             Cont::RangeStart { end, inclusive } => {
                 let Value::Int(start) = value else {
@@ -991,7 +988,6 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     ) -> Action {
         let kind = self.interp.tables(module).index_kind[&expr];
         self.conts.push(Cont::IndexValue {
-            expr,
             kind,
             base,
             module,
@@ -1179,21 +1175,14 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             module,
             span,
         });
-        if matches!(
-            self.interp.tables(module).index_kind.get(&expr),
-            Some(IndexKind::ListSlice)
-        ) {
-            Action::Eval(base)
-        } else {
-            Action::EvalBorrow(base)
-        }
+        Action::EvalBorrow(base)
     }
 
     fn refuse_scope(&mut self, expr: ExprId, span: Span) -> Action {
         let module = self.module();
 
         let drops = self
-            .ownership()
+            .frame_tables()
             .pre_call_drops(expr)
             .expect("a checked scope has its entry ownership")
             .iter()
@@ -1372,34 +1361,8 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         })
     }
 
-    fn index_slice(
-        &mut self,
-        expr: ExprId,
-        base: Value,
-        value: &Value,
-        module: ModuleId,
-        span: Span,
-    ) -> Action {
-        let result = if self.ownership().linear_temp(expr).is_some() {
-            let ast::ExprKind::Index { base: source, .. } = self.interp.ast(module).expr(expr).kind
-            else {
-                unreachable!("slice continuation belongs to index expression")
-            };
-            let slot = self
-                .ownership()
-                .linear_temp(source)
-                .expect("a moved slice source has a temporary");
-            drop(base);
-            let frame = self.frames.last_mut().expect("slice owner frame");
-            let range = self.interp.world().range;
-            match &mut frame.slots[slot as usize] {
-                Slot::Direct(source) => take_list_slice(source, value, range),
-                Slot::Cell(cell) => take_list_slice(&mut cell.borrow_mut(), value, range),
-                Slot::Uninit => unreachable!("slice base temporary is initialized"),
-            }
-        } else {
-            slice_sequence(&base, value, self.interp.world().range)
-        };
+    fn index_slice(&self, base: &Value, value: &Value, module: ModuleId, span: Span) -> Action {
+        let result = slice_sequence(base, value, self.interp.world().range);
         flow_action(result.map_err(|message| self.interp.panic_at(module, span, message)))
     }
 
@@ -1439,7 +1402,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             unreachable!("tuple assignment value survived checking")
         };
         self.clear_tuple_target_aliases(targets);
-        let value = if self.ownership().linear_temp(source).is_some() {
+        let value = if self.frame_tables().linear_temp(source).is_some() {
             None
         } else {
             Some(Value::Tuple(values))
@@ -1594,7 +1557,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         value: Value,
     ) -> Action {
         let drops = self
-            .ownership()
+            .frame_tables()
             .drops(span)
             .into_iter()
             .flatten()
@@ -1610,7 +1573,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     }
 
     fn forget_expr(&mut self, expr: ExprId) {
-        let Some(slot) = self.ownership().linear_temp(expr) else {
+        let Some(slot) = self.frame_tables().linear_temp(expr) else {
             return;
         };
         if matches!(self.frame().slots[slot as usize], Slot::Uninit) {
@@ -1625,7 +1588,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let span = self.interp.ast(module).expr(expr).span;
         let children = self.frame().temps[mark..].to_vec();
         let drops: Vec<OwnedDrop> = self
-            .ownership()
+            .frame_tables()
             .drops(span)
             .into_iter()
             .flatten()
@@ -1641,7 +1604,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             let frame = self.frames.last_mut().expect("active frame");
             drop(frame.take_slot(slot));
         }
-        if !own || self.ownership().linear_temp(expr).is_none() {
+        if !own || self.frame_tables().linear_temp(expr).is_none() {
             if drops.is_empty() {
                 return Action::Value(value);
             }
@@ -1656,7 +1619,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     }
 
     fn own_result(&mut self, expr: ExprId, value: Value) -> Action {
-        let Some(slot) = self.ownership().linear_temp(expr) else {
+        let Some(slot) = self.frame_tables().linear_temp(expr) else {
             return Action::Value(value);
         };
         let frame = self.frames.last_mut().expect("active frame");

@@ -1091,15 +1091,6 @@ fn call(
                 CLASS,
             )?;
         }
-        if let (Callee::Fn(function), Some(pc)) = (callee, site.pc)
-            && body.enters_copy(pc as usize)
-        {
-            let copy = program.body(program.call_target(function, true));
-            site.require(
-                compatible(value.class, copy.params[parameter as usize].ownership),
-                CLASS,
-            )?;
-        }
     }
     if matches!(callee, Callee::Struct(_) | Callee::Variant(..)) {
         site.require(compatible(product, result), CLASS)?;

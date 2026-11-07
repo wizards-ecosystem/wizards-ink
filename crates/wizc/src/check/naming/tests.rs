@@ -244,6 +244,7 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
         opaque: false,
         name: name("T", 0),
         generics: vec![ast::GenericParam {
+            resource: None,
             name: name("U", 1),
             bounds: Vec::new(),
         }],
@@ -412,6 +413,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         opaque: false,
         name: name("bad_type", 5),
         generics: vec![ast::GenericParam {
+            resource: None,
             name: name("bad_t", 6),
             bounds: vec![ast::TypeId(0)],
         }],
@@ -538,6 +540,7 @@ fn interface_and_conformance_names_are_checked_where_they_are_declared() {
         docs: String::new(),
         name: name("describe", 0),
         generics: vec![ast::GenericParam {
+            resource: None,
             name: name("item", 1),
             bounds: Vec::new(),
         }],
@@ -556,6 +559,7 @@ fn interface_and_conformance_names_are_checked_where_they_are_declared() {
     module.items.push(ast::Item::Conform(ast::ConformDef {
         target: vec![name("point", 4)],
         generics: vec![ast::GenericParam {
+            resource: None,
             name: name("t", 5),
             bounds: Vec::new(),
         }],

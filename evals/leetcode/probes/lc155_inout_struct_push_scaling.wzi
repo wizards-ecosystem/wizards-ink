@@ -83,7 +83,7 @@ fn add_pair(b: inout PairBox, v: Int) {
     b.items.push(Pair(value: v, floor: v))
 }
 
-fn last<T: Copy>(xs: List<T>) -> T? {
+fn last<T>(xs: List<T>) -> T? {
     xs.get(xs.len() - 1)
 }
 

@@ -1,15 +1,15 @@
-fn identity<T: Copy + Transfer>(value: T) -> T {
+fn identity<T: Transfer>(value: T) -> T {
     value
 }
 
-fn run<T: Copy + Transfer>(value: T) -> T {
+fn run<T: Transfer>(value: T) -> T {
     scope {
         let worker = spawn identity(value)
         worker.join()
     }
 }
 
-fn assigned<T: Copy + Transfer>(value: T) -> T {
+fn assigned<T: Transfer>(value: T) -> T {
     var out = value
     scope {
         let worker = spawn identity(value)

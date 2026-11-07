@@ -42,7 +42,7 @@ struct Pair<A, B> {
 fn close(t: Token) {
     match t { Token(n: _) => {} }
 }
-fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+fn swap_pair<resource A, resource B>(p: Pair<A, B>) -> Pair<B, A> {
     Pair(first: p.second, second: p.first)
 }
 fn main() {

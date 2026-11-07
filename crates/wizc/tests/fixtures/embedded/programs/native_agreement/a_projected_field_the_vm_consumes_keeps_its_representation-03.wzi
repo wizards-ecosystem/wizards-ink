@@ -39,7 +39,7 @@ struct Box<T> {
     item: T
 }
 
-fn inner<T: Copy>(b: Box<T>) -> Box<T> {
+fn inner<T>(b: Box<T>) -> Box<T> {
     Box(item: b.item)
 }
 
@@ -55,7 +55,7 @@ struct Holder<T> {
     value: T
 }
 
-fn rehold<T: Copy>(b: Box<T>) -> Holder<T> {
+fn rehold<T>(b: Box<T>) -> Holder<T> {
     Holder(value: b.item)
 }
 

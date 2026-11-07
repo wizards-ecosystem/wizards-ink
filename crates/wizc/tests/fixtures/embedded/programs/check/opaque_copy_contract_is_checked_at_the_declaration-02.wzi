@@ -8,7 +8,7 @@ pub opaque struct NumberBox {
     value: Int
 }
 
-pub opaque struct Bounded<T: Copy> {
+pub opaque struct Bounded<T> {
     value: T
 }
 
@@ -24,7 +24,7 @@ pub fn number_box(value: Int) -> NumberBox {
     NumberBox(value: value)
 }
 
-pub fn bounded<T: Copy>(value: T) -> Bounded<T> {
+pub fn bounded<T>(value: T) -> Bounded<T> {
     Bounded(value: value)
 }
 

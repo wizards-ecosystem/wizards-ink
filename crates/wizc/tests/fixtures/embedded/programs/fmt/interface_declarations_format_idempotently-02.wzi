@@ -11,7 +11,7 @@ struct Buffer<T> {
     items: List<T>
 }
 
-conform Buffer<T: Show + Copy> to Sink<T> {
+conform Buffer<T: Show> to Sink<T> {
     fn take(buffer: inout Buffer<T>, item: T) uses io {
         print("{item}")
         buffer.items.push(item)

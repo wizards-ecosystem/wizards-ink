@@ -47,7 +47,6 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
 
             unwind: vec![0; length],
             reuse_capacity: length as u32,
-            copy_calls: Vec::new(),
             retires_argument: false,
             cells: Vec::new(),
             spans: (0..length)

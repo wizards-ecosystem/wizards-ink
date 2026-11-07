@@ -83,27 +83,27 @@ fn count(xs: List<Ledger>) -> Int uses io {
     xs.len()
 }
 
-fn generic_count<T>(xs: List<T>) -> Int {
+fn generic_count<resource T>(xs: List<T>) -> Int {
     xs.len()
 }
 
-fn count_opt<T>(o: T?) -> Int {
+fn count_opt<resource T>(o: T?) -> Int {
     if o.is_some() { 1 } else { 0 }
 }
 
-fn id<T>(x: T) -> T {
+fn id<resource T>(x: T) -> T {
     x
 }
 
-fn sized<T: Sized + Copy>(v: T) -> Int {
+fn sized<T: Sized>(v: T) -> Int {
     v.size()
 }
 
-fn sized2<T: Sized + Weigh + Copy>(v: T) -> Int {
+fn sized2<T: Sized + Weigh>(v: T) -> Int {
     v.size() + v.weigh()
 }
 
-fn finished<T: Finish>(v: T) -> Int {
+fn finished<resource T: Finish>(v: T) -> Int {
     v.finish() + 1000
 }
 

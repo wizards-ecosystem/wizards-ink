@@ -3,7 +3,6 @@ mod assembly;
 mod bit_iter;
 mod components;
 mod const_graph;
-mod copy_variants;
 mod definitions;
 pub mod effects;
 mod entry;
@@ -24,8 +23,6 @@ mod transaction;
 pub mod types;
 pub mod world;
 
-pub use copy_variants::Decline;
-pub(super) use copy_variants::Ownership;
 pub use definitions::{
     EffectResultIdentity, InferenceKind, InferenceResult, InferenceResultIdentity,
     LinearityResultIdentity, RetainedSemanticOwners,
@@ -84,7 +81,6 @@ pub struct Checked {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     replacement_plan: Option<replacement::Plan>,
-    copy_plan: Option<copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -146,59 +142,6 @@ impl Checked {
         self.replacement_plan
             .as_ref()
             .is_some_and(|plan| plan.contains(module, body, read, slot))
-    }
-
-    /// The ownership plan a frame of `module` runs: the general one, or the named Copy plan.
-    pub(super) fn ownership(&self, module: ModuleId, copy: Option<FnId>) -> Ownership<'_> {
-        let tables = self.tables(module);
-        match copy {
-            Some(function) => self
-                .copy_plan
-                .as_ref()
-                .expect("a Copy frame runs a published plan")
-                .ownership(module, tables, function),
-            None => Ownership::general(tables),
-        }
-    }
-
-    /// A function's bounds with `Copy` on every parameter, when it has a Copy plan.
-    pub(super) fn copy_bounds(&self, function: FnId) -> Option<&[traits::TraitSet]> {
-        self.copy_plan
-            .as_ref()
-            .and_then(|plan| plan.bounds(function))
-    }
-
-    /// The function bodies and calls that run the general plan for every instantiation, with why.
-    pub fn copy_declines(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
-        self.copy_plan
-            .iter()
-            .flat_map(copy_variants::Plan::declined)
-    }
-
-    /// The call sites among [`Self::copy_declines`].
-    pub fn general_calls(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
-        self.copy_declines()
-            .filter(|(_, _, reason)| matches!(reason, Decline::Requirement | Decline::Callee))
-    }
-
-    /// The function whose Copy plan covers `body`: its own, a parameter default's or a closure's.
-    pub(super) fn copy_owner(&self, module: ModuleId, body: ast::ExprId) -> Option<FnId> {
-        self.copy_plan
-            .as_ref()
-            .and_then(|plan| plan.owner(module, body))
-    }
-
-    /// Forgets the Copy plans: the control for a cost they remove.
-    #[cfg(test)]
-    pub(super) fn drop_copy_plan(&mut self) {
-        self.copy_plan = None;
-    }
-
-    /// Whether this direct call enters its callee's Copy plan from the given kind of frame.
-    pub(super) fn copy_call(&self, module: ModuleId, call: ast::ExprId, from_copy: bool) -> bool {
-        self.copy_plan
-            .as_ref()
-            .is_some_and(|plan| plan.copy_call(module, call, from_copy))
     }
 
     pub(super) fn const_plan(
@@ -289,6 +232,42 @@ pub struct ModuleTables {
     /// The resolved type of every expression.
     pub expr_tys: HashMap<ast::ExprId, types::Ty>,
     pub pat_tys: HashMap<ast::PatId, types::Ty>,
+}
+
+impl ModuleTables {
+    pub(crate) fn linear_expr(&self, expr: ast::ExprId) -> bool {
+        self.linear_exprs.contains_key(&expr)
+    }
+
+    pub(crate) fn linear_pat(&self, pat: ast::PatId) -> bool {
+        self.linear_pats.contains_key(&pat)
+    }
+
+    pub(crate) fn linear_temp(&self, expr: ast::ExprId) -> Option<u32> {
+        self.linear_temps.get(&expr).copied()
+    }
+
+    pub(crate) fn drops(&self, at: crate::span::Span) -> Option<&[linear::Drop]> {
+        self.drops.get(&at).map(Vec::as_slice)
+    }
+
+    pub(crate) fn unwind_drops(&self, at: crate::span::Span) -> Option<&[linear::Drop]> {
+        self.unwind_drops.get(&at).map(Vec::as_slice)
+    }
+
+    pub(crate) fn pre_call_drops(&self, call: ast::ExprId) -> Option<&[linear::Drop]> {
+        self.pre_call_drops.get(&call).map(Vec::as_slice)
+    }
+
+    pub(crate) fn writeback_drops(
+        &self,
+        call: ast::ExprId,
+        ordinal: u32,
+    ) -> Option<&[linear::Drop]> {
+        self.writeback_drops
+            .get(&(call, ordinal))
+            .map(Vec::as_slice)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

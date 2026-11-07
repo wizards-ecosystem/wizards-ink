@@ -68,8 +68,6 @@ struct Invocation {
     start: Reg,
     count: u32,
     writebacks: u32,
-    /// Whether a named callee runs its Copy body.
-    copy: bool,
 }
 
 /// Where a frame's result goes when it returns.
@@ -1048,7 +1046,6 @@ impl Vm<'_> {
                         start,
                         count: argc,
                         writebacks,
-                        copy: info.enters_copy(pc),
                     },
                     Site { module, span },
                     CallAdmission::Guest,

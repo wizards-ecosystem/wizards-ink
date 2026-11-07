@@ -57,12 +57,9 @@ impl<'budget> Walk<'budget> {
         for (slot, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
             if (param.inout || param.read)
-                && self.world.is_linear_in(
-                    self.budget,
-                    info.module,
-                    &param.ty,
-                    self.assumed.unwrap_or(&info.bounds),
-                )?
+                && self
+                    .world
+                    .is_linear_in(self.budget, info.module, &param.ty, &info.bounds)?
             {
                 let slot = u32::try_from(slot).map_err(|_| self.budget.overflow_error())?;
                 let ownership = if param.read {
@@ -103,9 +100,6 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn restore_outer(&mut self, outer: ClosureState<'budget>) -> Result<()> {
         let mut outer = outer;
-        std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
-        retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
-        self.comparison_loan_capacity = outer.comparison_loan_capacity;
         std::mem::swap(&mut self.read_loans, &mut outer.read_loans);
         retire::finish(self.budget, outer.read_loans, Ok(()))?;
         self.read_loan_capacity = outer.read_loan_capacity;
@@ -319,7 +313,7 @@ impl<'budget> Walk<'budget> {
             self.budget.lookup(4)?;
             self.budget.lookup(4)?;
             if matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
-                && self.linear_pat(*pat)?.is_some()
+                && self.linear_pat(*pat).is_some()
                 && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
             {
                 push_scalar(self.budget, &mut slots, &mut capacity, || *slot)?;

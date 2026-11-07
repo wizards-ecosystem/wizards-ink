@@ -394,14 +394,9 @@ impl Collector {
         self.observe(anchor, FailureSiteKind::Cleanup, "cleanupFailed", "failed");
     }
 
-    pub(super) fn report(mut self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
-        let homes = homes(program);
-        self.fold_copies(&homes);
+    pub(super) fn report(self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
         let mut sites = Vec::new();
         for (body_index, (body, counts)) in program.bodies().iter().zip(self.counts).enumerate() {
-            if homes[body_index].is_some() {
-                continue;
-            }
             for (pc, counts) in counts.into_iter().enumerate() {
                 sites.push(InstructionSite {
                     program: 0,
@@ -512,70 +507,6 @@ impl Collector {
             });
         }
     }
-
-    /// Credits a Copy body's runs to its general body and undeclares the Copy body's sites.
-    fn fold_copies(&mut self, homes: &[Option<Home>]) {
-        for (copy, home) in homes.iter().enumerate() {
-            let Some(home) = home else {
-                continue;
-            };
-            for (pc, counts) in std::mem::take(&mut self.counts[copy])
-                .into_iter()
-                .enumerate()
-            {
-                if let Some(target) = home.pcs[pc] {
-                    self.counts[home.body as usize][target as usize].add(&counts);
-                }
-            }
-            for (id, site) in std::mem::take(&mut self.failures[copy])
-                .into_iter()
-                .enumerate()
-            {
-                if let Some(target) = home.sites[id] {
-                    self.failures[home.body as usize][target as usize]
-                        .counts
-                        .add(&site.counts);
-                }
-            }
-        }
-        let anchor = |anchor: &mut CodeAnchor| {
-            if let Some(home) = &homes[anchor.body as usize] {
-                anchor.body = home.body;
-                anchor.pc = anchor.pc.and_then(|pc| home.pcs[pc as usize]);
-            }
-        };
-        let origin_errors = &mut self.origin_errors;
-        self.observations.retain_mut(|observation| {
-            if let Some(home) = &homes[observation.anchor.body as usize] {
-                let Some(site) = home.sites[observation.site as usize] else {
-                    origin_errors.push(format!(
-                        "failure origin is absent for body {} site {}",
-                        observation.anchor.body, observation.site
-                    ));
-                    return false;
-                };
-                observation.site = site;
-            }
-            anchor(&mut observation.anchor);
-            true
-        });
-        for (sequence, observation) in self.observations.iter_mut().enumerate() {
-            observation.sequence = sequence as u64;
-        }
-        for cleanup in &mut self.cleanups {
-            anchor(&mut cleanup.anchor);
-        }
-        for outcome in &mut self.host_outcomes {
-            anchor(&mut outcome.anchor);
-        }
-    }
-}
-
-/// Where a Copy body's instructions and failure sites stand in its general body.
-struct Home {
-    body: u32,
-    pcs: Vec<Option<u32>>,
-    sites: Vec<Option<u32>>,
 }
 
 pub(super) struct Driver<'inner> {
@@ -885,46 +816,6 @@ fn declared_sites(body: &Body) -> &[FailureDeclaration] {
     body.failure_metadata
         .as_ref()
         .map_or(&[], |metadata| metadata.sites.as_slice())
-}
-
-/// A Copy instruction or site pairs with the general one of the same span and kind, in order.
-fn homes(program: &Program) -> Vec<Option<Home>> {
-    let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
-    for (copy, general) in &program.copy_of {
-        let (from, to) = (program.body(*copy), program.body(*general));
-        let key = |body: &Body, pc: usize| (body.spans[pc], std::mem::discriminant(&body.code[pc]));
-        let mut targets = std::collections::HashMap::<_, std::collections::VecDeque<u32>>::new();
-        for pc in 0..to.code.len() {
-            targets.entry(key(to, pc)).or_default().push_back(pc as u32);
-        }
-        let pcs = (0..from.code.len())
-            .map(|pc| {
-                targets
-                    .get_mut(&key(from, pc))
-                    .and_then(std::collections::VecDeque::pop_front)
-            })
-            .collect();
-        homes[copy.0 as usize] = Some(Home {
-            body: general.0,
-            pcs,
-            sites: pair_sites(declared_sites(from), declared_sites(to)),
-        });
-    }
-    homes
-}
-
-/// A Copy site takes the first unclaimed general site of its kind and origin, else shares the first.
-fn pair_sites(from: &[FailureDeclaration], to: &[FailureDeclaration]) -> Vec<Option<u32>> {
-    let mut claimed = vec![false; to.len()];
-    from.iter()
-        .map(|site| {
-            let target = (0..to.len())
-                .find(|target| !claimed[*target] && to[*target] == *site)
-                .or_else(|| to.iter().position(|candidate| candidate == site))?;
-            claimed[target] = true;
-            Some(target as u32)
-        })
-        .collect()
 }
 
 #[cfg(test)]

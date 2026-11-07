@@ -5,29 +5,6 @@ use super::storage::Result;
 use super::{PlaceRoot, Walk, storage};
 
 impl Walk<'_> {
-    pub(super) fn check_comparison_path(
-        &mut self,
-        slot: u32,
-        path: &[u32],
-        span: Span,
-    ) -> Result<()> {
-        for index in 0..self.comparison_loans.len() {
-            self.budget.work(1)?;
-            let loan = self.comparison_loans[index];
-            if self.linear_ty(loan)?.is_none() {
-                continue;
-            }
-            if self.loan_overlaps(loan, slot, path)? {
-                return self.report(
-                    "resource-borrow-conflict",
-                    span,
-                    "this place is borrowed by the left operand until its comparison finishes",
-                );
-            }
-        }
-        self.check_read_loans(0, slot, path, span)
-    }
-
     /// A `read` argument stays borrowed until its call returns.
     pub(super) fn check_read_loans(
         &mut self,
@@ -60,14 +37,13 @@ impl Walk<'_> {
         })
     }
 
-    pub(super) fn check_comparison_mutation(&mut self, mut expr: ExprId) -> Result<()> {
+    /// A mutation may not reach a place a `read` argument still borrows.
+    pub(super) fn check_mutation(&mut self, mut expr: ExprId) -> Result<()> {
         let span = self.expr_span(expr)?;
         loop {
             if let Some((root, path)) = self.place(expr)? {
                 let result = match root {
-                    PlaceRoot::Local(slot) => {
-                        self.check_comparison_path(slot, path.as_slice(), span)
-                    }
+                    PlaceRoot::Local(slot) => self.check_read_loans(0, slot, path.as_slice(), span),
                     PlaceRoot::Capture => Ok(()),
                 };
                 return path.finish(self.budget).and(result);

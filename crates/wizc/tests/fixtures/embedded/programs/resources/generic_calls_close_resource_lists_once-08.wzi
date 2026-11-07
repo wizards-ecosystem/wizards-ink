@@ -1,4 +1,4 @@
-fn checked<T>(xs: List<T>, limit: Int) -> Int {
+fn checked<resource T>(xs: List<T>, limit: Int) -> Int {
     let check =
         fn(ys: List<T>) -> Int {
             if ys.len() > limit {

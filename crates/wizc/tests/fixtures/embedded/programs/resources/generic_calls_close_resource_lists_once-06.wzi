@@ -3,7 +3,7 @@ fn mapped<T>(xs: List<T>) -> Int {
     count(xs)
 }
 
-fn padded<T>(xs: List<T>, extra: T? = None) -> Int {
+fn padded<resource T>(xs: List<T>, extra: T? = None) -> Int {
     let more = match extra {
         Some(_) => 1
         None => 0
@@ -14,7 +14,6 @@ fn padded<T>(xs: List<T>, extra: T? = None) -> Int {
 fn main() uses io {
     let names = ["a", "b"]
     print("names {mapped(names)} {padded(names)} {padded(names, Some("c"))}")
-    print("ledgers {mapped([Ledger(name: "first"), Ledger(name: "second")])}")
     print("padded {padded([Ledger(name: "kept")], Some(Ledger(name: "extra")))}")
     print("defaulted {padded([Ledger(name: "alone")])}")
 }

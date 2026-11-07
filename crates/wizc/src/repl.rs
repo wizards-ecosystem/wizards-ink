@@ -24,7 +24,7 @@ use crate::interp::{ExecutionError, ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
 use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind};
-use crate::vm::code::{Body as CompiledBody, BodyId};
+use crate::vm::code::Body as CompiledBody;
 use crate::vm::{self, Program, exec::MainState};
 
 /// One accumulating program, plus the machine state its statements have built.
@@ -770,8 +770,6 @@ impl Write for &Transcript {
 #[derive(Debug)]
 struct RetainedClosureDeclaration {
     site: (crate::check::types::ModuleId, crate::ast::ClosureId),
-    /// Whether this is the site's body planned for `Copy` type arguments.
-    copy: bool,
     params: Vec<crate::vm::code::ParamDecl>,
     captures: Vec<crate::vm::code::CaptureDecl>,
 }
@@ -1361,13 +1359,12 @@ fn prepare_closure_declarations(
         meter,
         declarations.as_mut(),
         &mut 0,
-        program.closure_bodies.len() + program.copy_closure_bodies.len(),
+        program.closure_bodies.len(),
     )?;
-    for (index, body) in program.bodies().iter().enumerate() {
+    for body in program.bodies() {
         meter.work(1)?;
         let Some(site) = body.site else { continue };
-        let copy = program.copy_of.contains_key(&BodyId(index as u32));
-        let declaration = retained_declaration(meter, site, copy, body)?;
+        let declaration = retained_declaration(meter, site, body)?;
         meter.poll()?;
         declarations.as_mut().push(declaration);
     }
@@ -1638,12 +1635,8 @@ fn refuse_changed_declarations(
     for declaration in previous {
         meter.lookup(12)?;
         meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
-        let bodies = if declaration.copy {
-            &program.copy_closure_bodies
-        } else {
-            &program.closure_bodies
-        };
-        let compatible = bodies
+        let compatible = program
+            .closure_bodies
             .get(&(declaration.site.0.0, declaration.site.1))
             .is_some_and(|id| {
                 let body = program.body(*id);
@@ -1661,7 +1654,6 @@ fn refuse_changed_declarations(
 fn retained_declaration(
     meter: &(impl Budget + ?Sized),
     site: (crate::check::types::ModuleId, crate::ast::ClosureId),
-    copy: bool,
     body: &CompiledBody,
 ) -> Result<RetainedClosureDeclaration, CompilerError> {
     meter.nodes(3)?;
@@ -1674,7 +1666,6 @@ fn retained_declaration(
     Ok(owner
         .create(|| RetainedClosureDeclaration {
             site,
-            copy,
             params,
             captures,
         })

@@ -1131,7 +1131,7 @@ conform String to Key {
     }
 }
 
-conform Map<K: Key + Hash + Copy, V: Json + Copy> to Json {
+conform Map<K: Key + Hash, V: Json> to Json {
     fn encode(value: Map<K, V>, out: inout Writer) {
         out.open_object()
         for (name, item) in value {

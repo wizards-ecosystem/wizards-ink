@@ -1,4 +1,4 @@
-fn failing<T>(xs: List<T>, limit: Int) -> Int {
+fn failing<resource T>(xs: List<T>, limit: Int) -> Int {
     if xs.len() > limit {
         panic("too many")
     }

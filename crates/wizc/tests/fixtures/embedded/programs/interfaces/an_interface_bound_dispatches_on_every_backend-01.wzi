@@ -65,21 +65,21 @@ conform String to Double {
     }
 }
 
-conform List<T: Copy> to Pick<T> {
+conform List<T> to Pick<T> {
     fn pick(items: List<T>, index: Int) -> T {
         items[index]
     }
 }
 
-fn twice<T: Describe + Copy>(value: T) -> String {
+fn twice<T: Describe>(value: T) -> String {
     "{value.describe()} {describe(value)} {describe(value: value)}"
 }
 
-fn through<T: Describe + Copy>(value: T) -> String {
+fn through<T: Describe>(value: T) -> String {
     twice(value)
 }
 
-fn wrapped<T: Describe + Copy>(value: T, depth: Int) -> String {
+fn wrapped<T: Describe>(value: T, depth: Int) -> String {
     if depth == 0 {
         return value.describe()
     }
@@ -90,7 +90,7 @@ fn all<T: Describe>(values: List<T>) -> String {
     values.map(fn(value) { value.describe() }).join(", ")
 }
 
-fn later<T: Describe + Copy>(value: T) -> fn() -> String {
+fn later<T: Describe>(value: T) -> fn() -> String {
     fn() { fn() { value.describe() }() }
 }
 
@@ -106,7 +106,7 @@ fn first_of<S: Pick<T>, T: Describe>(source: S) -> String {
     source.pick(0).describe()
 }
 
-fn quadruple<T: Double>(value: T) -> T {
+fn quadruple<resource T: Double>(value: T) -> T {
     value.double().double()
 }
 

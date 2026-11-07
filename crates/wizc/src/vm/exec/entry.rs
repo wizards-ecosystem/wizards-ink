@@ -8,7 +8,7 @@ use crate::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
 use crate::interp::StackEntry;
 use crate::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use crate::interp::value::{Heap, TaskKey, TaskResult, Value};
-use crate::vm::code::{BodyId, Program};
+use crate::vm::code::Program;
 
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
@@ -148,10 +148,7 @@ impl<'program> Vm<'program> {
         Ok(self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
-            report.unfinished_bodies = unfinished_bodies
-                .into_iter()
-                .map(|body| self.program.general_body(BodyId(body)).0)
-                .collect();
+            report.unfinished_bodies = unfinished_bodies;
             report
         }))
     }

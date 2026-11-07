@@ -44,9 +44,6 @@ impl Compiler<'_> {
                 self.method_call_expr(expr, base, args, optional, dst, span);
             }
             ExprKind::Call { callee, args, .. } => self.call_expr(expr, callee, args, dst, span),
-            ExprKind::Index { base, index } if self.ownership().linear_expr(expr) => {
-                self.linear_index(expr, base, index, dst, span);
-            }
             ExprKind::Index { base, index } => self.index_expr(expr, base, index, dst, span),
             ExprKind::Range {
                 start,
@@ -108,7 +105,7 @@ impl Compiler<'_> {
         let span = self.expr_span(expr);
         self.end_diverging(dst, span, true);
         for operand in operands.into_iter().rev() {
-            let reg = self.ownership().linear_temp(operand).unwrap_or(dst);
+            let reg = self.frame_tables().linear_temp(operand).unwrap_or(dst);
             self.schedule_expr(operand, reg);
         }
     }
@@ -223,21 +220,6 @@ impl Compiler<'_> {
             _ => None,
         };
         self.call(expr, receiver, args, false, dst, span);
-    }
-
-    fn linear_index(&mut self, expr: ExprId, base: ExprId, index: ExprId, dst: Reg, span: Span) {
-        let mark = self.mark();
-        self.after_temp(base, move |this, base| {
-            this.after_temp(index, move |this, index| {
-                let path = this.intern_path(vec![Proj::Slice(index)]);
-                this.emit(
-                    Op::ReadPath(dst, Operand::at(Root::Local(base), path, OperandMode::Move)),
-                    span,
-                );
-                this.complete_expr(expr, dst, span, false);
-                this.release(mark);
-            });
-        });
     }
 
     fn index_expr(&mut self, expr: ExprId, base: ExprId, index: ExprId, dst: Reg, span: Span) {
@@ -361,8 +343,7 @@ impl Compiler<'_> {
 
     fn closure_expr(&mut self, expr: ExprId, dst: Reg, span: Span) {
         let module = self.module();
-        let copy_variant = self.frame().copy_variant;
-        let body = self.closure_body(module, expr, copy_variant);
+        let body = self.closure_body(module, expr);
         let info = self.tables(module).closures.get(&expr);
         let escaping = info.is_some_and(|closure| closure.escaping);
         let capture_cells = info
@@ -458,7 +439,7 @@ impl Compiler<'_> {
 
     fn scope_expr(&mut self, expr: ExprId, body: ExprId, dst: Reg, span: Span) {
         let entry = self
-            .ownership()
+            .frame_tables()
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
@@ -518,9 +499,9 @@ impl Compiler<'_> {
             this.failure_probe(signal, site, FailureProbePhase::Signal);
             let ok_at = this.here();
             this.patch(skip, ok_at);
-            let moved = this.ownership().linear_expr(expr);
+            let moved = this.frame_tables().linear_expr(expr);
             this.emit_field(dst, value, moved_or_copied(moved), 0, span);
-            if this.ownership().linear_expr(inner) {
+            if this.frame_tables().linear_expr(inner) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                     slot: value,
                     moved: if moved { vec![vec![0]] } else { Vec::new() },
@@ -569,7 +550,7 @@ impl Compiler<'_> {
             Box::new(move |this, values| {
                 let start = this.temps(count * 2);
                 this.move_all_into(start, values, span);
-                let cleanup_displaced = this.ownership().linear_expr(expr);
+                let cleanup_displaced = this.frame_tables().linear_expr(expr);
                 this.emit(Op::MapLit(dst, start, count, cleanup_displaced), span);
                 this.release(mark);
             }),

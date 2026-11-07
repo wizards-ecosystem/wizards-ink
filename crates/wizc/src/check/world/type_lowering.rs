@@ -1094,6 +1094,9 @@ impl World {
         };
         for (arg, wanted) in args.iter().zip(bounds) {
             for &trait_ in wanted {
+                if trait_ == Trait::Copy && wanted.implies_copy() {
+                    continue;
+                }
                 output.require_bound(
                     meter,
                     self,

@@ -19,7 +19,6 @@ const MAIN_FORMULA: (u64, u64, u64) = (1, 1, 0);
 const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
 const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
 const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
-const COPY_PLAN_FORMULA: (u64, u64, u64) = (6, 6, 0);
 const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
 const OUTER_RECORD_WORK: u64 = 1;
 const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
@@ -30,7 +29,6 @@ const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
     + CONST_GRAPH_FORMULA.0
     + EXECUTION_MODULES_FORMULA.0
     + REPLACEMENT_PLAN_FORMULA.0
-    + COPY_PLAN_FORMULA.0
     + EXECUTION_IDENTITY_FORMULA.0;
 const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
     + CONST_TYS_FORMULA.1
@@ -40,7 +38,6 @@ const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
     + CONST_GRAPH_FORMULA.1
     + EXECUTION_MODULES_FORMULA.1
     + REPLACEMENT_PLAN_FORMULA.1
-    + COPY_PLAN_FORMULA.1
     + EXECUTION_IDENTITY_FORMULA.1;
 const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
     + CONST_TYS_FORMULA.2
@@ -50,7 +47,6 @@ const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
     + CONST_GRAPH_FORMULA.2
     + EXECUTION_MODULES_FORMULA.2
     + REPLACEMENT_PLAN_FORMULA.2
-    + COPY_PLAN_FORMULA.2
     + EXECUTION_IDENTITY_FORMULA.2;
 const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
     + WORLD_PREPARATION_WORK
@@ -289,16 +285,11 @@ fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<crate::check::repl
         .unwrap()
 }
 
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
-    crate::check::copy_variants::plan(budget, &crate::check::world::World::new(), &[], None, &[])
-        .unwrap()
-}
-
 #[test]
 fn checked_shell_admission_is_exact_and_one_under() {
     let exact = CompilerControl::new(
         CompilerLimits {
-            work: 6,
+            work: 5,
             storage: 2 * LOGICAL_NODE_BYTES,
             ..CompilerLimits::V1
         }
@@ -309,13 +300,13 @@ fn checked_shell_admission_is_exact_and_one_under() {
     assert_eq!(
         exact.usage(),
         CompilerUsage {
-            work: 6,
+            work: 5,
             storage: 2 * LOGICAL_NODE_BYTES,
             ..CompilerUsage::default()
         }
     );
 
-    for (work, storage) in [(5, 2 * LOGICAL_NODE_BYTES), (6, 2 * LOGICAL_NODE_BYTES - 1)] {
+    for (work, storage) in [(4, 2 * LOGICAL_NODE_BYTES), (5, 2 * LOGICAL_NODE_BYTES - 1)] {
         let one_under = CompilerControl::new(
             CompilerLimits {
                 work,
@@ -334,17 +325,11 @@ fn checked_shell_admission_is_exact_and_one_under() {
     let formula = CompilerControl::new(CompilerProfile::default());
     let execution_modules = None::<Vec<ExecutionModule>>;
     let replacement_plan = None::<crate::check::replacement::Plan>;
-    let copy_plan = None::<crate::check::copy_variants::Plan>;
     let execution_identity = Arc::new(());
     assert_eq!(
         record(
             &formula,
-            [
-                &execution_modules,
-                &replacement_plan,
-                &copy_plan,
-                &execution_identity
-            ]
+            [&execution_modules, &replacement_plan, &execution_identity]
         ),
         Ok(CHECKED_ADDED_RETIREMENT_WORK)
     );
@@ -651,11 +636,10 @@ fn temporary_checked_retirement_matches_every_owned_field() {
     assert_retirement_formula(&checked.const_graph, CONST_GRAPH_FORMULA);
     assert_retirement_formula(&checked.execution_modules, EXECUTION_MODULES_FORMULA);
     assert_retirement_formula(&checked.replacement_plan, REPLACEMENT_PLAN_FORMULA);
-    assert_retirement_formula(&checked.copy_plan, COPY_PLAN_FORMULA);
     assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
-    assert_eq!(FIELD_RETIREMENT_WORK, 60);
-    assert_eq!(FIELD_FORMULA_WORK, 60);
-    assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_230 + 2 + 120 + 2);
+    assert_eq!(FIELD_RETIREMENT_WORK, 54);
+    assert_eq!(FIELD_FORMULA_WORK, 54);
+    assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_230 + 2 + 108 + 2);
     assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 928);
 
     let cleanup = CompilerControl::new(CompilerProfile::default());
@@ -913,19 +897,15 @@ fn replacement_preserves_the_original_until_publication() {
     let first = execution_modules(&budget, std::slice::from_ref(&module), None).unwrap();
     let mut target = None;
     let mut target_plan = None;
-    let mut target_copy = None;
     let first_plan = empty_replacement_plan(&budget);
-    let first_copy = empty_copy_plan(&budget);
     replace_execution_modules(
         &budget,
         ExecutionTargets {
             modules: &mut target,
             replacement_plan: &mut target_plan,
-            copy_plan: &mut target_copy,
         },
         first,
         first_plan,
-        first_copy,
     )
     .unwrap();
     let original = target.as_ref().unwrap().as_ptr();
@@ -934,7 +914,6 @@ fn replacement_preserves_the_original_until_publication() {
     let cancelled = CompilerControl::new(CompilerProfile::default());
     let replacement = execution_modules(&cancelled, std::slice::from_ref(&module), None).unwrap();
     let replacement_plan = empty_replacement_plan(&cancelled);
-    let replacement_copy = empty_copy_plan(&cancelled);
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
         replace_execution_modules(
@@ -942,11 +921,9 @@ fn replacement_preserves_the_original_until_publication() {
             ExecutionTargets {
                 modules: &mut target,
                 replacement_plan: &mut target_plan,
-                copy_plan: &mut target_copy,
             },
             replacement,
             replacement_plan,
-            replacement_copy,
         ),
         Err(CompilerError::Cancelled)
     );
@@ -959,57 +936,41 @@ fn replacement_preserves_the_original_until_publication() {
 
 #[test]
 fn paired_replacement_keeps_option_shells_and_retires_old_payloads() {
-    let measured = CompilerControl::new(CompilerProfile::default());
-    let (copy_build, copy_retirement) = {
-        let plan = empty_copy_plan(&measured);
-        let built = measured.usage().work;
-        let counted = CompilerControl::new(CompilerProfile::default());
-        let billed = plan.as_ref().retirement_work_in(&counted).unwrap();
-        plan.retire_in(&measured).unwrap();
-        (built, counted.usage().work + billed)
-    };
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut target = None;
     let mut target_plan = None;
-    let mut target_copy = None;
 
     let first = TransferredVec::<ExecutionModule>::new(&budget)
         .unwrap()
         .finish();
     let first_plan = empty_replacement_plan(&budget);
-    let first_copy = empty_copy_plan(&budget);
     replace_execution_modules(
         &budget,
         ExecutionTargets {
             modules: &mut target,
             replacement_plan: &mut target_plan,
-            copy_plan: &mut target_copy,
         },
         first,
         first_plan,
-        first_copy,
     )
     .unwrap();
-    assert_eq!(budget.usage().work, 5 + copy_build);
+    assert_eq!(budget.usage().work, 5);
 
     let second = TransferredVec::<ExecutionModule>::new(&budget)
         .unwrap()
         .finish();
     let second_plan = empty_replacement_plan(&budget);
-    let second_copy = empty_copy_plan(&budget);
     replace_execution_modules(
         &budget,
         ExecutionTargets {
             modules: &mut target,
             replacement_plan: &mut target_plan,
-            copy_plan: &mut target_copy,
         },
         second,
         second_plan,
-        second_copy,
     )
     .unwrap();
-    assert_eq!(budget.usage().work, 16 + 2 * copy_build + copy_retirement);
+    assert_eq!(budget.usage().work, 16);
 }
 
 #[test]

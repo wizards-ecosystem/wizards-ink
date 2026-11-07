@@ -1,4 +1,4 @@
-fn pick<T>(c: Bool, x: T) -> T {
+fn pick<resource T>(c: Bool, x: T) -> T {
     if c { x } else { panic("no") }
 }
 

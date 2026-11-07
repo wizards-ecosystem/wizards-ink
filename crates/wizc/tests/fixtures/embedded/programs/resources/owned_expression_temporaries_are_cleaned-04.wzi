@@ -3,7 +3,7 @@ fn sink(first: Ledger, second: Ledger) uses io {
     close(first)
 }
 
-fn discard<T>(value: T) {
+fn discard<resource T>(value: T) {
     let _ = value
 }
 

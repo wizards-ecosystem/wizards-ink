@@ -647,10 +647,7 @@ impl State {
             }
             return Ok(returned);
         };
-        let general = program.fns[function.0 as usize].0 as usize;
-        let copy = matches!(callee, Callee::Fn(_))
-            && site.pc.is_some_and(|pc| body.enters_copy(pc as usize));
-        let targets = [general, program.call_target(function, copy).0 as usize];
+        let target = program.fns[function.0 as usize].0 as usize;
         let mut arguments = Vec::with_capacity(count as usize);
         for reg in start..start + count {
             arguments.push(self.transfer(reg, site)?);
@@ -662,10 +659,7 @@ impl State {
                 }
             }
             argument.read(site)?;
-            if targets
-                .iter()
-                .any(|target| program.bodies[*target].cells.contains(&(param as Reg)))
-            {
+            if program.bodies[target].cells.contains(&(param as Reg)) {
                 *argument = Provenance::default();
             }
             for &reg in &body.cells {
@@ -674,16 +668,10 @@ impl State {
                 }
             }
             argument.read(site)?;
-            if targets
-                .iter()
-                .any(|target| summaries[*target].owned.contains(&(param as Reg)))
-            {
+            if summaries[target].owned.contains(&(param as Reg)) {
                 argument.owned(summary, site)?;
             }
-            if targets
-                .iter()
-                .any(|target| summaries[*target].returned.contains(&(param as Reg)))
-            {
+            if summaries[target].returned.contains(&(param as Reg)) {
                 returned.meet(argument);
             }
         }

@@ -1,4 +1,4 @@
-// WZAUDIT: probe for WZA-011. A List argument to an unbounded generic parameter costs O(n).
+// WZAUDIT: probe for WZA-011. A List argument to a `resource` generic parameter costs O(n).
 
 fn letters(n: Int) -> List<String> {
     var cs = List<String>()
@@ -8,11 +8,11 @@ fn letters(n: Int) -> List<String> {
     cs
 }
 
-fn unbounded<T>(xs: List<T>) -> Int {
+fn unbounded<resource T>(xs: List<T>) -> Int {
     xs.len()
 }
 
-fn bounded<T: Copy>(xs: List<T>) -> Int {
+fn bounded<T>(xs: List<T>) -> Int {
     xs.len()
 }
 
@@ -47,10 +47,10 @@ test "bracket slice, 5000 calls on 5000 elements" {
     assert by_bracket(5000) == 5000
 }
 
-test "unbounded generic, 5000 calls on 5000 elements" {
+test "resource generic, 5000 calls on 5000 elements" {
     assert by_unbounded(5000) == 25000000
 }
 
-test "Copy-bounded generic, 5000 calls on 5000 elements" {
+test "copyable generic, 5000 calls on 5000 elements" {
     assert by_bounded(5000) == 25000000
 }

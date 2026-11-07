@@ -291,7 +291,7 @@ impl<'checked> Compiler<'checked> {
         self.set_scalar_hint(part, scalar);
         let operand_mode = match mode {
             Mode::Test { .. } => OperandMode::Borrow,
-            Mode::Bind if self.ownership().linear_pat(pat) => OperandMode::Move,
+            Mode::Bind if self.frame_tables().linear_pat(pat) => OperandMode::Move,
             Mode::Bind => OperandMode::Copy,
         };
         self.emit_field(part, value, operand_mode, index, span);
@@ -395,7 +395,7 @@ impl<'checked> Compiler<'checked> {
                     span,
                 );
             } else {
-                let operand_mode = moved_or_copied(self.ownership().linear_pat(pat));
+                let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
                 self.emit(
                     Op::Store(
                         Place {
@@ -419,11 +419,11 @@ impl<'checked> Compiler<'checked> {
     ) {
         let mode = walk.mode;
         walk.pending.push(Step::Release(self.mark()));
-        if matches!(mode, Mode::Bind) && self.ownership().linear_pat(pat) {
+        if matches!(mode, Mode::Bind) && self.frame_tables().linear_pat(pat) {
             let moved = elements
                 .iter()
                 .enumerate()
-                .filter(|(_, pat)| self.ownership().linear_pat(**pat))
+                .filter(|(_, pat)| self.frame_tables().linear_pat(**pat))
                 .map(|(index, _)| vec![index as u32])
                 .collect();
             walk.pending.push(Step::Dispose(value, moved));
@@ -451,10 +451,10 @@ impl<'checked> Compiler<'checked> {
             let test = self.temp();
             self.emit(Op::IsVariant(test, value, enumeration, variant), span);
             walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-        } else if self.ownership().linear_pat(pat) {
+        } else if self.frame_tables().linear_pat(pat) {
             let moved = fields
                 .iter()
-                .filter(|(_, sub)| self.ownership().linear_pat(*sub))
+                .filter(|(_, sub)| self.frame_tables().linear_pat(*sub))
                 .map(|(index, _)| vec![*index])
                 .collect();
             walk.pending.push(Step::Dispose(value, moved));
@@ -484,7 +484,7 @@ impl<'checked> Compiler<'checked> {
             if self.frame().ownership[value as usize] == Some(OwnershipClass::Linear) {
                 let moved = fields
                     .iter()
-                    .filter(|(_, pat)| self.ownership().linear_pat(*pat))
+                    .filter(|(_, pat)| self.frame_tables().linear_pat(*pat))
                     .map(|(index, _)| vec![*index])
                     .collect();
                 walk.pending.push(Step::Dispose(value, moved));

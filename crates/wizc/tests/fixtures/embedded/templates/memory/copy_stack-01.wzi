@@ -11,7 +11,7 @@ fn min_stack() -> MinStack {
     MinStack(entries: [])
 }
 
-fn last<T: Copy>(xs: List<T>) -> T? {
+fn last<T>(xs: List<T>) -> T? {
     xs.get(xs.len() - 1)
 }
 

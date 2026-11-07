@@ -1,3 +1,0 @@
-fn duplicate<T: Copy>(value: T) -> (T, T) {
-    (value, value)
-}

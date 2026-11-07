@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprId};
+use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, Row, Ty};
@@ -409,9 +410,20 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
         let params = self.world.cleanup_params_in(self.budget, ty)?;
+        let world = self.world;
+        let bounds = self
+            .scopes
+            .first()
+            .and_then(|scope| scope.fn_id)
+            .map_or(&[][..], |id| world.fn_info(id).bounds.as_slice());
         for &param in &params {
             self.budget.work(1)?;
-            self.effects.cleanup_params.insert_in(self.budget, param)?;
+            if !bounds
+                .get(param as usize)
+                .is_some_and(|bound| bound.contains(&Trait::Copy))
+            {
+                self.effects.cleanup_params.insert_in(self.budget, param)?;
+            }
         }
         self.retire_sequence(params.len())?;
         drop(params);

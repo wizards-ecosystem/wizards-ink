@@ -49,7 +49,7 @@ pub(super) fn emit_call_op(
     match op {
         Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
             let body = &program
-                .call_body(context.body, pc, callee)
+                .callee_body(callee)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
             context.direct_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;

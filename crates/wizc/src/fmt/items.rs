@@ -188,7 +188,7 @@ impl Builder<'_> {
                     parts.push(self.budget, doc)?;
                 }
                 SignificantChild::Token(index) => match self.kind(index) {
-                    T::Colon => self.push_token_space(&mut parts, index)?,
+                    T::Colon | T::Resource => self.push_token_space(&mut parts, index)?,
                     T::Plus => {
                         self.push_space_token(&mut parts, index)?;
                         self.push_space(&mut parts)?;

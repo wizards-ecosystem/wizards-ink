@@ -50,7 +50,7 @@ struct Packet {
 
 /// Writes `value`, compares the text with `expected`, which was written by
 /// hand, and reads the text back.
-fn check<T: json.Json + Eq + Copy>(label: String, value: T, expected: String) uses io {
+fn check<T: json.Json + Eq>(label: String, value: T, expected: String) uses io {
     let text = json.write(value)
     if text != expected.trim() {
         print("{label}: wrote {text}")

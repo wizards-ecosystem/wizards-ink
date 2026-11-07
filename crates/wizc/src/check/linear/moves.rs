@@ -87,7 +87,7 @@ impl<'budget> Walk<'budget> {
         resource_ancestor: bool,
         retires: bool,
     ) -> Result<()> {
-        self.check_comparison_path(slot, path.as_slice(), span)?;
+        self.check_read_loans(0, slot, path.as_slice(), span)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
@@ -252,7 +252,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.work(1)?;
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
-                if let Some(ty) = self.linear_pat(*pat)?
+                if let Some(ty) = self.linear_pat(*pat)
                     && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
                     self.declare(*slot, self.ast.pat(*pat).span, ty)?;
@@ -272,7 +272,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.work(1)?;
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
-                if let Some(ty) = self.linear_pat(*pat)?
+                if let Some(ty) = self.linear_pat(*pat)
                     && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
                     if matches!(
@@ -308,7 +308,7 @@ impl<'budget> Walk<'budget> {
                 self.budget.work(1)?;
                 self.budget.lookup(4)?;
                 self.budget.lookup(4)?;
-                if let Some(ty) = self.linear_pat(*pat)?
+                if let Some(ty) = self.linear_pat(*pat)
                     && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                     && !matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
                 {
@@ -500,7 +500,6 @@ impl<'budget> Walk<'budget> {
 
     /// Whether every linear part at or below `path` was moved, so a replacement discards nothing live (spec 12).
     fn linear_parts_moved(&self, moved: &MovedPaths, root: &Ty, path: &[u32]) -> Result<bool> {
-        let bounds = self.assumed.unwrap_or(self.bounds);
         let mut pending: Vec<(Vec<u32>, Ty)> = owned_vec(self.budget)?;
         let mut capacity = 0;
         let result = (|| {
@@ -514,9 +513,12 @@ impl<'budget> Walk<'budget> {
                 let live_leaf = part[..shared] == path[..shared]
                     && (part.len() < path.len()
                         || (!moved.covers(self.budget, &part)?
-                            && self
-                                .world
-                                .is_linear_in(self.budget, self.module, &ty, bounds)?))
+                            && self.world.is_linear_in(
+                                self.budget,
+                                self.module,
+                                &ty,
+                                self.bounds,
+                            )?))
                     && self.queue_parts_unless_leaf(&mut pending, &mut capacity, &part, &ty)?;
                 retire::finish(self.budget, (part, ty), Ok(()))?;
                 if live_leaf {

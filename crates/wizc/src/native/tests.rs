@@ -241,7 +241,6 @@ pub(super) fn program(code: Vec<Op>, registers: u32) -> Program {
 
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
-            copy_calls: Vec::new(),
             retires_argument: false,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
@@ -390,4 +389,55 @@ fn run(
             .err()
             .map(|panic| (panic.message, panic.cause, panic.module, panic.span)),
     }
+}
+
+#[test]
+fn copyable_generic_bodies_share_their_lists_on_both_tiers() {
+    let run = |source: &str, native: bool| {
+        let module = crate::project::analyze_source("main", "main.wzi", source.into()).unwrap();
+        let modules = crate::project::with_prelude(vec![module]).unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules
+            .iter()
+            .map(crate::project::ModuleData::unit)
+            .collect();
+        let program = crate::vm::compile(&checked, &units).unwrap();
+        let compiled = crate::native::NativeProgram::compile(&program).unwrap();
+        let launch = crate::authority::Launch::unflagged(&checked);
+        let profile = crate::execution::ExecutionProfile::default();
+        let mut driver =
+            crate::runtime::SimulationDriver::with_profile(crate::interp::eval::TEST_SEED, profile);
+        crate::native::reset_transitions();
+        crate::interp::heap::reset_counters();
+        let tier = native.then_some(crate::vm::NativeTier {
+            program: &program,
+            native: &compiled,
+        });
+        let outcome = crate::vm::run_main_on(&checked, &units, &launch, &mut driver, profile, tier);
+        assert_eq!((outcome.code, outcome.failure), (0, None));
+        let clones = crate::interp::heap::counters().cow_clones;
+        crate::interp::heap::stop_counters();
+        (driver.stdout.clone(), clones, crate::native::transitions())
+    };
+    let letters = "fn letters() -> List<String> {\n    var cs = List<String>()\n    for _ in 0..32 {\n        cs.push(\"x\")\n    }\n    cs\n}\n\nfn one(x: String) -> Int {\n    x.byte_count()\n}\n\n";
+    let window = format!(
+        "{letters}fn window<T>(xs: List<T>, i: Int) -> Int {{\n    xs[i..(i + 1)].len()\n}}\n\nfn main() uses io {{\n    let cs = letters()\n    var total = 0\n    for i in 0..32 {{\n        total += window(cs, i)\n    }}\n    print(\"{{total}}\")\n}}\n"
+    );
+    let mapped = format!(
+        "{letters}fn main() uses io {{\n    let cs = letters()\n    var total = 0\n    for _ in 0..32 {{\n        total += cs.map(one).len()\n    }}\n    print(\"{{total}}\")\n}}\n"
+    );
+    let ints = "fn bump(x: Int) -> Int {\n    x + 1\n}\n\nfn main() uses io {\n    var xs: List<Int> = []\n    for i in 0..32 {\n        xs.push(i)\n    }\n    var total = 0\n    for _ in 0..32 {\n        total += xs.map(bump).len()\n    }\n    print(\"{total}\")\n}\n";
+    for (source, printed) in [
+        (window.as_str(), "32\n"),
+        (&mapped, "1024\n"),
+        (ints, "1024\n"),
+    ] {
+        for native in [false, true] {
+            let (stdout, clones, _) = run(source, native);
+            assert_eq!((stdout.as_str(), clones), (printed, 0), "native: {native}");
+        }
+    }
+    let (_, _, transitions) = run(ints, true);
+    assert!(transitions.region_starts > transitions.vm_fallbacks);
 }

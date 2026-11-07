@@ -48,7 +48,7 @@ impl Compiler<'_> {
         let limit = self.temp();
         let item = self.temp();
         let collection = self.tables(module).iter_slots[&iterable];
-        let linear = self.ownership().linear_expr(iterable);
+        let linear = self.frame_tables().linear_expr(iterable);
         let for_loop = ForLoop {
             pat,
             body,

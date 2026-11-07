@@ -6,11 +6,11 @@ fn generic_unbounded<T>(values: inout List<T>) -> Int {
     values.len()
 }
 
-fn generic_bounded<T: Ord + Copy>(values: inout List<T>) -> Int {
+fn generic_bounded<T: Ord>(values: inout List<T>) -> Int {
     values.len()
 }
 
-fn generic_default<T: Ord + Copy>(values: List<T> = []) -> Int {
+fn generic_default<T: Ord>(values: List<T> = []) -> Int {
     values.len()
 }
 

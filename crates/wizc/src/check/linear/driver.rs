@@ -23,8 +23,6 @@ pub(super) enum Use {
 
 pub(super) struct ClosureState<'state> {
     pub(super) state: State<'state>,
-    pub(super) comparison_loans: Vec<ExprId>,
-    pub(super) comparison_loan_capacity: u64,
     pub(super) read_loans: Vec<ExprId>,
     pub(super) read_loan_capacity: u64,
     pub(super) block_starts: Vec<usize>,
@@ -65,8 +63,6 @@ pub(super) enum Frame<'state> {
     AfterExpr(ExprId, bool),
     Flow(Flow),
     Consume(ExprId),
-    ComparisonLoan(ExprId),
-    EndComparisonLoan,
     ReadLoan(ExprId),
     EndReadLoan,
     Discard(ExprId, Span),
@@ -223,8 +219,6 @@ impl<'budget> Walk<'budget> {
                 Frame::AfterExpr(expr, own) => self.finish_expr(expr, own, &mut work)?,
                 Frame::Flow(flow) => work.flow = flow,
                 Frame::Consume(expr) => self.consume_result(expr)?,
-                Frame::ComparisonLoan(expr) => self.open_comparison_loan(expr)?,
-                Frame::EndComparisonLoan => self.end_comparison_loan()?,
                 Frame::ReadLoan(expr) => self.open_read_loan(expr)?,
                 Frame::EndReadLoan => self.end_read_loan()?,
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
@@ -321,15 +315,6 @@ impl<'budget> Walk<'budget> {
     fn finish_expr(&mut self, expr: ExprId, own: bool, work: &mut Work<'budget>) -> Result<()> {
         let span = self.expr_span(expr)?;
         self.record_unwind(span)?;
-        if let ExprKind::Index { base, .. } = self.expr_kind(expr)? {
-            let base = *base;
-            self.budget.lookup(4)?;
-            if self.linear_ty(expr)?.is_some()
-                && self.tables.index_kind.get(&expr) == Some(&crate::check::IndexKind::ListSlice)
-            {
-                self.discard_result(base, span)?;
-            }
-        }
         if own {
             self.own_result(expr, work.flow)?;
         }
@@ -337,21 +322,6 @@ impl<'budget> Walk<'budget> {
         if !work.flow.diverges() && self.exits(expr)? {
             work.flow = Flow::Diverged;
         }
-        Ok(())
-    }
-
-    fn open_comparison_loan(&mut self, expr: ExprId) -> Result<()> {
-        push_scalar(
-            self.budget,
-            &mut self.comparison_loans,
-            &mut self.comparison_loan_capacity,
-            || expr,
-        )
-    }
-
-    fn end_comparison_loan(&mut self) -> Result<()> {
-        pop_scalar(self.budget, &mut self.comparison_loans)?
-            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
         Ok(())
     }
 
@@ -411,7 +381,7 @@ impl<'budget> Walk<'budget> {
         for (index, arg) in args.iter().enumerate().rev() {
             self.budget.work(1)?;
             if arg.by_ref {
-                self.check_comparison_mutation(arg.value)?;
+                self.check_mutation(arg.value)?;
             }
             let usage = if arg.by_ref {
                 Use::Place

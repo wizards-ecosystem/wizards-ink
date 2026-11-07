@@ -188,7 +188,7 @@ impl<'budget> Walk<'budget> {
         })?;
         let usage = if self.receiver_borrows(expr)? {
             if self.receiver_mutates(expr)? {
-                self.check_comparison_mutation(base)?;
+                self.check_mutation(base)?;
             }
             Use::Place
         } else if self.receiver_reads(expr)? {
@@ -229,12 +229,18 @@ impl<'budget> Walk<'budget> {
     ) -> Result<()> {
         let linear = self.linear_ty(expr)?.is_some();
         self.budget.lookup(4)?;
-        let consuming = linear
-            && matches!(
-                self.tables.index_kind.get(&expr),
-                Some(crate::check::IndexKind::ListSlice)
-            );
-        if linear && !consuming && !as_place {
+        let slice = matches!(
+            self.tables.index_kind.get(&expr),
+            Some(crate::check::IndexKind::ListSlice)
+        );
+        if linear && slice {
+            self.report_fixit(
+                "linear-slice",
+                span,
+                "a slice shares its list's storage, and these elements may be linear, so they cannot be shared",
+                "take them with `pop` or `remove`, or iterate the list by value",
+            )?;
+        } else if linear && !as_place {
             self.report_fixit(
                 "linear-element-copy",
                 span,
@@ -242,15 +248,9 @@ impl<'budget> Walk<'budget> {
                 "consume it with `pop`, `remove`, or linear iteration",
             )?;
         }
-        if !consuming {
-            work.push(|| Frame::Discard(base, span))?;
-        }
+        work.push(|| Frame::Discard(base, span))?;
         work.consumed(index)?;
-        let base_use = match (consuming, as_place) {
-            (true, _) => Use::Value,
-            (false, true) => Use::Place,
-            (false, false) => Use::Borrow,
-        };
+        let base_use = if as_place { Use::Place } else { Use::Borrow };
         work.push(|| Frame::Expr(base, base_use))?;
         Ok(())
     }
@@ -267,13 +267,11 @@ impl<'budget> Walk<'budget> {
         }
         for (index, operand) in operands.iter().enumerate().skip(1).rev() {
             self.budget.work(1)?;
-            work.push(|| Frame::EndComparisonLoan)?;
             if index == 1 {
                 work.push(|| Frame::Expr(*operand, Use::Borrow))?;
             } else {
                 work.push(|| Frame::Maybe(*operand, Use::Borrow))?;
             }
-            work.push(|| Frame::ComparisonLoan(operands[index - 1]))?;
         }
         work.push(|| Frame::Expr(operands[0], Use::Borrow))?;
         Ok(())
@@ -449,11 +447,8 @@ impl<'budget> Walk<'budget> {
         let loop_floors = owned_vec(self.budget)?;
         let loop_exits = owned_vec(self.budget)?;
         let restores = owned_vec(self.budget)?;
-        let comparison_loans = owned_vec(self.budget)?;
         let read_loans = owned_vec(self.budget)?;
         Ok(ClosureState {
-            comparison_loans: std::mem::replace(&mut self.comparison_loans, comparison_loans),
-            comparison_loan_capacity: std::mem::replace(&mut self.comparison_loan_capacity, 0),
             read_loans: std::mem::replace(&mut self.read_loans, read_loans),
             read_loan_capacity: std::mem::replace(&mut self.read_loan_capacity, 0),
             state: std::mem::replace(&mut self.state, state),
@@ -485,9 +480,7 @@ fn start_binary(
     if op.is_comparison() {
         work.push(|| Frame::Discard(rhs, span))?;
         work.push(|| Frame::Discard(lhs, span))?;
-        work.push(|| Frame::EndComparisonLoan)?;
         work.push(|| Frame::Expr(rhs, Use::Borrow))?;
-        work.push(|| Frame::ComparisonLoan(lhs))?;
         work.push(|| Frame::Expr(lhs, Use::Borrow))?;
     } else {
         work.push(|| Frame::Consume(rhs))?;

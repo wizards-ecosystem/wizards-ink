@@ -1,4 +1,4 @@
-fn twin<T>(x: T, a: inout T?) {
+fn twin<resource T>(x: T, a: inout T?) {
     a = Some(x)
 }
 

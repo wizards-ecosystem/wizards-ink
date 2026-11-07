@@ -41,6 +41,7 @@ fn path(module: &mut ast::Module, text: &str, start: u32) -> ast::TypeId {
 
 fn param(module: &mut ast::Module, bounds: &[(&str, u32)]) -> ast::GenericParam {
     ast::GenericParam {
+        resource: None,
         name: name("T", 0),
         bounds: bounds
             .iter()
@@ -101,9 +102,9 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
         (unbounded, vec![TraitSet::new()], 9, 224),
         (
             ordered,
-            vec![TraitSet::from([Trait::Eq, Trait::Ord])],
-            33,
-            448,
+            vec![TraitSet::from([Trait::Eq, Trait::Ord, Trait::Copy])],
+            43,
+            512,
         ),
     ] {
         let budget = control(work, storage);
@@ -154,12 +155,16 @@ fn bounds_other_than_derived_traits_are_left_to_signature_lowering() {
     let ord = path(&mut module, "Ord", 40);
     let describe = path(&mut module, "Describe", 45);
     let params = [ast::GenericParam {
+        resource: None,
         name: name("T", 0),
         bounds: vec![iterator, qualified, missing, ord, describe],
     }];
     let budget = control(1024, 4096);
     let actual = resolve_controlled(&budget, &module, &params).unwrap();
-    assert_eq!(actual, [TraitSet::from([Trait::Eq, Trait::Ord])]);
+    assert_eq!(
+        actual,
+        [TraitSet::from([Trait::Eq, Trait::Ord, Trait::Copy])]
+    );
     assert_eq!(
         ordinary(resolve_bounds_with(&Ordinary, &module, &params)),
         actual

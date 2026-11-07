@@ -20,7 +20,7 @@ pub opaque struct Generic<T> {
     value: T
 }
 
-pub opaque struct Bounded<T: Copy> {
+pub opaque struct Bounded<T> {
     value: T
 }
 

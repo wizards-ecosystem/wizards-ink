@@ -6,19 +6,6 @@ use wizc::vm::fault_matrix::MatrixOptions;
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, Vm};
 
-/// Every body but a generic function's Copy body, whose executions count for its general body.
-fn declared(program: &vm::Program) -> impl Iterator<Item = &vm::code::Body> {
-    program
-        .bodies()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| {
-            let body = vm::code::BodyId(*index as u32);
-            program.general_body(body) == body
-        })
-        .map(|(_, body)| body)
-}
-
 fn analyzed(source: &str) -> Vec<project::ModuleData> {
     project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
@@ -130,7 +117,9 @@ fn coverage_preserves_execution_and_counts_actual_branch_edges() {
     );
     assert_eq!(
         report.total_instructions,
-        declared(&program)
+        program
+            .bodies()
+            .iter()
             .map(|body| body.code.len())
             .sum::<usize>()
     );
@@ -193,7 +182,9 @@ fn every_site_joins_its_canonical_source_including_other_modules_and_prelude() {
     }
     assert_eq!(
         report.failures.len(),
-        declared(&program)
+        program
+            .bodies()
+            .iter()
             .map(|body| body.failure_metadata.as_ref().unwrap().sites.len())
             .sum::<usize>()
     );
@@ -445,44 +436,6 @@ fn a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return() {
             .iter()
             .filter(|site| site.body == thunk && site.kind == "cancellation")
             .collect::<Vec<_>>()
-    );
-}
-
-/// A Copy body leaves a scope with its general body's cleanups.
-#[test]
-fn a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction() {
-    let (program, failure, report, stdout) = covered_main(include_str!(
-        "fixtures/embedded/programs/coverage/a_copy_body_credits_a_scope_exit_cleanup_to_its_own_instruction-01.wzi"
-    ));
-    assert_eq!(failure, None);
-    assert_eq!(stdout, "closed 1\n1\n");
-    let general = (0..program.bodies().len())
-        .find(|index| {
-            let body = vm::code::BodyId(*index as u32);
-            program.bodies()[*index].name == "f" && program.general_body(body) == body
-        })
-        .expect("the general body");
-    let cleanup = report
-        .cleanups
-        .iter()
-        .find(|cleanup| cleanup.mode == vm::coverage::CleanupMode::Normal)
-        .expect("the close of `r`");
-    assert!(cleanup.entered && cleanup.completed && cleanup.failed.is_none());
-    assert_eq!(cleanup.anchor.body, general as u32);
-    let pc = cleanup.anchor.pc.expect("an instruction anchor") as usize;
-    let code = &program.bodies()[general].code;
-    assert!(
-        matches!(code[pc], vm::code::Op::Cleanup(..))
-            && matches!(code[pc - 1], vm::code::Op::ScopeExit),
-        "{:?}",
-        &code[..=pc]
-    );
-    assert!(
-        report.sites.iter().any(|site| site.body == general as u32
-            && site.pc == pc as u32
-            && site.counts.executions > 0),
-        "{:?}",
-        report.sites
     );
 }
 

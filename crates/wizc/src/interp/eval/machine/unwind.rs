@@ -84,10 +84,10 @@ impl Machine<'_, '_> {
                 primary.suppressed.push(failure);
             }
             after => {
-                let ownership = self.ownership();
+                let tables = self.frame_tables();
                 let frame = self.frames.last_mut().expect("cleanup owner frame");
                 let caller = frame.entry_drops.get_or_insert_with(|| {
-                    ownership
+                    tables
                         .unwind_drops(state.span)
                         .into_iter()
                         .flatten()
@@ -127,7 +127,7 @@ impl Machine<'_, '_> {
         panic.unwind_module = module;
         panic.unwind_span = state.span;
         let drops = self
-            .ownership()
+            .frame_tables()
             .pre_call_drops(state.expr)
             .into_iter()
             .flatten()

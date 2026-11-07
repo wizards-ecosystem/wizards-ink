@@ -12,7 +12,7 @@ enum Field {
 
 let full_mask: Uint32 = 0xffff_0000 | 0x0000_ffff
 
-fn largest<T: Ord + Copy>(values: List<T>, fallback: T) -> T {
+fn largest<T: Ord>(values: List<T>, fallback: T) -> T {
     values.max() ?? fallback
 }
 

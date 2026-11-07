@@ -19,14 +19,11 @@ use super::transaction::retire::{
 use super::types::materialize::Controlled;
 use super::types::{FnId, ModuleId, PrepaidTy, Ty};
 use super::world::World;
-use super::{
-    AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables, copy_variants,
-    replacement,
-};
+use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables, replacement};
 
 const MODULE_TABLE_RETIREMENT_WORK: u64 = 29;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;
-const CHECKED_ADDED_RETIREMENT_WORK: u64 = 5;
+const CHECKED_ADDED_RETIREMENT_WORK: u64 = 4;
 const NO_MAIN_RETIREMENT_WORK: u64 = 1;
 const MAIN_RETIREMENT_WORK: u64 = 4;
 const FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK: u64 = 6;
@@ -61,7 +58,6 @@ impl CheckedProducer<'_> {
                 const_graph,
                 execution_modules: None,
                 replacement_plan: None,
-                copy_plan: None,
                 execution_identity: Arc::new(()),
             }),
         };
@@ -94,7 +90,6 @@ struct PartialChecked {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     replacement_plan: Option<replacement::Plan>,
-    copy_plan: Option<copy_variants::Plan>,
     execution_identity: Arc<()>,
 }
 
@@ -111,7 +106,6 @@ impl PartialChecked {
             const_graph: &self.const_graph,
             execution_modules: self.execution_modules.as_deref(),
             replacement_plan: self.replacement_plan.as_ref(),
-            copy_plan: self.copy_plan.as_ref(),
             execution_identity: &self.execution_identity,
         }
         .prepare_drop(budget)
@@ -154,20 +148,6 @@ impl PreparedChecked {
                 return Err(self.reject_error(budget, error));
             }
         };
-        let copy_plan = match copy_variants::plan(
-            budget,
-            &self.value.as_ref().world,
-            modules,
-            fallback,
-            &self.value.as_ref().module_tables,
-        ) {
-            Ok(copy_plan) => copy_plan,
-            Err(error) => {
-                let error = replacement_plan.reject_in(budget, error);
-                let error = execution.reject_in(budget, error);
-                return Err(self.reject_error(budget, error));
-            }
-        };
         let mut checked = self;
         let partial = checked.value.as_mut();
         let result = replace_execution_modules(
@@ -175,11 +155,9 @@ impl PreparedChecked {
             ExecutionTargets {
                 modules: &mut partial.execution_modules,
                 replacement_plan: &mut partial.replacement_plan,
-                copy_plan: &mut partial.copy_plan,
             },
             execution,
             replacement_plan,
-            copy_plan,
         );
         match result {
             Ok(()) => Ok(checked),
@@ -252,7 +230,6 @@ impl PreparedChecked {
             const_graph,
             execution_modules,
             replacement_plan,
-            copy_plan,
             execution_identity,
         } = self.value.into_inner();
         drop(table_storage);
@@ -266,7 +243,6 @@ impl PreparedChecked {
             const_graph,
             execution_modules,
             replacement_plan,
-            copy_plan,
             execution_identity,
         }))
     }
@@ -491,7 +467,6 @@ impl Retirement for FilenameDiagnostic {
 pub(super) struct ExecutionTargets<'modules> {
     pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
     pub(super) replacement_plan: &'modules mut Option<replacement::Plan>,
-    pub(super) copy_plan: &'modules mut Option<copy_variants::Plan>,
 }
 
 struct CheckedOwners<'owners> {
@@ -505,7 +480,6 @@ struct CheckedOwners<'owners> {
     const_graph: &'owners ConstGraph,
     execution_modules: Option<&'owners [ExecutionModule]>,
     replacement_plan: Option<&'owners replacement::Plan>,
-    copy_plan: Option<&'owners copy_variants::Plan>,
     execution_identity: &'owners Arc<()>,
 }
 
@@ -533,11 +507,6 @@ impl CheckedOwners<'_> {
             budget,
             work,
             optional_retirement_work(budget, self.replacement_plan)?,
-        )?;
-        work = add(
-            budget,
-            work,
-            optional_retirement_work(budget, self.copy_plan)?,
         )?;
         work = add(
             budget,
@@ -582,7 +551,6 @@ impl Checked {
             const_graph: &self.const_graph,
             execution_modules: self.execution_modules.as_deref(),
             replacement_plan: self.replacement_plan.as_ref(),
-            copy_plan: self.copy_plan.as_ref(),
             execution_identity: &self.execution_identity,
         }
         .prepare_drop(budget)
@@ -767,11 +735,9 @@ pub(super) fn replace_execution_modules(
     ExecutionTargets {
         modules,
         replacement_plan: replacement_target,
-        copy_plan: copy_target,
     }: ExecutionTargets<'_>,
     execution: Transferred<Vec<ExecutionModule>>,
     replacement_plan: Transferred<replacement::Plan>,
-    copy_plan: Transferred<copy_variants::Plan>,
 ) -> Result<(), CompilerError> {
     let prepared = (|| {
         budget.work(1)?;
@@ -781,19 +747,14 @@ pub(super) fn replace_execution_modules(
         if let Some(previous) = replacement_target.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = copy_target.as_ref() {
-            budget.work(previous.retirement_work_in(budget)?)?;
-        }
         budget.poll()
     })();
     if let Err(error) = prepared {
-        let error = copy_plan.reject_in(budget, error);
         let error = execution.reject_in(budget, error);
         return Err(replacement_plan.reject_in(budget, error));
     }
     *modules = Some(execution.into_inner());
     *replacement_target = Some(replacement_plan.into_inner());
-    *copy_target = Some(copy_plan.into_inner());
     Ok(())
 }
 

@@ -628,8 +628,6 @@ pub struct Body {
     pub code: Vec<Op>,
     /// One span per opcode, so a panic points at source.
     pub spans: Vec<Span>,
-    /// The calls, in order, that enter their callee's Copy body.
-    pub copy_calls: Vec<u32>,
     /// A resource's own `close`: once it starts, no cleanup plan hands its argument back to it.
     pub retires_argument: bool,
 }
@@ -637,10 +635,6 @@ pub struct Body {
 impl Body {
     pub(crate) fn param_count(&self) -> u32 {
         self.params.len() as u32
-    }
-
-    pub(super) fn enters_copy(&self, pc: usize) -> bool {
-        self.copy_calls.binary_search(&(pc as u32)).is_ok()
     }
 
     pub(crate) fn has_linear(&self) -> bool {
@@ -663,14 +657,6 @@ pub struct Program {
     pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
     pub(crate) enum_variant_arities: Vec<Vec<u32>>,
     pub(crate) fns: Vec<BodyId>,
-    /// Each function's body planned for `Copy` type arguments, when it has one.
-    pub(crate) copy_fns: Vec<Option<BodyId>>,
-    /// Closure bodies planned for `Copy` type arguments, by site.
-    pub(crate) copy_closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
-    /// Each body planned for `Copy` type arguments, and the general body it was planned from.
-    pub(crate) copy_of: std::collections::HashMap<BodyId, BodyId>,
-    /// The function each parameter default body, of either plan, belongs to.
-    pub(crate) default_fns: std::collections::HashMap<BodyId, FnId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
     pub(crate) strings: Vec<String>,
@@ -800,39 +786,18 @@ impl Program {
         self.fns.get(id.0 as usize).copied()
     }
 
-    /// The general body a Copy body was planned from, or the body itself.
-    pub fn general_body(&self, body: BodyId) -> BodyId {
-        self.copy_of.get(&body).copied().unwrap_or(body)
-    }
-
-    /// The body a closure value runs: its site's Copy body when the creating frame ran a Copy plan.
+    /// The body a closure value runs.
     pub(super) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
-        let key = (closure.module.0, closure.site);
-        let bodies = if closure.copy {
-            &self.copy_closure_bodies
-        } else {
-            &self.closure_bodies
-        };
-        *bodies
-            .get(&key)
-            .expect("a closure value's site has a body of its plan")
+        *self
+            .closure_bodies
+            .get(&(closure.module.0, closure.site))
+            .expect("a closure value's site has a body")
     }
 
     /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn call_body(&self, caller: &Body, pc: usize, callee: Callee) -> Option<BodyId> {
-        let function = self.function(callee)?;
-        self.fns.get(function.0 as usize)?;
-        let copy = matches!(callee, Callee::Fn(_)) && caller.enters_copy(pc);
-        Some(self.call_target(function, copy))
-    }
-
-    /// The body a call enters: the callee's Copy body from a site compiled for it, else the general one.
-    pub(super) fn call_target(&self, function: FnId, copy: bool) -> BodyId {
-        match self.copy_fns.get(function.0 as usize).copied().flatten() {
-            Some(body) if copy => body,
-            _ => self.fns[function.0 as usize],
-        }
+    pub(crate) fn callee_body(&self, callee: Callee) -> Option<BodyId> {
+        self.fns.get(self.function(callee)?.0 as usize).copied()
     }
 
     pub(super) fn belongs_to(&self, checked: &crate::check::Checked) -> bool {
@@ -893,10 +858,6 @@ impl Default for Program {
             dictionary_calls: Vec::new(),
             enum_variant_arities: Vec::new(),
             fns: Vec::new(),
-            copy_fns: Vec::new(),
-            copy_closure_bodies: std::collections::HashMap::new(),
-            copy_of: std::collections::HashMap::new(),
-            default_fns: std::collections::HashMap::new(),
             tests: Vec::new(),
             consts: Vec::new(),
             strings: Vec::new(),

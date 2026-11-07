@@ -11,7 +11,7 @@ pub fn to_list(window: Range) -> List<Int> {
     out
 }
 
-pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+pub fn map<T, resource U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     var out: List<U> = []
     for x in xs {
         out.push(f(x))
@@ -19,7 +19,7 @@ pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
     out
 }
 
-pub fn filter<T: Copy>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
+pub fn filter<T>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
     var out: List<T> = []
     for x in xs {
         if keep(x) {
@@ -29,7 +29,7 @@ pub fn filter<T: Copy>(xs: List<T>, keep: fn(T) -> Bool) -> List<T> {
     out
 }
 
-pub fn count<T: Copy>(xs: List<T>, counted: fn(T) -> Bool) -> Int {
+pub fn count<T>(xs: List<T>, counted: fn(T) -> Bool) -> Int {
     var total = 0
     for x in xs {
         if counted(x) {
@@ -39,7 +39,7 @@ pub fn count<T: Copy>(xs: List<T>, counted: fn(T) -> Bool) -> Int {
     total
 }
 
-pub fn all<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
+pub fn all<T>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
     for x in xs {
         if !holds(x) {
             return false
@@ -48,7 +48,7 @@ pub fn all<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
     true
 }
 
-pub fn any<T: Copy>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
+pub fn any<T>(xs: List<T>, holds: fn(T) -> Bool) -> Bool {
     for x in xs {
         if holds(x) {
             return true
@@ -65,11 +65,11 @@ pub fn sum(xs: List<Int>) -> Int {
     total
 }
 
-pub fn last<T: Copy>(xs: List<T>) -> T? {
+pub fn last<T>(xs: List<T>) -> T? {
     xs.get(xs.len() - 1)
 }
 
-pub fn reversed<T: Copy>(xs: List<T>) -> List<T> {
+pub fn reversed<T>(xs: List<T>) -> List<T> {
     var out = List<T>()
     var at = xs.len()
     while at > 0 {
@@ -79,7 +79,7 @@ pub fn reversed<T: Copy>(xs: List<T>) -> List<T> {
     out
 }
 
-pub fn to_set<T: Hash + Copy>(xs: List<T>) -> Set<T> {
+pub fn to_set<T: Hash>(xs: List<T>) -> Set<T> {
     var out = Set<T>()
     for x in xs {
         out.add(x)
@@ -87,14 +87,14 @@ pub fn to_set<T: Hash + Copy>(xs: List<T>) -> Set<T> {
     out
 }
 
-pub fn map<T, U>(o: T?, f: fn(T) -> U) -> U? {
+pub fn map<resource T, resource U>(o: T?, f: fn(T) -> U) -> U? {
     match o {
         Some(x) => Some(f(x))
         None => None
     }
 }
 
-pub fn sort_by_key<T: Copy, K: Ord + Copy>(values: inout List<T>, key: fn(T) -> K) {
+pub fn sort_by_key<T, K: Ord>(values: inout List<T>, key: fn(T) -> K) {
     var keyed: List<(K, Int)> = []
     var index = 0
     for value in values {
@@ -116,7 +116,7 @@ pub fn inner<T>(wrapped: Desc<T>) -> T {
     }
 }
 
-pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
+pub fn filled<T>(count: Int, value: T) -> List<T> {
     var out = List<T>()
     for _ in 0..count {
         out.push(value)
@@ -124,7 +124,7 @@ pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
     out
 }
 
-pub fn insert_if_absent<K: Hash + Copy, V: Copy>(
+pub fn insert_if_absent<K: Hash, V>(
     entries: inout Map<K, V>,
     key: K,
     value: V,
@@ -134,7 +134,7 @@ pub fn insert_if_absent<K: Hash + Copy, V: Copy>(
     }
 }
 
-pub fn pop_front_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
+pub fn pop_front_while<T>(items: inout Deque<T>, removed: fn(T) -> Bool) {
     while let Some(first) = items.front() {
         if !removed(first) {
             break
@@ -143,7 +143,7 @@ pub fn pop_front_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
     }
 }
 
-pub fn pop_back_while<T: Copy>(items: inout Deque<T>, removed: fn(T) -> Bool) {
+pub fn pop_back_while<T>(items: inout Deque<T>, removed: fn(T) -> Bool) {
     while let Some(last) = items.back() {
         if !removed(last) {
             break

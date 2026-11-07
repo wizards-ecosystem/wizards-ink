@@ -8,11 +8,11 @@ fn close(token: Token) uses io {
     }
 }
 
-fn pass<T>(value: T) -> T {
+fn pass<resource T>(value: T) -> T {
     value
 }
 
-fn forward<T>(value: T) -> T {
+fn forward<resource T>(value: T) -> T {
     pass(value)
 }
 

@@ -93,7 +93,7 @@ impl<'checked> Compiler<'checked> {
         next: impl FnOnce(&mut Self, Reg) + 'checked,
     ) {
         let dst = self
-            .ownership()
+            .frame_tables()
             .linear_temp(expr)
             .unwrap_or_else(|| self.temp());
         self.after_expr(expr, dst, move |this| next(this, dst));

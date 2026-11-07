@@ -172,6 +172,7 @@ impl Parser<'_, '_, '_> {
         loop {
             self.skip_newlines()?;
             let parameter = self.open()?;
+            self.eat(T::Resource)?;
             self.expect(T::Ident)?;
             if self.eat(T::Colon)? {
                 loop {

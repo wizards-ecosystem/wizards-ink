@@ -570,7 +570,7 @@ fn rejected_holes_and_missing_match_arrows_have_exact_parser_budgets() {
 #[test]
 fn rejected_function_worklists_have_exact_budgets_and_cancel_without_a_tree() {
     assert_refusal_budgets(
-        "fn main() {\nfn helper<T: Copy>(x: read T, y: Int = {\nfn nested() {}\n1\n}) -> T uses io { x }\nlet after = 2\n}\n",
+        "fn main() {\nfn helper<T>(x: read T, y: Int = {\nfn nested() {}\n1\n}) -> T uses io { x }\nlet after = 2\n}\n",
         &["local-named-function", "local-named-function"],
     );
     std::thread::spawn(|| {

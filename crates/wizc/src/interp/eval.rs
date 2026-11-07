@@ -137,7 +137,6 @@ impl<'checked> Interp<'checked> {
             captures: Vec::new(),
             dictionaries: None,
             entry_drops: None,
-            copy_variant: None,
         }
     }
 
@@ -161,7 +160,8 @@ impl<'checked> Interp<'checked> {
                     let value = frame.read_slot(index as u32);
                     let span = self.ast(frame.module).pat(pattern).span;
                     let leaves = self.pattern_leaves(frame, pattern, &value);
-                    discards |= !leaves.is_empty() || self.ownership(frame).drops(span).is_some();
+                    discards |=
+                        !leaves.is_empty() || self.tables(frame.module).drops(span).is_some();
                     bound.push((leaves, span));
                     self.bind_irrefutable(frame, pattern, value);
                 }
@@ -203,11 +203,6 @@ impl<'checked> Interp<'checked> {
         self.checked.tables(module)
     }
 
-    /// The ownership plan a frame runs.
-    fn ownership(&self, frame: &Frame) -> crate::check::Ownership<'checked> {
-        self.checked.ownership(frame.module, frame.copy_variant)
-    }
-
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
@@ -223,7 +218,7 @@ impl<'checked> Interp<'checked> {
         let mut leaves = VecDeque::new();
         let mut pending = vec![(pat, value.clone())];
         while let Some((pat, value)) = pending.pop() {
-            if !self.ownership(frame).linear_pat(pat) {
+            if !self.tables(frame.module).linear_pat(pat) {
                 continue;
             }
             match self.ast(module).pat(pat).kind.clone() {
@@ -649,7 +644,6 @@ impl<'checked> Interp<'checked> {
             module,
             site: self.ast(module).closure_id(expr),
             captures,
-            copy: frame.copy_variant.is_some(),
         }))
     }
 
@@ -744,7 +738,7 @@ impl<'checked> Interp<'checked> {
             return false;
         }
         !self
-            .ownership(frame)
+            .tables(frame.module)
             .pre_call_drops(expr)
             .expect("checked call has pre-transfer ownership facts")
             .iter()
@@ -1131,8 +1125,6 @@ struct Frame {
     dictionaries: Option<u32>,
     /// Explicit frame unwind owners before body entry or call transfer.
     entry_drops: Option<Vec<machine::OwnedDrop>>,
-    /// The function whose Copy plan this frame runs.
-    copy_variant: Option<FnId>,
 }
 
 impl Frame {
@@ -1148,7 +1140,6 @@ impl Frame {
             captures: Vec::new(),
             dictionaries: None,
             entry_drops: None,
-            copy_variant: None,
         }
     }
 

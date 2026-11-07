@@ -20,7 +20,7 @@ fn announce<T: Describe>(value: T) -> String {
     value.describe()
 }
 
-fn carry<T: Copy>(value: T) -> T {
+fn carry<T>(value: T) -> T {
     value
 }
 

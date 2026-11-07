@@ -91,27 +91,27 @@ fn whole_resource_and_copy_field_places_keep_their_ownership_boundary() {
 fn nominal_ancestor_projection_uses_substituted_generic_copy_bounds() {
     for (body, refused) in [
         (
-            "fn visit<T>(value: inout Container<T>) { borrow(&value.payload) }",
+            "fn visit<resource T>(value: inout Container<T>) { borrow(&value.payload) }",
             true,
         ),
         (
-            "fn visit<T: Copy>(value: inout Container<T>) { borrow(&value.payload) }",
+            "fn visit<T>(value: inout Container<T>) { borrow(&value.payload) }",
             false,
         ),
         (
-            "fn take<T>(value: Container<T>) -> T { value.payload }",
+            "fn take<resource T>(value: Container<T>) -> T { value.payload }",
             true,
         ),
         (
-            "fn take<T: Copy>(value: Container<T>) -> T { value.payload }",
+            "fn take<T>(value: Container<T>) -> T { value.payload }",
             false,
         ),
     ] {
         let source = format!(
             r"
 resource Container<T> {{ payload: T }}
-fn close<T>(value: Container<T>) {{ match value {{ Container(payload: _) => {{}} }} }}
-fn borrow<T>(value: inout T) {{}}
+fn close<resource T>(value: Container<T>) {{ match value {{ Container(payload: _) => {{}} }} }}
+fn borrow<resource T>(value: inout T) {{}}
 {body}
 fn main() {{}}
 "

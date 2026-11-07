@@ -156,7 +156,7 @@ impl Compiler<'_> {
             return;
         };
         let Some(residue) = self
-            .ownership()
+            .frame_tables()
             .drops(span)
             .and_then(|drops| drops.iter().find(|drop| drop.slot == slot))
         else {

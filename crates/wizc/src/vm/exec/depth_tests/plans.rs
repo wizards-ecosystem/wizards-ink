@@ -1054,7 +1054,6 @@ fn main() uses io {
                         start,
                         count,
                         writebacks,
-                        copy: false,
                     },
                     site,
                     CallAdmission::Guest,

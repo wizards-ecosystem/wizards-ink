@@ -1040,32 +1040,6 @@ impl ModuleOutput {
         self.writeback_drops.merge(budget, writeback_drops)
     }
 
-    /// Whether the analysis reported nothing and allocated no temporaries.
-    pub(in crate::check) fn is_clean(&self) -> bool {
-        self.diagnostics.as_slice().is_empty()
-            && self.temps.values.is_empty()
-            && self.temps.bodies.is_empty()
-    }
-
-    pub(in crate::check) fn drop_plan(&self, at: Span) -> Option<&[Drop]> {
-        self.drops.values.get(&at).map(|drops| &**drops)
-    }
-
-    pub(in crate::check) fn unwind_plan(&self, at: Span) -> Option<&[Drop]> {
-        self.unwind_drops.values.get(&at).map(|drops| &**drops)
-    }
-
-    pub(in crate::check) fn pre_call_plan(&self, call: ExprId) -> Option<&[Drop]> {
-        self.pre_call_drops.values.get(&call).map(|drops| &**drops)
-    }
-
-    pub(in crate::check) fn writeback_plan(&self, call: ExprId, ordinal: u32) -> Option<&[Drop]> {
-        self.writeback_drops
-            .values
-            .get(&(call, ordinal))
-            .map(|drops| &**drops)
-    }
-
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         let temps = TempPlan::new(budget)?;
         let diagnostics = TransferredVec::new(budget)?;

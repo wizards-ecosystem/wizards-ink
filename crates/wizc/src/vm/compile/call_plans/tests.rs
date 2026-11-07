@@ -353,7 +353,7 @@ fn tuple_delivery_records_actual_selected_classes_under_lexical_bounds() {
     let source = r#"
 resource Token { n: Int }
 fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
-fn assign<T>(value: T) uses io {
+fn assign<resource T>(value: T) uses io {
  var index = 0
  var text = ""
  var payload = value
@@ -362,7 +362,7 @@ fn assign<T>(value: T) uses io {
  let _ = payload
  print("{index} {text}")
 }
-fn copy_assign<T: Copy>(value: T) {
+fn copy_assign<T>(value: T) {
  var index = 0
  var text = ""
  var payload = value

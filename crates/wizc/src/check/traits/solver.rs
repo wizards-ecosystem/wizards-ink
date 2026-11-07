@@ -88,7 +88,10 @@ impl Table {
         meter: &M,
     ) -> Result<Formula, M::Error> {
         if info.opaque && info.module != self.from {
-            return Formula::new(self.wanted != Trait::Copy || info.resource, meter);
+            if self.wanted == Trait::Copy && !info.resource {
+                return every_param(info.generics, meter);
+            }
+            return Formula::new(true, meter);
         }
         if info.resource && self.wanted != Trait::Transfer {
             return Formula::new(true, meter);
@@ -103,7 +106,10 @@ impl Table {
 
     fn enum_formula<M: Producer>(&self, info: &EnumInfo, meter: &M) -> Result<Formula, M::Error> {
         if info.opaque && info.module != self.from {
-            return Formula::new(self.wanted != Trait::Copy, meter);
+            if self.wanted == Trait::Copy {
+                return every_param(info.generics, meter);
+            }
+            return Formula::new(true, meter);
         }
         let mut next = Formula::new(false, meter)?;
         for (_, payload) in &info.variants {
@@ -311,4 +317,13 @@ fn replace<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<
     meter.work(1)?;
     *slot = next;
     Ok(changed)
+}
+
+/// What an opaque type shows outside its module: copyable exactly when its arguments are.
+fn every_param<M: Producer>(generics: u32, meter: &M) -> Result<Formula, M::Error> {
+    let mut formula = Formula::new(false, meter)?;
+    for index in 0..generics {
+        formula = formula.and(Formula::param(index, meter)?, meter)?;
+    }
+    Ok(formula)
 }

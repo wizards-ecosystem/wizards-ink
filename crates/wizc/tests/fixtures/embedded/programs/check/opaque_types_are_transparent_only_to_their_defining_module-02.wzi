@@ -1,6 +1,6 @@
 import vault
 
-fn duplicate<T: Copy>(value: T) -> (T, T) {
+fn duplicate<T>(value: T) -> (T, T) {
     (value, value)
 }
 

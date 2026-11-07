@@ -3,7 +3,7 @@
 
 use crate::ast;
 use crate::check::effects::EffectSet;
-use crate::check::traits::TraitSet;
+use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::materialize::{Controlled, Materializer};
 use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
@@ -190,7 +190,7 @@ impl World {
         Ok(candidates)
     }
 
-    /// The conformance a candidate has if every part has a codec: its parameters bounded by `Json` and by their own bounds.
+    /// The conformance a candidate has if every part has a codec: its parameters copyable, as any conformance's are, and bounded by `Json` and by their own bounds.
     fn provisional_conformance(
         &self,
         meter: &Controlled<'_>,
@@ -203,7 +203,11 @@ impl World {
         for name in generic_names {
             names.push(materialize::text_record(meter, name)?);
         }
-        let bounds = declarations::resolve_bounds_after_with(meter, candidate.ast, bounds, &[])?;
+        let mut bounds =
+            declarations::resolve_bounds_after_with(meter, candidate.ast, bounds, &[])?;
+        for set in &mut bounds {
+            set.insert_in(meter.0, Trait::Copy)?;
+        }
         let mut witnesses = materialize::vector(meter)?;
         meter.grow(&mut witnesses, &mut 0, names.len())?;
         for param in 0..names.len() {

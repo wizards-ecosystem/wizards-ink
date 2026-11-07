@@ -718,7 +718,7 @@ fn stage_conformance<M: DeclarationPolicy>(
             span: Span::new(start, end),
             generics: meter.index(def.generics.len())?,
             generic_names: generic_names(meter, &def.generics)?,
-            bounds: resolve_bounds_with(meter, module, &def.generics)?,
+            bounds: resolve_bounds_after_with(meter, module, &[], &def.generics)?,
             witnesses: vector(meter)?,
             head: None,
             interface: None,

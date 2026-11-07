@@ -459,64 +459,6 @@ fn a_program_that_decides_nothing_says_so() {
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }
 
-/// The checker declined `relay`'s Copy plan (`large-send`); the call to `measured` takes the Copy plan and is not named.
-#[test]
-fn calls_that_run_the_general_plan_say_why() {
-    let report = wizc::memory::explain(&session(include_str!(
-        "fixtures/embedded/programs/memory/calls_that_run_the_general_plan_say_why-01.wzi"
-    )))
-    .expect("program is executable");
-    let general: Vec<_> = report
-        .iter()
-        .flat_map(|entry| {
-            entry
-                .decisions
-                .iter()
-                .filter(|decision| decision.kind == "general")
-                .map(|decision| {
-                    (
-                        entry.function.as_str(),
-                        decision.place.as_str(),
-                        decision.callee.as_deref(),
-                        decision.reason,
-                    )
-                })
-        })
-        .collect();
-    assert_eq!(
-        general,
-        [
-            (
-                "measured",
-                "value.size()",
-                Some("size"),
-                Some("requirement")
-            ),
-            (
-                "main",
-                "relay(ch, [1], [2])",
-                Some("relay"),
-                Some("declined")
-            ),
-        ]
-    );
-    let text = wizc::memory::render(&report);
-    assert!(
-        text.contains(
-            "runs the general plan of `size`: the dictionary names its implementation at run time"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("runs the general plan of `relay`: the checker declined its Copy plan"),
-        "{text}"
-    );
-    assert!(
-        text.contains("it is not a call site and has no line"),
-        "{text}"
-    );
-}
-
 #[test]
 fn an_abandoned_owner_moves_into_its_cleanup() {
     let counters = vm_counters(include_str!(

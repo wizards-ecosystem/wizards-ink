@@ -943,18 +943,18 @@ resource Token { value: Int }
 fn close(value: Token) { match value { Token(value: _) => {} } }
 resource Vault { xs: List<Int> }
 fn close(value: Vault) { match value { Vault(xs: _) => {} } }
-fn mutate<T>(value: inout T) {}
+fn mutate<resource T>(value: inout T) {}
 fn ordered(first: inout Int, second: inout Token, extra: Int = 3) {}
-fn generic_copy<T: Copy>(value: inout T) { mutate(&value) }
-fn generic_move<T>(value: inout T) { mutate(&value) }
-fn nested_copy<T: Copy>(value: T) {
+fn generic_copy<T>(value: inout T) { mutate(&value) }
+fn generic_move<resource T>(value: inout T) { mutate(&value) }
+fn nested_copy<T>(value: T) {
     let nested = fn(input: T) {
         var own = input
         mutate(&own)
     }
     nested(value)
 }
-fn nested_move<T>(value: T) {
+fn nested_move<resource T>(value: T) {
     let nested = fn(input: T) {
         var own = input
         mutate(&own)

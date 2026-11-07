@@ -1,24 +1,34 @@
 use crate::ast;
-use crate::check::traits::TraitSet;
+use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::materialize::{Ordinary, ordinary};
 
 use super::policy::DeclarationPolicy;
 
-/// The derived traits each of `generics` is bounded by; any other bound is an interface bound for signature lowering.
+/// A struct's, enum's or interface's parameters: the derived traits each is bounded by, and no others, since structure decides its linearity.
 pub(super) fn resolve_bounds_with<M: DeclarationPolicy>(
     meter: &M,
     module: &ast::Module,
     generics: &[ast::GenericParam],
 ) -> Result<Vec<TraitSet>, M::Error> {
-    resolve_bounds_after_with(meter, module, &[], generics)
+    resolve_bounds(meter, module, &[], generics, false)
 }
 
-/// A copy of `leading`, then the bounds of `generics`.
+/// A function's or conformance's parameters after a copy of `leading`: copyable unless marked `resource`.
 pub(super) fn resolve_bounds_after_with<M: DeclarationPolicy>(
     meter: &M,
     module: &ast::Module,
     leading: &[TraitSet],
     generics: &[ast::GenericParam],
+) -> Result<Vec<TraitSet>, M::Error> {
+    resolve_bounds(meter, module, leading, generics, true)
+}
+
+fn resolve_bounds<M: DeclarationPolicy>(
+    meter: &M,
+    module: &ast::Module,
+    leading: &[TraitSet],
+    generics: &[ast::GenericParam],
+    copyable_by_default: bool,
 ) -> Result<Vec<TraitSet>, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
@@ -60,6 +70,11 @@ pub(super) fn resolve_bounds_after_with<M: DeclarationPolicy>(
                 meter.prepay_retirement(1)?;
                 named.push(value);
             }
+        }
+        if copyable_by_default && param.resource.is_none() {
+            meter.work(1)?;
+            meter.grow(&mut named, &mut named_capacity, 1)?;
+            named.push(Trait::Copy);
         }
         let closed = meter.close_traits(&named)?;
         meter.work(meter.add(named.len(), 1)?)?;

@@ -77,10 +77,6 @@ fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
-    crate::check::copy_variants::plan(budget, &World::new(), &[], None, &[]).unwrap()
-}
-
 #[test]
 fn empty_plan_record_has_exact_work_node_storage_and_retirement_admission() {
     let world = World::new();
@@ -208,7 +204,6 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
         assert_eq!(first_plan.as_ref().transfers.len(), 1);
         let mut target = Some(first_modules.into_inner());
         let mut target_plan = Some(first_plan.into_inner());
-        let mut target_copy = Some(empty_copy_plan(&construction).into_inner());
         let modules_pointer = target.as_ref().unwrap().as_ptr();
         let plan_pointer = target_plan.as_ref().unwrap().transfers.as_ptr();
         let plan_value = target_plan.as_ref().unwrap().transfers.clone();
@@ -216,7 +211,6 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
             crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
         let next_plan = tests::rebuild(&construction, &modules, &checked).unwrap();
         assert_ne!(next_plan.as_ref().transfers.as_ptr(), plan_pointer);
-        let next_copy = empty_copy_plan(&construction);
         let stopped = StopBudget::new(1, stop);
         let result = catch_unwind(AssertUnwindSafe(|| {
             crate::check::output::replace_execution_modules(
@@ -224,11 +218,9 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
                 crate::check::output::ExecutionTargets {
                     modules: &mut target,
                     replacement_plan: &mut target_plan,
-                    copy_plan: &mut target_copy,
                 },
                 next_modules,
                 next_plan,
-                next_copy,
             )
         }));
         match (stop, result) {
