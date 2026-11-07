@@ -12,7 +12,7 @@ fn collecting_a_leaf_child_has_an_independent_slot_bill() {
             span: Span::new(0, 1),
         }],
         diagnostics: Vec::new(),
-        hole_diagnostics: 0,
+        holes: Vec::new(),
     };
     let tree = SyntaxTree {
         nodes: vec![Node {

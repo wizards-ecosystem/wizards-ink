@@ -111,7 +111,8 @@ fn controlled_syntax_projection_preserves_lower_suppression_and_retracted_holes(
     });
     Arc::make_mut(&mut module.lexed).diagnostics =
         vec![Diagnostic::error("retracted", Span::new(4, 5), "hidden")];
-    Arc::make_mut(&mut module.parsed).unparsed_holes = vec![Span::new(3, 6)];
+    Arc::make_mut(&mut module.lexed).holes = vec![Some(3)];
+    Arc::make_mut(&mut module.parsed).unparsed_holes = vec![3];
     let warning = Diagnostic {
         severity: Severity::Warning,
         ..Diagnostic::error("visible-warning", Span::new(6, 7), "visible")

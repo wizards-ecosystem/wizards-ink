@@ -59,9 +59,9 @@ pub(crate) fn visit_in<'lexed>(
 ) -> Result<usize, CompilerError> {
     budget.poll()?;
     let mut count = 0usize;
-    for diagnostic in &lexed.diagnostics {
+    for (index, diagnostic) in lexed.diagnostics.iter().enumerate() {
         budget.work(1)?;
-        if !retracted(diagnostic, parsed, |work| budget.work(work))? {
+        if !retracted(lexed, index, parsed, |work| budget.work(work))? {
             visit(diagnostic)?;
             count = count
                 .checked_add(1)
@@ -102,9 +102,9 @@ fn collect<E>(
     mut sort: impl FnMut(&[Diagnostic]) -> Result<(), E>,
 ) -> Result<Vec<Diagnostic>, E> {
     let mut collected = Vec::new();
-    for diagnostic in &lexed.diagnostics {
+    for (index, diagnostic) in lexed.diagnostics.iter().enumerate() {
         work(1)?;
-        if !retracted(diagnostic, parsed, &mut work)? {
+        if !retracted(lexed, index, parsed, &mut work)? {
             copy(&mut collected, diagnostic)?;
         }
     }
@@ -117,16 +117,16 @@ fn collect<E>(
     Ok(collected)
 }
 
-/// How many of the lexer's diagnostics an unparsed hole retracts.
-pub(crate) fn retracted_in(
+/// How many of the lexer's diagnostics were made in a hole the parse kept.
+pub(crate) fn kept_in_holes(
     budget: &dyn Budget,
     lexed: &Lexed,
     parsed: &Parsed,
 ) -> Result<usize, CompilerError> {
     let mut count = 0usize;
-    for diagnostic in &lexed.diagnostics {
+    for (index, hole) in lexed.holes.iter().enumerate() {
         budget.work(1)?;
-        if retracted(diagnostic, parsed, |work| budget.work(work))? {
+        if hole.is_some() && !retracted(lexed, index, parsed, |work| budget.work(work))? {
             count = count
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
@@ -135,18 +135,20 @@ pub(crate) fn retracted_in(
     Ok(count)
 }
 
+/// A lexical complaint is retracted when the hole it was made in was not parsed.
 fn retracted<E>(
-    diagnostic: &Diagnostic,
+    lexed: &Lexed,
+    index: usize,
     parsed: &Parsed,
     mut work: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
+    let Some(brace) = lexed.holes.get(index).copied().flatten() else {
+        return Ok(false);
+    };
     for hole in &parsed.unparsed_holes {
         work(2)?;
-        if diagnostic.span.start >= hole.start {
-            work(1)?;
-            if diagnostic.span.end <= hole.end {
-                return Ok(true);
-            }
+        if *hole == brace {
+            return Ok(true);
         }
     }
     Ok(false)

@@ -36,16 +36,27 @@ impl Budget for CancelAtSort {
     }
 }
 
+/// Each lexical complaint inside one of `unparsed_holes` is taken as made in that hole.
 fn fixture(
     lexical: Vec<Diagnostic>,
     syntactic: Vec<Diagnostic>,
     unparsed_holes: Vec<Span>,
 ) -> (Lexed, Parsed) {
+    let holes = lexical
+        .iter()
+        .map(|diagnostic| {
+            unparsed_holes
+                .iter()
+                .find(|hole| diagnostic.span.start >= hole.start && diagnostic.span.end <= hole.end)
+                .map(|hole| hole.start)
+        })
+        .collect();
+    let unparsed_holes = unparsed_holes.into_iter().map(|hole| hole.start).collect();
     (
         Lexed {
             tokens: Vec::new(),
             diagnostics: lexical,
-            hole_diagnostics: 0,
+            holes,
         },
         Parsed {
             tree: SyntaxTree {
@@ -84,8 +95,10 @@ fn rejected_hole_diagnostics_end_before_the_following_statement() {
         ["unparsed-hole", "no-semicolons"]
     );
     assert_eq!(parsed.unparsed_holes.len(), 1);
-    let boundary = source.find("\nlet next").unwrap() as u32;
-    assert_eq!(parsed.unparsed_holes[0].end, boundary);
+    assert_eq!(
+        parsed.unparsed_holes[0],
+        source.find("\"{").unwrap() as u32 + 1
+    );
     assert_eq!(diagnostics[0].fixits[0].edits.len(), 1);
     assert_eq!(diagnostics[0].fixits[0].edits[0].replacement, "{{");
     let control = control(CompilerLimits::V1);

@@ -9,8 +9,8 @@ use crate::syntax::token::{Token, TokenKind, keyword};
 pub struct Lexed {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,
-    /// How many diagnostics were made inside an interpolation hole, which the parser charges if it keeps the hole.
-    pub hole_diagnostics: usize,
+    /// For each diagnostic, the brace of the interpolation hole it was made in: an unparsed hole retracts it.
+    pub holes: Vec<Option<u32>>,
 }
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
@@ -28,6 +28,7 @@ enum Frame {
     },
     Hole {
         nesting: u32,
+        brace: u32,
     },
 }
 
@@ -49,7 +50,8 @@ struct Lexer<'source, 'meter, 'db> {
     position: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
-    hole_diagnostics: usize,
+    holes: Vec<Option<u32>>,
+    hole_capacity: u64,
     stack: Vec<Frame>,
 }
 
@@ -82,7 +84,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(Lexed {
             tokens: self.tokens,
             diagnostics: self.diagnostics,
-            hole_diagnostics: self.hole_diagnostics,
+            holes: self.holes,
         })
     }
 
@@ -376,7 +378,7 @@ impl<'source> Lexer<'source, '_, '_> {
         self.bump()?;
         self.emit(TokenKind::HoleOpen, brace)?;
         self.reserve_frame()?;
-        self.stack.push(Frame::Hole { nesting: 0 });
+        self.stack.push(Frame::Hole { nesting: 0, brace });
         Ok(())
     }
 
@@ -643,7 +645,7 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn open_bracket(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
-        if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+        if let Some(Frame::Hole { nesting, .. }) = self.stack.last_mut() {
             *nesting += 1;
         }
         self.emit(kind, start)
@@ -651,11 +653,11 @@ impl<'source> Lexer<'source, '_, '_> {
 
     fn close_brace(&mut self, start: u32) -> Result<(), CompilerError> {
         match self.stack.last_mut() {
-            Some(Frame::Hole { nesting }) if *nesting == 0 => {
+            Some(Frame::Hole { nesting, .. }) if *nesting == 0 => {
                 self.stack.pop();
                 self.emit(TokenKind::HoleClose, start)?;
             }
-            Some(Frame::Hole { nesting }) => {
+            Some(Frame::Hole { nesting, .. }) => {
                 *nesting -= 1;
                 self.emit(TokenKind::RBrace, start)?;
             }
@@ -665,14 +667,14 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn close_bracket(&mut self, kind: TokenKind, start: u32) -> Result<(), CompilerError> {
-        if let Some(Frame::Hole { nesting }) = self.stack.last_mut() {
+        if let Some(Frame::Hole { nesting, .. }) = self.stack.last_mut() {
             *nesting = nesting.saturating_sub(1);
         }
         self.emit(kind, start)
     }
 
     fn colon(&mut self, start: u32) -> Result<(), CompilerError> {
-        if matches!(self.stack.last(), Some(Frame::Hole { nesting: 0 })) {
+        if matches!(self.stack.last(), Some(Frame::Hole { nesting: 0, .. })) {
             self.format_spec(start)?;
         } else if self.peek()? == Some(':') {
             self.bump()?;
@@ -1051,10 +1053,12 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    fn in_hole(&self) -> bool {
-        self.stack
-            .iter()
-            .any(|frame| matches!(frame, Frame::Hole { .. }))
+    /// The brace of the innermost open hole.
+    fn hole(&self) -> Option<u32> {
+        self.stack.iter().rev().find_map(|frame| match frame {
+            Frame::Hole { brace, .. } => Some(*brace),
+            Frame::Str { .. } => None,
+        })
     }
 
     /// A diagnostic inside a hole is a speculation until the parser keeps the hole.
@@ -1064,7 +1068,7 @@ impl<'source> Lexer<'source, '_, '_> {
         span: Span,
         message: std::fmt::Arguments<'_>,
     ) -> Result<Diagnostic, CompilerError> {
-        if !self.in_hole() {
+        if self.hole().is_none() {
             return self.meter.diagnostic(code, span, message);
         }
         self.meter.enter_speculation();
@@ -1074,9 +1078,6 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
-        if self.in_hole() {
-            self.hole_diagnostics += 1;
-        }
         let required = self
             .diagnostics
             .len()
@@ -1087,6 +1088,9 @@ impl<'source> Lexer<'source, '_, '_> {
             &mut self.diagnostic_capacity,
             required,
         )?;
+        self.meter
+            .reserve_vec(&mut self.holes, &mut self.hole_capacity, required)?;
+        self.holes.push(self.hole());
         self.diagnostics.push(diagnostic);
         Ok(())
     }
@@ -1455,7 +1459,8 @@ pub(crate) fn lex_with(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, Co
         position: 0,
         tokens: Vec::new(),
         diagnostics: Vec::new(),
-        hole_diagnostics: 0,
+        holes: Vec::new(),
+        hole_capacity: 0,
         stack: Vec::new(),
     }
     .run()?;

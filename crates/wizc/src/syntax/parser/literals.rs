@@ -426,10 +426,15 @@ impl Parser<'_, '_, '_> {
 
     fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
         self.discard_diagnostics(diagnostics_kept)?;
+        let first_unparsed = self.unparsed_holes.len();
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {
-                T::HoleOpen => depth += 1,
+                T::HoleOpen => {
+                    depth += 1;
+                    let nested = self.current_span()?.start;
+                    self.record_unparsed(nested)?;
+                }
                 T::HoleClose | T::HoleRejected if depth == 0 => break,
                 T::HoleClose | T::HoleRejected => depth -= 1,
                 _ => {}
@@ -458,14 +463,21 @@ impl Parser<'_, '_, '_> {
         )?;
         self.push_diagnostic(diagnostic)?;
         if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
-            let span = Span::new(brace.start, self.current_span()?.start);
-            let required = next_len(self.meter, self.unparsed_holes.len())?;
-            self.meter.nodes(1)?;
-            self.meter
-                .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;
+            self.record_unparsed(brace.start)?;
+        } else {
             self.meter.work(1)?;
-            self.unparsed_holes.push(span);
+            self.unparsed_holes.truncate(first_unparsed);
         }
+        Ok(())
+    }
+
+    fn record_unparsed(&mut self, brace: u32) -> Result<(), CompilerError> {
+        let required = next_len(self.meter, self.unparsed_holes.len())?;
+        self.meter.nodes(1)?;
+        self.meter
+            .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;
+        self.meter.work(1)?;
+        self.unparsed_holes.push(brace);
         Ok(())
     }
 }

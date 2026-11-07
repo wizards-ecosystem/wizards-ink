@@ -8,7 +8,7 @@ use crate::ast::{
     Align, Block, ClosureId, FmtKind, FormatSpec, Item, LoopKind, MAX_FORMAT_COUNT, MatchSource,
     PatKind, StmtKind, TypeRefKind,
 };
-use crate::compiler_control::CompilerLimits;
+use crate::compiler_control::{CompilerLimits, CompilerRequest};
 use crate::syntax::tree::{Child, Node};
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
@@ -1104,4 +1104,28 @@ fn unescape_decodes_escapes_and_doubled_braces() {
     assert_eq!(unescape("a\\nb"), "a\nb");
     assert_eq!(unescape("{{x}}"), "{x}");
     assert_eq!(unescape("\\u{41}"), "A");
+}
+
+#[test]
+fn a_lowering_given_as_the_answer_is_charged_for_what_it_holds() {
+    // The `;` is the syntax's complaint, which the lowering answer does not hold; the string pattern is lowering's.
+    let source = "fn main() {\n    let x = match 0 { \"{0}\" => 0 };\n}\n";
+    let run = |diagnostics| {
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                diagnostics,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let lowered = crate::lower::lower_with_request(&request, source);
+        (lowered, request.usage().diagnostics)
+    };
+    let (lowered, charged) = run(CompilerLimits::V1.diagnostics);
+    let held = lowered.unwrap().diagnostics.len() as u64;
+    assert!(held != 0);
+    assert_eq!(charged, held);
+    assert!(run(held).0.is_ok());
+    assert!(run(held - 1).0.is_err());
 }

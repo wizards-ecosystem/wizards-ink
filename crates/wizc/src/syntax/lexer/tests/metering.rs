@@ -1,4 +1,4 @@
-use crate::compiler_control::{CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerLimits, CompilerRequest, CompilerUsage};
 use crate::db::phase::with_test_meter;
 
 use super::super::*;
@@ -127,7 +127,8 @@ fn multiline_validation_pays_for_copy_sort_and_repeated_line_inspection() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
-            hole_diagnostics: 0,
+            holes: Vec::new(),
+            hole_capacity: 0,
             stack: Vec::new(),
         };
         lexer.validate_multiline_string(4, &[4, 8, 12], 14)?;
@@ -213,7 +214,8 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
-            hole_diagnostics: 0,
+            holes: Vec::new(),
+            hole_capacity: 0,
             stack: Vec::new(),
         };
         assert_eq!(lexer.bump()?, Some('a'));
@@ -248,7 +250,7 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
         // A complaint made inside a hole is the parser's to charge, so lexing charges only the others.
         assert_eq!(
             usage.diagnostics,
-            (lexed.diagnostics.len() - lexed.hole_diagnostics) as u64
+            lexed.holes.iter().filter(|hole| hole.is_none()).count() as u64
         );
         let mut boundaries = vec![
             (usage.work, usage.storage, usage.diagnostics, true),
@@ -273,6 +275,28 @@ fn rejected_string_owners_have_exact_budget_boundaries() {
                 assert!(result.unwrap_err().is_limit_stop_under(limits));
             }
         }
+        // Given as the answer, a lexing is charged for every complaint it holds, those in holes included.
+        let public = |diagnostics| {
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    diagnostics,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let answer = crate::syntax::lex_with_request(&request, source);
+            (answer, request.usage().diagnostics)
+        };
+        let held = lexed.diagnostics.len() as u64;
+        let (answer, charged) = public(held);
+        assert_eq!(answer.unwrap().diagnostics, lexed.diagnostics);
+        assert_eq!(charged, held);
+        let (answer, _) = public(held - 1);
+        assert!(answer.unwrap_err().is_limit_stop_under(CompilerLimits {
+            diagnostics: held - 1,
+            ..CompilerLimits::V1
+        }));
     }
 }
 
@@ -289,7 +313,8 @@ fn cancellation_at_a_failed_string_keeps_its_unpublished_owner_chain() {
             position: 0,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
-            hole_diagnostics: 0,
+            holes: Vec::new(),
+            hole_capacity: 0,
             stack: Vec::new(),
         };
         lexer.normal_token()?;

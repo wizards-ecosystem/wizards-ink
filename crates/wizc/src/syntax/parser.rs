@@ -106,8 +106,9 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
 pub struct Parsed {
     pub tree: SyntaxTree,
     pub diagnostics: Vec<Diagnostic>,
-    /// Spans read as code because of a `{` and found not to be an expression; lexical complaints inside are retracted ([ADR-0047]).
-    pub unparsed_holes: Vec<Span>,
+    /// The braces of holes read as code and found not to be an expression, with the holes nested in them;
+    /// the lexical complaints made inside are retracted ([ADR-0047]).
+    pub unparsed_holes: Vec<u32>,
 }
 
 enum Event {
@@ -146,7 +147,7 @@ struct Parser<'source, 'meter, 'db> {
     event_capacity: u64,
     diagnostics: Vec<Diagnostic>,
     diagnostic_capacity: u64,
-    unparsed_holes: Vec<Span>,
+    unparsed_holes: Vec<u32>,
     hole_capacity: u64,
     newlines_significant: bool,
     depth: u32,
@@ -671,14 +672,13 @@ fn charge_kept_hole_diagnostics(
     parsed: &Parsed,
     meter: &PhaseMeter<'_>,
 ) -> Result<(), CompilerError> {
-    if lexed.hole_diagnostics == 0 || meter.speculating() {
+    if meter.speculating() {
         return Ok(());
     }
-    let retracted = super::diagnostics::retracted_in(meter, lexed, parsed)?;
-    let kept = lexed
-        .hole_diagnostics
-        .checked_sub(retracted)
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+    let kept = super::diagnostics::kept_in_holes(meter, lexed, parsed)?;
+    if kept == 0 {
+        return Ok(());
+    }
     meter.charge(CompilerUsage {
         diagnostics: u64::try_from(kept).map_err(|_| meter.overflow_error())?,
         ..CompilerUsage::default()

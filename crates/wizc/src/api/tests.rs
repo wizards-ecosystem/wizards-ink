@@ -543,30 +543,47 @@ fn a_module_qualifier_is_exactly_two_segments() {
 
 #[test]
 fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
-    // The lexer's complaint inside the retracted hole is made, and the answer does not show it.
-    let source = "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n";
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
-    let made =
-        session.modules[0].lexed.diagnostics.len() + session.modules[0].parsed.diagnostics.len();
-    let shown = session
-        .view()
-        .diagnostics_with_request(&request)
-        .unwrap()
-        .len();
-    assert!(made > shown);
-    assert_eq!(request.usage().diagnostics, shown as u64);
-    // So a cold check under exactly what it shows runs to completion.
-    let exact = CompilerRequest::new(
-        crate::compiler_control::CompilerLimits {
-            diagnostics: shown as u64,
-            ..crate::compiler_control::CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
-    Session::from_buffer_with_request(&exact, "main.wzi", source).unwrap();
-    assert_eq!(exact.usage().diagnostics, shown as u64);
+    let indented = |hole: &str| {
+        format!("fn main() {{\n    let s = \"\"\"\n        a\n{hole}\n        \"\"\"\n}}\n")
+    };
+    // A complaint made in a retracted hole is not shown; an indent complaint made after its line's hole
+    // closed is shown, whether or not that hole held a complaint of its own.
+    for (source, retracted, indent) in [
+        (
+            "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n".to_string(),
+            true,
+            false,
+        ),
+        (indented("{1 2$}"), true, true),
+        (indented("{1 2}"), false, true),
+    ] {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();
+        let made = session.modules[0].lexed.diagnostics.len()
+            + session.modules[0].parsed.diagnostics.len();
+        let shown = session.view().diagnostics_with_request(&request).unwrap();
+        assert_eq!(made > shown.len(), retracted, "{source}");
+        assert_eq!(
+            shown
+                .iter()
+                .any(|shown| shown.diagnostic.code == "multiline-string-indent"),
+            indent,
+            "{source}"
+        );
+        let shown = shown.len() as u64;
+        assert_eq!(request.usage().diagnostics, shown, "{source}");
+        // So a cold check under exactly what it shows runs to completion.
+        let exact = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                diagnostics: shown,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        Session::from_buffer_with_request(&exact, "main.wzi", &source).unwrap();
+        assert_eq!(exact.usage().diagnostics, shown, "{source}");
+    }
 }
 
 #[test]
