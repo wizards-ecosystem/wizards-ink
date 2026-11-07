@@ -59,6 +59,7 @@ fn fixture(
             tokens: Vec::new(),
             diagnostics: lexical,
             holes,
+            hole_parents: Vec::new(),
         },
         Parsed {
             tree: SyntaxTree {

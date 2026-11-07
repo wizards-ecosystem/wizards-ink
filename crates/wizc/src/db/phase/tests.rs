@@ -128,6 +128,7 @@ fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, Compi
             }],
             diagnostics: Vec::new(),
             holes: Vec::new(),
+            hole_parents: Vec::new(),
         }));
         Ok((value, PhaseDependencies::Lex))
     })
@@ -653,6 +654,7 @@ fn canonical_snapshot_precedes_publication_and_rejects_a_foreign_account() {
                 tokens: Vec::new(),
                 diagnostics: Vec::new(),
                 holes: Vec::new(),
+                hole_parents: Vec::new(),
             }));
             let result = meter.finish(value, PhaseDependencies::Lex);
             if stale {

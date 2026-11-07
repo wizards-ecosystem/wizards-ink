@@ -546,48 +546,63 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
     let indented = |hole: &str| {
         format!("fn main() {{\n    let s = \"\"\"\n        a\n{hole}\n        \"\"\"\n}}\n")
     };
-    // A complaint made in a retracted hole is not shown; an indent complaint made after its line's hole
-    // closed is shown, whether or not that hole held a complaint of its own.
-    for (source, retracted, indent) in [
+    let rows: [(String, &[&str]); 9] = [
+        // The lexer's complaint inside the retracted hole is made, and the answer does not show it.
         (
             "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n".to_string(),
-            true,
-            false,
+            &["no-semicolons", "unparsed-hole"],
         ),
-        (indented("{1 2$}"), true, true),
-        (indented("{1 2}"), false, true),
-        // The nested hole was read before the outer one failed, and goes unparsed with it.
+        // An indent complaint is made after its line's hole closed, so it is shown whatever the hole held.
+        (
+            indented("{1 2$}"),
+            &["multiline-string-indent", "unparsed-hole"],
+        ),
+        (
+            indented("{1 2}"),
+            &["multiline-string-indent", "unparsed-hole"],
+        ),
+        // A hole nested in an unparsed one goes with it, wherever the reading failed and however recovery
+        // stepped over it.
         (
             "fn main() {\n    let s = \"{\"{\"\\q\"}\" 2}\"\n}\n".to_string(),
-            true,
-            false,
+            &["unparsed-hole"],
         ),
         (
             "fn main() {\n    let s = \"{\"{/* c */1}\" 2}\"\n}\n".to_string(),
-            true,
-            false,
+            &["unparsed-hole"],
         ),
-        // `[` raises the hole's nesting, so its `}` stays inside and the hole runs to the end: both complaints
-        // are made in that one unparsed hole and go with it.
+        (
+            "fn main() {\n    let s = \"{[: \"{\"\\q\"}\"] x}\"\n}\n".to_string(),
+            &["cannot-infer", "unparsed-hole"],
+        ),
+        (
+            "fn main() {\n    let s = \"{ {1 2 \"{\"\\q\"}\"} x}\"\n}\n".to_string(),
+            &["unparsed-hole"],
+        ),
+        // A stray `]` inside the nested hole does not end the outer hole's recovery.
+        (
+            "fn main() {\n    let s = \"{[: \"{\"\\q\"]}\" ] x}\"\n}\n".to_string(),
+            &["cannot-infer", "unparsed-hole"],
+        ),
+        // `[` raises the hole's nesting, so its `}` stays inside and the hole runs to the end: both
+        // complaints are made in that one unparsed hole and go with it.
         (
             "fn main() {\n    let s = \"{[: 1} {\"\\q\"}\" + \"{\"x\n}\n".to_string(),
-            true,
-            false,
+            &["cannot-infer", "unparsed-hole"],
         ),
-    ] {
+    ];
+    for (source, expected) in rows {
         let request = CompilerRequest::new(CompilerProfile::default());
         let session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();
-        let made = session.modules[0].lexed.diagnostics.len()
-            + session.modules[0].parsed.diagnostics.len();
-        let shown = session.view().diagnostics_with_request(&request).unwrap();
-        assert_eq!(made > shown.len(), retracted, "{source}");
-        assert_eq!(
-            shown
-                .iter()
-                .any(|shown| shown.diagnostic.code == "multiline-string-indent"),
-            indent,
-            "{source}"
-        );
+        let mut shown: Vec<_> = session
+            .view()
+            .diagnostics_with_request(&request)
+            .unwrap()
+            .iter()
+            .map(|shown| shown.diagnostic.code)
+            .collect();
+        shown.sort_unstable();
+        assert_eq!(shown, expected, "{source}");
         let shown = shown.len() as u64;
         assert_eq!(request.usage().diagnostics, shown, "{source}");
         // So a cold check under exactly what it shows runs to completion.

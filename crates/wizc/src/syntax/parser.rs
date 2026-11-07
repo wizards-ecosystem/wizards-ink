@@ -106,8 +106,8 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
 pub struct Parsed {
     pub tree: SyntaxTree,
     pub diagnostics: Vec<Diagnostic>,
-    /// The braces, in order, of holes read as code and found not to be an expression, with every hole
-    /// nested in them; the lexical complaints made inside are retracted ([ADR-0047]).
+    /// The braces, in order, of holes read as code and found not to be an expression; the lexical
+    /// complaints made inside them, and inside the holes the lexer nests in them, are retracted ([ADR-0047]).
     pub unparsed_holes: Vec<u32>,
 }
 
@@ -148,9 +148,6 @@ struct Parser<'source, 'meter, 'db> {
     diagnostics: Vec<Diagnostic>,
     diagnostic_capacity: u64,
     unparsed_holes: Vec<u32>,
-    /// The braces of holes read so far that no unparsed hole has yet taken.
-    entered_holes: Vec<u32>,
-    entered_capacity: u64,
     hole_capacity: u64,
     newlines_significant: bool,
     depth: u32,
@@ -503,10 +500,19 @@ impl<'source> Parser<'source, '_, '_> {
             if matches!(kind, T::HoleRejected | T::StringRejected) {
                 return Ok(());
             }
+            // Inside a hole nested in what is skipped, only its own close counts.
+            if holes > 0 {
+                match kind {
+                    T::HoleOpen => holes += 1,
+                    T::HoleClose => holes -= 1,
+                    _ => {}
+                }
+                self.advance()?;
+                continue;
+            }
             // The close of a hole this is read in belongs to that hole.
             match kind {
-                T::HoleClose if holes == 0 => return Ok(()),
-                T::HoleClose => holes -= 1,
+                T::HoleClose => return Ok(()),
                 T::HoleOpen => holes += 1,
                 _ => {}
             }
@@ -654,8 +660,6 @@ pub(crate) fn parse_with(
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
-        entered_holes: Vec::new(),
-        entered_capacity: 0,
         newlines_significant: true,
         depth: 0,
         depth_refusals: 0,

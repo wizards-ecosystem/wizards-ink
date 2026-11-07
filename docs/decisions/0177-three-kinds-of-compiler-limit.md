@@ -49,10 +49,12 @@ about.
    its lowering's when its syntax shows none, then its table. Its phases charge that same set as
    they run: the lexer's complaints inside an interpolation hole are a speculation charged when the
    parser keeps the hole, and lowering's are a speculation when the syntax shows any, so a cold
-   check whose answer fits the limit runs to completion. A complaint is retracted when the hole the
-   lexer records it was made in, or any hole enclosing that one, is not parsed. A lexing, a parse or
-   a lowering given as the answer is made as a speculation and charged for the diagnostics it holds.
-   A speculation, such as a checker transaction or a parser lookahead, is charged no answer limit,
+   check whose answer fits the limit runs to completion. The lexer records the hole each complaint
+   was made in and the hole each hole is nested in, and the parser records only the holes whose own
+   reading failed; a complaint is retracted when its hole, or any hole enclosing that one, is not
+   parsed, so neither the parser's path nor its recovery decides it. A lexing, a parse or a lowering
+   given as the answer is made as a speculation and charged for the diagnostics it holds. A
+   speculation, such as a checker transaction or a parser lookahead, is charged no answer limit,
    while its `work` and `storage` are charged as usual; what it keeps is charged once no speculation
    encloses it. An editor query reads text it does not publish when it checks a candidate to plan a
    completion, a fill or a rename, lexes the prefix before a position or the head before a member
@@ -123,11 +125,11 @@ which have moved with the checker under it since it was introduced. A check's `w
 a check on a hit or a miss also pays for counting the diagnostics its answer shows, one unit per
 module, one for its frontend and one for each diagnostic it walks, and no whole-check bill is
 replayed. When its lexer made complaints inside holes, each lexical complaint it walks also pays
-floor(log2 k) + 2 units to find whether it was made in a hole, among the k made there, and one made
-there pays floor(log2 n) + 2 more to find its hole among the n unparsed ones, which the parse sorts
-once. A parse with complaints made inside holes walks those once more at one unit each plus that
-search, to charge the ones its kept holes hold, and an unparsed hole pays one unit and a recorded
-brace for each hole read inside it that no inner unparsed hole already took.
+floor(log2 k) + 2 units to find whether it was made in a hole, among the k made there. One made
+there then climbs from its hole through the holes enclosing it, paying floor(log2 n) + 2 at each to
+look for it among the n unparsed ones, which the parse sorts once, and floor(log2 h) + 2 to find the
+next enclosing one among the h holes the lexer opened. A parse with complaints made inside holes
+walks those once more at one unit each plus that climb, to charge the ones its kept holes hold.
 
 ## Acceptance
 

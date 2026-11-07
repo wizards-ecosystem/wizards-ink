@@ -207,6 +207,7 @@ fn lexed() -> Arc<Lexed> {
         }],
         diagnostics: Vec::new(),
         holes: Vec::new(),
+        hole_parents: Vec::new(),
     })
 }
 

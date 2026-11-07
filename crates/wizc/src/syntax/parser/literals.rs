@@ -38,7 +38,6 @@ pub(super) enum Frame {
         brace: Span,
         saved_newlines: bool,
         diagnostics_kept: usize,
-        entered: usize,
     },
 }
 
@@ -97,11 +96,7 @@ impl Parser<'_, '_, '_> {
                 brace,
                 saved_newlines,
                 diagnostics_kept,
-                entered,
-            } => {
-                let kept = (diagnostics_kept, entered);
-                self.hole_end(mark, brace, saved_newlines, kept, work)?;
-            }
+            } => self.hole_end(mark, brace, saved_newlines, diagnostics_kept, work)?,
         }
         Ok(())
     }
@@ -319,14 +314,6 @@ impl Parser<'_, '_, '_> {
                 let saved_newlines = self.set_newlines(false)?;
                 self.skip_newlines()?;
                 let diagnostics_kept = self.diagnostics.len();
-                let entered = self.entered_holes.len();
-                let required = next_len(self.meter, entered)?;
-                self.meter.reserve_vec(
-                    &mut self.entered_holes,
-                    &mut self.entered_capacity,
-                    required,
-                )?;
-                self.entered_holes.push(brace.start);
                 self.meter.enter_speculation();
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
@@ -335,7 +322,6 @@ impl Parser<'_, '_, '_> {
                         brace,
                         saved_newlines,
                         diagnostics_kept,
-                        entered,
                     }),
                     Step::Literal(Frame::StringAfterHole { mark, rejected }),
                 ])?;
@@ -384,7 +370,7 @@ impl Parser<'_, '_, '_> {
         mark: MarkOpened,
         brace: Span,
         saved_newlines: bool,
-        (diagnostics_kept, entered): (usize, usize),
+        diagnostics_kept: usize,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         let formatted = self.at(T::FormatSpec)?;
@@ -395,7 +381,7 @@ impl Parser<'_, '_, '_> {
         let unparsed = rejected && !(formatted && self.at(T::HoleRejected)?);
         self.meter.leave_speculation();
         if unparsed {
-            self.unparsed_hole(brace, diagnostics_kept, entered)?;
+            self.unparsed_hole(brace, diagnostics_kept)?;
         } else {
             self.charge_kept_diagnostics(diagnostics_kept)?;
         }
@@ -424,11 +410,20 @@ impl Parser<'_, '_, '_> {
         let mut braces = 0usize;
         let mut holes = 0usize;
         while !self.at_eof()? {
-            match self.nth(0)? {
-                T::HoleRejected | T::StringRejected => break,
+            let kind = self.nth(0)?;
+            // Inside a hole nested in what is skipped, only its own close counts.
+            if holes > 0 && !matches!(kind, T::HoleRejected | T::StringRejected) {
+                match kind {
+                    T::HoleOpen => holes += 1,
+                    T::HoleClose => holes -= 1,
+                    _ => {}
+                }
+                self.advance()?;
+                continue;
+            }
+            match kind {
                 // The close of the hole this map is read in belongs to that hole.
-                T::HoleClose if holes == 0 => break,
-                T::HoleClose => holes -= 1,
+                T::HoleRejected | T::StringRejected | T::HoleClose => break,
                 T::HoleOpen => holes += 1,
                 T::LBracket | T::LParen => depth += 1,
                 T::LBrace => braces += 1,
@@ -443,30 +438,12 @@ impl Parser<'_, '_, '_> {
         self.end_delimited(delimited, T::RBracket, MapExpr, work)
     }
 
-    fn unparsed_hole(
-        &mut self,
-        brace: Span,
-        diagnostics_kept: usize,
-        entered: usize,
-    ) -> Result<(), CompilerError> {
+    fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
         self.discard_diagnostics(diagnostics_kept)?;
-        let first_unparsed = self.unparsed_holes.len();
-        // Every hole opened inside this one goes unparsed with it: those already read are still entered, and
-        // an inner hole that went unparsed itself took its own off.
-        for index in entered..self.entered_holes.len() {
-            let nested = self.entered_holes[index];
-            self.record_unparsed(nested)?;
-        }
-        self.meter.work(1)?;
-        self.entered_holes.truncate(entered);
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {
-                T::HoleOpen => {
-                    depth += 1;
-                    let nested = self.current_span()?.start;
-                    self.record_unparsed(nested)?;
-                }
+                T::HoleOpen => depth += 1,
                 T::HoleClose | T::HoleRejected if depth == 0 => break,
                 T::HoleClose | T::HoleRejected => depth -= 1,
                 _ => {}
@@ -494,20 +471,15 @@ impl Parser<'_, '_, '_> {
             Applicability::MaybeIncorrect,
         )?;
         self.push_diagnostic(diagnostic)?;
-        if !(self.at(T::HoleClose)? || self.at(T::HoleRejected)?) {
+        // Only a hole the reading closed is known to be unparsed; the lexer knows which holes it encloses.
+        if self.at(T::HoleClose)? || self.at(T::HoleRejected)? {
+            let required = next_len(self.meter, self.unparsed_holes.len())?;
+            self.meter.nodes(1)?;
+            self.meter
+                .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;
             self.meter.work(1)?;
-            self.unparsed_holes.truncate(first_unparsed);
+            self.unparsed_holes.push(brace.start);
         }
-        Ok(())
-    }
-
-    fn record_unparsed(&mut self, brace: u32) -> Result<(), CompilerError> {
-        let required = next_len(self.meter, self.unparsed_holes.len())?;
-        self.meter.nodes(1)?;
-        self.meter
-            .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;
-        self.meter.work(1)?;
-        self.unparsed_holes.push(brace);
         Ok(())
     }
 }

@@ -126,7 +126,7 @@ pub(crate) fn kept_in_holes(
     let mut count = 0usize;
     for &(_, brace) in &lexed.holes {
         budget.work(1)?;
-        if !unparsed(brace, parsed, |work| budget.work(work))? {
+        if !unparsed(lexed, brace, parsed, |work| budget.work(work))? {
             count = count
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
@@ -152,16 +152,30 @@ fn retracted<E>(
     else {
         return Ok(false);
     };
-    unparsed(lexed.holes[found].1, parsed, work)
+    unparsed(lexed, lexed.holes[found].1, parsed, work)
 }
 
+/// Whether this hole, or any hole the lexer nests it in, went unparsed.
 fn unparsed<E>(
+    lexed: &Lexed,
     brace: u32,
     parsed: &Parsed,
     mut work: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
-    work(search_work(parsed.unparsed_holes.len()))?;
-    Ok(parsed.unparsed_holes.binary_search(&brace).is_ok())
+    let mut hole = Some(brace);
+    while let Some(brace) = hole {
+        work(search_work(parsed.unparsed_holes.len()))?;
+        if parsed.unparsed_holes.binary_search(&brace).is_ok() {
+            return Ok(true);
+        }
+        work(search_work(lexed.hole_parents.len()))?;
+        hole = lexed
+            .hole_parents
+            .binary_search_by_key(&brace, |&(opened, _)| opened)
+            .ok()
+            .and_then(|found| lexed.hole_parents[found].1);
+    }
+    Ok(false)
 }
 
 fn search_work(len: usize) -> u64 {

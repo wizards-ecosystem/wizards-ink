@@ -129,6 +129,8 @@ fn multiline_validation_pays_for_copy_sort_and_repeated_line_inspection() {
             diagnostics: Vec::new(),
             holes: Vec::new(),
             hole_capacity: 0,
+            hole_parents: Vec::new(),
+            parent_capacity: 0,
             stack: Vec::new(),
         };
         lexer.validate_multiline_string(4, &[4, 8, 12], 14)?;
@@ -216,6 +218,8 @@ fn cancellation_before_next_cursor_read_preserves_the_completed_prefix() {
             diagnostics: Vec::new(),
             holes: Vec::new(),
             hole_capacity: 0,
+            hole_parents: Vec::new(),
+            parent_capacity: 0,
             stack: Vec::new(),
         };
         assert_eq!(lexer.bump()?, Some('a'));
@@ -342,6 +346,8 @@ fn cancellation_at_a_failed_string_keeps_its_unpublished_owner_chain() {
             diagnostics: Vec::new(),
             holes: Vec::new(),
             hole_capacity: 0,
+            hole_parents: Vec::new(),
+            parent_capacity: 0,
             stack: Vec::new(),
         };
         lexer.normal_token()?;

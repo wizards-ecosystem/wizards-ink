@@ -13,6 +13,8 @@ pub struct Lexed {
     /// Each diagnostic made inside an interpolation hole, by its index, with the brace of the innermost
     /// hole open when it was made: an unparsed hole retracts it.
     pub holes: Vec<(u32, u32)>,
+    /// Each hole's brace, in order, with the brace of the hole it is nested in.
+    pub hole_parents: Vec<(u32, Option<u32>)>,
 }
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
@@ -54,6 +56,8 @@ struct Lexer<'source, 'meter, 'db> {
     diagnostics: Vec<Diagnostic>,
     holes: Vec<(u32, u32)>,
     hole_capacity: u64,
+    hole_parents: Vec<(u32, Option<u32>)>,
+    parent_capacity: u64,
     stack: Vec<Frame>,
 }
 
@@ -87,6 +91,7 @@ impl<'source> Lexer<'source, '_, '_> {
             tokens: self.tokens,
             diagnostics: self.diagnostics,
             holes: self.holes,
+            hole_parents: self.hole_parents,
         })
     }
 
@@ -379,6 +384,11 @@ impl<'source> Lexer<'source, '_, '_> {
         let brace = self.position;
         self.bump()?;
         self.emit(TokenKind::HoleOpen, brace)?;
+        let parent = self.hole();
+        let required = next_len(self.meter, self.hole_parents.len())?;
+        self.meter
+            .reserve_vec(&mut self.hole_parents, &mut self.parent_capacity, required)?;
+        self.hole_parents.push((brace, parent));
         self.reserve_frame()?;
         self.stack.push(Frame::Hole { nesting: 0, brace });
         Ok(())
@@ -1468,6 +1478,8 @@ pub(crate) fn lex_with(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, Co
         diagnostics: Vec::new(),
         holes: Vec::new(),
         hole_capacity: 0,
+        hole_parents: Vec::new(),
+        parent_capacity: 0,
         stack: Vec::new(),
     }
     .run()?;
