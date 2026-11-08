@@ -399,10 +399,31 @@ impl<'source> Parser<'source, '_, '_> {
     ) -> Result<MarkClosed, CompilerError> {
         self.error_here(code, message)?;
         let mark = self.open()?;
-        if !self.at_eof()? && !is_closer(self.nth(0)?) {
+        if self.at(T::StringOpen)? {
+            self.pass_string()?;
+        } else if !self.at_eof()? && !is_closer(self.nth(0)?) {
             self.advance()?;
         }
         self.close(mark, ErrorTree)
+    }
+
+    /// Passes a string whole, through its own close or rejection, so recovery never reads its insides as code.
+    fn pass_string(&mut self) -> Result<(), CompilerError> {
+        let mut open = 0u32;
+        while !self.at_eof()? {
+            match self.nth(0)? {
+                T::StringOpen | T::HoleOpen => open += 1,
+                T::StringClose | T::StringRejected | T::HoleClose | T::HoleRejected => {
+                    open = open.saturating_sub(1);
+                }
+                _ => {}
+            }
+            self.advance()?;
+            if open == 0 {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn reserved_error(&mut self) -> Result<MarkClosed, CompilerError> {

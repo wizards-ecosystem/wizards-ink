@@ -546,7 +546,7 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
     let indented = |hole: &str| {
         format!("fn main() {{\n    let s = \"\"\"\n        a\n{hole}\n        \"\"\"\n}}\n")
     };
-    let rows: [(String, &[&str]); 11] = [
+    let rows: [(String, &[&str]); 13] = [
         // The lexer's complaint inside the retracted hole is made, and the answer does not show it.
         (
             "fn f() {\nassert \"{\" == \"{\"\nlet next = 1;\n}\n".to_string(),
@@ -593,6 +593,15 @@ fn a_cold_check_counts_the_diagnostics_its_answer_shows() {
         (
             "fn main() {\n    let s = \"{[: \"{x:a\"] }\"\n}\n".to_string(),
             &["map-entry-needs-a-key", "unterminated-format-spec"],
+        ),
+        // A string where a type belongs is refused whole, so its hole is never read as code.
+        (
+            "fn main() {\n    let t: \"{a}\" = 1\n    let u = 2\n}\n".to_string(),
+            &["expected-type", "unused-binding"],
+        ),
+        (
+            "fn main() {\n    let s = \"{ { let t: \"{a}\" = 1 } }\"\n}\n".to_string(),
+            &["expected-type", "unused-binding"],
         ),
         // `[` raises the hole's nesting, so its `}` stays inside and the hole runs to the end: both
         // complaints are made in that one unparsed hole and go with it.
