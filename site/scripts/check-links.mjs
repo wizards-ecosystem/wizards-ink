@@ -368,7 +368,7 @@ async function checkInternal(pages) {
     "missing fs.read authority",
     "Inspect the examples and the cross-platform workflow",
     "retained in the differential harness, formatter tests, and the scheduled soak gate",
-    "general speed claim. Read every row",
+    "executes on the bytecode VM. Read every row",
     "unsupported forms. See the boundary",
   ]) {
     if (!mainText.includes(phrase)) {
