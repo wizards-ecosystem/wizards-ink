@@ -497,18 +497,21 @@ impl<'source> Parser<'source, '_, '_> {
         let mut holes = 0u32;
         while !self.at_eof()? {
             let kind = self.nth(0)?;
-            if matches!(kind, T::HoleRejected | T::StringRejected) {
-                return Ok(());
-            }
             // Inside a hole nested in what is skipped, only its own close counts.
             if holes > 0 {
+                if self.at_final_rejection()? {
+                    return Ok(());
+                }
                 match kind {
                     T::HoleOpen => holes += 1,
-                    T::HoleClose => holes -= 1,
+                    T::HoleClose | T::HoleRejected => holes -= 1,
                     _ => {}
                 }
                 self.advance()?;
                 continue;
+            }
+            if matches!(kind, T::HoleRejected | T::StringRejected) {
+                return Ok(());
             }
             // The close of a hole this is read in belongs to that hole.
             match kind {
@@ -561,21 +564,27 @@ impl<'source> Parser<'source, '_, '_> {
         Ok(())
     }
 
+    /// A rejection the lexer made at the end of the source closes every owner still open, so a skip stops there.
+    fn at_final_rejection(&self) -> Result<bool, CompilerError> {
+        Ok(self.at_rejected()? && self.current_span()?.start as usize >= self.source.len())
+    }
+
     fn at_rejected(&self) -> Result<bool, CompilerError> {
         Ok(matches!(self.nth(0)?, T::HoleRejected | T::StringRejected))
     }
 
+    // A `HoleClose` reached here closes the hole the block is read in, which no statement crosses.
     fn at_block_end(&self) -> Result<bool, CompilerError> {
         Ok(matches!(
             self.nth(0)?,
-            T::RBrace | T::HoleRejected | T::StringRejected
+            T::RBrace | T::HoleClose | T::HoleRejected | T::StringRejected
         ) || self.at_eof()?)
     }
 
     fn at_statement_end(&self) -> Result<bool, CompilerError> {
         Ok(matches!(
             self.nth(0)?,
-            T::Newline | T::HoleRejected | T::StringRejected
+            T::Newline | T::HoleClose | T::HoleRejected | T::StringRejected
         ) || self.at(T::RBrace)?
             || self.at_eof()?)
     }

@@ -3,7 +3,7 @@ use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
-    Arg, ArgList, ListExpr, MapEntry, MapExpr, ParenExpr, RefExpr, RejectedStringExpr,
+    Arg, ArgList, ErrorTree, ListExpr, MapEntry, MapExpr, ParenExpr, RefExpr, RejectedStringExpr,
     RejectedStringHole, StringExpr, StringHole, TupleExpr,
 };
 
@@ -381,6 +381,10 @@ impl Parser<'_, '_, '_> {
         let unparsed = rejected && !(formatted && self.at(T::HoleRejected)?);
         self.meter.leave_speculation();
         if unparsed {
+            // The reading goes with the hole, so lowering keeps nothing of it to check; what the hole's skip
+            // passes over is tokens alone.
+            let reading = self.open_before(work.closed()?)?;
+            self.close(reading, ErrorTree)?;
             self.unparsed_hole(brace, diagnostics_kept)?;
         } else {
             self.charge_kept_diagnostics(diagnostics_kept)?;
@@ -412,10 +416,13 @@ impl Parser<'_, '_, '_> {
         while !self.at_eof()? {
             let kind = self.nth(0)?;
             // Inside a hole nested in what is skipped, only its own close counts.
-            if holes > 0 && !matches!(kind, T::HoleRejected | T::StringRejected) {
+            if holes > 0 {
+                if self.at_final_rejection()? {
+                    break;
+                }
                 match kind {
                     T::HoleOpen => holes += 1,
-                    T::HoleClose => holes -= 1,
+                    T::HoleClose | T::HoleRejected => holes -= 1,
                     _ => {}
                 }
                 self.advance()?;
@@ -435,7 +442,8 @@ impl Parser<'_, '_, '_> {
             }
             self.advance()?;
         }
-        self.end_delimited(delimited, T::RBracket, MapExpr, work)
+        // Refused once here, the map is read as nothing more.
+        self.end_delimited(delimited, T::RBracket, ErrorTree, work)
     }
 
     fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {

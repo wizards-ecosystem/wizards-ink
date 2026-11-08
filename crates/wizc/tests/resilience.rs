@@ -767,6 +767,13 @@ fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
             .collect::<Vec<_>>(),
         vec!["map-entry-needs-a-key"]
     );
+    // The refused map is read as nothing, so nothing checks it again.
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/syntax-errors/resilience/a_keyless_map_entry_does_not_eat_the_rest_of_the_file-03.wzi"
+        )),
+        vec!["map-entry-needs-a-key"]
+    );
 }
 
 #[test]

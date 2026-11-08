@@ -100,7 +100,17 @@ impl Parser<'_, '_, '_> {
             return Ok(());
         }
         let mark = self.open()?;
-        while !self.at_statement_end()? {
+        // A hole inside the skipped statement is passed whole; only the statement's own end stops it.
+        let mut holes = 0u32;
+        while holes > 0 || !self.at_statement_end()? {
+            if self.at_eof()? || self.at_final_rejection()? {
+                break;
+            }
+            match self.nth(0)? {
+                T::HoleOpen => holes += 1,
+                T::HoleClose | T::HoleRejected if holes > 0 => holes -= 1,
+                _ => {}
+            }
             self.advance()?;
         }
         self.close(mark, ErrorTree)?;
