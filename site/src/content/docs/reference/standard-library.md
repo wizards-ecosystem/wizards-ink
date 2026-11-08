@@ -46,9 +46,9 @@ effect its operations carry, which is what appears in a `uses` clause and in the
 Two modules hold the numeric operations most programs never call. They need no effect, and
 each call names the value as its first argument:
 
-| Module      | What it provides                                                                                                                                                                                   |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `std.num`   | The `wrapping_` and `saturating_` arithmetic families, such as `num.wrapping_add(a, b)`, and `to_bits`, `from_bits` and `total_key` for raw floats                                                 |
+| Module      | What it provides                                                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `std.num`   | The `wrapping_` and `saturating_` arithmetic families, such as `num.wrapping_add(a, b)`, and `to_bits`, `from_bits` and `total_key` for raw floats                                                      |
 | `std.bytes` | Endian reads and writes on `Bytes`, `read_T_E`, `write_T_E` and `push_T_E`, for every integer width but `Byte` and both raw floats, such as `bytes.read_uint32_be(data, 0)` (no order suffix on `int8`) |
 
 `std.json` reads and writes JSON. It is written in Wizzy, needs no effect, and is

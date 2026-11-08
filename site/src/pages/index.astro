@@ -246,10 +246,9 @@ const structuredData = {
           <p>
             The test suite runs programs on the VM and on a test-only reference
             interpreter, which must produce identical output wherever both
-            support the program. Concurrency runs on the VM only. Formatter idempotence, generated
-            programs, deep stacks, and nightly soak cases are retained in the{
-              " "
-            }
+            support the program. Concurrency runs on the VM only. Formatter
+            idempotence, generated programs, deep stacks, and nightly soak cases
+            are retained in the{" "}
             <a
               href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs"
               >differential harness</a
@@ -267,19 +266,19 @@ const structuredData = {
           <h3>Measured, scoped performance</h3>
           <p>
             Seven native-tier workloads are timed against paired Go programs,
-            and the results are reported as comparisons on a named machine,
-            with no pass mark. On one Windows machine (Intel Core i7-13700KF,
-            rustc 1.97.1, Go 1.27.0), five-sample records taken from clean
-            commits put all seven rows at or below 1.5x Go's time at commit
-            12e1564 on 2026-09-02, four above it at commit b3a2f79 on 2026-09-23
-            (recursive allocation churn, unique copy-on-write mutation, the 100k
-            green-task fan-out and same-frame reuse), and all seven at or below
-            it again at commit bd730d6 on 2026-09-28. On the laptop reference
-            machine (Intel Core i7-10510U, Linux, rustc 1.97.1, Go 1.27.0), two
-            five-sample records at commit 80cf76c on 2026-10-29 put unique
-            copy-on-write mutation and the 100k green-task fan-out above 1.5x in
-            both, and the other five rows below it. These native-tier results
-            are not a general speed claim, and they do not describe
+            and the results are reported as comparisons on a named machine, with
+            no pass mark. On one Windows machine (Intel Core i7-13700KF, rustc
+            1.97.1, Go 1.27.0), five-sample records taken from clean commits put
+            all seven rows at or below 1.5x Go's time at commit 12e1564 on
+            2026-09-02, four above it at commit b3a2f79 on 2026-09-23 (recursive
+            allocation churn, unique copy-on-write mutation, the 100k green-task
+            fan-out and same-frame reuse), and all seven at or below it again at
+            commit bd730d6 on 2026-09-28. On the laptop reference machine (Intel
+            Core i7-10510U, Linux, rustc 1.97.1, Go 1.27.0), two five-sample
+            records at commit 80cf76c on 2026-10-29 put unique copy-on-write
+            mutation and the 100k green-task fan-out above 1.5x in both, and the
+            other five rows below it. These native-tier results are not a
+            general speed claim, and they do not describe
             <code>wzi run</code>, which executes on the bytecode VM.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
