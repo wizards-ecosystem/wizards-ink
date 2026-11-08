@@ -1,0 +1,271 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "reviewer": "Root independent review of six agent-authored implementations",
+  "scope_review": "results/scope-review-2026-09-05.json",
+  "method": [
+    "Read the six primary statements independently and then all candidate and oracle code plus every assertion.",
+    "Checked original preconditions, finite-width arithmetic, loop boundaries, value-storage costs, and separate nonoriginal stress cases.",
+    "Checked empty ascending-range semantics against ADR-0051 and the expression/control-flow spec.",
+    "No source changes, compiler executions, historical-pass promotion, or timing claims were made by this review."
+  ],
+  "selection": {
+    "ids": [
+      45,
+      53,
+      55,
+      198,
+      213,
+      746
+    ],
+    "count": 6
+  },
+  "runtime_status": "Not run for these source hashes; author formatting used an earlier attested executable only.",
+  "summary": {
+    "reviewed_files": 6,
+    "candidate_wrong_answer_defects_found": 0,
+    "author_test_defects_fixed": 0,
+    "assertions_weakened": 0,
+    "workloads_reduced": 0,
+    "new_execution_pass_credit": 0
+  },
+  "reviews": [
+    {
+      "id": 45,
+      "file": "problems/lc0045_jump_game_ii.wzi",
+      "source_sha256": "3e34762db810dd0998c5864af5626176a1e9fd4e44034ae9dd6736b49ab53694",
+      "title": "Jump Game II",
+      "original_source": {
+        "url": "https://leetcode.com/problems/jump-game-ii/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 1 through 10,000; entries 0 through 1,000; the final index is reachable.",
+        "output": "Minimum number of forward jumps to the final index, each bounded by its departure entry."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "Each completed frontier contains the positions reachable with the current jump count. Scanning every position up to that edge computes the next frontier, so incrementing once per edge is a breadth layer. The last index is excluded from scanning so arrival does not charge another jump. Reachability is a precondition; no behavior for an unreachable array is claimed."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "Explicit BFS stores per-node distances and expands every permitted forward edge. It enumerates 5,460 arrays over 0..3 of lengths 1..6 and compares only reachable cases. The oracle separately asserts an unreachable case.",
+        "boundaries": "Length 10,000 with unit jumps, maximum jumps and sparse bridges; singleton zero and maximum entries. Length 20,000 is labeled stress.",
+        "gaps": [
+          "The same small-input graph model implements both reachability filtering and the expected minimum; literal reachable/unreachable cases anchor that model.",
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "3e34762db810dd0998c5864af5626176a1e9fd4e44034ae9dd6736b49ab53694",
+        "pass_credit": 0
+      }
+    },
+    {
+      "id": 53,
+      "file": "problems/lc0053_maximum_subarray.wzi",
+      "source_sha256": "49b9078ecf825a5e0877ee256033f99005fc564da0503ca17f95047d7c737137",
+      "title": "Maximum Subarray",
+      "original_source": {
+        "url": "https://leetcode.com/problems/maximum-subarray/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 1 through 100,000; entries -10,000 through 10,000.",
+        "output": "Largest sum of a nonempty contiguous interval."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "The best suffix ending at each index either starts at this value or extends the preceding best suffix. Initializing both values from the first entry preserves the nonempty contract on all-negative inputs. The global maximum ranges over every possible ending index. At the original bounds sums fit Int64."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "Every start/end pair is enumerated and its sum is rebuilt from scratch, without the candidate recurrence. It compares all 1,092 arrays over {-1,0,1} through length 6 and sixteen length-24 seeded arrays across the original value range.",
+        "boundaries": "Length 100,000 at positive, negative and zero limits plus alternation; smallest and largest singletons. Length 200,000 is labeled stress.",
+        "gaps": [
+          "The optional divide-and-conquer follow-up is not implemented; this review covers the primary task.",
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "49b9078ecf825a5e0877ee256033f99005fc564da0503ca17f95047d7c737137",
+        "pass_credit": 0
+      }
+    },
+    {
+      "id": 55,
+      "file": "problems/lc0055_jump_game.wzi",
+      "source_sha256": "3bb5770cb1147a04cd27ef4fd77a5f7f00663a03f03a29864391eff72e4522a9",
+      "title": "Jump Game",
+      "original_source": {
+        "url": "https://leetcode.com/problems/jump-game/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 1 through 10,000; entries 0 through 100,000.",
+        "output": "Whether the last index is reachable by bounded forward jumps."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "All indices through the current farthest point are reachable because every forward jump distance up to the bound is legal. An index beyond it is unreachable, so no later entry can repair the gap. Reaching or crossing the final index is sufficient because shorter jumps are legal. A singleton is already at the target."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "BFS explicitly enumerates permitted graph edges and visited nodes. It compares all 5,460 arrays over 0..3 through length 6, including unreachable inputs.",
+        "boundaries": "Length 10,000 with unit, zero and maximum entries; a blocked middle with a large unreachable successor and its repaired bridge. Length 20,000 is labeled stress.",
+        "gaps": [
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "3bb5770cb1147a04cd27ef4fd77a5f7f00663a03f03a29864391eff72e4522a9",
+        "pass_credit": 0
+      }
+    },
+    {
+      "id": 198,
+      "file": "problems/lc0198_house_robber.wzi",
+      "source_sha256": "ff062f4c4fc29500d113aff7e050b95b23c06717f05d093dc09765d3a3397e89",
+      "title": "House Robber",
+      "original_source": {
+        "url": "https://leetcode.com/problems/house-robber/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 1 through 100; amounts 0 through 400.",
+        "output": "Maximum sum of amounts selected without neighboring positions."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "Before processing a house, before and best hold optimal sums for the prefixes ending two and one positions earlier. The temporary next value chooses skipping this house or combining it with the earlier nonadjacent prefix. Only then are the two states advanced. Zero amounts and the empty selection are legal."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "Enumerate subsets and reject neighboring set bits, then directly total selected houses. Compare all 1,092 arrays over 0..2 through length 6 and sixteen seeded length-10 arrays over the full value range. All mask shifts stay below the Int width.",
+        "boundaries": "100 and 99 maximum-valued houses, all zeroes, both endpoints and singleton limits. Lengths 20,000 and 20,001 are labeled stress.",
+        "gaps": [
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "ff062f4c4fc29500d113aff7e050b95b23c06717f05d093dc09765d3a3397e89",
+        "pass_credit": 0
+      }
+    },
+    {
+      "id": 213,
+      "file": "problems/lc0213_house_robber_ii.wzi",
+      "source_sha256": "3fb5e5e993ae485e92c49499ba335a4ed07b6cfa287c8369c903cb9f7668be9e",
+      "title": "House Robber II",
+      "original_source": {
+        "url": "https://leetcode.com/problems/house-robber-ii/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 1 through 100; amounts 0 through 1,000; the first and last positions are neighbors.",
+        "output": "Maximum nonadjacent sum around the circle; a singleton may be selected."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "For at least two houses, every legal selection excludes the first or excludes the last. Taking the maximum of the two linear interval optima covers exactly those possibilities. The singleton branch avoids excluding the only house. Readonly interval bounds avoid materialized list slices."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "Enumerate subsets with ordinary adjacency and an independent first/last-bit exclusion for lengths above one. Compare all 1,092 small arrays and sixteen seeded length-10 arrays. Duplicate maximum endpoints specifically distinguish the circular rule.",
+        "boundaries": "100/99 houses at 1,000, zeroes, endpoint adjacency and singleton limits. Lengths 20,000 and 20,001 are labeled stress.",
+        "gaps": [
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "3fb5e5e993ae485e92c49499ba335a4ed07b6cfa287c8369c903cb9f7668be9e",
+        "pass_credit": 0
+      }
+    },
+    {
+      "id": 746,
+      "file": "problems/lc0746_min_cost_climbing_stairs.wzi",
+      "source_sha256": "d71f2298a7ee384ec65c66624b5711718d0d88e9ebbef25ff20a59886ac44257",
+      "title": "Min Cost Climbing Stairs",
+      "original_source": {
+        "url": "https://leetcode.com/problems/min-cost-climbing-stairs/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary problem statement",
+        "status": "primary-statement-read"
+      },
+      "original_scope": {
+        "input": "Length 2 through 1,000; costs 0 through 999. Start at position zero or one and pay the departure cost for each one- or two-position jump.",
+        "output": "Minimum cost to reach the position immediately after the last stair."
+      },
+      "fidelity": {
+        "assessment": "Faithful for the stated original preconditions by static review; execution remains pending.",
+        "reasoning": "The state stores minimum costs to reach the two preceding positions, before paying their departure costs. The minimum of their two transitions computes each next position. Both legal starting positions have zero arrival cost; the final position has no departure payment."
+      },
+      "complexity": {
+        "time": "O(n) candidate work.",
+        "auxiliary_space": "O(1) candidate state, excluding existing input and separately invoked test/oracle storage.",
+        "cost_evidence": "Static operation accounting. Readonly List parameters share value storage; candidates neither mutate nor slice the input. Allocation and elapsed-time measurements remain pending."
+      },
+      "tests": {
+        "independent_oracle": "A multisource Dijkstra search repeatedly selects the globally least unsettled distance and relaxes explicit weighted edges. It shares neither prefix order nor the candidate recurrence. It compares 1,089 arrays over 0..2 of lengths 2..6 and sixteen seeded length-20 cases. Nonnegative weights justify finalizing a selected distance.",
+        "boundaries": "Length 1,000 at maximum and zero costs, odd length 999, a two-stair barrier, and all minimum-length starting choices. Length 20,000 is labeled stress.",
+        "gaps": [
+          "No current executable validation has run for this reviewed source hash.",
+          "Backend agreement and finite exhaustive inputs do not prove all lawful inputs."
+        ]
+      },
+      "repairs": [],
+      "execution": {
+        "status": "not-run",
+        "source_sha256": "d71f2298a7ee384ec65c66624b5711718d0d88e9ebbef25ff20a59886ac44257",
+        "pass_credit": 0
+      }
+    }
+  ]
+}

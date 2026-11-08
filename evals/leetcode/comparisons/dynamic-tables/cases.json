@@ -1,0 +1,19 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "family": "dynamic-tables",
+  "cases": [
+    {"name": "lc10-native-primary-example", "problem": 10, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [2, 97, 97, 2, 97, 42]}},
+    {"name": "lc115-native-primary-example", "problem": 115, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 98, 97, 98, 103, 98, 97, 103, 3, 98, 97, 103]}},
+    {"name": "lc309-native-primary-example", "problem": 309, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [5, 1, 2, 3, 0, 2]}},
+    {"name": "lc312-native-primary-example", "problem": 312, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [4, 3, 1, 5, 8]}},
+    {"name": "lc329-native-primary-example", "problem": 329, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [3, 3, 9, 9, 4, 6, 6, 8, 2, 1, 1]}},
+    {"name": "lc416-native-primary-example", "problem": 416, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [4, 1, 5, 11, 5]}},
+    {"name": "lc494-native-primary-example", "problem": 494, "domain": "original", "parameter": 3, "input": {"kind": "literal", "values": [5, 1, 1, 1, 1, 1]}},
+    {"name": "lc518-native-primary-example", "problem": 518, "domain": "original", "parameter": 5, "input": {"kind": "literal", "values": [3, 1, 2, 5]}},
+    {"name": "lc647-native-primary-example", "problem": 647, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [3, 97, 97, 97]}}
+  ],
+  "small_domains": [10, 115, 309, 312, 329, 416, 494, 518, 647],
+  "maximum_domains": [10, 115, 309, 312, 329, 416, 494, 518, 647],
+  "native_diagnostics": ["lc10-native-primary-example", "lc115-native-primary-example", "lc309-native-primary-example", "lc312-native-primary-example", "lc329-native-primary-example", "lc416-native-primary-example", "lc494-native-primary-example", "lc518-native-primary-example", "lc647-native-primary-example"]
+}

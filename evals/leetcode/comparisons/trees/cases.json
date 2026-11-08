@@ -1,0 +1,21 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "family": "trees",
+  "cases": [
+    {"name": "lc105-native-primary-example", "problem": 105, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [5, 3, 9, 20, 15, 7, 5, 9, 3, 15, 20, 7]}},
+    {"name": "lc110-native-primary-example", "problem": 110, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, 3, 1, 9, 1, 20, 0, 0, 1, 15, 1, 7]}},
+    {"name": "lc124-native-primary-example", "problem": 124, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, -10, 1, 9, 1, 20, 0, 0, 1, 15, 1, 7]}},
+    {"name": "lc199-native-primary-example", "problem": 199, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, 1, 1, 2, 1, 3, 0, 1, 5, 0, 1, 4]}},
+    {"name": "lc226-native-primary-example", "problem": 226, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, 4, 1, 2, 1, 7, 1, 1, 1, 3, 1, 6, 1, 9]}},
+    {"name": "lc230-native-primary-example", "problem": 230, "domain": "original", "parameter": 1, "input": {"kind": "literal", "values": [5, 1, 3, 1, 1, 1, 4, 0, 1, 2]}},
+    {"name": "lc235-native-primary-example", "problem": 235, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [11, 1, 6, 1, 2, 1, 8, 1, 0, 1, 4, 1, 7, 1, 9, 0, 0, 1, 3, 1, 5, 2, 8]}},
+    {"name": "lc297-native-primary-example", "problem": 297, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, 1, 1, 2, 1, 3, 0, 0, 1, 4, 1, 5]}},
+    {"name": "lc543-native-primary-example", "problem": 543, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [5, 1, 1, 1, 2, 1, 3, 1, 4, 1, 5]}},
+    {"name": "lc572-native-primary-example", "problem": 572, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [5, 1, 3, 1, 4, 1, 5, 1, 1, 1, 2, 3, 1, 4, 1, 1, 1, 2]}},
+    {"name": "lc1448-native-primary-example", "problem": 1448, "domain": "original", "parameter": 0, "input": {"kind": "literal", "values": [7, 1, 3, 1, 1, 1, 4, 1, 3, 0, 1, 1, 1, 5]}}
+  ],
+  "small_domains": [105, 110, 124, 199, 226, 230, 235, 297, 543, 572, 1448],
+  "maximum_domains": [105, 110, 124, 199, 226, 230, 235, 297, 543, 572, 1448],
+  "native_diagnostics": ["lc105-native-primary-example", "lc110-native-primary-example", "lc124-native-primary-example", "lc199-native-primary-example", "lc226-native-primary-example", "lc230-native-primary-example", "lc235-native-primary-example", "lc297-native-primary-example", "lc543-native-primary-example", "lc572-native-primary-example", "lc1448-native-primary-example"]
+}

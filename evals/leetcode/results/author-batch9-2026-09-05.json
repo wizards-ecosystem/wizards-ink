@@ -1,0 +1,696 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "author": "Batch 9 algorithm author",
+  "status": "partial",
+  "scope": {
+    "new_problem_ids": [
+      54,
+      57,
+      62,
+      72,
+      73,
+      90
+    ],
+    "new_problem_files": 6,
+    "existing_problem_files_modified_by_this_author": 0,
+    "compiler_or_harness_edits": 0,
+    "catalog_entries": 150,
+    "catalog_predictions_changed": false,
+    "problem_files_before": 66,
+    "problem_files_after": 72
+  },
+  "provenance": {
+    "assignment_precedence": "Root authorized these six new sources plus this record. Compiler, formatter, checker, harness and runtime commands remain pending; no ordinary author verification command was executed.",
+    "primary_statements": "All six official public descriptions read directly on 2026-09-05.",
+    "law_and_input_records": [
+      {
+        "file": "evals/leetcode/AUTHORING.md",
+        "sha256": "e336078696b4f2a045b05ba2df593ce520cd520e1ef08e2da7d5497d2f7a75e0"
+      },
+      {
+        "file": "docs/spec/01-lexical.md",
+        "sha256": "73b2e0d2c757deb035c0b24db9c08b1399df47ca15c70355d9bf859f94135afc"
+      },
+      {
+        "file": "docs/spec/02-bindings-and-mutation.md",
+        "sha256": "55b2d6a8a19ea11ac0941578645cc591b6c9278990131afe4ea39eff2cbe1f5c"
+      },
+      {
+        "file": "docs/spec/03-types.md",
+        "sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4"
+      },
+      {
+        "file": "docs/spec/04-expressions-and-control-flow.md",
+        "sha256": "9a8b5bf88110295237cfd215f18aabd66f76bc551899d3d69e6307c001d64458"
+      },
+      {
+        "file": "docs/spec/05-functions.md",
+        "sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460"
+      },
+      {
+        "file": "docs/spec/08-strings.md",
+        "sha256": "677c61017719ab85b667d83c8a443172dfe949cda26af5e9bd7d3471dfc0acf3"
+      },
+      {
+        "file": "docs/spec/prelude-inventory.md",
+        "sha256": "a766ad36e52207f5fbf9d93bb0bef32d3e9edc58521cdcb74a2d47edf641dff9"
+      },
+      {
+        "file": "docs/decisions/0117-one-spelling-per-loop-intent.md",
+        "sha256": "081129c530b556c5b961e3c195c497ad225d861cf290a2f7da0261630d6551e4"
+      }
+    ],
+    "catalog": {
+      "evals/leetcode/problems/catalog.json": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825"
+    }
+  },
+  "verification": {
+    "format_status": "not-run",
+    "check_status": "not-run",
+    "vm_status": "not-run",
+    "tree_walk_status": "not-run",
+    "cargo_commands": 0,
+    "wizzy_commands": 0,
+    "runtime_verification_iterations": 0,
+    "independent_review": "pending",
+    "execution_pass_credit": 0,
+    "independent_review_credit": 0,
+    "elapsed_time_claims": []
+  },
+  "limits": [
+    "This author report is neither an independent source review nor an executable verification result.",
+    "All 25 test blocks and 84 assertion statements are unexecuted. Counts describe authored source and specified finite domains, not observed runtime coverage.",
+    "Python arithmetic was used only to derive fixture/domain counts (1773 lawful Unique Paths grids and 682 small binary matrices); no candidate implementation or Wizzy program was executed.",
+    "No original workload was reduced. There are no additional beyond-contract stress cases.",
+    "LC62 original answer bound excludes 18x18 and 100x100; rejecting those oracle-domain inputs does not waive any legal dimension pair. Each retained binomial step is exact; before multiplication the previous count is at most 2e9 and the numerator at most 198, within signed Int range.",
+    "The edit graph uses only binary strings and lengths at most max(input length, target length). An optimal alignment can perform all deletions, then replacements, then insertions, so no shorter edit script needs a longer intermediate string or a third letter.",
+    "LC73 uses constant marker state and an inout matrix; physical COW allocation is not proved constant or measured.",
+    "Bounded exhaustive oracles and full-size families do not enumerate every input for LC54/57/72/73/90. LC62 does enumerate every legal dimension pair.",
+    "One draft-only LC62 expected case-count transcription was corrected to the arithmetic-derived 1773 before freezing; no assertion or workload was dropped.",
+    "No new compiler defect or runtime symptom is claimed; known G040 future two-phase-call behavior is not used."
+  ],
+  "programs": [
+    {
+      "id": 54,
+      "slug": "spiral-matrix",
+      "title": "Spiral Matrix",
+      "category": "Math & Geometry",
+      "file": "problems/lc0054_spiral_matrix.wzi",
+      "source_sha256": "dfc33b3f5fb45f796e36c2cf4e1a569f49492b5cf6e21af6fe5151e8e025c350",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/spiral-matrix/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "rows": [
+            1,
+            10
+          ],
+          "columns": [
+            1,
+            10
+          ],
+          "cell": [
+            -100,
+            100
+          ],
+          "shape": "nonempty rectangular matrix"
+        },
+        "output": "Every matrix element in clockwise spiral order, starting at the top-left.",
+        "identity_obligations": "No original node or physical alias identity obligation is discarded by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "spiral_order"
+        ],
+        "invariant": "The half-open bounds describe exactly the unvisited rectangle. Each emitted side is removed before the opposite side is considered, including degenerate rows and columns.",
+        "time": "O(rows * columns), including output construction.",
+        "auxiliary_space": "O(rows * columns) output and O(1) additional scalar state. Input matrix remains read-only."
+      },
+      "tests": {
+        "functions": [
+          "spiral_order",
+          "spiral_by_turns"
+        ],
+        "blocks": [
+          "primary examples",
+          "single cells, rows, columns and a thin ring",
+          "every original shape agrees with a visited-cell walk",
+          "full original size with repeated extreme values"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "spiral_by_turns tracks visited cells and advances a direction vector; it neither computes nor shrinks rectangle bounds.",
+          "domain": "All 100 original dimension pairs carry distinct values 0..rows*columns-1. Three full 10x10 fixtures cover repeated -100, repeated 100 and alternating signed extremes.",
+          "principal_exhaustive_case_count": 100
+        },
+        "assertion_statements": 12,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "Payloads are not exhaustive over the 201-value alphabet; every legal matrix shape is represented."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [
+          {
+            "classification": "limitation",
+            "finding": null,
+            "snippet": "for offset in 0..right - left",
+            "law": "spec/04 ranges ascend; AUTHORING lists no reverse prelude.",
+            "response": "Compute the descending column or row from an ascending offset; same algorithm and bounds, with no execution observation."
+          }
+        ],
+        "missing_prelude_functions": [
+          "reverse / descending range"
+        ],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 30,
+          "python_lines": 15,
+          "python_reference": "def spiral_order(matrix):\n    top, bottom, left, right = 0, len(matrix), 0, len(matrix[0])\n    answer = []\n    while top < bottom and left < right:\n        answer.extend(matrix[top][left:right])\n        top += 1\n        answer.extend(matrix[row][right - 1] for row in range(top, bottom))\n        right -= 1\n        if top < bottom:\n            answer.extend(matrix[bottom - 1][col] for col in range(right - 1, left - 1, -1))\n            bottom -= 1\n        if left < right:\n            answer.extend(matrix[row][left] for row in range(bottom - 1, top - 1, -1))\n            left += 1\n    return answer"
+        },
+        "language_comparison": "Python has descending ranges and extend; Wizzy spells visits explicitly with let/var and a final value. Rust and Go use comparable index loops; no generated-code or speed comparison is claimed."
+      }
+    },
+    {
+      "id": 57,
+      "slug": "insert-interval",
+      "title": "Insert Interval",
+      "category": "Intervals",
+      "file": "problems/lc0057_insert_interval.wzi",
+      "source_sha256": "00b22467cb16dd762d23fd1ec254c935624e329ee4aa918aabbfe4032e065f9b",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/insert-interval/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "interval_count": [
+            0,
+            10000
+          ],
+          "endpoint": [
+            0,
+            100000
+          ],
+          "shape": "Two endpoints per interval, start <= end; input sorted by start and pairwise disjoint as closed intervals."
+        },
+        "output": "Sorted disjoint closed intervals representing exactly the union after insertion; returning a new list is permitted.",
+        "identity_obligations": "No original node or physical alias identity obligation is discarded by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "insert_interval"
+        ],
+        "invariant": "Intervals strictly before the added interval are emitted unchanged. The current pair is the union of the added interval and every overlapping interval scanned so far; once the next start exceeds its end, the remaining suffix is disjoint.",
+        "time": "O(n), with no sorting in the candidate.",
+        "auxiliary_space": "O(n + 1) returned interval storage and O(1) additional scalar state; input remains read-only."
+      },
+      "tests": {
+        "functions": [
+          "insert_interval",
+          "interval_components"
+        ],
+        "blocks": [
+          "primary examples",
+          "empty, points, touching endpoints and containment",
+          "all disjoint interval families on four endpoints match graph connectivity",
+          "full original count and endpoint bounds"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "interval_components builds the closed-interval overlap graph and traverses connected components, expanding from actual graph edges rather than a sorted merging frontier. Component endpoints are sorted only after traversal.",
+          "domain": "All 34 lawful interval families over integer endpoints 0..3, crossed with all 10 added closed intervals on those endpoints (340 cases). Three 10000-interval cases insert before, after, and across all intervals, retaining endpoint 100000.",
+          "principal_exhaustive_case_count": 340
+        },
+        "assertion_statements": 14,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "Small exhaustive endpoints do not enumerate every 100000-valued interval family. The 10000-entry fixtures cover extremal insertion positions and complete merging."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 23,
+          "python_lines": 13,
+          "python_reference": "def insert_interval(intervals, added):\n    left, right = added\n    index, answer = 0, []\n    while index < len(intervals) and intervals[index][1] < left:\n        answer.append(intervals[index])\n        index += 1\n    while index < len(intervals) and intervals[index][0] <= right:\n        left = min(left, intervals[index][0])\n        right = max(right, intervals[index][1])\n        index += 1\n    answer.append((left, right))\n    answer.extend(intervals[index:])\n    return answer"
+        },
+        "language_comparison": "Python directly indexes tuple fields and extends a suffix; Wizzy destructures tuples and appends the suffix in a loop. Rust and Go can use the same three-pass boundary structure. Tuples enforce the required endpoint arity."
+      }
+    },
+    {
+      "id": 62,
+      "slug": "unique-paths",
+      "title": "Unique Paths",
+      "category": "2-D DP",
+      "file": "problems/lc0062_unique_paths.wzi",
+      "source_sha256": "aaa2c7a3f480a551e417079c54e7f6fd5869941f1ac4de8f4241aed9e83b0129",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/unique-paths/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "rows": [
+            1,
+            100
+          ],
+          "columns": [
+            1,
+            100
+          ],
+          "answer_max": 2000000000
+        },
+        "output": "Count all down/right paths from the top-left to the bottom-right.",
+        "identity_obligations": "No original node or physical alias identity obligation is discarded by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "unique_paths"
+        ],
+        "invariant": "Before a cell update, its entry counts paths from above and the preceding entry counts paths from the left. The first row and column each have one path.",
+        "time": "O(rows * columns), including the rolling-row initialization.",
+        "auxiliary_space": "O(min(rows, columns)) for one mutable List<Int>. Every intermediate count is at most the legal final answer."
+      },
+      "tests": {
+        "functions": [
+          "unique_paths",
+          "paths_by_walks",
+          "bounded_path_choices"
+        ],
+        "blocks": [
+          "primary examples",
+          "single rows, columns and legal upper dimensions",
+          "small grids match direct move enumeration",
+          "every grid satisfying the original answer bound matches combinations"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "paths_by_walks enumerates small down/right branches; bounded_path_choices independently counts choices of down-step positions with exact binomial arithmetic.",
+          "domain": "All 49 dimension pairs through 7x7 use move enumeration. All 1773 legal pairs among the original 100x100 dimension domain use combinations, including both 100x7 orientations.",
+          "principal_exhaustive_case_count": 1773
+        },
+        "assertion_statements": 15,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "18x18 and 100x100 violate the original <=2e9 answer promise and are checked only as rejected oracle-domain inputs, never presented as required candidate cases."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 11,
+          "python_lines": 7,
+          "python_reference": "def unique_paths(rows, cols):\n    width, height = min(rows, cols), max(rows, cols)\n    ways = [1] * width\n    for _ in range(1, height):\n        for col in range(1, width):\n            ways[col] += ways[col - 1]\n    return ways[-1]"
+        },
+        "language_comparison": "Both languages express the rolling-row recurrence directly. Wizzy uses filled and an explicit nonnegative final index; Rust and Go use comparable fixed-length buffers and loops."
+      }
+    },
+    {
+      "id": 72,
+      "slug": "edit-distance",
+      "title": "Edit Distance",
+      "category": "2-D DP",
+      "file": "problems/lc0072_edit_distance.wzi",
+      "source_sha256": "f73debd794896c4f6211c5411aeb47fa8dc290387782a72deb1d3d3c25cb8c3b",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/edit-distance/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "first_length": [
+            0,
+            500
+          ],
+          "second_length": [
+            0,
+            500
+          ],
+          "alphabet": "lowercase English letters"
+        },
+        "output": "Minimum number of unit-cost insertions, deletions and replacements needed to transform the first string into the second.",
+        "identity_obligations": "No original node or physical alias identity obligation is discarded by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "edit_distance"
+        ],
+        "invariant": "The mutable row stores previous-row distances until each column is replaced. A saved diagonal plus the above and updated-left entries supply exactly the three final-edit possibilities.",
+        "time": "O(m*n + m + n), including both chars() materializations and row initialization.",
+        "auxiliary_space": "O(m + n) including both character Lists; the numeric row itself uses O(min(m,n)). Copy-on-write preserves the read-only character lists."
+      },
+      "tests": {
+        "functions": [
+          "edit_distance",
+          "edit_neighbors",
+          "edit_graph_distance"
+        ],
+        "blocks": [
+          "primary examples",
+          "empty strings and individual edit operations",
+          "all binary words through length three match edit-graph shortest paths",
+          "full original lengths and alphabet endpoints"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "Breadth-first search of binary-string nodes connected by one actual insertion, deletion or replacement. This is a shortest-path search, not the candidate recurrence.",
+          "domain": "All 225 ordered pairs of binary strings of lengths 0..3. Separate fixtures retain both original 500-character maxima, empty strings, equal and disjoint alphabets, alternating shifts, and reversed half-runs.",
+          "principal_exhaustive_case_count": 225
+        },
+        "assertion_statements": 18,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "The independent edit-graph oracle is exhaustive only for the stated binary domain, not all 26 letters or 500-character strings. Full-bound expected values use explicit edit constructions and lower bounds."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [
+          {
+            "classification": "representation-cost",
+            "finding": null,
+            "snippet": "let a = first.chars()",
+            "law": "spec/08 chars() returns List<String>; strings have no bracket indexing.",
+            "response": "Materialize each input once and include O(m+n) character storage; do not label total space O(min(m,n))."
+          }
+        ],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 20,
+          "python_lines": 11,
+          "python_reference": "def edit_distance(first, second):\n    if len(first) < len(second):\n        first, second = second, first\n    costs = list(range(len(second) + 1))\n    for row, a in enumerate(first, 1):\n        diagonal, costs[0] = costs[0], row\n        for col, b in enumerate(second, 1):\n            above = costs[col]\n            costs[col] = min(diagonal + (a != b), above + 1, costs[col - 1] + 1)\n            diagonal = above\n    return costs[-1]"
+        },
+        "language_comparison": "Python indexes strings and enumerates characters directly; Wizzy explicitly materializes chars() and names the diagonal update. Rust usually selects bytes for this ASCII-only contract; Go commonly selects bytes or runes. Those choices have different storage costs from Wizzy List<String>."
+      }
+    },
+    {
+      "id": 73,
+      "slug": "set-matrix-zeroes",
+      "title": "Set Matrix Zeroes",
+      "category": "Math & Geometry",
+      "file": "problems/lc0073_set_matrix_zeroes.wzi",
+      "source_sha256": "d74e5020fc29fc4c1ef1b20d5600837dbceb59f36ccdb3bb4b66b7767f8150f1",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/set-matrix-zeroes/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "rows": [
+            1,
+            200
+          ],
+          "columns": [
+            1,
+            200
+          ],
+          "cell": [
+            -2147483648,
+            2147483647
+          ],
+          "mutation": "The matrix argument must be updated in place; constant auxiliary space is the follow-up."
+        },
+        "output": "Every row or column containing an original zero becomes zero; all other entries retain their original value.",
+        "identity_obligations": "Caller-visible mutation is expressed by inout and checked as source assertions. The constant-marker follow-up is implemented, but no allocator/physical alias identity claim is made; COW costs are explicitly retained."
+      },
+      "candidate": {
+        "functions": [
+          "set_matrix_zeroes"
+        ],
+        "invariant": "Saved flags preserve the original first-row/first-column zero facts. Interior zeros mark those borders before any interior output is overwritten; the saved flags control the borders only after all marker reads.",
+        "time": "O(rows * columns), with fixed-count scans. Shared storage may require a linear COW detachment.",
+        "auxiliary_space": "O(1) algorithmic marker state beyond the inout matrix. Physical extra storage is not proved constant: value semantics may detach O(rows * columns) storage for shared input or shared rows."
+      },
+      "tests": {
+        "functions": [
+          "set_matrix_zeroes",
+          "zeroes_from_snapshot"
+        ],
+        "blocks": [
+          "primary examples",
+          "single dimensions and independent marker flags",
+          "all binary matrices through three by three match original-cell inspection",
+          "the caller changes while an independent value stays unchanged",
+          "full original matrix bounds and signed payload extremes"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "zeroes_from_snapshot independently examines every original cell in the output cell's row and column, without writing or interpreting markers.",
+          "domain": "All 682 binary matrices with each dimension 1..3; single-row/column cases; separate first-row/column flags; an independently checked input copy; and three 200x200 matrices (nonzero maximum, all zero, minimum with one interior zero).",
+          "principal_exhaustive_case_count": 682
+        },
+        "assertion_statements": 10,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "Caller-visible mutation is expressed by inout and checked as source assertions. The constant-marker follow-up is implemented, but no allocator/physical alias identity claim is made; COW costs are explicitly retained.",
+          "Payloads beyond the stated binary domain and selected signed extremes are not exhaustively enumerated."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [
+          {
+            "classification": "representation-cost",
+            "finding": null,
+            "snippet": "fn set_matrix_zeroes(matrix: inout List<List<Int>>)",
+            "law": "spec/02 copy-in/copy-out inout and value-semantic copy-on-write.",
+            "response": "Mutate the supplied place directly with border markers. Record O(1) marker state separately from possible O(m*n) detachment; no fake zero-allocation claim."
+          }
+        ],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 33,
+          "python_lines": 18,
+          "python_reference": "def set_matrix_zeroes(matrix):\n    rows, cols = len(matrix), len(matrix[0])\n    first_row = any(value == 0 for value in matrix[0])\n    first_col = any(matrix[row][0] == 0 for row in range(rows))\n    for row in range(1, rows):\n        for col in range(1, cols):\n            if matrix[row][col] == 0:\n                matrix[row][0] = matrix[0][col] = 0\n    for row in range(1, rows):\n        for col in range(1, cols):\n            if matrix[row][0] == 0 or matrix[0][col] == 0:\n                matrix[row][col] = 0\n    if first_row:\n        for col in range(cols):\n            matrix[0][col] = 0\n    if first_col:\n        for row in range(rows):\n            matrix[row][0] = 0"
+        },
+        "language_comparison": "Wizzy marks caller mutation explicitly at the signature and call, and preserves independent copies. Python and Go expose reference-like collection aliasing; Rust makes mutable borrowing explicit. Python any shortens the initial scans. The algorithms use the same border markers, without claiming identical allocation behavior."
+      }
+    },
+    {
+      "id": 90,
+      "slug": "subsets-ii",
+      "title": "Subsets II",
+      "category": "Backtracking",
+      "file": "problems/lc0090_subsets_ii.wzi",
+      "source_sha256": "47481ab8ec40a4af35cb021d3833f9a4ddf13bccb469e696f5e609f9010d8245",
+      "status": "partial",
+      "original_catalog_prediction": "in",
+      "source": {
+        "url": "https://leetcode.com/problems/subsets-ii/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            10
+          ],
+          "value": [
+            -10,
+            10
+          ]
+        },
+        "output": "Every distinct submultiset exactly once; the outer and within-subset ordering is normalized only by the tests.",
+        "identity_obligations": "No original node or physical alias identity obligation is discarded by this scalar/List interface."
+      },
+      "candidate": {
+        "functions": [
+          "subsets_with_duplicates"
+        ],
+        "invariant": "After an unequal value, extend all prior subsets. After an equal value, extend only subsets created by its immediately preceding copy; this supplies each permitted multiplicity exactly once.",
+        "time": "O(n log n + n*U), where U is the number of distinct subsets, including subset materialization/COW and output construction.",
+        "auxiliary_space": "O(n*U) output plus O(n) sorted input and constant traversal state. The test normalizer and mask oracle have separate sorting/hash costs."
+      },
+      "tests": {
+        "functions": [
+          "subsets_with_duplicates",
+          "normalize_subsets",
+          "subsets_by_masks"
+        ],
+        "blocks": [
+          "primary examples",
+          "repeated values and signed endpoints",
+          "all small ternary arrays match position masks without hiding duplicate output",
+          "full original length with distinct values and repeated groups"
+        ],
+        "primary_examples": true,
+        "oracle": {
+          "mechanism": "Enumerate every position mask of the unsorted input, independently sort each selected subset, and use a Set to deduplicate equal multisets. Candidate output normalization sorts but never deduplicates, so repeated candidate outputs cannot be hidden.",
+          "domain": "All 1092 arrays of lengths 1..6 over {-1,0,1}; length10 cases with ten distinct values (1024 outputs), ten equal values (11), and two groups of five (36), including both value endpoints.",
+          "principal_exhaustive_case_count": 1092
+        },
+        "assertion_statements": 15,
+        "workload_reduced": false,
+        "coverage_limits": [
+          "The exhaustive domain is restricted to three payloads and length6; original length10 and signed endpoints are retained in separate fixtures."
+        ]
+      },
+      "verification": {
+        "format": "not-run",
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending",
+        "execution_pass_credit": 0
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Named candidate only, nonblank lines including braces; authored Python sketch is unexecuted and supplies no independent verification.",
+          "wizzy_lines": 20,
+          "python_lines": 10,
+          "python_reference": "def subsets_with_duplicates(numbers):\n    ordered = sorted(numbers)\n    answer, previous_start = [[]], 0\n    for index, value in enumerate(ordered):\n        end = len(answer)\n        start = previous_start if index and value == ordered[index - 1] else 0\n        for earlier in range(start, end):\n            answer.append(answer[earlier] + [value])\n        previous_start = end\n    return answer"
+        },
+        "language_comparison": "Python uses list concatenation for each new subset. Wizzy names a value-semantic subset copy and pushes the new element, with copying included in the cost. Rust and Go ordinarily make that per-subset ownership/allocation explicit; no speed claim follows from source length."
+      }
+    }
+  ],
+  "static_integrity": {
+    "existing_sources_before": {
+      "evals/leetcode/problems/lc0001_two_sum.wzi": "9a0d030e6cfe0ab335ed70f5a51fb32c1ed77dad862f27ff7498da901eb1e392",
+      "evals/leetcode/problems/lc0003_longest_substring_without_repeating_characters.wzi": "12a6c5f01109b84ba365f1546fcce3d347a8194de3943baabe28aac03bd5cfef",
+      "evals/leetcode/problems/lc0004_median_of_two_sorted_arrays.wzi": "c575afbbae58a5861027749c2928a349391593cec37a50b8a950433dcae09922",
+      "evals/leetcode/problems/lc0011_container_with_most_water.wzi": "92da6fb69dacdb837cd8bea3c4dc520c9b1c6726be805aa1d8fa79e27f6222e7",
+      "evals/leetcode/problems/lc0015_three_sum.wzi": "636f396095277515d216ac2c9040d0135d81055a15401c513cf57de98d9dc563",
+      "evals/leetcode/problems/lc0020_valid_parentheses.wzi": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "evals/leetcode/problems/lc0021_merge_two_sorted_lists.wzi": "54ce380285e5d5876d8895a2eeaecfaee1e5cb1b7d11b253c140dab746573779",
+      "evals/leetcode/problems/lc0022_generate_parentheses.wzi": "0545f8f84cb098267af03ee7ce5cd2f4bbe2b5e830ddc93ed833a2b7b2a7632d",
+      "evals/leetcode/problems/lc0023_merge_k_sorted_lists.wzi": "fe4c313cfab6f0d333dedd41008b54a8e98314ee42801494cbd7ffe861411cfc",
+      "evals/leetcode/problems/lc0033_search_in_rotated_sorted_array.wzi": "74c636052dd635c15076321390f3c58b7cca3545e939251db04f41008fbd590e",
+      "evals/leetcode/problems/lc0036_valid_sudoku.wzi": "a0879040832afdbb916b31f8ef8005f37d37a2b9a9b0a02c341a7234f7da77da",
+      "evals/leetcode/problems/lc0042_trapping_rain_water.wzi": "30959e8eeec780fcde8b36b17764be816a9d6b979f3a4e64758fd0bfa70c3936",
+      "evals/leetcode/problems/lc0045_jump_game_ii.wzi": "3e34762db810dd0998c5864af5626176a1e9fd4e44034ae9dd6736b49ab53694",
+      "evals/leetcode/problems/lc0048_rotate_image.wzi": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+      "evals/leetcode/problems/lc0049_group_anagrams.wzi": "bac228071966d9f143ed5bfe76bcb043e5cacb8e87ea84de03fbd55a3e50ff7f",
+      "evals/leetcode/problems/lc0051_n_queens.wzi": "3a13a6b5b5bca92483068d4b4b3016d6e03e94e817c1817657acecacdcf1cb16",
+      "evals/leetcode/problems/lc0053_maximum_subarray.wzi": "49b9078ecf825a5e0877ee256033f99005fc564da0503ca17f95047d7c737137",
+      "evals/leetcode/problems/lc0055_jump_game.wzi": "3bb5770cb1147a04cd27ef4fd77a5f7f00663a03f03a29864391eff72e4522a9",
+      "evals/leetcode/problems/lc0056_merge_intervals.wzi": "5a6557ae25b3c5865a14b88d4aaee2043e1fc25de8e9ce151b328f83428cdb91",
+      "evals/leetcode/problems/lc0066_plus_one.wzi": "80834160421435675cabf2811671b00f32f55d6bf89820e00d323aed185d733b",
+      "evals/leetcode/problems/lc0070_climbing_stairs.wzi": "bc8f7b2a5fbfa68f6b5ef919c0469a5f8745c697dc7ccd09e56fa059ea9a9ad8",
+      "evals/leetcode/problems/lc0074_search_a_two_d_matrix.wzi": "73b4620177910b8162184428a4d2f24f67f0e723b51105845c4c2efbad50129c",
+      "evals/leetcode/problems/lc0076_minimum_window_substring.wzi": "d54fa2f0e57b84420c4edade8b7145e4a2cd6a51bdefa30b654f5b89bfe36ffa",
+      "evals/leetcode/problems/lc0078_subsets.wzi": "1d05eaab2f9d4198225f3d86723a4c736092658994209f4e5cab4b85a07848bd",
+      "evals/leetcode/problems/lc0084_largest_rectangle_in_histogram.wzi": "14eca7bfbd7a5f782feb9162f6f1246bec88325f88ac13ad64d99422e36ba0b6",
+      "evals/leetcode/problems/lc0098_validate_binary_search_tree.wzi": "326b107341ef4ee46e11a8b8ca6eae1e2f2c823cf2c2d4ecdc981d6f3ae035f0",
+      "evals/leetcode/problems/lc0102_binary_tree_level_order_traversal.wzi": "75fe92bab911049e92b30ac9ffbe541245df739d314e755bb6f1367d405ad528",
+      "evals/leetcode/problems/lc0104_maximum_depth_of_binary_tree.wzi": "ce4926fe8deebc6e852967a3f2fa19a9d36f90d2f7441defdb7b3dcf8c65a927",
+      "evals/leetcode/problems/lc0121_best_time_to_buy_and_sell_stock.wzi": "cc6d095832ab0dcf44449a4360218e48d66576d1aa2251b501fb5ae9a120c51d",
+      "evals/leetcode/problems/lc0125_valid_palindrome.wzi": "50252bce6928b0d7369346158ab66d05ace7ec9a3269d779fc3bf05c011263cd",
+      "evals/leetcode/problems/lc0128_longest_consecutive_sequence.wzi": "8a32bc6a4f3e7785ad433183edae518314fb5760e5fe5c7d22b052dbb82aa846",
+      "evals/leetcode/problems/lc0134_gas_station.wzi": "e0ebc956e1645cb8f4832b99a4bf16acd036755514f579d55e7fb7e466840c49",
+      "evals/leetcode/problems/lc0136_single_number.wzi": "e0ec58e188bec7de5c74e396d4ca451ac42f43f68d1186e2e73022bba038a300",
+      "evals/leetcode/problems/lc0146_lru_cache.wzi": "39f990e6ff85fdb7277bf3880437b9437a4f316e24ff9e0483f0577cc7219ad0",
+      "evals/leetcode/problems/lc0150_evaluate_reverse_polish_notation.wzi": "264478df49cca4dc93547f4812bb02f1fc0c25f5ed6074381012f5943dfb950c",
+      "evals/leetcode/problems/lc0153_find_minimum_in_rotated_sorted_array.wzi": "8ccf54f0fd01625df5aefbdc7b267da1ca02c7fba49fc1a508f6ffc43406b28e",
+      "evals/leetcode/problems/lc0155_min_stack.wzi": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "evals/leetcode/problems/lc0167_two_sum_ii_input_array_is_sorted.wzi": "07802756596c12e188fcc19b74bf79abb57557b459cfecf4bdea0589f064ed58",
+      "evals/leetcode/problems/lc0198_house_robber.wzi": "ff062f4c4fc29500d113aff7e050b95b23c06717f05d093dc09765d3a3397e89",
+      "evals/leetcode/problems/lc0200_number_of_islands.wzi": "8f15e7be569a0b66b78bfc30905614ce2253e6fde50b902e80204a6b8668fe45",
+      "evals/leetcode/problems/lc0202_happy_number.wzi": "efd6f461b193cd29991158af5b1a236a5a43466a7183504d8a8d02938e71e224",
+      "evals/leetcode/problems/lc0206_reverse_linked_list.wzi": "73691cbd9f0ce02ad15cc911179f863f47f2bdfb62e52df8a83fe3d5eeb980b4",
+      "evals/leetcode/problems/lc0207_course_schedule.wzi": "697f3f339a5931d95159adb587014500734c73ebaff7ab4f3198d61fa231e918",
+      "evals/leetcode/problems/lc0208_implement_trie_prefix_tree.wzi": "8f325a10b24fc0be81335347d307228e37955e40c906e296a133cf05e5b658cc",
+      "evals/leetcode/problems/lc0213_house_robber_ii.wzi": "3fb5e5e993ae485e92c49499ba335a4ed07b6cfa287c8369c903cb9f7668be9e",
+      "evals/leetcode/problems/lc0217_contains_duplicate.wzi": "2a02e978ef4b13c9c4a19b6026b49215efb9602641ad73edd0ddf39a21777f85",
+      "evals/leetcode/problems/lc0238_product_of_array_except_self.wzi": "61edee9786f9d756efde37aed1f554a2e656addc7e44e35634567e4fadf0be8d",
+      "evals/leetcode/problems/lc0239_sliding_window_maximum.wzi": "006c980e8c23d5ac1c13f89146746e3594733e83dc35df1968241dd07a662f71",
+      "evals/leetcode/problems/lc0242_valid_anagram.wzi": "3d876933e76062fd533ae24a9a5746cd2ece7aab9a6eec5f6e58c8e56af02aed",
+      "evals/leetcode/problems/lc0268_missing_number.wzi": "f9d02f4bfc18e49c3b8c3b962bf9914ce501c8ccb4ef41107235f75c53324d13",
+      "evals/leetcode/problems/lc0271_encode_and_decode_strings.wzi": "655abae9327bf9d4e8dd201de95b30670bfe9a5491f435ed8105eb4d6cdadd4f",
+      "evals/leetcode/problems/lc0295_find_median_from_data_stream.wzi": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "evals/leetcode/problems/lc0300_longest_increasing_subsequence.wzi": "6d929d3308ac1c8c10cb5da4915ee605a259fc234292c3930982e35b841d9a5d",
+      "evals/leetcode/problems/lc0322_coin_change.wzi": "55da1c555d67568ea1e6ec7ac79cc6d21504935efce4c1e1d797669ed24a843b",
+      "evals/leetcode/problems/lc0338_counting_bits.wzi": "1dbbabc642d880b892ab02b514daa6ab2cf8564ed9f1e89c2581bc5e467e3d09",
+      "evals/leetcode/problems/lc0347_top_k_frequent_elements.wzi": "8580cdb76d786d6b93df62bfbc8fca8c5f7e4d09d5944e510179b34741d2d1ea",
+      "evals/leetcode/problems/lc0424_longest_repeating_character_replacement.wzi": "488e1430035b95dd4226e69cd72a75459346f3b2267ea836a78113a6a4720a0a",
+      "evals/leetcode/problems/lc0567_permutation_in_string.wzi": "bbcbeac4717e79062998bc8105a2719439cd52d9eb36f430ffd3b59be26db826",
+      "evals/leetcode/problems/lc0704_binary_search.wzi": "b6cd36402be69a4626aebf998e034db34bb4442d81577c879e6222fabfb7afc1",
+      "evals/leetcode/problems/lc0739_daily_temperatures.wzi": "f98df1139bb8566aea61374d644a350326166a321dd41b3460768743da9221ff",
+      "evals/leetcode/problems/lc0743_network_delay_time.wzi": "3ed0ba7dc0d9f68ee5aea1568aaeccf772ed0662ccb2e145637ba46e44a77388",
+      "evals/leetcode/problems/lc0746_min_cost_climbing_stairs.wzi": "d71f2298a7ee384ec65c66624b5711718d0d88e9ebbef25ff20a59886ac44257",
+      "evals/leetcode/problems/lc0853_car_fleet.wzi": "be6c290ec8525e15f188a4802f699120fe42a7a033bd371fc4881a4be515e442",
+      "evals/leetcode/problems/lc0875_koko_eating_bananas.wzi": "b2973b5b05c3ca5ccf3bb60100f69888f564b5fa1530f6aa24c21f4d7435cd23",
+      "evals/leetcode/problems/lc0973_k_closest_points_to_origin.wzi": "8cfd0f7db6d1c76b1c188405494af86b47dd57b99a475892dde542ec9a5a03c5",
+      "evals/leetcode/problems/lc1143_longest_common_subsequence.wzi": "00ea75eb158d68a59f57070ff614d4818f287dde3104da2a61fed8bbb1c63d79"
+    },
+    "existing_source_hashes_unchanged": true,
+    "catalog_hash_unchanged": true,
+    "function_count": 15,
+    "test_blocks": 25,
+    "assertion_statements": 84,
+    "scope_predictions_changed": false
+  }
+}

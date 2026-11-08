@@ -1,0 +1,289 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "reviewer": "Root independent source review of Tesla author batch 10",
+  "method": [
+    "Read all ten complete candidates, helpers and test bodies, and independently opened all ten current official descriptions.",
+    "Reviewed arithmetic safety, output multiplicity, original maximum constraints, oracle independence, control/value semantics and materialized storage costs.",
+    "Retained all ten pre-format files; canonical formatting changed seven. Read every diff: only layout and canonical trailing commas changed.",
+    "Executed the separate retained Python finite-domain and boundary arithmetic checks. They do not execute candidate Wizzy algorithms.",
+    "This is one independent source review. It is not a blind user rehearsal, another host result, or runtime pass evidence."
+  ],
+  "author_record": {
+    "path": "results/author-batch10-2026-09-05.json",
+    "sha256": "fdf5a8f42cbb96625f3424d6373d1ae87e57c55aeb386db595134a0a5df62e6c"
+  },
+  "format_record": {
+    "path": "results/batch10-format-2026-09-05/record.json",
+    "sha256": "c8b6bc11da184938c9d1bd53087fcbb803e2bc84a741795790418e05cf0de0a9"
+  },
+  "independent_counts": {
+    "path": "results/batch10-independent-counts-2026-09-05.py",
+    "sha256": "8b0ccb1c1be837cc907eb8f22b0d60fe5e0507d93c7323349c15732c9215ba21",
+    "exit_code": 0,
+    "result": {
+      "boundary_checks": "passed",
+      "finite_domains": {
+        "lc139_dictionary_string_pairs": 3906,
+        "lc152_signed_arrays": 3905,
+        "lc17_digit_strings": 584,
+        "lc39_candidate_target_pairs": 180,
+        "lc40_ternary_target_pairs": 2904,
+        "lc43_numeric_pairs": 10000,
+        "lc46_distinct_ordered_inputs": 64,
+        "lc5_binary_strings": 510,
+        "lc91_digit_strings": 3905,
+        "lc97_binary_triples": 1519
+      }
+    }
+  },
+  "summary": {
+    "functions": 27,
+    "test_blocks": 39,
+    "assertion_statements": 169,
+    "reviewed_files": 10,
+    "workloads_reduced": 0,
+    "assertions_weakened": 0,
+    "execution_pass_credit": 0
+  },
+  "runtime_status": "Not run at this review checkpoint; complete source-bound runs are separate retained artifacts.",
+  "law_sources": [
+    {
+      "path": "docs/decisions/0003-value-semantics-inout.md",
+      "sha256": "212a8a8dfebaecf0455c2fb6cb4107cc26a837ffcd2524e316b2add06dd28fe2"
+    },
+    {
+      "path": "docs/decisions/0117-one-spelling-per-loop-intent.md",
+      "sha256": "081129c530b556c5b961e3c195c497ad225d861cf290a2f7da0261630d6551e4"
+    },
+    {
+      "path": "docs/spec/03-types.md",
+      "sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4"
+    },
+    {
+      "path": "docs/spec/04-expressions-and-control-flow.md",
+      "sha256": "9a8b5bf88110295237cfd215f18aabd66f76bc551899d3d69e6307c001d64458"
+    },
+    {
+      "path": "docs/spec/05-functions.md",
+      "sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460"
+    },
+    {
+      "path": "docs/spec/08-strings.md",
+      "sha256": "677c61017719ab85b667d83c8a443172dfe949cda26af5e9bd7d3471dfc0acf3"
+    }
+  ],
+  "reviews": [
+    {
+      "id": 5,
+      "file": "problems/lc0005_longest_palindromic_substring.wzi",
+      "source_sha256": "44c959f9a31b086f3f70caece30b49c36e364c605bc9bdd645a699d8e78d780c",
+      "primary_statement": "https://leetcode.com/problems/longest-palindromic-substring/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Every palindrome has an odd or even center. Expansion visits its maximal matching interval; keeping the strictly longest interval returns one valid tie. Short-circuit bounds checks precede indexing.",
+        "oracle": "All intervals are enumerated and checked by mirrored positions, independently of center growth. Membership, palindrome shape and maximal length are asserted separately.",
+        "cost": "O(n^2) time and O(n) materialized ASCII character/output storage. Center expansion is appropriate to the stated 1000-character bound; no linear-time claim.",
+        "limits": "All 510 binary strings through length 8 are exhaustive for that alphabet and size only. Separate 1000-character dense, alternating and no-pair cases preserve the original upper bound; empty input is outside the original contract."
+      },
+      "counts": {
+        "functions": 3,
+        "test_blocks": 4,
+        "assertion_statements": 17
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 17,
+      "file": "problems/lc0017_letter_combinations_of_a_phone_number.wzi",
+      "source_sha256": "ce22f62a0f0ff0a5468c582c34c2e1a0d0cc92ac9a0dabd0642be0bd2e82d2b8",
+      "primary_statement": "https://leetcode.com/problems/letter-combinations-of-a-phone-number/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Each step extends every existing prefix by each letter of the next key, yielding each Cartesian-product tuple once. The explicit keypad includes both four-letter keys.",
+        "oracle": "Mixed-radix ranks and arithmetic alphabet offsets independently generate the same outputs. Sorting preserves multiplicity, so duplicate candidate outputs would be detected.",
+        "cost": "O(n*4^n) time and output, including immutable string copies and intermediate prefix lists.",
+        "limits": "The current official description requires length 1..4, not empty input. Exhaustion covers all 584 digit strings through length 3, with five separate length 4 families and the256-output maximum."
+      },
+      "counts": {
+        "functions": 2,
+        "test_blocks": 4,
+        "assertion_statements": 15
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 39,
+      "file": "problems/lc0039_combination_sum.wzi",
+      "source_sha256": "2e31b1bd57e3216834e09b7d8f16362ccbf68be6a01daf6e626ee7e62cd654a9",
+      "primary_statement": "https://leetcode.com/problems/combination-sum/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Sorted candidates and a nondecreasing index select one canonical order for each reusable multiset. Positive values strictly decrease the remainder; stopping after an oversized value is sound.",
+        "oracle": "Bounded frequency vectors enumerate multiplicities rather than recursive prefix choices. Independent combinations-with-replacement enumerate all 19 answers for the30-candidate, target 40 boundary family.",
+        "cost": "Sorting plus explored search edges and copied output paths; recursion depth is at most 20 under the minimum candidate 2. COW copies following saved paths are included in output costs.",
+        "limits": "The full-size family satisfies the original fewer-than150-answer promise. Exhaustive small coverage is180 candidate/target pairs; it does not enumerate every original combination."
+      },
+      "counts": {
+        "functions": 4,
+        "test_blocks": 4,
+        "assertion_statements": 14
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 40,
+      "file": "problems/lc0040_combination_sum_ii.wzi",
+      "source_sha256": "d3c15254b7b3937eb05a7130faed29b8e4d598c0ef8444b28517ba8f9ef1d824",
+      "primary_statement": "https://leetcode.com/problems/combination-sum-ii/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Advancing the selected index enforces single use; skipping equal siblings removes duplicate value combinations while permitting deeper equal occurrences. Positive values bound the depth.",
+        "oracle": "Occurrence masks select positions in the original unsorted input; a Set removes only oracle duplicates. Candidate normalization sorts without deduplicating, preserving duplicate-output failures.",
+        "cost": "Sorting plus explored search edges and copied output paths, including COW. Depth is at most min(n,target), here30.",
+        "limits": "All2904 ternary-array/target pairs through length 5 are covered. Separate100-element duplicate families retain target 30 and value50, including an independently counted 16-answer family."
+      },
+      "counts": {
+        "functions": 4,
+        "test_blocks": 4,
+        "assertion_statements": 14
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 43,
+      "file": "problems/lc0043_multiply_strings.wzi",
+      "source_sha256": "a8937ba9c35578ec0f61f53ec681d4dbc33e4f6b4e8b47ded06c198a333062ad",
+      "primary_statement": "https://leetcode.com/problems/multiply-strings/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Schoolbook multiplication accumulates each digit product at its decimal place, normalizing the lower place and carrying to the next. Leading zero suppression keeps one digit for zero. The candidate never converts a complete input to Int or BigInteger.",
+        "oracle": "10000 small products use separately known integer fixture values. Python arbitrary-precision arithmetic independently confirms the algebraic200-digit expected strings; integer conversion exists only in this external oracle.",
+        "cost": "O(m*n) time and O(m+n) digit/character/output storage. Per-cell products and carries remain bounded; no full-input numeric intermediate is stored.",
+        "limits": "Large cases cover carries, powers, zero, identity and varied digits, rather than all 200-digit input pairs."
+      },
+      "counts": {
+        "functions": 1,
+        "test_blocks": 4,
+        "assertion_statements": 20
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 46,
+      "file": "problems/lc0046_permutations.wzi",
+      "source_sha256": "86420b7bf5e5e8a5cb19ec4d3458f5502b5bf43cfec0766ff24078736651b3e7",
+      "primary_statement": "https://leetcode.com/problems/permutations/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "At depth k, each unused suffix value is swapped into position k once and then restored. Each distinct input permutation reaches exactly one leaf; value copies preserve saved results and the caller.",
+        "oracle": "Factoradic ranks choose from a shrinking sorted available-value list, independently of swap recursion. Full sorted output comparison retains multiplicity.",
+        "cost": "O(n*n!) time and output including COW after storing a permutation, with bounded depth 6.",
+        "limits": "The64 distinct ordered arrays over four values are exhaustive for that universe. The separate six-element signed-endpoint family has720 independently enumerated outputs."
+      },
+      "counts": {
+        "functions": 4,
+        "test_blocks": 3,
+        "assertion_statements": 11
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 91,
+      "file": "problems/lc0091_decode_ways.wzi",
+      "source_sha256": "8eae534b0eb216d07f535c98fa0a11972ab8acfe8716b6652688479f10c69776",
+      "primary_statement": "https://leetcode.com/problems/decode-ways/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Boolean prefix reachability is computed without counts. If the end is reachable, a fixed valid prefix gives an injection from each counted reachable suffix into complete decodings. Therefore every suffix count and its partial sum is bounded by the promised final signed 32-bit answer. Unreachable suffixes are never counted.",
+        "oracle": "Cut masks partition small strings into codebook members, independently of dynamic programming. Independent monomer/dimer binomial sums confirm 1836311903 and1134903170 for the long lawful boundaries.",
+        "cost": "O(n) time and storage for digits, reachability and suffix counts. No saturating arithmetic, sentinel cap or reduced100-character workload is used.",
+        "limits": "The original guarantee concerns the final answer; naive prefix counts can exceed Int64 on a long dead suffix. Both dead-prefix and dead-suffix100-character cases remain present. The3905 small strings use five boundary-sensitive digits."
+      },
+      "counts": {
+        "functions": 2,
+        "test_blocks": 4,
+        "assertion_statements": 24
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 97,
+      "file": "problems/lc0097_interleaving_string.wzi",
+      "source_sha256": "caa22fd8be053e5c96268dfa321769aeb1fa08f60f304aa29f3a72a3f5ad08ac",
+      "primary_statement": "https://leetcode.com/problems/interleaving-string/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "Before updating a cell the stored value is the preceding row, and the preceding column has already been updated. Matching the next target byte from either source implements interleaving reachability; origin and empty sides are handled explicitly.",
+        "oracle": "Target-position ownership masks project two strings and compare them with the sources, rather than reusing the DP recurrence. All1519 small binary triples include mismatched lengths.",
+        "cost": "O((m+1)*(n+1)) time and O(n+1) additional storage. ASCII single-byte slices avoid materializing all three character arrays, satisfying the one-row follow-up including empty second input.",
+        "limits": "Separate100/100/200-character cases preserve original maxima and lowercase endpoints; exhaustive small triples are not every full-length triple."
+      },
+      "counts": {
+        "functions": 3,
+        "test_blocks": 4,
+        "assertion_statements": 19
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 139,
+      "file": "problems/lc0139_word_break.wzi",
+      "source_sha256": "6fa7fb3a7541a4c88f12f5b87571411b324387a7008cdeb30fb512926967ee30",
+      "primary_statement": "https://leetcode.com/problems/word-break/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "A prefix is reachable exactly when some reachable earlier prefix is followed by a dictionary word. Searching no farther back than the longest word is complete, and repeated dictionary use is permitted.",
+        "oracle": "Separator masks enumerate every partition of short strings and use linear membership in the original word list, independently of the hash-set DP. Independent base26 word generation confirms1000 unique length 20 words.",
+        "cost": "Expected O(D*L+n*L^2) time includes substring hashing/equality, with O(n+D*L) logical dictionary/DP storage. The input alphabet makes byte boundaries character boundaries.",
+        "limits": "All3906 small dictionary/string pairs are checked. The full fixture retains string 300, dictionary 1000 and word 20 bounds. Hash-map expected complexity is not a measured allocation or worst-case latency guarantee."
+      },
+      "counts": {
+        "functions": 2,
+        "test_blocks": 4,
+        "assertion_statements": 17
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    },
+    {
+      "id": 152,
+      "file": "problems/lc0152_maximum_product_subarray.wzi",
+      "source_sha256": "d20900033cee8d40f5ba6602308410d30daf784d036d5e28092b975b2de0136e",
+      "primary_statement": "https://leetcode.com/problems/maximum-product-subarray/description/",
+      "primary_statement_read": "2026-09-05",
+      "contract_review": "Original contract and maximum input families reviewed directly against the primary description. No candidate wrong-answer or author-law defect found.",
+      "independent_reasoning": {
+        "candidate": "The extrema of products ending at each position are either the single value or extensions of the previous suffix extrema. Recording both extrema handles sign reversal, and best selects a nonempty interval.",
+        "oracle": "Every small nonempty interval is explicitly multiplied, independently of suffix-extrema state. Independent integer products verify the31-element signed boundary core.",
+        "cost": "O(n) time and O(1) additional candidate state. Each multiplied intermediate is itself a contiguous subarray product, so the original all-subarray signed 32-bit guarantee applies.",
+        "limits": "All3905 small signed arrays are covered. Every20000-element fixture respects the product promise: unit magnitudes, zero-separated endpoints, or a valid31-element core followed by zeros. Full-core minimum is -2^31 and maximum 2^30."
+      },
+      "counts": {
+        "functions": 2,
+        "test_blocks": 4,
+        "assertion_statements": 18
+      },
+      "judgment": "Static source review accepted with the stated finite-domain and cost limits. Runtime observations are separate.",
+      "execution_pass_credit": 0
+    }
+  ]
+}

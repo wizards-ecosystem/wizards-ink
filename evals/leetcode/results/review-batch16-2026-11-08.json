@@ -1,0 +1,227 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-11-08",
+  "reviewer": "Independent source review by a reader who did not author the ADR0181 index-loop rewrites of LC48 and LC1584 or the std.num respelling of LC115 and LC518; agent judgments, not a human study",
+  "method": [
+    "Read all four complete corpus files at adc0c92f, every one of their four concrete comparison drivers, ADR0181, ADR0175 and ADR0179, the std.num rows of docs/spec, and at tag evidence-2026-11 the RESEARCH.md readability rubric, the batch15 review schema and the admit/expect/small/maximum definitions for 48, 115, 518 and 1584 in the interval_bit_matrix, dynamic_table and graph oracle modules.",
+    "Compared each corpus file and driver directory with qualification base 628f3714 using git diff. LC48 changes only reverse_rows; LC1584 changes only the relabeling loop inside the cost_by_kruskal test oracle; LC115 and LC518 add import std.num and replace one receiver call ways[x].wrapping_add(y) with num.wrapping_add(ways[x], y). No test block was added, removed, renamed or edited: 5 in LC48, 6 in LC115, 6 in LC518, 4 in LC1584. Each Wzi driver's solver and helper region equals the corpus region line for line; the LC1584 Wzi driver is byte-identical to its 628f3714 version because its edit lies in the oracle, which the driver does not carry.",
+    "The SHA256 values were supplied from a Linux LF checkout and are copied, not recomputed on this CRLF checkout.",
+    "Readability scores are fresh 1..5 judgments on the cited current source (1 difficult, 3 adequate, 5 unusually clear), not copied or averaged from prior reviews.",
+    "Ran nothing: no compiler, interpreter, formatter, corpus test, comparison solver, oracle generation, allocation observer or CI job, and no hashing. accept means no blocking source defect in this bounded review, not qualified or held."
+  ],
+  "reviews": [
+    {
+      "id": 48,
+      "file": "problems/lc0048_rotate_image.wzi",
+      "source_sha256": "038d043bdfae516a877d8b9460f8da28f52551d21e67fa5ac58b68cb35c3dc2b",
+      "scope": "comparison family intervals-bits-matrices; source review only",
+      "verdict": "accept",
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.wzi",
+          "sha256": "122eee438885036931b9072ae006574805db9e4b997812efc9ef0affb1224e76"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.py",
+          "sha256": "32d94f39151c22cec9efd1b37d8099e24272e8dc1ec2c62b2892cf6ba835466a"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.go",
+          "sha256": "dd59ac4f7f9f7bb71ef848659c669d448757ac3e47fe0132332faf8dccd56878"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.rs",
+          "sha256": "f7d6768c5d72112c9ba263c0fac0597668a58cfd3d1476f3156ec94436304a34"
+        }
+      },
+      "contract": "Faithful to the original domain: an n by n matrix, 1 <= n <= 20, cells in -1000..1000, rotated 90 degrees clockwise in place. The family admit_48 enforces square shape, size and cell range; expect_48 builds the answer as zip of the reversed rows, independently of the in-place technique.",
+      "candidate": "Spelling-only change under ADR0181. reverse_rows moves from for inout row in &matrix to for r in 0..matrix.len() with matrix[r].len() and matrix[r].swap(k, n - 1 - k). The iteration order, the per-row bound n, and the swap pairs are the same, so the transpose-then-reverse algorithm and its result are unchanged. Each swap now writes through the element place matrix[r] on each access instead of a once-per-turn projection; ADR0181 states copy-on-write rules are unchanged and makes no speed claim, and this review makes none. transpose and rotate are untouched. The corpus and Wzi driver regions are identical; the Python, Go and Rust drivers use the same transpose plus row reverse, with library reverse calls. O(n^2) element operations and O(1) auxiliary values on unique storage; the retained snapshot caveat in the header still applies.",
+      "tests_and_oracle": "Five intact test blocks: both official examples; single cell, 2 by 2 and no rows; four turns as identity with a retained source snapshot; original-maximum extremes, a first-row bound case and every size 1..20 against the rotated index formula; and an out-of-domain 1000 by 1000 coordinate check. rotated(matrix) is an index-formula oracle independent of the swap technique. The unchanged family generator covers all 1 by 1 extremes, 2 by 2 over 0..2, all 512 binary 3 by 3, a 4 by 4, and four 20 by 20 maxima. None was executed here; the changed driver needs a new completed family run.",
+      "readability": {
+        "wzi": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.wzi:19 `matrix[r].swap(k, n - 1 - k)`. Two named phases called from a three-line rotate make the method plain; the index loop repeats matrix[r] twice per row, a small cost against a loop variable.",
+          "context": "The reader needs inout and dot-call on a var, and that indexing the outer list reaches the row in place. The mirrored index n - 1 - k is the only arithmetic to check."
+        },
+        "py": {
+          "score": 5,
+          "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.py:12 `row.reverse()`. Transpose is one tuple swap in a triangular loop, and the second phase is a library call; the whole method is six lines with nothing incidental.",
+          "context": "Only that nested lists are mutated in place through the caller's reference."
+        },
+        "go": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.go:21 `slices.Reverse(row)`. Parallel assignment for the transpose and range over integers keep it short and direct.",
+          "context": "Slice aliasing: ranging over matrix yields row headers that share backing arrays, so Reverse mutates the caller's rows."
+        },
+        "rs": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/intervals-bits-matrices/lc0048_rotate_image/main.rs:14 `for row in matrix.iter_mut()`. An explicit temporary swap, then iter_mut with reverse; both phases are visible in one function.",
+          "context": "Mutable slice of Vec rows and why the transpose spells the swap with a temporary rather than a two-index borrow."
+        }
+      },
+      "defects": [
+        "none found in the reviewed index-loop rewrite; execution and comparison qualification remain separate"
+      ]
+    },
+    {
+      "id": 115,
+      "file": "problems/lc0115_distinct_subsequences.wzi",
+      "source_sha256": "61125eda6afb312ec0f169d9d006b1909705a88115099ec22c50684b6f429585",
+      "scope": "comparison family dynamic-tables; source review only",
+      "verdict": "accept",
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.wzi",
+          "sha256": "f97dd7a89963cba7d90ec7535353d42bd405a01b8f5a1959470649196668109c"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.py",
+          "sha256": "3a6fe44d1c55a36ffdab8d4711947f20a99d22fefedf31585572b0fb7fc5201d"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.go",
+          "sha256": "52fdf500c815714ef87b92e703cc7eb9cbcde17121386d2347b123e7934f663f"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.rs",
+          "sha256": "fab1d8ace7473595cf4feb4f7083908f210f436ed01d5fb3cb90c58e907e5ad4"
+        }
+      },
+      "contract": "Faithful to the original domain: s and t of 1 to 1000 English letters, counting position subsequences of s that spell t, with the answer promised below 2^31. admit_115 enforces lengths, the 52-letter alphabet and the answer promise; the oracle uses combinations up to length 12 and a separate suffix table beyond.",
+      "candidate": "Spelling-only change. The commit history attributes it to d2a632d2 under ADR0175 (wrapping and saturating families move to std.num, called with the value first), not to ADR0179 as the review request states; ADR0179 does not touch this file. ways[j].wrapping_add(ways[j - 1]) becomes num.wrapping_add(ways[j], ways[j - 1]) with import std.num. docs/spec/prelude-inventory.md lists std.num wrapping_add(Int, Int) -> Int, the same modular addition, so the rolling right-to-left row and its exactness argument modulo 2^64 for answers below 2^31 are unchanged. The header still says the row adds with wrapping_add, which remains accurate. Python uses unbounded integers, Go relies on defined signed wrapping, Rust uses wrapping_add; all four iterate t from the end. O(|s| * |t|) time, O(|t|) space.",
+      "tests_and_oracle": "Six intact test blocks: official examples; single letters, case and absent letters; 120 seeded inputs against count_by_subsets; answers near 2^31 at length 1000 including an identical-string case; partial counts past 2^64 with answer 0; and value preservation of the inputs. count_by_subsets enumerates position masks and is independent of the table. The family generator adds the exhaustive small grid and six maxima including partials-past-64-bits and alternating-pairs. None was executed here.",
+      "readability": {
+        "wzi": {
+          "score": 3,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.wzi:11 `let j = target.len() - k`. The rolling row is compact, but the descending walk is spelled through a derived index from an ascending k, which the reader must invert to see right-to-left order; num.wrapping_add then names the modular intent at the update.",
+          "context": "Why the row is updated right to left, why wrapping is exact for a sub-2^31 answer (stated in the corpus header, not the driver), and that chars() yields code-point strings compared by value."
+        },
+        "py": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.py:9 `for j in range(len(t), 0, -1):`. The descending loop states the update order directly and += needs no overflow reasoning.",
+          "context": "The right-to-left update invariant; arbitrary precision hides the overflow question entirely."
+        },
+        "go": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.go:17 `for j := len(t); j > 0; j--`. An explicit descending loop and one comment at the function explaining the defined wrap.",
+          "context": "Byte indexing of strings is correct only because the domain is ASCII letters; the wrap comment is load-bearing."
+        },
+        "rs": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0115_distinct_subsequences/main.rs:10 `for j in (1..=target.len()).rev()`. rev() states the order, and wrapping_add states the arithmetic at the update.",
+          "context": "Byte slices over an ASCII domain and the modular exactness argument, which this driver does not restate."
+        }
+      },
+      "defects": [
+        "none found in the reviewed std.num respelling; execution and comparison qualification remain separate"
+      ]
+    },
+    {
+      "id": 518,
+      "file": "problems/lc0518_coin_change_ii.wzi",
+      "source_sha256": "f2ea7fd9db61ef1fe338554ef87b033233df5a45d3995ad1130e7e672adf0c7d",
+      "scope": "comparison family dynamic-tables; source review only",
+      "verdict": "accept",
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.wzi",
+          "sha256": "8c60dcaa80b17c23342f242122ce7a55a67e9c153d55fd02acb603813a98ee8b"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.py",
+          "sha256": "df01d2dab709e54c90088494f8630e973a24453f271f5dcb2c168b2a9c2eec67"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.go",
+          "sha256": "6f939062976556400e16df1ab8dbcf5e97a78bb5abbae672ffd67e4adcd9515d"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.rs",
+          "sha256": "c8fd6fa0c7cceba9b2cb921ab25655a8fd0417b3a4ac2779055f9fff4a6c4c69"
+        }
+      },
+      "contract": "Faithful to the original domain: 0 <= amount <= 5000, 1 to 300 distinct coins in 1..5000, counting multisets with the answer promised below 2^31. admit_518 enforces every bound and the promise; expect_518 uses exhaustive choice for small inputs and a two-row prefix table otherwise.",
+      "candidate": "Spelling-only change from d2a632d2 under ADR0175, not ADR0179 as the review request states. ways[total].wrapping_add(ways[total - coin]) becomes num.wrapping_add(ways[total], ways[total - coin]) with import std.num; the std.num Int overload is the same modular addition. The coin-outer, ascending-total table and its exactness modulo 2^64 for answers below 2^31 are unchanged. All four drivers use the same coin-outer loop; Python is unbounded, Go wraps by definition, Rust uses wrapping_add. O(amount * len(coins)) time, O(amount) space.",
+      "tests_and_oracle": "Six intact test blocks: official examples; zero, unreachable and over-large coins; 120 seeded inputs against count_by_choice; 300-coin amount-5000 maxima near 2^31; 300 even coins with odd amount 4999 so partials pass 2^64 and the answer is 0; and value preservation of the coin list. count_by_choice recurses over counts per coin and is independent of the table. None was executed here.",
+      "readability": {
+        "wzi": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.wzi:10 `ways[total] = num.wrapping_add(ways[total], ways[total - coin])`. Nine lines with an inclusive range and coin-outer order; the module call is longer than += but tells the reader the arithmetic is modular on purpose.",
+          "context": "Why coin-outer counts multisets once, and why wrapping is exact, which the corpus header states but the driver does not."
+        },
+        "py": {
+          "score": 5,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.py:10 `ways[total] += ways[total - coin]`. The textbook recurrence with nothing else in the function.",
+          "context": "Only the coin-outer ordering invariant."
+        },
+        "go": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.go:18 `ways[total] += ways[total-coin]`. Direct loops, with the wrap explained once above the function.",
+          "context": "Go's defined signed overflow is load-bearing for lawful inputs with large partial counts."
+        },
+        "rs": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/dynamic-tables/lc0518_coin_change_ii/main.rs:10 `for total in coin as usize..=amount`. The recurrence is clear; casts from i64 to usize add noise at the range and index.",
+          "context": "The casts assume the admitted non-negative domain; wrapping_add carries the modular argument."
+        }
+      },
+      "defects": [
+        "none found in the reviewed std.num respelling; execution and comparison qualification remain separate"
+      ]
+    },
+    {
+      "id": 1584,
+      "file": "problems/lc1584_min_cost_to_connect_all_points.wzi",
+      "source_sha256": "a57c5b8c2582bff5ea635058e42b1a690c6358d1a7e49fba8a32498321f0a9e6",
+      "scope": "comparison family graphs; source review only",
+      "verdict": "accept",
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.wzi",
+          "sha256": "b71c5b47fcedfc4bb2358404ecfaf7eda6b453473f4caa1d8effd329c2501069"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.py",
+          "sha256": "e1d3b3b5392b4b8bc21d0b37492b49ee9b8f098a9db04068fe49c7ba841cb920"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.go",
+          "sha256": "644fbab4e7811a8d79fa3256a7978a060a168bf7536a996ddda1ba34ee0124e0"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.rs",
+          "sha256": "0ca669a5e3f55474999fbfbcc3afd3178a98c96b94870aa466e5c66e34ebba31"
+        }
+      },
+      "contract": "Faithful to the original domain: 1 to 1000 distinct points with coordinates in -10^6..10^6, minimum total Manhattan cost to connect all. admit_1584 enforces count, distinctness and range; expect_1584 is Kruskal with a path-halving union-find, independent of the dense Prim scan.",
+      "candidate": "The solver is untouched: min_cost_connect_points and manhattan are identical to 628f3714 and to the Wzi driver, which is byte-identical to its prior version. The ADR0181 edit is confined to the cost_by_kruskal test oracle, where for inout value in &label becomes for index in 0..label.len() with label[index] read and written. keep and gone are read before the loop, so relabeling every gone entry to keep yields the same label list and the same oracle total. Prim with a dense distance list, O(n^2) time and O(n) space, in all four drivers; tie-breaking takes the first minimum in all four, and any minimum gives the same total.",
+      "tests_and_oracle": "Four intact test blocks: official examples; one and two points, ties, lines and the coordinate extremes; 200 seeded point sets against cost_by_kruskal; and a 1000-point alternating row at the coordinate limits with a closed-form answer. The changed oracle loop remains independent of Prim. The family generator adds corners, 240 random sets and three 1000-point maxima. None was executed here; no solver or driver changed, so this edit gives no reason to rerun the LC1584 comparison, though the corpus file hash changed.",
+      "readability": {
+        "wzi": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.wzi:13 `if !joined[i] && (next < 0 || distance[i] < distance[next])`. Two named arrays and a sentinel make the selection and relaxation phases readable; tuple destructuring in manhattan keeps the cost local.",
+          "context": "Prim's invariant that distance holds each outside point's cheapest edge to the tree, and the -1 sentinel for no candidate yet."
+        },
+        "py": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.py:13 `min((i for i in range(n) if not joined[i]), key=distance.__getitem__)`. Selection in one expression and inline Manhattan sums; the dunder key is idiomatic but slightly indirect.",
+          "context": "Prim's invariant; the inlined distance formula appears twice instead of a named helper."
+        },
+        "go": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.go:20 `for range n - 1`. Explicit selection and relaxation mirroring the Wzi structure, with a named manhattan.",
+          "context": "Points are two-element slices indexed by [0] and [1], and abs is spelled by hand."
+        },
+        "rs": {
+          "score": 4,
+          "locality": "evals/leetcode/comparisons/graphs/lc1584_min_cost_to_connect_all_points/main.rs:15 `let next = (0..n)`. Iterator selection with filter and min_by_key names the intent and removes the sentinel.",
+          "context": "Points as Vec<i64> indexed positionally, and expect on the always-present unjoined point."
+        }
+      },
+      "defects": [
+        "none found in the reviewed oracle index-loop rewrite; execution and comparison qualification remain separate"
+      ]
+    }
+  ]
+}

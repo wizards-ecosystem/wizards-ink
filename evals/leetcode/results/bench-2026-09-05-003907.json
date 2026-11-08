@@ -1,0 +1,327 @@
+{
+  "stamp": "2026-09-05-003907",
+  "wzi": "wzi 0.0.1",
+  "runs": 3,
+  "records": [
+    {
+      "file": "conc_chunked_sum.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.031,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum",
+          "seq_ms": 167,
+          "conc_ms": 170,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.985,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum",
+          "seq_ms": 170,
+          "conc_ms": 181,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.043,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum",
+          "seq_ms": 152,
+          "conc_ms": 179,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        }
+      ],
+      "name": "chunked_sum",
+      "seq_ms": 152,
+      "conc_ms": 170,
+      "process_seconds": 0.985,
+      "same": true,
+      "overhead": 1.12,
+      "outcome": "ok"
+    },
+    {
+      "file": "conc_chunked_sum_deterministic.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.069,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum_deterministic",
+          "seq_ms": 120,
+          "conc_ms": 132,
+          "channels_ms": 158,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.158,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum_deterministic",
+          "seq_ms": 167,
+          "conc_ms": 176,
+          "channels_ms": 172,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.158,
+          "stderr": "",
+          "panic": false,
+          "name": "chunked_sum_deterministic",
+          "seq_ms": 139,
+          "conc_ms": 146,
+          "channels_ms": 184,
+          "same": "true",
+          "n": 1000000,
+          "tasks": 8
+        }
+      ],
+      "name": "chunked_sum_deterministic",
+      "seq_ms": 120,
+      "conc_ms": 132,
+      "channels_ms": 158,
+      "process_seconds": 1.069,
+      "same": true,
+      "overhead": 1.1,
+      "outcome": "ok"
+    },
+    {
+      "file": "conc_merge_sort.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 10.996,
+          "stderr": "",
+          "panic": false,
+          "name": "merge_sort",
+          "seq_ms": 5641,
+          "conc_ms": 5198,
+          "same": "true",
+          "n": 200000,
+          "cutoff": 4096
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 9.911,
+          "stderr": "",
+          "panic": false,
+          "name": "merge_sort",
+          "seq_ms": 4723,
+          "conc_ms": 5056,
+          "same": "true",
+          "n": 200000,
+          "cutoff": 4096
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 9.937,
+          "stderr": "",
+          "panic": false,
+          "name": "merge_sort",
+          "seq_ms": 5115,
+          "conc_ms": 4701,
+          "same": "true",
+          "n": 200000,
+          "cutoff": 4096
+        }
+      ],
+      "name": "merge_sort",
+      "seq_ms": 4723,
+      "conc_ms": 4701,
+      "process_seconds": 9.911,
+      "same": true,
+      "overhead": 1.0,
+      "outcome": "ok"
+    },
+    {
+      "file": "conc_nqueens.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.954,
+          "stderr": "",
+          "panic": false,
+          "name": "nqueens",
+          "seq_ms": 454,
+          "conc_ms": 482,
+          "same": "true",
+          "n": 11,
+          "tasks": 11
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.937,
+          "stderr": "",
+          "panic": false,
+          "name": "nqueens",
+          "seq_ms": 442,
+          "conc_ms": 479,
+          "same": "true",
+          "n": 11,
+          "tasks": 11
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.881,
+          "stderr": "",
+          "panic": false,
+          "name": "nqueens",
+          "seq_ms": 418,
+          "conc_ms": 448,
+          "same": "true",
+          "n": 11,
+          "tasks": 11
+        }
+      ],
+      "name": "nqueens",
+      "seq_ms": 418,
+      "conc_ms": 448,
+      "process_seconds": 0.881,
+      "same": true,
+      "overhead": 1.07,
+      "outcome": "ok"
+    },
+    {
+      "file": "conc_pipeline_running_max.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.121,
+          "stderr": "",
+          "panic": false,
+          "name": "pipeline_running_max",
+          "seq_ms": 156,
+          "conc_ms": 324,
+          "rendezvous_ms": 519,
+          "same": "true",
+          "n": 200000,
+          "capacity": 64
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.074,
+          "stderr": "",
+          "panic": false,
+          "name": "pipeline_running_max",
+          "seq_ms": 155,
+          "conc_ms": 296,
+          "rendezvous_ms": 511,
+          "same": "true",
+          "n": 200000,
+          "capacity": 64
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 1.092,
+          "stderr": "",
+          "panic": false,
+          "name": "pipeline_running_max",
+          "seq_ms": 146,
+          "conc_ms": 316,
+          "rendezvous_ms": 518,
+          "same": "true",
+          "n": 200000,
+          "capacity": 64
+        }
+      ],
+      "name": "pipeline_running_max",
+      "seq_ms": 146,
+      "conc_ms": 296,
+      "rendezvous_ms": 511,
+      "process_seconds": 1.074,
+      "same": true,
+      "overhead": 2.03,
+      "outcome": "ok"
+    },
+    {
+      "file": "conc_word_count.wzi",
+      "runs": 3,
+      "attempts": [
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.539,
+          "stderr": "",
+          "panic": false,
+          "name": "word_count",
+          "seq_ms": 209,
+          "conc_ms": 171,
+          "same": "true",
+          "n": 200000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.559,
+          "stderr": "",
+          "panic": false,
+          "name": "word_count",
+          "seq_ms": 205,
+          "conc_ms": 194,
+          "same": "true",
+          "n": 200000,
+          "tasks": 8
+        },
+        {
+          "timeout": false,
+          "exit": 0,
+          "seconds": 0.555,
+          "stderr": "",
+          "panic": false,
+          "name": "word_count",
+          "seq_ms": 190,
+          "conc_ms": 189,
+          "same": "true",
+          "n": 200000,
+          "tasks": 8
+        }
+      ],
+      "name": "word_count",
+      "seq_ms": 190,
+      "conc_ms": 171,
+      "process_seconds": 0.539,
+      "same": true,
+      "overhead": 0.9,
+      "outcome": "ok"
+    }
+  ]
+}

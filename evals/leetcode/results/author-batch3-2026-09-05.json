@@ -1,0 +1,659 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "date": "2026-09-05",
+  "status": "partial",
+  "scope": {
+    "new_problem_ids": [
+      45,
+      53,
+      55,
+      198,
+      213,
+      746
+    ],
+    "new_problem_files": 6,
+    "existing_problem_files_modified_by_this_author": 0,
+    "compiler_or_harness_edits": 0,
+    "crash_probes_executed": 0
+  },
+  "provenance": {
+    "authoring_guide": "AUTHORING.md",
+    "language_law": [
+      "../../docs/spec/02-bindings-and-mutation.md",
+      "../../docs/spec/03-types.md",
+      "../../docs/spec/04-expressions-and-control-flow.md",
+      "../../docs/spec/05-functions.md",
+      "../../docs/spec/06-pattern-matching.md",
+      "../../docs/spec/prelude-inventory.md"
+    ],
+    "primary_statements": "All six official public LeetCode descriptions read directly on 2026-09-05.",
+    "formatter": {
+      "executable": "../../target/release/wzi.exe",
+      "sha256": "70335ffeb496909023015b5f8310328c55ba3cefed321be4c0ef93dd370fee3e",
+      "relationship_to_current_compiler_source": "No current-source claim; existing release binary used solely for formatting under root authorization."
+    }
+  },
+  "verification": {
+    "format_passes": 6,
+    "check_status": "not-run",
+    "vm_status": "not-run",
+    "tree_walk_status": "not-run",
+    "fresh_executable_attestation": "awaiting root checkpoint and attested executable",
+    "independent_review": "pending root review",
+    "elapsed_time_claims": []
+  },
+  "limits": [
+    "No current compiler pass or runtime correctness is claimed by this authoring record.",
+    "Every file remains partial until attested check/VM/tree-walk results and independent review match its final source hash.",
+    "Exhaustive inputs cover the stated small alphabets and lengths only; boundary and seeded cases add evidence, not a proof over every legal input.",
+    "Larger stress tests are explicitly outside the original maximum lengths and receive no original-constraint coverage credit.",
+    "Candidate complexity is an algorithmic estimate excluding the input and test/oracle allocations; readonly List parameters are not sliced or mutated.",
+    "The optional divide-and-conquer follow-up for problem 53 is not implemented; the requested O(n) original problem contract is the target.",
+    "Empty input behavior is unspecified because none of these six primary contracts admits an empty input."
+  ],
+  "programs": [
+    {
+      "id": 45,
+      "title": "Jump Game II",
+      "category": "Greedy",
+      "file": "problems/lc0045_jump_game_ii.wzi",
+      "source_sha256": "3e34762db810dd0998c5864af5626176a1e9fd4e44034ae9dd6736b49ab53694",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/jump-game-ii/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            10000
+          ],
+          "value": [
+            0,
+            1000
+          ],
+          "precondition": "The last index is reachable."
+        },
+        "output": "Minimum number of forward jumps from index 0 to the final index; each jump is at most the departure entry."
+      },
+      "candidate": {
+        "functions": [
+          "min_jumps"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "Each edge ends one reachable BFS layer; farthest collects the next layer before the jump count advances."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single index and frontier choices",
+          "all small reachable arrays agree with graph shortest paths",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Explicit breadth-first search over every legal forward edge, returning None for unreachable arrays. The candidate is compared only on the promised reachable domain.",
+          "alphabet": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "lengths": [
+            1,
+            6
+          ],
+          "enumerated_inputs": 5460,
+          "condition": "Candidate assertions require Some(distance) from the independent graph oracle."
+        },
+        "original_boundaries": "Singletons at 0 and 1000; n=10000 with all 1000, unit jumps ending in zero, and zero-filled arrays connected by 1000-step bridges.",
+        "separate_stress": {
+          "length": 20000,
+          "cases": "Unit jumps require 19999; all 1000 require 20."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0045_jump_game_ii.wzi"
+          ],
+          "exit_code": 0,
+          "output": "evals\\leetcode\\problems\\lc0045_jump_game_ii.wzi\nformatted 1 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 13,
+          "python_lines": 8,
+          "python_reference": "def min_jumps(numbers):\n    jumps = edge = farthest = 0\n    for index in range(len(numbers) - 1):\n        farthest = max(farthest, index + numbers[index])\n        if index == edge:\n            jumps += 1\n            edge = farthest\n    return jumps"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    },
+    {
+      "id": 53,
+      "title": "Maximum Subarray",
+      "category": "Dynamic Programming",
+      "file": "problems/lc0053_maximum_subarray.wzi",
+      "source_sha256": "49b9078ecf825a5e0877ee256033f99005fc564da0503ca17f95047d7c737137",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/maximum-subarray/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            100000
+          ],
+          "value": [
+            -10000,
+            10000
+          ],
+          "precondition": "The selected contiguous subarray must be nonempty."
+        },
+        "output": "Largest sum of a nonempty contiguous subarray."
+      },
+      "candidate": {
+        "functions": [
+          "max_subarray"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "suffix is the best nonempty interval ending at the current index; best is the largest suffix answer seen."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "nonempty singleton and competing intervals",
+          "all small arrays agree with every nonempty interval",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Enumerate every nonempty start/end interval and sum its elements afresh, without reusing the candidate recurrence.",
+          "alphabet": [
+            -1,
+            0,
+            1
+          ],
+          "lengths": [
+            1,
+            6
+          ],
+          "enumerated_inputs": 1092,
+          "additional_seeded_inputs": 16,
+          "seeded_length": 24,
+          "seeded_value_range": [
+            -10000,
+            10000
+          ]
+        },
+        "original_boundaries": "Both signed singleton limits and zero; n=100000 with all upper-limit values (sum 1000000000), all lower-limit values, all zeros, and alternating limits.",
+        "separate_stress": {
+          "length": 200000,
+          "cases": "All 1 returns 200000; all -1 returns -1."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0053_maximum_subarray.wzi"
+          ],
+          "exit_code": 0,
+          "output": "formatted 0 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 9,
+          "python_lines": 6,
+          "python_reference": "def max_subarray(numbers):\n    suffix = best = numbers[0]\n    for index in range(1, len(numbers)):\n        suffix = max(numbers[index], suffix + numbers[index])\n        best = max(best, suffix)\n    return best"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    },
+    {
+      "id": 55,
+      "title": "Jump Game",
+      "category": "Greedy",
+      "file": "problems/lc0055_jump_game.wzi",
+      "source_sha256": "3bb5770cb1147a04cd27ef4fd77a5f7f00663a03f03a29864391eff72e4522a9",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/jump-game/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            10000
+          ],
+          "value": [
+            0,
+            100000
+          ]
+        },
+        "output": "Whether the final index is reachable from index 0 using bounded forward jumps."
+      },
+      "candidate": {
+        "functions": [
+          "can_jump"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "Every position through farthest is reachable; an index beyond farthest is an uncrossable gap."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "already at the end and unreachable barriers",
+          "all small arrays agree with graph reachability",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Explicit queue search over individual reachable graph vertices and every legal forward edge.",
+          "alphabet": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "lengths": [
+            1,
+            6
+          ],
+          "enumerated_inputs": 5460
+        },
+        "original_boundaries": "Both singleton value limits; n=10000 with unit jumps, maximum jumps, zeros, a middle barrier before a maximum jump, the repaired bridge, and a maximum first jump.",
+        "separate_stress": {
+          "length": 20000,
+          "cases": "Unit jumps reach the end; a zero at index 19998 blocks it."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0055_jump_game.wzi"
+          ],
+          "exit_code": 0,
+          "output": "formatted 0 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 13,
+          "python_lines": 9,
+          "python_reference": "def can_jump(numbers):\n    farthest = 0\n    for index, distance in enumerate(numbers):\n        if index > farthest:\n            return False\n        farthest = max(farthest, index + distance)\n        if farthest >= len(numbers) - 1:\n            return True\n    return False"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    },
+    {
+      "id": 198,
+      "title": "House Robber",
+      "category": "Dynamic Programming",
+      "file": "problems/lc0198_house_robber.wzi",
+      "source_sha256": "ff062f4c4fc29500d113aff7e050b95b23c06717f05d093dc09765d3a3397e89",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/house-robber/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            100
+          ],
+          "value": [
+            0,
+            400
+          ]
+        },
+        "output": "Maximum sum over subsets with no two consecutive indices."
+      },
+      "candidate": {
+        "functions": [
+          "rob"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "before and best hold optimal nonadjacent sums for prefixes two and one positions before the next house."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single house and adjacency choices",
+          "all small inputs agree with independent subset enumeration",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Enumerate all index subsets; discard masks containing adjacent set bits, then sum each admissible subset.",
+          "alphabet": [
+            0,
+            1,
+            2
+          ],
+          "lengths": [
+            1,
+            6
+          ],
+          "enumerated_inputs": 1092,
+          "additional_seeded_inputs": 16,
+          "seeded_length": 10,
+          "seeded_value_range": [
+            0,
+            400
+          ]
+        },
+        "original_boundaries": "Both singleton amount limits, adjacent and separated maximum houses; n=100 at all 400 and all 0, n=99 at all 400, and only the two distant endpoints nonzero.",
+        "separate_stress": {
+          "lengths": [
+            20000,
+            20001
+          ],
+          "cases": "All 400 returns 4000000 and 4000400 respectively."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0198_house_robber.wzi"
+          ],
+          "exit_code": 0,
+          "output": "formatted 0 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 10,
+          "python_lines": 5,
+          "python_reference": "def rob(houses):\n    before = best = 0\n    for money in houses:\n        before, best = best, max(best, before + money)\n    return best"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    },
+    {
+      "id": 213,
+      "title": "House Robber II",
+      "category": "Dynamic Programming",
+      "file": "problems/lc0213_house_robber_ii.wzi",
+      "source_sha256": "3fb5e5e993ae485e92c49499ba335a4ed07b6cfa287c8369c903cb9f7668be9e",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/house-robber-ii/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            1,
+            100
+          ],
+          "value": [
+            0,
+            1000
+          ],
+          "precondition": "First and last houses are adjacent; a singleton may be selected."
+        },
+        "output": "Maximum sum over a circular sequence without selecting adjacent houses."
+      },
+      "candidate": {
+        "functions": [
+          "rob_interval",
+          "rob_circle"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "For n>1 every legal selection omits the first or last house; two index-bounded linear scans cover those possibilities without allocating slices."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "single house and circular adjacency",
+          "all small inputs agree with circular subset enumeration",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Enumerate all subsets directly, reject consecutive selected indices and the circular endpoint pair, except that a singleton has no distinct neighbor.",
+          "alphabet": [
+            0,
+            1,
+            2
+          ],
+          "lengths": [
+            1,
+            6
+          ],
+          "enumerated_inputs": 1092,
+          "additional_seeded_inputs": 16,
+          "seeded_length": 10,
+          "seeded_value_range": [
+            0,
+            1000
+          ]
+        },
+        "original_boundaries": "Both singleton limits, two and three maximum endpoint choices; n=100 at all 1000 and all 0, n=99 at all 1000, and only the two circular endpoints nonzero.",
+        "separate_stress": {
+          "lengths": [
+            20000,
+            20001
+          ],
+          "cases": "All 1000 returns 10000000 for both lengths."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0213_house_robber_ii.wzi"
+          ],
+          "exit_code": 0,
+          "output": "formatted 0 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 16,
+          "python_lines": 10,
+          "python_reference": "def rob_interval(houses, start, end):\n    before = best = 0\n    for index in range(start, end):\n        before, best = best, max(best, before + houses[index])\n    return best\n\ndef rob_circle(houses):\n    if len(houses) == 1:\n        return houses[0]\n    return max(rob_interval(houses, 0, len(houses) - 1),\n               rob_interval(houses, 1, len(houses)))"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    },
+    {
+      "id": 746,
+      "title": "Min Cost Climbing Stairs",
+      "category": "Dynamic Programming",
+      "file": "problems/lc0746_min_cost_climbing_stairs.wzi",
+      "source_sha256": "d71f2298a7ee384ec65c66624b5711718d0d88e9ebbef25ff20a59886ac44257",
+      "status": "partial",
+      "source": {
+        "url": "https://leetcode.com/problems/min-cost-climbing-stairs/description/",
+        "accessed": "2026-09-05",
+        "kind": "primary-statement-read"
+      },
+      "contract": {
+        "bounds": {
+          "length": [
+            2,
+            1000
+          ],
+          "value": [
+            0,
+            999
+          ],
+          "precondition": "Start at index 0 or 1; pay the departure step to move one or two positions. The top is index n."
+        },
+        "output": "Minimum total paid cost to reach the position immediately after the last step."
+      },
+      "candidate": {
+        "functions": [
+          "min_cost"
+        ],
+        "time": "O(n)",
+        "auxiliary_space": "O(1)",
+        "invariant": "previous and current are minimum arrival costs at the prior two positions; the next arrival pays exactly one departure cost."
+      },
+      "tests": {
+        "blocks": [
+          "primary examples",
+          "minimum length and starting choices",
+          "all small costs agree with shortest weighted paths",
+          "full constraint boundaries",
+          "larger stress beyond the original length bound"
+        ],
+        "primary_examples": true,
+        "small_oracle": {
+          "mechanism": "Dijkstra search with both starting vertices at distance zero, global minimum unsettled selection, and one/two-step edges weighted by their departure cost.",
+          "alphabet": [
+            0,
+            1,
+            2
+          ],
+          "lengths": [
+            2,
+            6
+          ],
+          "enumerated_inputs": 1089,
+          "additional_seeded_inputs": 16,
+          "seeded_length": 20,
+          "seeded_value_range": [
+            0,
+            999
+          ]
+        },
+        "original_boundaries": "n=2 at both cost limits and both free-start choices; n=1000 at all 999 and all 0; n=999 at all 999; two consecutive maximal costs in a zero array force one payment.",
+        "separate_stress": {
+          "length": 20000,
+          "cases": "All 999 returns 9990000; all zero returns 0."
+        }
+      },
+      "verification": {
+        "format": {
+          "command": [
+            "target/release/wzi.exe",
+            "fmt",
+            "evals/leetcode/problems/lc0746_min_cost_climbing_stairs.wzi"
+          ],
+          "exit_code": 0,
+          "output": "formatted 0 of 1 file",
+          "attempts": 1
+        },
+        "check": "not-run",
+        "vm": "not-run",
+        "tree_walk": "not-run",
+        "independent_review": "pending"
+      },
+      "authoring": {
+        "friction": [],
+        "missing_prelude_functions": [],
+        "runtime_verification_iterations": 0,
+        "line_comparison": {
+          "scope": "Only candidate functions; nonblank source lines, including braces. Python is an unexecuted comparable reference sketch, not runtime evidence.",
+          "wizzy_lines": 10,
+          "python_lines": 6,
+          "python_reference": "def min_cost(cost):\n    previous = current = 0\n    for step in range(2, len(cost) + 1):\n        previous, current = current, min(current + cost[step - 1],\n                                         previous + cost[step - 2])\n    return current"
+        },
+        "language_comparison": {
+          "python": "Wizzy uses braces and let/var; Python permits shorter simultaneous state updates. This candidate uses no unavailable collection helper.",
+          "rust": "Readonly List value parameters avoid borrowing annotations in this source while retaining explicit loop and state types at function boundaries.",
+          "go": "The loops and scalar state have similar shape; expression-valued blocks and final expressions replace explicit final returns."
+        }
+      }
+    }
+  ]
+}

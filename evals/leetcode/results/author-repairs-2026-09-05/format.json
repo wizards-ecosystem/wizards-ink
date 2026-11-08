@@ -1,0 +1,14 @@
+{
+  "command": [
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\release\\wzi.exe",
+    "fmt",
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0004_median_of_two_sorted_arrays.wzi",
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0021_merge_two_sorted_lists.wzi",
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0036_valid_sudoku.wzi",
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0208_implement_trie_prefix_tree.wzi",
+    "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0853_car_fleet.wzi"
+  ],
+  "exit": 0,
+  "stdout": "C:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0004_median_of_two_sorted_arrays.wzi\nC:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0021_merge_two_sorted_lists.wzi\nC:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0036_valid_sudoku.wzi\nC:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0208_implement_trie_prefix_tree.wzi\nC:\\Users\\isaac\\Documents\\wizards-ink\\evals\\leetcode\\problems\\lc0853_car_fleet.wzi\nformatted 5 of 5 files\n",
+  "stderr": ""
+}

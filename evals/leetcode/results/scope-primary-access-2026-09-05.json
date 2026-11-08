@@ -1,0 +1,755 @@
+{
+  "accessed": "2026-09-05",
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://leetcode.com/problems/two-sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 2,
+      "url": "https://leetcode.com/problems/add-two-numbers/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 3,
+      "url": "https://leetcode.com/problems/longest-substring-without-repeating-characters/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 4,
+      "url": "https://leetcode.com/problems/median-of-two-sorted-arrays/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 5,
+      "url": "https://leetcode.com/problems/longest-palindromic-substring/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 7,
+      "url": "https://leetcode.com/problems/reverse-integer/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 10,
+      "url": "https://leetcode.com/problems/regular-expression-matching/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 11,
+      "url": "https://leetcode.com/problems/container-with-most-water/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 15,
+      "url": "https://leetcode.com/problems/3sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 17,
+      "url": "https://leetcode.com/problems/letter-combinations-of-a-phone-number/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 19,
+      "url": "https://leetcode.com/problems/remove-nth-node-from-end-of-list/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 20,
+      "url": "https://leetcode.com/problems/valid-parentheses/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 21,
+      "url": "https://leetcode.com/problems/merge-two-sorted-lists/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 22,
+      "url": "https://leetcode.com/problems/generate-parentheses/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 23,
+      "url": "https://leetcode.com/problems/merge-k-sorted-lists/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 25,
+      "url": "https://leetcode.com/problems/reverse-nodes-in-k-group/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 33,
+      "url": "https://leetcode.com/problems/search-in-rotated-sorted-array/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 36,
+      "url": "https://leetcode.com/problems/valid-sudoku/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 39,
+      "url": "https://leetcode.com/problems/combination-sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 40,
+      "url": "https://leetcode.com/problems/combination-sum-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 42,
+      "url": "https://leetcode.com/problems/trapping-rain-water/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 43,
+      "url": "https://leetcode.com/problems/multiply-strings/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 45,
+      "url": "https://leetcode.com/problems/jump-game-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 46,
+      "url": "https://leetcode.com/problems/permutations/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 48,
+      "url": "https://leetcode.com/problems/rotate-image/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 49,
+      "url": "https://leetcode.com/problems/group-anagrams/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 50,
+      "url": "https://leetcode.com/problems/powx-n/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 51,
+      "url": "https://leetcode.com/problems/n-queens/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 53,
+      "url": "https://leetcode.com/problems/maximum-subarray/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 54,
+      "url": "https://leetcode.com/problems/spiral-matrix/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 55,
+      "url": "https://leetcode.com/problems/jump-game/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 56,
+      "url": "https://leetcode.com/problems/merge-intervals/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 57,
+      "url": "https://leetcode.com/problems/insert-interval/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 62,
+      "url": "https://leetcode.com/problems/unique-paths/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 66,
+      "url": "https://leetcode.com/problems/plus-one/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 70,
+      "url": "https://leetcode.com/problems/climbing-stairs/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 72,
+      "url": "https://leetcode.com/problems/edit-distance/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 73,
+      "url": "https://leetcode.com/problems/set-matrix-zeroes/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 74,
+      "url": "https://leetcode.com/problems/search-a-2d-matrix/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 76,
+      "url": "https://leetcode.com/problems/minimum-window-substring/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 78,
+      "url": "https://leetcode.com/problems/subsets/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 79,
+      "url": "https://leetcode.com/problems/word-search/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 84,
+      "url": "https://leetcode.com/problems/largest-rectangle-in-histogram/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 90,
+      "url": "https://leetcode.com/problems/subsets-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 91,
+      "url": "https://leetcode.com/problems/decode-ways/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 97,
+      "url": "https://leetcode.com/problems/interleaving-string/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 98,
+      "url": "https://leetcode.com/problems/validate-binary-search-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 100,
+      "url": "https://leetcode.com/problems/same-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 102,
+      "url": "https://leetcode.com/problems/binary-tree-level-order-traversal/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 104,
+      "url": "https://leetcode.com/problems/maximum-depth-of-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 105,
+      "url": "https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 110,
+      "url": "https://leetcode.com/problems/balanced-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 115,
+      "url": "https://leetcode.com/problems/distinct-subsequences/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 121,
+      "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 124,
+      "url": "https://leetcode.com/problems/binary-tree-maximum-path-sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 125,
+      "url": "https://leetcode.com/problems/valid-palindrome/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 127,
+      "url": "https://leetcode.com/problems/word-ladder/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 128,
+      "url": "https://leetcode.com/problems/longest-consecutive-sequence/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 130,
+      "url": "https://leetcode.com/problems/surrounded-regions/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 131,
+      "url": "https://leetcode.com/problems/palindrome-partitioning/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 133,
+      "url": "https://leetcode.com/problems/clone-graph/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 134,
+      "url": "https://leetcode.com/problems/gas-station/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 136,
+      "url": "https://leetcode.com/problems/single-number/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 138,
+      "url": "https://leetcode.com/problems/copy-list-with-random-pointer/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 139,
+      "url": "https://leetcode.com/problems/word-break/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 141,
+      "url": "https://leetcode.com/problems/linked-list-cycle/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 143,
+      "url": "https://leetcode.com/problems/reorder-list/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 146,
+      "url": "https://leetcode.com/problems/lru-cache/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 150,
+      "url": "https://leetcode.com/problems/evaluate-reverse-polish-notation/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 152,
+      "url": "https://leetcode.com/problems/maximum-product-subarray/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 153,
+      "url": "https://leetcode.com/problems/find-minimum-in-rotated-sorted-array/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 155,
+      "url": "https://leetcode.com/problems/min-stack/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 167,
+      "url": "https://leetcode.com/problems/two-sum-ii-input-array-is-sorted/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 190,
+      "url": "https://leetcode.com/problems/reverse-bits/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 191,
+      "url": "https://leetcode.com/problems/number-of-1-bits/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 198,
+      "url": "https://leetcode.com/problems/house-robber/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 199,
+      "url": "https://leetcode.com/problems/binary-tree-right-side-view/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 200,
+      "url": "https://leetcode.com/problems/number-of-islands/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 202,
+      "url": "https://leetcode.com/problems/happy-number/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 206,
+      "url": "https://leetcode.com/problems/reverse-linked-list/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 207,
+      "url": "https://leetcode.com/problems/course-schedule/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 208,
+      "url": "https://leetcode.com/problems/implement-trie-prefix-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 210,
+      "url": "https://leetcode.com/problems/course-schedule-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 211,
+      "url": "https://leetcode.com/problems/design-add-and-search-words-data-structure/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 212,
+      "url": "https://leetcode.com/problems/word-search-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 213,
+      "url": "https://leetcode.com/problems/house-robber-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 215,
+      "url": "https://leetcode.com/problems/kth-largest-element-in-an-array/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 217,
+      "url": "https://leetcode.com/problems/contains-duplicate/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 226,
+      "url": "https://leetcode.com/problems/invert-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 230,
+      "url": "https://leetcode.com/problems/kth-smallest-element-in-a-bst/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 235,
+      "url": "https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-search-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 238,
+      "url": "https://leetcode.com/problems/product-of-array-except-self/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 239,
+      "url": "https://leetcode.com/problems/sliding-window-maximum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 242,
+      "url": "https://leetcode.com/problems/valid-anagram/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 252,
+      "url": "https://leetcode.com/problems/meeting-rooms/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 253,
+      "url": "https://leetcode.com/problems/meeting-rooms-ii/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 261,
+      "url": "https://leetcode.com/problems/graph-valid-tree/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 268,
+      "url": "https://leetcode.com/problems/missing-number/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 269,
+      "url": "https://leetcode.com/problems/alien-dictionary/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 271,
+      "url": "https://leetcode.com/problems/encode-and-decode-strings/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 286,
+      "url": "https://leetcode.com/problems/walls-and-gates/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 287,
+      "url": "https://leetcode.com/problems/find-the-duplicate-number/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 295,
+      "url": "https://leetcode.com/problems/find-median-from-data-stream/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 297,
+      "url": "https://leetcode.com/problems/serialize-and-deserialize-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 300,
+      "url": "https://leetcode.com/problems/longest-increasing-subsequence/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 309,
+      "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock-with-cooldown/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 312,
+      "url": "https://leetcode.com/problems/burst-balloons/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 322,
+      "url": "https://leetcode.com/problems/coin-change/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 323,
+      "url": "https://leetcode.com/problems/number-of-connected-components-in-an-undirected-graph/description/",
+      "status": "premium-statement-unavailable"
+    },
+    {
+      "id": 329,
+      "url": "https://leetcode.com/problems/longest-increasing-path-in-a-matrix/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 332,
+      "url": "https://leetcode.com/problems/reconstruct-itinerary/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 338,
+      "url": "https://leetcode.com/problems/counting-bits/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 347,
+      "url": "https://leetcode.com/problems/top-k-frequent-elements/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 355,
+      "url": "https://leetcode.com/problems/design-twitter/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 371,
+      "url": "https://leetcode.com/problems/sum-of-two-integers/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 416,
+      "url": "https://leetcode.com/problems/partition-equal-subset-sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 417,
+      "url": "https://leetcode.com/problems/pacific-atlantic-water-flow/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 424,
+      "url": "https://leetcode.com/problems/longest-repeating-character-replacement/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 435,
+      "url": "https://leetcode.com/problems/non-overlapping-intervals/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 494,
+      "url": "https://leetcode.com/problems/target-sum/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 518,
+      "url": "https://leetcode.com/problems/coin-change-ii/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 543,
+      "url": "https://leetcode.com/problems/diameter-of-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 567,
+      "url": "https://leetcode.com/problems/permutation-in-string/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 572,
+      "url": "https://leetcode.com/problems/subtree-of-another-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 621,
+      "url": "https://leetcode.com/problems/task-scheduler/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 647,
+      "url": "https://leetcode.com/problems/palindromic-substrings/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 678,
+      "url": "https://leetcode.com/problems/valid-parenthesis-string/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 684,
+      "url": "https://leetcode.com/problems/redundant-connection/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 695,
+      "url": "https://leetcode.com/problems/max-area-of-island/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 703,
+      "url": "https://leetcode.com/problems/kth-largest-element-in-a-stream/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 704,
+      "url": "https://leetcode.com/problems/binary-search/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 739,
+      "url": "https://leetcode.com/problems/daily-temperatures/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 743,
+      "url": "https://leetcode.com/problems/network-delay-time/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 746,
+      "url": "https://leetcode.com/problems/min-cost-climbing-stairs/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 763,
+      "url": "https://leetcode.com/problems/partition-labels/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 778,
+      "url": "https://leetcode.com/problems/swim-in-rising-water/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 787,
+      "url": "https://leetcode.com/problems/cheapest-flights-within-k-stops/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 846,
+      "url": "https://leetcode.com/problems/hand-of-straights/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 853,
+      "url": "https://leetcode.com/problems/car-fleet/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 875,
+      "url": "https://leetcode.com/problems/koko-eating-bananas/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 973,
+      "url": "https://leetcode.com/problems/k-closest-points-to-origin/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 981,
+      "url": "https://leetcode.com/problems/time-based-key-value-store/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 994,
+      "url": "https://leetcode.com/problems/rotting-oranges/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1046,
+      "url": "https://leetcode.com/problems/last-stone-weight/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1143,
+      "url": "https://leetcode.com/problems/longest-common-subsequence/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1448,
+      "url": "https://leetcode.com/problems/count-good-nodes-in-binary-tree/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1584,
+      "url": "https://leetcode.com/problems/min-cost-to-connect-all-points/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1851,
+      "url": "https://leetcode.com/problems/minimum-interval-to-include-each-query/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 1899,
+      "url": "https://leetcode.com/problems/merge-triplets-to-form-target-triplet/description/",
+      "status": "primary-statement-read"
+    },
+    {
+      "id": 2013,
+      "url": "https://leetcode.com/problems/detect-squares/description/",
+      "status": "primary-statement-read"
+    }
+  ]
+}

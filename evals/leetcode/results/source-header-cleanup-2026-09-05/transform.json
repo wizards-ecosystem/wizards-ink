@@ -1,0 +1,1262 @@
+{
+  "tag": "WZAUDIT",
+  "schema": 1,
+  "kind": "source-header-only-transformation",
+  "date": "2026-09-05",
+  "source_files": 72,
+  "script": "transform.py",
+  "script_sha256": "358e7160d0a928b22a2e73884ada0dc57c78b9c86cc466528ec5126b1a7265a7",
+  "replacement": "// Verification: source-bound records are retained in ../results/.",
+  "catalog": {
+    "file": "problems/catalog.json",
+    "entries": 150,
+    "before_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
+    "after_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
+    "bytes_unchanged": true
+  },
+  "verification": {
+    "source_execution": "not-run",
+    "formatting": "not-run",
+    "compiler_or_harness_execution": "not-run",
+    "independent_review": "pending",
+    "execution_pass_credit": 0,
+    "independent_review_credit": 0
+  },
+  "limits": [
+    "This record proves only the specified source-header byte transformation.",
+    "Every prior source is archived exactly; old reviews and runs remain immutable.",
+    "Prior source hashes no longer match these files. This transform confers no review or runtime credit.",
+    "All bytes outside the replaced Status lines and the five added Gap lines remain identical."
+  ],
+  "records": [
+    {
+      "id": 1,
+      "file": "problems/lc0001_two_sum.wzi",
+      "archive": "before/lc0001_two_sum.wzi",
+      "before_sha256": "9a0d030e6cfe0ab335ed70f5a51fb32c1ed77dad862f27ff7498da901eb1e392",
+      "after_sha256": "7a817bfd9558af04446755cf5acde3e01e3ccfefbdadeeb01c778812524384cc",
+      "before_bytes": 2127,
+      "after_bytes": 2178,
+      "removed_line_number": 7,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2111,
+      "remaining_file_sha256": "b8441a0b17a6c1660b5a3b8c0f0d07c138ebb544a2c3680fbcdc6b9d592ee3ae"
+    },
+    {
+      "id": 3,
+      "file": "problems/lc0003_longest_substring_without_repeating_characters.wzi",
+      "archive": "before/lc0003_longest_substring_without_repeating_characters.wzi",
+      "before_sha256": "12a6c5f01109b84ba365f1546fcce3d347a8194de3943baabe28aac03bd5cfef",
+      "after_sha256": "90cb10463919ad81aea5e614126ba0ef193cb32f752e5cd794fa6efe648084a8",
+      "before_bytes": 2471,
+      "after_bytes": 2522,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2455,
+      "remaining_file_sha256": "7e38d455ef90cb0e2f2b76037c829afa4262887b497093db2096b2c5a235038e"
+    },
+    {
+      "id": 4,
+      "file": "problems/lc0004_median_of_two_sorted_arrays.wzi",
+      "archive": "before/lc0004_median_of_two_sorted_arrays.wzi",
+      "before_sha256": "c575afbbae58a5861027749c2928a349391593cec37a50b8a950433dcae09922",
+      "after_sha256": "a61f23153c7bc70ce2d4d0ca341f8c298b6af506391a70a1caf02968a09af55f",
+      "before_bytes": 5461,
+      "after_bytes": 5459,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pending verification after an author control-flow repair.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5392,
+      "remaining_file_sha256": "2e579dc48ad7fe8d4debf4e5cf04babebf6dd9f57475078fb217e1610c9ed207"
+    },
+    {
+      "id": 11,
+      "file": "problems/lc0011_container_with_most_water.wzi",
+      "archive": "before/lc0011_container_with_most_water.wzi",
+      "before_sha256": "92da6fb69dacdb837cd8bea3c4dc520c9b1c6726be805aa1d8fa79e27f6222e7",
+      "after_sha256": "d51101c98156ed8ae4f23d9b83d6df2cf4220015626a9c3286ea60196122ae5b",
+      "before_bytes": 3072,
+      "after_bytes": 3072,
+      "removed_line_number": 7,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3005,
+      "remaining_file_sha256": "46f805c09e929763b69a0405ca54d3063319026855d808ddc9ce945df6094825"
+    },
+    {
+      "id": 15,
+      "file": "problems/lc0015_three_sum.wzi",
+      "archive": "before/lc0015_three_sum.wzi",
+      "before_sha256": "636f396095277515d216ac2c9040d0135d81055a15401c513cf57de98d9dc563",
+      "after_sha256": "4cc9545e3e37c87194deaf85c817837005c34a7f9fb0f4fee5b656b0a74dc374",
+      "before_bytes": 3585,
+      "after_bytes": 3636,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3569,
+      "remaining_file_sha256": "fc34d2a5475f90ca6a662dc4c91974cff91897bc48dc5cffe22339d7da42dafa"
+    },
+    {
+      "id": 20,
+      "file": "problems/lc0020_valid_parentheses.wzi",
+      "archive": "before/lc0020_valid_parentheses.wzi",
+      "before_sha256": "372c959d5ca7d3782e9fa703f6e17461bded2d0256092199982130d0e9c4cd06",
+      "after_sha256": "13225700f5f722748d0bd1aaaa2d08ff10637d34a904f718daadee778fca37d2",
+      "before_bytes": 2598,
+      "after_bytes": 2649,
+      "removed_line_number": 7,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2582,
+      "remaining_file_sha256": "f9805e3834eeef30f40203cfc903562c10361e5b5ec0ec1e6725b8fee88ae006"
+    },
+    {
+      "id": 21,
+      "file": "problems/lc0021_merge_two_sorted_lists.wzi",
+      "archive": "before/lc0021_merge_two_sorted_lists.wzi",
+      "before_sha256": "54ce380285e5d5876d8895a2eeaecfaee1e5cb1b7d11b253c140dab746573779",
+      "after_sha256": "f7e259e3cac649eba903cac68b858ae41da0e9cba6fd7fad7820bd8ab1653dc5",
+      "before_bytes": 6277,
+      "after_bytes": 6309,
+      "removed_line_number": 9,
+      "removed_line": "// Status: static review complete; current runtime pending, original node splicing unverified.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n",
+        "// Gap: original node-splicing behavior remains unverified.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 6182,
+      "remaining_file_sha256": "189c5c96a909d9ec444f9db4fdd2b9030fe2dd6e6a5cc83c9a37b7e85863793f"
+    },
+    {
+      "id": 22,
+      "file": "problems/lc0022_generate_parentheses.wzi",
+      "archive": "before/lc0022_generate_parentheses.wzi",
+      "before_sha256": "0545f8f84cb098267af03ee7ce5cd2f4bbe2b5e830ddc93ed833a2b7b2a7632d",
+      "after_sha256": "fb81360b7af889ad22bd6428365c62eaea0f075c43ef5432e2aa883463ca88de",
+      "before_bytes": 4081,
+      "after_bytes": 4081,
+      "removed_line_number": 9,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4014,
+      "remaining_file_sha256": "64ab0b9191bf876829d18e1d1a00f0c8f52b65dadd69b1541e6a53e8387c5752"
+    },
+    {
+      "id": 23,
+      "file": "problems/lc0023_merge_k_sorted_lists.wzi",
+      "archive": "before/lc0023_merge_k_sorted_lists.wzi",
+      "before_sha256": "fe4c313cfab6f0d333dedd41008b54a8e98314ee42801494cbd7ffe861411cfc",
+      "after_sha256": "e57e59d825ef1d0adf2bc1f18220699c3e42df590abb3acac7e300ad16880a14",
+      "before_bytes": 4439,
+      "after_bytes": 4446,
+      "removed_line_number": 3,
+      "removed_line": "// Status: static review complete; current runtime pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4379,
+      "remaining_file_sha256": "233e3e904d27f7c44d31fb759ec3d98b9073898870b484f22acd03422fd644d4"
+    },
+    {
+      "id": 33,
+      "file": "problems/lc0033_search_in_rotated_sorted_array.wzi",
+      "archive": "before/lc0033_search_in_rotated_sorted_array.wzi",
+      "before_sha256": "74c636052dd635c15076321390f3c58b7cca3545e939251db04f41008fbd590e",
+      "after_sha256": "620fb9d496a97f6774dc1f3c5932f98371397c0ddce48e4613bd26af82ddc0a3",
+      "before_bytes": 2876,
+      "after_bytes": 2876,
+      "removed_line_number": 7,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2809,
+      "remaining_file_sha256": "5732a04384f37d958d72fd0f07d5a8448cc076f14a600a1f5774e146b19dfe2e"
+    },
+    {
+      "id": 36,
+      "file": "problems/lc0036_valid_sudoku.wzi",
+      "archive": "before/lc0036_valid_sudoku.wzi",
+      "before_sha256": "a0879040832afdbb916b31f8ef8005f37d37a2b9a9b0a02c341a7234f7da77da",
+      "after_sha256": "e61acee4cefcc11c4dc1d49e870412ccca0dd2cec361fb1fee7242b31aed6d77",
+      "before_bytes": 7314,
+      "after_bytes": 7306,
+      "removed_line_number": 10,
+      "removed_line": "// Status: partial; the independently corrected tests have not been rerun.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 7239,
+      "remaining_file_sha256": "0236be9db138de33cc5cc02928175b61b8f2f99517976731d01efcf3581c8b09"
+    },
+    {
+      "id": 42,
+      "file": "problems/lc0042_trapping_rain_water.wzi",
+      "archive": "before/lc0042_trapping_rain_water.wzi",
+      "before_sha256": "30959e8eeec780fcde8b36b17764be816a9d6b979f3a4e64758fd0bfa70c3936",
+      "after_sha256": "440ea94b607da353adff2bfd781cd5e1e5691a6ce847727d170e2505c58cf80b",
+      "before_bytes": 2980,
+      "after_bytes": 2980,
+      "removed_line_number": 7,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2913,
+      "remaining_file_sha256": "4fed825e98c46f17de401893620ea8d31bad476aba16797a7d87fc41622b7fb2"
+    },
+    {
+      "id": 45,
+      "file": "problems/lc0045_jump_game_ii.wzi",
+      "archive": "before/lc0045_jump_game_ii.wzi",
+      "before_sha256": "3e34762db810dd0998c5864af5626176a1e9fd4e44034ae9dd6736b49ab53694",
+      "after_sha256": "d2c156ee509979528b6a7b3beacf3523be0c1e7e4ea4e94d954479adb88d3024",
+      "before_bytes": 2859,
+      "after_bytes": 2842,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2775,
+      "remaining_file_sha256": "11de87e701e0c42e19dac334085192ce18569823196159de2a602b2d7481e412"
+    },
+    {
+      "id": 48,
+      "file": "problems/lc0048_rotate_image.wzi",
+      "archive": "before/lc0048_rotate_image.wzi",
+      "before_sha256": "0e4928f71f5427cf5341c5e2506af6ba4a370622029b0c4428d8d620efcdcfa7",
+      "after_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+      "before_bytes": 3684,
+      "after_bytes": 3735,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3668,
+      "remaining_file_sha256": "7af8b86aa5e9dbc6818815a1e0dc72c3a43ba92592646fb38cc25fa63113f945"
+    },
+    {
+      "id": 49,
+      "file": "problems/lc0049_group_anagrams.wzi",
+      "archive": "before/lc0049_group_anagrams.wzi",
+      "before_sha256": "bac228071966d9f143ed5bfe76bcb043e5cacb8e87ea84de03fbd55a3e50ff7f",
+      "after_sha256": "27d19c35e1fc5e8b20ea04957f2778deba68d9ccd6b862fa045e4b53b57f4e18",
+      "before_bytes": 4296,
+      "after_bytes": 4296,
+      "removed_line_number": 9,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4229,
+      "remaining_file_sha256": "e347f6082e7cb83a766ebfb042516a004b65b73b85eb6e4560ece7af9c15a5b4"
+    },
+    {
+      "id": 51,
+      "file": "problems/lc0051_n_queens.wzi",
+      "archive": "before/lc0051_n_queens.wzi",
+      "before_sha256": "3a13a6b5b5bca92483068d4b4b3016d6e03e94e817c1817657acecacdcf1cb16",
+      "after_sha256": "d8683987ff78dcdd4df21dcf8d997e5b238834c0b202f5fe2300d732ed069e31",
+      "before_bytes": 5092,
+      "after_bytes": 5143,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5076,
+      "remaining_file_sha256": "c318dcbafc5be7852e93d072ebf0821d41cd0d0100e448bf56648511cc903b67"
+    },
+    {
+      "id": 53,
+      "file": "problems/lc0053_maximum_subarray.wzi",
+      "archive": "before/lc0053_maximum_subarray.wzi",
+      "before_sha256": "49b9078ecf825a5e0877ee256033f99005fc564da0503ca17f95047d7c737137",
+      "after_sha256": "a2451f16c68a69b02ef0525598b44edf96e1f3a821bb8655fecc1b462f692881",
+      "before_bytes": 2863,
+      "after_bytes": 2846,
+      "removed_line_number": 5,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2779,
+      "remaining_file_sha256": "cdf1c8959e419872010931d27325829357334b10681e52388fba9a4d6ae4247a"
+    },
+    {
+      "id": 54,
+      "file": "problems/lc0054_spiral_matrix.wzi",
+      "archive": "before/lc0054_spiral_matrix.wzi",
+      "before_sha256": "dfc33b3f5fb45f796e36c2cf4e1a569f49492b5cf6e21af6fe5151e8e025c350",
+      "after_sha256": "8792b4acd23278fc006c57f66cea5455299584b1402a2483717eb38a029802d3",
+      "before_bytes": 3609,
+      "after_bytes": 3602,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3535,
+      "remaining_file_sha256": "b46f384c3112e5c82f57a386878f4f8c18824b0884ef0d02ea028cd21c508352"
+    },
+    {
+      "id": 55,
+      "file": "problems/lc0055_jump_game.wzi",
+      "archive": "before/lc0055_jump_game.wzi",
+      "before_sha256": "3bb5770cb1147a04cd27ef4fd77a5f7f00663a03f03a29864391eff72e4522a9",
+      "after_sha256": "0275ff549da5e3f4621e910a4c72c4e62b14eeecb547a64382218f325abc9c69",
+      "before_bytes": 2695,
+      "after_bytes": 2678,
+      "removed_line_number": 5,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2611,
+      "remaining_file_sha256": "270752b62931cdfe6a8ed5d9ba38a350e09065e44debc315e8e198c9bf3c433d"
+    },
+    {
+      "id": 56,
+      "file": "problems/lc0056_merge_intervals.wzi",
+      "archive": "before/lc0056_merge_intervals.wzi",
+      "before_sha256": "5a6557ae25b3c5865a14b88d4aaee2043e1fc25de8e9ce151b328f83428cdb91",
+      "after_sha256": "9d5922720dfb2243ffdd2a22ed4f06c1c9eb3f6c91cff1a90afe49ae9835d909",
+      "before_bytes": 4340,
+      "after_bytes": 4340,
+      "removed_line_number": 3,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4273,
+      "remaining_file_sha256": "115bbb8b7be43a43b6f02ba3eb216f26408c86d89633884937326a041b336dde"
+    },
+    {
+      "id": 57,
+      "file": "problems/lc0057_insert_interval.wzi",
+      "archive": "before/lc0057_insert_interval.wzi",
+      "before_sha256": "00b22467cb16dd762d23fd1ec254c935624e329ee4aa918aabbfe4032e065f9b",
+      "after_sha256": "5eda6cf703edbc7c8975178073485785ef05f0905076e5ee78afda1c8c9877e3",
+      "before_bytes": 4311,
+      "after_bytes": 4304,
+      "removed_line_number": 7,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4237,
+      "remaining_file_sha256": "903dc131370d8746e1fbe8c1c25602a43739a479d9e1148523002247769dc73b"
+    },
+    {
+      "id": 62,
+      "file": "problems/lc0062_unique_paths.wzi",
+      "archive": "before/lc0062_unique_paths.wzi",
+      "before_sha256": "aaa2c7a3f480a551e417079c54e7f6fd5869941f1ac4de8f4241aed9e83b0129",
+      "after_sha256": "90d369158eeb447eb187938e303bcb500d8b191e1c668644b816486f4c2b020f",
+      "before_bytes": 2525,
+      "after_bytes": 2518,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2451,
+      "remaining_file_sha256": "91a159773f070d250f1dd4d8768c293970a705592f8609a7bfa42b44b175a451"
+    },
+    {
+      "id": 66,
+      "file": "problems/lc0066_plus_one.wzi",
+      "archive": "before/lc0066_plus_one.wzi",
+      "before_sha256": "80834160421435675cabf2811671b00f32f55d6bf89820e00d323aed185d733b",
+      "after_sha256": "427aab52ace804b2638671eb218465a3d0f6da9cef92c579620ce8899dfbb97c",
+      "before_bytes": 2572,
+      "after_bytes": 2565,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2498,
+      "remaining_file_sha256": "4f03f654b635765b85935ef0a4a791dcc8419f6a8056366b68a9b98a2138867b"
+    },
+    {
+      "id": 70,
+      "file": "problems/lc0070_climbing_stairs.wzi",
+      "archive": "before/lc0070_climbing_stairs.wzi",
+      "before_sha256": "bc8f7b2a5fbfa68f6b5ef919c0469a5f8745c697dc7ccd09e56fa059ea9a9ad8",
+      "after_sha256": "1b8303ffa28b24428322d3720aa5a745e93f85963011160f4ec67c5226d0de6e",
+      "before_bytes": 2115,
+      "after_bytes": 2108,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2041,
+      "remaining_file_sha256": "3f16a9af65b431aa31c5054c5c6903121017634d2c362bd15701c5e12296f4ab"
+    },
+    {
+      "id": 72,
+      "file": "problems/lc0072_edit_distance.wzi",
+      "archive": "before/lc0072_edit_distance.wzi",
+      "before_sha256": "f73debd794896c4f6211c5411aeb47fa8dc290387782a72deb1d3d3c25cb8c3b",
+      "after_sha256": "23faabb63229b345bdc89bd24f233fe17241af7e7218ceb91c70b270943ea34e",
+      "before_bytes": 4078,
+      "after_bytes": 4071,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4004,
+      "remaining_file_sha256": "c5f387dfd457c34ac9ac088652327501898a9db38211b739741ebc3006a53bcb"
+    },
+    {
+      "id": 73,
+      "file": "problems/lc0073_set_matrix_zeroes.wzi",
+      "archive": "before/lc0073_set_matrix_zeroes.wzi",
+      "before_sha256": "d74e5020fc29fc4c1ef1b20d5600837dbceb59f36ccdb3bb4b66b7767f8150f1",
+      "after_sha256": "c9ab368a22e17964012cf0ff85e4345d9859c2c91fc849cd62bb757c512afea2",
+      "before_bytes": 4330,
+      "after_bytes": 4323,
+      "removed_line_number": 7,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4256,
+      "remaining_file_sha256": "dcf5f0f69f5aaa20905de8174289092b1d04bf64ee5ca6a6bc007a6d680da807"
+    },
+    {
+      "id": 74,
+      "file": "problems/lc0074_search_a_two_d_matrix.wzi",
+      "archive": "before/lc0074_search_a_two_d_matrix.wzi",
+      "before_sha256": "73b4620177910b8162184428a4d2f24f67f0e723b51105845c4c2efbad50129c",
+      "after_sha256": "601256afd70acd1e1b00cc556ffde8fd61a6f64e2ff4d245458ea6e6298f3371",
+      "before_bytes": 4424,
+      "after_bytes": 4424,
+      "removed_line_number": 11,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4357,
+      "remaining_file_sha256": "ee63a36a35293e0a73f4ec6deb98a6bec0217f8d779d1845d7189ffcc111eb2a"
+    },
+    {
+      "id": 76,
+      "file": "problems/lc0076_minimum_window_substring.wzi",
+      "archive": "before/lc0076_minimum_window_substring.wzi",
+      "before_sha256": "d54fa2f0e57b84420c4edade8b7145e4a2cd6a51bdefa30b654f5b89bfe36ffa",
+      "after_sha256": "155a02771662d39bf675aa11b22e608e0ae3d825d16e414417fe8421dd8c9dc9",
+      "before_bytes": 3136,
+      "after_bytes": 3187,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3120,
+      "remaining_file_sha256": "e841b658df24ab72d42001b471f351f1c79cde1b11a95b9c0d0cd60ce2a43e42"
+    },
+    {
+      "id": 78,
+      "file": "problems/lc0078_subsets.wzi",
+      "archive": "before/lc0078_subsets.wzi",
+      "before_sha256": "1d05eaab2f9d4198225f3d86723a4c736092658994209f4e5cab4b85a07848bd",
+      "after_sha256": "eee30cf924cb71634c15b91fb0e02b05aaa75f178fdde88ba4558676bdb489f6",
+      "before_bytes": 4981,
+      "after_bytes": 4981,
+      "removed_line_number": 3,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4914,
+      "remaining_file_sha256": "9285afd588fd1dd67747eb7922b6d4ee9cf1fe3e81f6f8f308c430cf1cab19f0"
+    },
+    {
+      "id": 84,
+      "file": "problems/lc0084_largest_rectangle_in_histogram.wzi",
+      "archive": "before/lc0084_largest_rectangle_in_histogram.wzi",
+      "before_sha256": "14eca7bfbd7a5f782feb9162f6f1246bec88325f88ac13ad64d99422e36ba0b6",
+      "after_sha256": "a8600001c28d5c618b0aca4ace092bdc1e077e1ebcd613162efb9ce228605013",
+      "before_bytes": 3746,
+      "after_bytes": 3797,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3730,
+      "remaining_file_sha256": "2533342c9d21814b1a49caf17e2bbe777f2ab91b6dadc165552d1c9f66e03b7f"
+    },
+    {
+      "id": 90,
+      "file": "problems/lc0090_subsets_ii.wzi",
+      "archive": "before/lc0090_subsets_ii.wzi",
+      "before_sha256": "47481ab8ec40a4af35cb021d3833f9a4ddf13bccb469e696f5e609f9010d8245",
+      "after_sha256": "3f6a9416ecf2698929d23beacb490393b95f68c5b25bea3bee55840bce230ce7",
+      "before_bytes": 3808,
+      "after_bytes": 3801,
+      "removed_line_number": 7,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3734,
+      "remaining_file_sha256": "6b958b0df51989e9e5240cb15677bab17d6a1b84ce8e263c1d90a801672fd7ce"
+    },
+    {
+      "id": 98,
+      "file": "problems/lc0098_validate_binary_search_tree.wzi",
+      "archive": "before/lc0098_validate_binary_search_tree.wzi",
+      "before_sha256": "326b107341ef4ee46e11a8b8ca6eae1e2f2c823cf2c2d4ecdc981d6f3ae035f0",
+      "after_sha256": "d35526e9d57da24cda396efb0a46136f3fac71295535f79d5118ff69f725325f",
+      "before_bytes": 4195,
+      "after_bytes": 4222,
+      "removed_line_number": 9,
+      "removed_line": "// Status: static review complete; current runtime pending, 10000-node chain coverage missing.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n",
+        "// Gap: required 10000-node chain coverage is missing.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4100,
+      "remaining_file_sha256": "69cbed4827b886dd83ba51a0cfc6e804dd06904dfb1cdcc5f4a628cb345bc21c"
+    },
+    {
+      "id": 102,
+      "file": "problems/lc0102_binary_tree_level_order_traversal.wzi",
+      "archive": "before/lc0102_binary_tree_level_order_traversal.wzi",
+      "before_sha256": "75fe92bab911049e92b30ac9ffbe541245df739d314e755bb6f1367d405ad528",
+      "after_sha256": "015790514e2831b6bc4588110c45cc16e9c32b0b5f8a4f22f2e7b7eb05b44bbc",
+      "before_bytes": 4367,
+      "after_bytes": 4374,
+      "removed_line_number": 3,
+      "removed_line": "// Status: static review complete; current runtime pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4307,
+      "remaining_file_sha256": "4d84b026d05d2475836aceec31d2f36768d31f3b813b1ff951b07c3cf811c0e9"
+    },
+    {
+      "id": 104,
+      "file": "problems/lc0104_maximum_depth_of_binary_tree.wzi",
+      "archive": "before/lc0104_maximum_depth_of_binary_tree.wzi",
+      "before_sha256": "ce4926fe8deebc6e852967a3f2fa19a9d36f90d2f7441defdb7b3dcf8c65a927",
+      "after_sha256": "6de99578642ecc6d2430cc5085d0111d760ced8ab8241b2e1efa4542a5334bb4",
+      "before_bytes": 6174,
+      "after_bytes": 6229,
+      "removed_line_number": 3,
+      "removed_line": "// Status: partial (the primary recursive solution omits the full-depth assertion)\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n",
+        "// Gap: the primary recursive solution omits the full-depth assertion.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 6091,
+      "remaining_file_sha256": "a4ec40bf879b55aedfc23663a557ea33ca5cc4d74365377096762cc867e9cc2e"
+    },
+    {
+      "id": 121,
+      "file": "problems/lc0121_best_time_to_buy_and_sell_stock.wzi",
+      "archive": "before/lc0121_best_time_to_buy_and_sell_stock.wzi",
+      "before_sha256": "cc6d095832ab0dcf44449a4360218e48d66576d1aa2251b501fb5ae9a120c51d",
+      "after_sha256": "44be8689c1ec57130a64943376e4a58c942a3d4830ff98d6c54194795aaedf46",
+      "before_bytes": 2862,
+      "after_bytes": 2862,
+      "removed_line_number": 9,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2795,
+      "remaining_file_sha256": "4964afc66a3d52418069146dcc73e2862874fd2549331623958b515446b3482b"
+    },
+    {
+      "id": 125,
+      "file": "problems/lc0125_valid_palindrome.wzi",
+      "archive": "before/lc0125_valid_palindrome.wzi",
+      "before_sha256": "50252bce6928b0d7369346158ab66d05ace7ec9a3269d779fc3bf05c011263cd",
+      "after_sha256": "bae6ca586ed1f14e4d170cab6e3c62413b67b9dbfc8fa42001244f013ad9e9e1",
+      "before_bytes": 3754,
+      "after_bytes": 3754,
+      "removed_line_number": 9,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3687,
+      "remaining_file_sha256": "cc200febdee350909313b872806a28d4d9aa3953f4eda7e71729be58f12c04dc"
+    },
+    {
+      "id": 128,
+      "file": "problems/lc0128_longest_consecutive_sequence.wzi",
+      "archive": "before/lc0128_longest_consecutive_sequence.wzi",
+      "before_sha256": "8a32bc6a4f3e7785ad433183edae518314fb5760e5fe5c7d22b052dbb82aa846",
+      "after_sha256": "e3adad7258d13ed336d7bedd8fa4054bd43d5bfd143fb412a2489a9bfc3fc8d0",
+      "before_bytes": 3737,
+      "after_bytes": 3737,
+      "removed_line_number": 10,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3670,
+      "remaining_file_sha256": "af2ae97648cbaebd41a3f12c6c86571a8ea1e1ce68aa5a8a572de825a07976ef"
+    },
+    {
+      "id": 134,
+      "file": "problems/lc0134_gas_station.wzi",
+      "archive": "before/lc0134_gas_station.wzi",
+      "before_sha256": "e0ebc956e1645cb8f4832b99a4bf16acd036755514f579d55e7fb7e466840c49",
+      "after_sha256": "6b3bf700976de67ef9dc59173b2848ef46b950336dd209b46369d6b798d555de",
+      "before_bytes": 4277,
+      "after_bytes": 4270,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4203,
+      "remaining_file_sha256": "19ab7e8c306cde76a52f68b1b63f8ec791d020df1eb19e4b1d1e80d2887cbf15"
+    },
+    {
+      "id": 136,
+      "file": "problems/lc0136_single_number.wzi",
+      "archive": "before/lc0136_single_number.wzi",
+      "before_sha256": "e0ec58e188bec7de5c74e396d4ca451ac42f43f68d1186e2e73022bba038a300",
+      "after_sha256": "bc2e793e0d15634a9f63255de67d4d1423e1b7a193542608947a7b915ab10667",
+      "before_bytes": 3499,
+      "after_bytes": 3492,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3425,
+      "remaining_file_sha256": "b637361b9c7270a733a81364ecb1c6360e62143f9b633809cd0a05fea589c130"
+    },
+    {
+      "id": 146,
+      "file": "problems/lc0146_lru_cache.wzi",
+      "archive": "before/lc0146_lru_cache.wzi",
+      "before_sha256": "39f990e6ff85fdb7277bf3880437b9437a4f316e24ff9e0483f0577cc7219ad0",
+      "after_sha256": "5221a981aa3bd27dd79a1132928962588196ffb3cc7bbf17c984799285a0be27",
+      "before_bytes": 5873,
+      "after_bytes": 5880,
+      "removed_line_number": 3,
+      "removed_line": "// Status: static review complete; current runtime pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5813,
+      "remaining_file_sha256": "8bf2543668085e6ee06f10e385e643273c74b77018d1ae7ee7890463b4d3706b"
+    },
+    {
+      "id": 150,
+      "file": "problems/lc0150_evaluate_reverse_polish_notation.wzi",
+      "archive": "before/lc0150_evaluate_reverse_polish_notation.wzi",
+      "before_sha256": "264478df49cca4dc93547f4812bb02f1fc0c25f5ed6074381012f5943dfb950c",
+      "after_sha256": "242590ea3cb7c73b36802c704e504b2c9503628ba7831b216bf9b2ab9e480115",
+      "before_bytes": 5425,
+      "after_bytes": 5425,
+      "removed_line_number": 13,
+      "removed_line": "// Status: reviewed; runtime verification pending for this source.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5358,
+      "remaining_file_sha256": "732180df2daec2b70d833b6ce1510748b99c8863bfaaccea6b4f6505be3b9b14"
+    },
+    {
+      "id": 153,
+      "file": "problems/lc0153_find_minimum_in_rotated_sorted_array.wzi",
+      "archive": "before/lc0153_find_minimum_in_rotated_sorted_array.wzi",
+      "before_sha256": "8ccf54f0fd01625df5aefbdc7b267da1ca02c7fba49fc1a508f6ffc43406b28e",
+      "after_sha256": "d8de5f48498aa2408515db97f1c9deaaa92f45845a43148a34ab07b88a5c1cdb",
+      "before_bytes": 2707,
+      "after_bytes": 2686,
+      "removed_line_number": 7,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2619,
+      "remaining_file_sha256": "d78087a0c3bcfd3f28d3892b2e13ab2767357a8585f23ff85dd54cb63e5c526a"
+    },
+    {
+      "id": 155,
+      "file": "problems/lc0155_min_stack.wzi",
+      "archive": "before/lc0155_min_stack.wzi",
+      "before_sha256": "8fd1a9a2edb3cdd5ad01e3d9feaf95b10a780046a90ed3c134069e8b7768176d",
+      "after_sha256": "2627e78b5ac7a495090f390fe8b01cef965f3e02790a4bd30527cb00bb8e912e",
+      "before_bytes": 3745,
+      "after_bytes": 3796,
+      "removed_line_number": 8,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3729,
+      "remaining_file_sha256": "d86457bf0979b9dff88e006378e5d8a31df162eecdacad56b6b5040f945c3168"
+    },
+    {
+      "id": 167,
+      "file": "problems/lc0167_two_sum_ii_input_array_is_sorted.wzi",
+      "archive": "before/lc0167_two_sum_ii_input_array_is_sorted.wzi",
+      "before_sha256": "07802756596c12e188fcc19b74bf79abb57557b459cfecf4bdea0589f064ed58",
+      "after_sha256": "117ca8fbd10250a1c8886c6776012a3ceb6c0368b8a1a49c321d9b1402d9e268",
+      "before_bytes": 3947,
+      "after_bytes": 3926,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3859,
+      "remaining_file_sha256": "a80949eb4d914049eccf20b2d301920326c91f16836815fe70b033f4b4819983"
+    },
+    {
+      "id": 198,
+      "file": "problems/lc0198_house_robber.wzi",
+      "archive": "before/lc0198_house_robber.wzi",
+      "before_sha256": "ff062f4c4fc29500d113aff7e050b95b23c06717f05d093dc09765d3a3397e89",
+      "after_sha256": "f1e1b5cf598220cf6404be2bd38340ee6d457150eca02a78b55dd83f637babe0",
+      "before_bytes": 2486,
+      "after_bytes": 2469,
+      "removed_line_number": 5,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2402,
+      "remaining_file_sha256": "cb0faa3d2997b3339b525a143d2be2829648dfa2a95912c1a3daf4d63c996557"
+    },
+    {
+      "id": 200,
+      "file": "problems/lc0200_number_of_islands.wzi",
+      "archive": "before/lc0200_number_of_islands.wzi",
+      "before_sha256": "8f15e7be569a0b66b78bfc30905614ce2253e6fde50b902e80204a6b8668fe45",
+      "after_sha256": "112208e64a15d877558b4588ea40645914c04631503493dc4fd4d34d9ff0bbd9",
+      "before_bytes": 4287,
+      "after_bytes": 4338,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4271,
+      "remaining_file_sha256": "eb9258446ddeae17ad17d4188874ba3859171b3e9bc75cc20d3538afb7902ee7"
+    },
+    {
+      "id": 202,
+      "file": "problems/lc0202_happy_number.wzi",
+      "archive": "before/lc0202_happy_number.wzi",
+      "before_sha256": "efd6f461b193cd29991158af5b1a236a5a43466a7183504d8a8d02938e71e224",
+      "after_sha256": "5c9015b0df39a8c4c96582d1aaa625967257c8959066ee6d41682f7f7160ddd4",
+      "before_bytes": 2575,
+      "after_bytes": 2568,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2501,
+      "remaining_file_sha256": "258170ace05a35263694a7ea18817e969cdeb25321f4c2064fe699e28d4bfd8b"
+    },
+    {
+      "id": 206,
+      "file": "problems/lc0206_reverse_linked_list.wzi",
+      "archive": "before/lc0206_reverse_linked_list.wzi",
+      "before_sha256": "73691cbd9f0ce02ad15cc911179f863f47f2bdfb62e52df8a83fe3d5eeb980b4",
+      "after_sha256": "71fd0668323e8a5b8da8a8df06e08abb9b7fb0f48f2721b3eb1bb38b6c502d52",
+      "before_bytes": 4248,
+      "after_bytes": 4275,
+      "removed_line_number": 11,
+      "removed_line": "// Status: static review complete; current runtime pending, recursive 5000-node coverage missing.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n",
+        "// Gap: required recursive 5000-node coverage is missing.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4150,
+      "remaining_file_sha256": "604b15c9b9c5a7694321ee8a0f9b69c5f2789a5453f1b4eb847817f0fe95fa0a"
+    },
+    {
+      "id": 207,
+      "file": "problems/lc0207_course_schedule.wzi",
+      "archive": "before/lc0207_course_schedule.wzi",
+      "before_sha256": "697f3f339a5931d95159adb587014500734c73ebaff7ab4f3198d61fa231e918",
+      "after_sha256": "8e0f0f96d01499967711773df5fbf3fa70b22bb1656bcdcb0964f7cf639a43e7",
+      "before_bytes": 3546,
+      "after_bytes": 3597,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3530,
+      "remaining_file_sha256": "47a3531c966d280b6b70c486f4bcbfcf8f94a7d92297a0d1e1f1df925ea2285f"
+    },
+    {
+      "id": 208,
+      "file": "problems/lc0208_implement_trie_prefix_tree.wzi",
+      "archive": "before/lc0208_implement_trie_prefix_tree.wzi",
+      "before_sha256": "8f325a10b24fc0be81335347d307228e37955e40c906e296a133cf05e5b658cc",
+      "after_sha256": "a5b8f3ae6cf9c74c52228f1d313f8779bf101cc4bca37a2fde0ae8080939c802",
+      "before_bytes": 5318,
+      "after_bytes": 5325,
+      "removed_line_number": 10,
+      "removed_line": "// Status: static review complete; current runtime pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5258,
+      "remaining_file_sha256": "9c54ea8fbbad1cbb7674b10d45512463aa958addbe0ffa4ad466ddead2793d95"
+    },
+    {
+      "id": 213,
+      "file": "problems/lc0213_house_robber_ii.wzi",
+      "archive": "before/lc0213_house_robber_ii.wzi",
+      "before_sha256": "3fb5e5e993ae485e92c49499ba335a4ed07b6cfa287c8369c903cb9f7668be9e",
+      "after_sha256": "818e68c8f76979d117d8652248617f32c64e303a5598f50494bbb286ff8db12e",
+      "before_bytes": 3138,
+      "after_bytes": 3121,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3054,
+      "remaining_file_sha256": "bfd8a66fcf74b1af3576eae80a1c9f72b22892154b1f6ab72d4cfbef8c82fa74"
+    },
+    {
+      "id": 217,
+      "file": "problems/lc0217_contains_duplicate.wzi",
+      "archive": "before/lc0217_contains_duplicate.wzi",
+      "before_sha256": "2a02e978ef4b13c9c4a19b6026b49215efb9602641ad73edd0ddf39a21777f85",
+      "after_sha256": "9ffc4a2882ecf77f24529f3636d83936238476e5c63489829493a245e15995d6",
+      "before_bytes": 2436,
+      "after_bytes": 2415,
+      "removed_line_number": 7,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2348,
+      "remaining_file_sha256": "73d0f52e824da5d571ae8f8a98dde00d240c6bc7b51919eedac7d8c3afa307ab"
+    },
+    {
+      "id": 238,
+      "file": "problems/lc0238_product_of_array_except_self.wzi",
+      "archive": "before/lc0238_product_of_array_except_self.wzi",
+      "before_sha256": "61edee9786f9d756efde37aed1f554a2e656addc7e44e35634567e4fadf0be8d",
+      "after_sha256": "b85063eec876482795d1ab8484fbb046ee0eda0242bda9d87c123f5e7a5b8087",
+      "before_bytes": 2181,
+      "after_bytes": 2232,
+      "removed_line_number": 5,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2165,
+      "remaining_file_sha256": "af0909595c9ba3a85fa51e3195edba426dd7750dd4dfe4bf75fe431a113cb57e"
+    },
+    {
+      "id": 239,
+      "file": "problems/lc0239_sliding_window_maximum.wzi",
+      "archive": "before/lc0239_sliding_window_maximum.wzi",
+      "before_sha256": "006c980e8c23d5ac1c13f89146746e3594733e83dc35df1968241dd07a662f71",
+      "after_sha256": "634473375e7cb84f6cbfa2b615dd0be978fdad29845392c1abbf51a8c3c21030",
+      "before_bytes": 3995,
+      "after_bytes": 4046,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3979,
+      "remaining_file_sha256": "38300aea2d29224dbad3c946bafc9b87ba4c51ecbcae78c37b77f790e30efbc6"
+    },
+    {
+      "id": 242,
+      "file": "problems/lc0242_valid_anagram.wzi",
+      "archive": "before/lc0242_valid_anagram.wzi",
+      "before_sha256": "3d876933e76062fd533ae24a9a5746cd2ece7aab9a6eec5f6e58c8e56af02aed",
+      "after_sha256": "e78b2bc4783b5e58b4087c4c80588e10b168dc5d6deab58696a68b00c159b85b",
+      "before_bytes": 2895,
+      "after_bytes": 2874,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2807,
+      "remaining_file_sha256": "f30118b1fe0d1932b1cbdbe4bf2a7d106a92c4740f2224d3af6856302d39c8a2"
+    },
+    {
+      "id": 268,
+      "file": "problems/lc0268_missing_number.wzi",
+      "archive": "before/lc0268_missing_number.wzi",
+      "before_sha256": "f9d02f4bfc18e49c3b8c3b962bf9914ce501c8ccb4ef41107235f75c53324d13",
+      "after_sha256": "fa66966607a160bbc60e8ccf4947597ab6f60d87bf9e7b75b74979559578912b",
+      "before_bytes": 3126,
+      "after_bytes": 3119,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3052,
+      "remaining_file_sha256": "d2bb66cf707fe1078b9a6db8ee4f49b1deb1b917a01a3b66c445ea7fdd683f08"
+    },
+    {
+      "id": 271,
+      "file": "problems/lc0271_encode_and_decode_strings.wzi",
+      "archive": "before/lc0271_encode_and_decode_strings.wzi",
+      "before_sha256": "655abae9327bf9d4e8dd201de95b30670bfe9a5491f435ed8105eb4d6cdadd4f",
+      "after_sha256": "915d731421e1bf43691b34bb14eafa58dbc63b29791d8881cc321615bcca188d",
+      "before_bytes": 3910,
+      "after_bytes": 3941,
+      "removed_line_number": 9,
+      "removed_line": "// Status: static local-codec review complete; original contract and current runtime pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n",
+        "// Gap: the original problem contract remains unverified.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3816,
+      "remaining_file_sha256": "fc4f1c19f9c1b30d61fd66c82964e8a14a13eb074f0575fc7bbc27166cda2b7d"
+    },
+    {
+      "id": 295,
+      "file": "problems/lc0295_find_median_from_data_stream.wzi",
+      "archive": "before/lc0295_find_median_from_data_stream.wzi",
+      "before_sha256": "b5c809a31f117edfd0f25c8e0cf1d76ffc55cba30b37d715e8868adbbaff5f71",
+      "after_sha256": "8b323c419de233344b1d93783d214ff0dc310cfabc3a1665da10e0987603fad0",
+      "before_bytes": 3874,
+      "after_bytes": 3925,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3858,
+      "remaining_file_sha256": "cb3f4d22b3f9172a103c73ff5966ef3f7850ff5422789e43478d3e1c80fbc3c8"
+    },
+    {
+      "id": 300,
+      "file": "problems/lc0300_longest_increasing_subsequence.wzi",
+      "archive": "before/lc0300_longest_increasing_subsequence.wzi",
+      "before_sha256": "6d929d3308ac1c8c10cb5da4915ee605a259fc234292c3930982e35b841d9a5d",
+      "after_sha256": "f00da95cd3dd00e9020070557cfcbf47cee3e2a48acb9e017d20310931bcc15d",
+      "before_bytes": 3752,
+      "after_bytes": 3745,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; formatting, execution and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3678,
+      "remaining_file_sha256": "0e2d183118bbb06f3808696d1e937c25ec0afe4f0562d8255bfe21fc3aa1402d"
+    },
+    {
+      "id": 322,
+      "file": "problems/lc0322_coin_change.wzi",
+      "archive": "before/lc0322_coin_change.wzi",
+      "before_sha256": "55da1c555d67568ea1e6ec7ac79cc6d21504935efce4c1e1d797669ed24a843b",
+      "after_sha256": "87df8ec0e101e831f7d4a62825014a9e75a9efa6533a576da6f9d245a50436ca",
+      "before_bytes": 4694,
+      "after_bytes": 4745,
+      "removed_line_number": 10,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4678,
+      "remaining_file_sha256": "3317c7ae1442b02917f334688b8c6399a64bad7bf49de0033aca8fe5cfdf4119"
+    },
+    {
+      "id": 338,
+      "file": "problems/lc0338_counting_bits.wzi",
+      "archive": "before/lc0338_counting_bits.wzi",
+      "before_sha256": "1dbbabc642d880b892ab02b514daa6ab2cf8564ed9f1e89c2581bc5e467e3d09",
+      "after_sha256": "dd18ab69fcb5686f082fd9ed849e0827a50fd81a8a851f862f2716da015303c7",
+      "before_bytes": 1824,
+      "after_bytes": 1803,
+      "removed_line_number": 7,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 1736,
+      "remaining_file_sha256": "8bb194b2eefbb83944edc1409c935188686108bbb5df5b403077f8ce60a33f7d"
+    },
+    {
+      "id": 347,
+      "file": "problems/lc0347_top_k_frequent_elements.wzi",
+      "archive": "before/lc0347_top_k_frequent_elements.wzi",
+      "before_sha256": "8580cdb76d786d6b93df62bfbc8fca8c5f7e4d09d5944e510179b34741d2d1ea",
+      "after_sha256": "a2288c58c584723692df59dc45817069718b6738248b64794fe86b56182b14d2",
+      "before_bytes": 3897,
+      "after_bytes": 3869,
+      "removed_line_number": 11,
+      "removed_line": "// Status: pending current-source verification; historical author timing/pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3802,
+      "remaining_file_sha256": "736543ae463fdf0c413d4c5e26b4f844881de194d9a26ba2b528f060c9dc201a"
+    },
+    {
+      "id": 424,
+      "file": "problems/lc0424_longest_repeating_character_replacement.wzi",
+      "archive": "before/lc0424_longest_repeating_character_replacement.wzi",
+      "before_sha256": "488e1430035b95dd4226e69cd72a75459346f3b2267ea836a78113a6a4720a0a",
+      "after_sha256": "718e709847bf65b4493c17cf2fb06a04ef38bef048e4ab6111a114301d4f51e9",
+      "before_bytes": 4107,
+      "after_bytes": 4086,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4019,
+      "remaining_file_sha256": "fa7ae62d53376d3c5a22ab1caea40db5c4f4158925330acf453aaa200dd1a196"
+    },
+    {
+      "id": 567,
+      "file": "problems/lc0567_permutation_in_string.wzi",
+      "archive": "before/lc0567_permutation_in_string.wzi",
+      "before_sha256": "bbcbeac4717e79062998bc8105a2719439cd52d9eb36f430ffd3b59be26db826",
+      "after_sha256": "6e36e6a5b38b69a492f406704872749a2f2314e0555a2bffcb792fcae91da236",
+      "before_bytes": 3552,
+      "after_bytes": 3531,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3464,
+      "remaining_file_sha256": "df225eec4a9ee5b8ae84c0dddf9f9f2543ee398d40231b7abdc75958da343322"
+    },
+    {
+      "id": 704,
+      "file": "problems/lc0704_binary_search.wzi",
+      "archive": "before/lc0704_binary_search.wzi",
+      "before_sha256": "b6cd36402be69a4626aebf998e034db34bb4442d81577c879e6222fabfb7afc1",
+      "after_sha256": "6f1d15dcf8c41d01e8ee9e75ea2af35f29da2e08c7566343ec22514c0775e8d5",
+      "before_bytes": 2636,
+      "after_bytes": 2615,
+      "removed_line_number": 6,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2548,
+      "remaining_file_sha256": "f1aaea2d9b06b8fefdae86fae901c9cfc85b4aaadc07f593146ca525bfa63f3a"
+    },
+    {
+      "id": 739,
+      "file": "problems/lc0739_daily_temperatures.wzi",
+      "archive": "before/lc0739_daily_temperatures.wzi",
+      "before_sha256": "f98df1139bb8566aea61374d644a350326166a321dd41b3460768743da9221ff",
+      "after_sha256": "61fe324ab0ec23667a84fc4eb85fa53034fe62e6c3daf540afd250f9823cbd44",
+      "before_bytes": 4119,
+      "after_bytes": 4098,
+      "removed_line_number": 9,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4031,
+      "remaining_file_sha256": "891b7b52294201efc1d85bdcfc656cae3dd99de7e75ecb2be45e6996361178e1"
+    },
+    {
+      "id": 743,
+      "file": "problems/lc0743_network_delay_time.wzi",
+      "archive": "before/lc0743_network_delay_time.wzi",
+      "before_sha256": "3ed0ba7dc0d9f68ee5aea1568aaeccf772ed0662ccb2e145637ba46e44a77388",
+      "after_sha256": "d7812a10568588bcc4a309d66ce509553e36e04b73912d75c9af989e4eb26720",
+      "before_bytes": 5654,
+      "after_bytes": 5705,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 5638,
+      "remaining_file_sha256": "6c015f27ab1fe2a7867dc82d288160e0d4900644285f62eefa35332bfdcca332"
+    },
+    {
+      "id": 746,
+      "file": "problems/lc0746_min_cost_climbing_stairs.wzi",
+      "archive": "before/lc0746_min_cost_climbing_stairs.wzi",
+      "before_sha256": "d71f2298a7ee384ec65c66624b5711718d0d88e9ebbef25ff20a59886ac44257",
+      "after_sha256": "5d4526dae07db8a239c3f8ff5e2fa3eab21a0d1c4c35a9970051880b7053c32f",
+      "before_bytes": 3197,
+      "after_bytes": 3180,
+      "removed_line_number": 6,
+      "removed_line": "// Status: partial; current executable verification and independent review pending.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3113,
+      "remaining_file_sha256": "527b146e0ca5b6aa271fd44d61d1fefc194e6a2497f9cf424771011f9908ca8a"
+    },
+    {
+      "id": 853,
+      "file": "problems/lc0853_car_fleet.wzi",
+      "archive": "before/lc0853_car_fleet.wzi",
+      "before_sha256": "be6c290ec8525e15f188a4802f699120fe42a7a033bd371fc4881a4be515e442",
+      "after_sha256": "ab0a2d118a0f6f43deb77ac8ea9c3a9f803ac341c9878aca151a49195f5dc2ba",
+      "before_bytes": 4810,
+      "after_bytes": 4779,
+      "removed_line_number": 12,
+      "removed_line": "// Status: pending current-source verification; three historical expected fleet counts corrected.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4712,
+      "remaining_file_sha256": "f0205d77a293c3ed8486c3b4de1e1f7b532f6be8b91c3117f8334a0a0ee03db0"
+    },
+    {
+      "id": 875,
+      "file": "problems/lc0875_koko_eating_bananas.wzi",
+      "archive": "before/lc0875_koko_eating_bananas.wzi",
+      "before_sha256": "b2973b5b05c3ca5ccf3bb60100f69888f564b5fa1530f6aa24c21f4d7435cd23",
+      "after_sha256": "5532e3ab417daf1b4bfa041d70240348109702a915c6c684ac0d17048537046f",
+      "before_bytes": 3065,
+      "after_bytes": 3044,
+      "removed_line_number": 8,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 2977,
+      "remaining_file_sha256": "81af3db928cb608e727a024bb53a66be936d0c233ad90534d5df17e8c0e409fd"
+    },
+    {
+      "id": 973,
+      "file": "problems/lc0973_k_closest_points_to_origin.wzi",
+      "archive": "before/lc0973_k_closest_points_to_origin.wzi",
+      "before_sha256": "8cfd0f7db6d1c76b1c188405494af86b47dd57b99a475892dde542ec9a5a03c5",
+      "after_sha256": "cfc98173d20508b3166397e065dc02711efe12e75222ba837901fb86d66e411a",
+      "before_bytes": 3524,
+      "after_bytes": 3503,
+      "removed_line_number": 3,
+      "removed_line": "// Status: pending current-source verification; historical author pass is not credited.\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 3436,
+      "remaining_file_sha256": "7cd6fc3b954de97099998fb9ae2f2fe4f62d7b765b53b1d32f25716460e98415"
+    },
+    {
+      "id": 1143,
+      "file": "problems/lc1143_longest_common_subsequence.wzi",
+      "archive": "before/lc1143_longest_common_subsequence.wzi",
+      "before_sha256": "00ea75eb158d68a59f57070ff614d4818f287dde3104da2a61fed8bbb1c63d79",
+      "after_sha256": "dd9a2b0c56e69660297b597f2c6f76ef0b5fcfdf1976e30800cc19f72823d485",
+      "before_bytes": 4728,
+      "after_bytes": 4779,
+      "removed_line_number": 10,
+      "removed_line": "// Status: pass\n",
+      "replacement_lines": [
+        "// Verification: source-bound records are retained in ../results/.\n"
+      ],
+      "remaining_file_bytes_equal": true,
+      "remaining_file_bytes": 4712,
+      "remaining_file_sha256": "674adb78ed39cf619350343d4e5bf4c0797fc05d58f8ad069d506b13e999916e"
+    }
+  ]
+}
