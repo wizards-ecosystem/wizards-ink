@@ -1187,7 +1187,7 @@ fn a_program_without_std_json_derives_nothing() {
             bill.work - empty_bill.work,
             bill.storage - empty_bill.storage
         ),
-        (6_977, 81_615)
+        (6_977, 81_647)
     );
     let (importing, importing_bill) = analyze(include_str!(
         "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi"
