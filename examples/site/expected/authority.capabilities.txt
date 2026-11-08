@@ -30,106 +30,106 @@ calling its public API can:
       Reserved headroom: none
       Behavior: none
       Forwards: f
-      Cleanup forwards: T, U
-    <prelude>.filter at <prelude>:22:8 [575..581]
+      Cleanup forwards: U
+    <prelude>.filter at <prelude>:22:8 [584..590]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: keep
       Cleanup forwards: none
-    <prelude>.count at <prelude>:32:8 [761..766]
+    <prelude>.count at <prelude>:32:8 [764..769]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: counted
       Cleanup forwards: none
-    <prelude>.all at <prelude>:42:8 [941..944]
+    <prelude>.all at <prelude>:42:8 [938..941]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: holds
       Cleanup forwards: none
-    <prelude>.any at <prelude>:51:8 [1100..1103]
+    <prelude>.any at <prelude>:51:8 [1091..1094]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: holds
       Cleanup forwards: none
-    <prelude>.sum at <prelude>:60:8 [1258..1261]
+    <prelude>.sum at <prelude>:60:8 [1243..1246]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.last at <prelude>:68:8 [1367..1371]
+    <prelude>.last at <prelude>:68:8 [1352..1356]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.reversed at <prelude>:72:8 [1437..1445]
+    <prelude>.reversed at <prelude>:72:8 [1416..1424]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.to_set at <prelude>:82:8 [1611..1617]
+    <prelude>.to_set at <prelude>:82:8 [1584..1590]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.map at <prelude>:90:8 [1743..1746]
+    <prelude>.map at <prelude>:90:8 [1709..1712]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: f
       Cleanup forwards: T
-    <prelude>.sort_by_key at <prelude>:97:8 [1864..1875]
+    <prelude>.sort_by_key at <prelude>:97:8 [1848..1859]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: key
       Cleanup forwards: none
-    <prelude>.inner at <prelude>:113:8 [2256..2261]
+    <prelude>.inner at <prelude>:113:8 [2227..2232]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.filled at <prelude>:119:8 [2355..2361]
+    <prelude>.filled at <prelude>:119:8 [2326..2332]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.insert_if_absent at <prelude>:127:8 [2502..2518]
+    <prelude>.insert_if_absent at <prelude>:127:8 [2467..2483]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: none
       Cleanup forwards: none
-    <prelude>.pop_front_while at <prelude>:137:8 [2686..2701]
+    <prelude>.pop_front_while at <prelude>:133:8 [2623..2638]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
       Forwards: removed
       Cleanup forwards: none
-    <prelude>.pop_back_while at <prelude>:146:8 [2911..2925]
+    <prelude>.pop_back_while at <prelude>:142:8 [2842..2856]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
