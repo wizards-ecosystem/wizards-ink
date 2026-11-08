@@ -109,18 +109,18 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 
 ## Retained evidence
 
-The current result is the requalification at `80cf76c`: all 131 present programs pass on both
-backends, and [qualification.json](qualification.json) qualifies 130 of the 150 tasks. LC271
-passes but stays unqualified, because its statement is premium-only. Every comparison family
-ran its full original-domain population on the VM, the tree walker, Python, Go and Rust against
-an independent oracle, with allocation observers and one warmup and three timed samples, on one
-machine. No grade is assigned yet. Since
+The current result is the requalification at `adc0c92f`: all 131 present programs pass on the VM,
+and [qualification.json](qualification.json) qualifies 130 of the 150 tasks. LC271 passes but
+stays unqualified, because its statement is premium-only. Every comparison family ran its full
+original-domain population on the VM, Python, Go and Rust against an independent oracle, with
+allocation observers and one warmup and three timed samples, on one Linux machine. Since
 [ADR-0180](../../docs/decisions/0180-two-engines-with-separate-jobs.md) the harness runs the VM
-only, and the next qualification drops the tree walker's route.
+only, so the tree walker has no route. No grade is assigned yet.
 
-Run results, reviews, reconciliations, comparison inputs and the findings live at the tag
-[`evidence-2026-11`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11/evals/leetcode), not in this tree
+Run results, reviews, reconciliations and comparison inputs live at the tag
+[`evidence-2026-11-08`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-08/evals/leetcode), not in this tree
 ([ADR-0174](../../docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)).
+That tag holds JSON only, so the report and the findings stay at the earlier tag `evidence-2026-11`.
 The [report](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md) and the
 [findings index](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md) are the entry points. To run the
 comparison tools or the harness tests that read them, restore the JSON from the repository root:

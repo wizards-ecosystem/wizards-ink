@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "evals" / "leetcode" / "harness"))
 
 import retained  # noqa: E402
 
-TAG = "evidence-2026-11"
+TAG = "evidence-2026-11-08"
 PATHS = (
     ":(glob)evals/leetcode/results/**/*.json",
     ":(glob)evals/leetcode/comparisons/*/*.json",
