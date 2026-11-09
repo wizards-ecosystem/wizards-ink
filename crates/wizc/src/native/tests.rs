@@ -392,6 +392,7 @@ fn run(
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn copyable_generic_bodies_share_their_lists_on_both_tiers() {
     let run = |source: &str, native: bool| {
         let module = crate::project::analyze_source("main", "main.wzi", source.into()).unwrap();
