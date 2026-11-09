@@ -1,0 +1,155 @@
+{
+  "files": {
+    "compiler-memory/execution.json": "ce85f866badf9d09adbd2f403dc41792d627449d69386f12a5e76a7eeeaa14f7",
+    "compiler-memory/sources-after-build.json": "92745f77725e0f06cb734a0f18357a789173a5fd0cd687b6608347901d8fdea8",
+    "compiler-memory/sources-after-run.json": "92745f77725e0f06cb734a0f18357a789173a5fd0cd687b6608347901d8fdea8",
+    "compiler-memory/sources-before-build.json": "92745f77725e0f06cb734a0f18357a789173a5fd0cd687b6608347901d8fdea8",
+    "fuzz/execution.json": "20b2dc081f76b3815245e5b5e1ee06e142d539e93b00de2baf234acefa92d2e6",
+    "fuzz/targets/backend_differential/afl-output/default/fuzzer_stats": "c3466ffde5eb88948887e9e89cd8f04a84d61255400900c82120c885213cf1ce",
+    "fuzz/targets/bytecode_validator/afl-output/default/fuzzer_stats": "ab5a282b646e86c5c438df989c99f27b2a63473f255e6fe58499d1c30eca7cf7",
+    "fuzz/targets/checker_rollback/afl-output/default/fuzzer_stats": "9d69ccdfcfe47917ce180124e78de46a6d81e26839e17adfe0150778c65dbb5f",
+    "fuzz/targets/compiler_budgets/afl-output/default/fuzzer_stats": "d19cbf972580fefce3f07523493552e24f059914f11ae95dd70e9d1ee91e59f2",
+    "fuzz/targets/formatter_idempotence/afl-output/default/fuzzer_stats": "f581e6d17e00d6da880d74454a0d8c348d9405519647ecd27e4560d0f16e9273",
+    "fuzz/targets/lexer/afl-output/default/fuzzer_stats": "917ec4c633f868e917439e0f94234c73e923909ea96844e3335a25eb1dbf29d5",
+    "fuzz/targets/parser/afl-output/default/fuzzer_stats": "d8eb5b53e781dc4ade289074a3177c03df776528a48976ba7097d0293efca57f",
+    "logs/asan-0.log": "c2c1759572dc2cd5d597c2787712c281fea3e7ebb10027a572199dbf26f9cfb1",
+    "logs/asan-1.log": "bfe4ee149678a072171b6615b4c218b0d45bda69a193099968ca01974b73baa2",
+    "logs/compiler-memory-0.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logs/coverage-0.log": "a6afd632d6bea0423ab2df182a41d9a332d7dbb87d85b7c0cd7e250fca583cb4",
+    "logs/fuzz-0.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logs/soak-0.log": "50aa884bc1f77302d6c047f22dacab42900706c90797fac760f57ad31ee67f54"
+  },
+  "finished": "2026-11-09T08:49:43+00:00",
+  "host": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "jobs": [
+    {
+      "commands": [
+        {
+          "argv": [
+            "/home/limb06/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14",
+            "scripts/compiler_memory_gate.py"
+          ],
+          "exit": 0,
+          "log": "logs/compiler-memory-0.log",
+          "seconds": 103.5
+        }
+      ],
+      "name": "compiler-memory",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "env",
+            "RUSTFLAGS=-Zsanitizer=address",
+            "ASAN_OPTIONS=detect_leaks=1",
+            "cargo",
+            "+nightly-2026-09-01",
+            "test",
+            "-Zbuild-std",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "-p",
+            "wizc",
+            "--lib",
+            "--locked",
+            "--",
+            "interp::"
+          ],
+          "exit": 0,
+          "log": "logs/asan-0.log",
+          "seconds": 137.9
+        },
+        {
+          "argv": [
+            "env",
+            "RUSTFLAGS=-Zsanitizer=address",
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
+            "cargo",
+            "+nightly-2026-09-01",
+            "test",
+            "-Zbuild-std",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "-p",
+            "wizc",
+            "--lib",
+            "--locked",
+            "--",
+            "native::"
+          ],
+          "exit": 0,
+          "log": "logs/asan-1.log",
+          "seconds": 708.5
+        }
+      ],
+      "name": "asan",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--locked",
+            "--",
+            "--ignored",
+            "--nocapture"
+          ],
+          "exit": 0,
+          "log": "logs/soak-0.log",
+          "seconds": 995.2
+        }
+      ],
+      "name": "soak",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "llvm-cov",
+            "--workspace",
+            "--locked",
+            "--summary-only"
+          ],
+          "exit": 0,
+          "log": "logs/coverage-0.log",
+          "seconds": 9260.8
+        }
+      ],
+      "name": "coverage",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "/home/limb06/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14",
+            "scripts/fuzz_matrix.py"
+          ],
+          "exit": 0,
+          "log": "logs/fuzz-0.log",
+          "seconds": 2573.5
+        }
+      ],
+      "name": "fuzz",
+      "status": "pass"
+    }
+  ],
+  "kind": "nightly",
+  "revision": "4d1e997c066cfa69c26292061069da0bd0110f9f",
+  "started": "2026-11-09T05:00:04+00:00",
+  "status": "pass",
+  "toolchain": {
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "nightly": "rustc 1.100.0-nightly (0dfb098f3 2026-08-31)",
+    "python": "3.14.8",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+  },
+  "tree": "9bb6f6627016dd75ce6813d5446f7234f25397a1"
+}

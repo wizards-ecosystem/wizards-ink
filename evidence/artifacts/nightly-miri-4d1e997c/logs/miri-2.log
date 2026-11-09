@@ -1,0 +1,69 @@
+crates/wizc/src/interp/heap.rs:120-120 block reached
+crates/wizc/src/interp/heap.rs:126-126 block reached
+crates/wizc/src/interp/heap.rs:201-206 block reached
+crates/wizc/src/interp/heap.rs:559 impl not executable
+crates/wizc/src/interp/heap.rs:563 impl not executable
+crates/wizc/src/interp/heap.rs:628-647 block reached
+crates/wizc/src/interp/heap.rs:660-660 block reached
+crates/wizc/src/interp/heap.rs:662-662 block reached
+crates/wizc/src/interp/heap.rs:669-669 block reached
+crates/wizc/src/interp/heap.rs:693-693 block reached
+crates/wizc/src/interp/heap.rs:696-696 block reached
+crates/wizc/src/interp/heap.rs:707-707 block reached
+crates/wizc/src/interp/heap.rs:709-709 block reached
+crates/wizc/src/interp/heap.rs:722-722 block reached
+crates/wizc/src/interp/heap.rs:735-735 block reached
+crates/wizc/src/interp/heap.rs:785-785 block reached
+crates/wizc/src/interp/heap.rs:811-811 block reached
+crates/wizc/src/interp/heap.rs:853-853 block reached
+crates/wizc/src/interp/heap.rs:855-855 block reached
+crates/wizc/src/interp/heap.rs:1111-1111 block reached
+crates/wizc/src/interp/heap.rs:1137-1142 block reached
+crates/wizc/src/interp/heap.rs:1202-1202 block reached
+crates/wizc/src/interp/heap.rs:1224-1224 block reached
+crates/wizc/src/interp/heap.rs:1238-1243 block reached
+crates/wizc/src/interp/heap.rs:1265-1265 block reached
+crates/wizc/src/compiler_control/allocation.rs:27-27 block reached
+crates/wizc/src/compiler_control/allocation.rs:32-32 block reached
+crates/wizc/src/native.rs:1219-1223 block JIT-only, reached
+crates/wizc/src/native/aggregates.rs:89-89 block JIT-only, unreached
+crates/wizc/src/native/aggregates.rs:399-399 block JIT-only, unreached
+crates/wizc/src/native/aggregates.rs:944-944 block JIT-only, reached
+crates/wizc/src/native/continuation.rs:157-157 block JIT-only, reached
+crates/wizc/src/native/continuation.rs:165-165 block JIT-only, reached
+crates/wizc/src/native/continuation.rs:574-574 block reached
+crates/wizc/src/native/continuation.rs:591-591 block reached
+crates/wizc/src/native/continuation.rs:614-614 block reached
+crates/wizc/src/native/helpers.rs:27-27 block reached
+crates/wizc/src/native/helpers.rs:50-50 block reached
+crates/wizc/src/native/helpers.rs:193-193 block reached
+crates/wizc/src/native/helpers.rs:223-223 block reached
+crates/wizc/src/native/helpers.rs:265-265 block reached
+crates/wizc/src/native/helpers.rs:338-338 block reached
+crates/wizc/src/native/helpers.rs:391-391 block reached
+crates/wizc/src/native/helpers.rs:404-404 block reached
+crates/wizc/src/native/helpers.rs:451-451 block reached
+crates/wizc/src/native/helpers.rs:489-489 block reached
+crates/wizc/src/native/helpers.rs:511-511 block reached
+crates/wizc/src/native/helpers.rs:547-547 block reached
+crates/wizc/src/native/helpers.rs:590-590 block reached
+crates/wizc/src/native/helpers.rs:603-603 block reached
+crates/wizc/src/native/helpers.rs:622-622 block reached
+crates/wizc/src/native/helpers.rs:664-664 block reached
+crates/wizc/src/native/helpers.rs:712-712 block reached
+crates/wizc/src/native/helpers.rs:752-752 block reached
+crates/wizc/src/native/helpers.rs:772-772 block reached
+crates/wizc/src/native/helpers.rs:810-810 block reached
+crates/wizc/src/native/helpers.rs:840-840 block reached
+crates/wizc/src/native/helpers.rs:876-876 block reached
+crates/wizc/src/native/state.rs:371-371 block reached
+crates/wizc/src/native/state.rs:680-682 block JIT-only, reached
+51 of 51 unsafe blocks reached; 2 unsafe impl items listed
+JIT-only blocks, listed and not required: 7
+jit-only: crates/wizc/src/native.rs:1219-1223 (JIT-only, reached)
+jit-only: crates/wizc/src/native/aggregates.rs:89-89 (JIT-only, unreached)
+jit-only: crates/wizc/src/native/aggregates.rs:399-399 (JIT-only, unreached)
+jit-only: crates/wizc/src/native/aggregates.rs:944-944 (JIT-only, reached)
+jit-only: crates/wizc/src/native/continuation.rs:157-157 (JIT-only, reached)
+jit-only: crates/wizc/src/native/continuation.rs:165-165 (JIT-only, reached)
+jit-only: crates/wizc/src/native/state.rs:680-682 (JIT-only, reached)

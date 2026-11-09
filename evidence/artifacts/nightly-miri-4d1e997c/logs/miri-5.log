@@ -1,0 +1,272 @@
+   Compiling wizc v0.0.1 (/home/limb06/wzk/nightly/crates/wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running unittests src/lib.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/wizc/61716cb9ef7cd3cc/out/wizc-61716cb9ef7cd3cc)
+
+running 127 tests
+test check::types::unifier::tests::controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation ... ok
+test interp::heap::tests::a_departing_machine_leaves_orphans_to_whoever_is_still_running ... ok
+test interp::heap::tests::a_value_dropped_with_no_task_active_is_drained_at_once_and_counted ... ok
+test interp::heap::tests::active_frames_do_not_share_reuse_cells ... ok
+test interp::heap::tests::counts_and_frame_limited_reuse_are_exact ... ok
+test interp::heap::tests::cow::a_detached_copy_carries_the_drain_and_reset_hooks_of_its_source ... ok
+test interp::heap::tests::cow::make_mut_on_a_shared_handle_detaches_a_counted_copy_and_records_the_clone ... ok
+test interp::heap::tests::deferred_work_is_budgeted_and_task_local ... ok
+test interp::heap::tests::faults::built_construction_after_reuse_completes_and_releases ... ok
+test interp::heap::tests::faults::fresh_built_construction_completes_and_releases ... ok
+test interp::heap::tests::faults::fresh_value_construction_completes_and_releases ... ok
+test interp::heap::tests::faults::rooted_literal_publication_completes_and_stays_rooted ... ok
+test interp::heap::tests::faults::value_construction_after_reuse_completes_and_releases ... ok
+test interp::heap::tests::interned_strings_use_the_immortal_count_without_rc_traffic ... ok
+test interp::heap::tests::literals::a_candidate_for_a_rooted_text_is_freed_once_and_uncounted ... ok
+test interp::heap::tests::literals::a_literal_kept_in_a_thread_local_is_read_by_its_destructor_in_either_order ... ok
+test interp::heap::tests::literals::a_panicking_thread_leaves_its_literal_rooted ... ok
+test interp::heap::tests::literals::a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once ... ok
+test interp::heap::tests::literals::cancelled_and_panicking_machines_leave_literal_counts_alone ... ok
+test interp::heap::tests::literals::sixty_four_threads_and_sixty_four_machines_share_one_node_per_text ... ok
+test interp::heap::tests::literals::two_threads_loading_one_text_share_one_node ... ok
+test interp::heap::tests::orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown ... ok
+test interp::heap::tests::panicking_fresh_builder_drops_input_and_retires_allocation ... ok
+test interp::heap::tests::panicking_reuse_builder_drops_previous_and_retires_block ... ok
+test interp::heap::tests::reused_value_vectors_keep_their_payload_storage ... ok
+test interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing ... ok
+test native::continuation::tests::native_export_preserves_cross_window_borrow_origins_before_taking_owners ... warning: integer-to-pointer cast
+   --> crates/wizc/src/native/state.rs:367:24
+    |
+367 |             let view = self.registers[at] as usize as *const NativeView;
+    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ integer-to-pointer cast
+    |
+    = help: this program is using integer-to-pointer casts or (equivalently) `ptr::with_exposed_provenance`, which means that Miri might miss pointer bugs in this program
+    = help: see https://doc.rust-lang.org/nightly/std/ptr/fn.with_exposed_provenance.html for more details on that operation
+    = help: to ensure that Miri does not miss bugs in your program, use Strict Provenance APIs (https://doc.rust-lang.org/nightly/std/ptr/index.html#strict-provenance, https://crates.io/crates/sptr) instead
+    = help: you can then set `MIRIFLAGS=-Zmiri-strict-provenance` to ensure you are not relying on `with_exposed_provenance` semantics
+    = help: alternatively, `MIRIFLAGS=-Zmiri-permissive-provenance` disables this warning
+    = note: this is on thread `native::continu`
+    = note: stack backtrace:
+            0: native::state::NativeState::object_handle
+                at crates/wizc/src/native/state.rs:367:24: 367:72
+            1: native::state::NativeState::clone_object
+                at crates/wizc/src/native/state.rs:536:28: 536:51
+            2: native::continuation::tests::native_export_preserves_cross_window_borrow_origins_before_taking_owners
+                at crates/wizc/src/native/continuation/tests.rs:489:13: 489:37
+            3: native::continuation::tests::native_export_preserves_cross_window_borrow_origins_before_taking_owners::{closure#0}
+                at crates/wizc/src/native/continuation/tests.rs:458:78: 458:78
+
+ok
+test native::continuation::tests::tree_arena_reclamation_allows_repeated_storage_reuse ... ok
+test native::continuation::tests::tree_arena_reclamation_ignores_retired_register_windows ... ok
+test native::continuation::tests::tree_arena_reclamation_keeps_every_outer_call_window ... ok
+test native::continuation::tests::tree_arena_reclamation_keeps_every_staged_call_window ... ok
+test native::continuation::tests::tree_arena_reclamation_keeps_owned_and_borrowed_current_trees ... ok
+test native::continuation::tests::tree_arena_reclamation_keeps_owned_and_borrowed_summaries ... ok
+test native::continuation::tests::tree_arena_reclamation_keeps_the_staged_active_window ... ok
+test native::continuation::tests::tree_arena_reclamation_preserves_capacity_and_refreshes_the_view ... ok
+test native::continuation::tests::tree_arena_reclamation_skips_empty_storage ... ok
+test native::continuation::tests::tree_arena_reclamation_synchronizes_appends_before_testing_empty ... ok
+test native::continuation::tests::tree_arena_reclamation_waits_for_an_exported_handle ... ok
+test native::helpers::tests::collections::a_push_of_a_list_into_itself_falls_back ... ok
+test native::helpers::tests::collections::clone_object_copies_scalars_trees_and_objects ... ok
+test native::helpers::tests::collections::clone_object_refuses_bad_registers_and_missing_objects_unchanged ... ok
+test native::helpers::tests::collections::fused_list_read_retires_only_after_success ... ok
+test native::helpers::tests::collections::is_variant_compares_tree_and_object_variants ... ok
+test native::helpers::tests::collections::is_variant_refuses_bad_registers_schemas_and_values_that_are_no_enum_unchanged ... ok
+test native::helpers::tests::collections::iter_elem_reads_every_list_form ... ok
+test native::helpers::tests::collections::iter_len_and_iter_elem_refuse_bad_registers_indices_and_lists_unchanged ... ok
+test native::helpers::tests::collections::iter_len_measures_every_list_form ... ok
+test native::helpers::tests::collections::list_new_and_map_new_write_an_empty_collection_in_range ... ok
+test native::helpers::tests::collections::list_push_appends_ints_tasks_and_other_values ... ok
+test native::helpers::tests::collections::list_push_refuses_bad_registers_lists_and_values_unchanged ... ok
+test native::helpers::tests::collections::list_read_reads_an_element_of_an_owned_or_borrowed_list ... ok
+test native::helpers::tests::collections::list_read_refuses_bad_registers_indices_and_elements_unchanged ... ok
+test native::helpers::tests::collections::list_write_refuses_bad_registers_indices_values_and_lists_unchanged ... ok
+test native::helpers::tests::collections::list_write_writes_an_element_in_place ... ok
+test native::helpers::tests::collections::map_write_and_map_read_refuse_bad_registers_keys_and_maps_unchanged ... ok
+test native::helpers::tests::collections::map_write_and_map_read_write_and_read_an_entry ... ok
+test native::helpers::tests::collections::release_object_clears_any_register_but_an_opaque_one ... ok
+test native::helpers::tests::construction::construct_aggregate_pair_refuses_bad_registers_and_kinds_unchanged ... ok
+test native::helpers::tests::construction::construct_aggregate_pair_wraps_its_source_twice ... ok
+test native::helpers::tests::construction::construct_enum_packs_wraps_stores_or_builds_its_variant ... ok
+test native::helpers::tests::construction::construct_project_struct_moves_the_projected_field ... ok
+test native::helpers::tests::construction::construct_project_struct_refuses_bad_registers_and_fields_unchanged ... ok
+test native::helpers::tests::construction::construct_struct_and_construct_enum_refuse_bad_registers_unchanged ... ok
+test native::helpers::tests::construction::construct_struct_packs_wraps_stores_or_builds_its_struct ... ok
+test native::helpers::tests::construction::construct_tree_at_builds_in_its_own_or_a_direct_window ... ok
+test native::helpers::tests::construction::construct_tree_at_refuses_bad_registers_schemas_and_tags_unchanged ... ok
+test native::helpers::tests::every_helper_refuses_a_null_state ... ok
+test native::helpers::tests::field_paths::dirty_packed_source_is_synchronized_before_a_failed_field_path ... ok
+test native::helpers::tests::field_paths::field_path_refuses_to_replace_the_owner_of_a_borrowed_source ... ok
+test native::helpers::tests::field_paths::full_field_paths_preserve_sources_and_destinations_on_repeated_fallback ... ok
+test native::helpers::tests::field_paths::full_field_paths_refuse_an_absent_payload_without_changing_either_register ... ok
+test native::helpers::tests::field_paths::full_field_paths_select_guest_values_and_preserve_exact_transfer_residue ... ok
+test native::helpers::tests::field_paths::full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors ... ok
+test native::helpers::tests::field_paths::packed_field_publication_refreshes_source_and_borrow_alias_sharing ... ok
+test native::helpers::tests::field_paths::select_and_release_refuses_missing_fields_and_objects_unchanged ... ok
+test native::helpers::tests::field_paths::select_and_release_takes_tree_and_object_fields ... ok
+test native::helpers::tests::field_paths::selected_field_preserves_the_source_until_explicit_retirement ... ok
+test native::helpers::tests::tasks::construct_closure_captures_the_registers_its_plan_names ... ok
+test native::helpers::tests::tasks::construct_closure_refuses_a_missing_plan_or_capture_unchanged ... ok
+test native::helpers::tests::tasks::stage_call_fails_the_staging_for_a_bad_window_range_or_root ... ok
+test native::helpers::tests::tasks::stage_call_stages_a_chain_from_the_direct_call_windows ... ok
+test native::helpers::tests::tasks::start_task_refuses_a_refused_root_or_a_source_that_is_no_closure_unchanged ... ok
+test native::helpers::tests::tasks::start_task_starts_a_closure_in_its_own_call_depth ... ok
+test native::helpers::tests::tasks::task_join_refuses_unfinished_tasks_and_other_values_unchanged ... ok
+test native::helpers::tests::tasks::task_join_takes_a_finished_guest_result ... ok
+test native::tests::calls::retained_linear_call_entries_require_an_after_dispatch_owner ... ok
+test native::tests::calls::the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve ... ok
+test native::tests::compile::a_guarded_return_reads_one_register_file ... ok
+test native::tests::compile::the_native_target_verifies_what_it_compiles_and_refuses_malformed_code ... ok
+test native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers ... warning: integer-to-pointer cast
+  --> /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:30:45
+   |
+30 |         let alloc_size = region::page::ceil(size as *const ()) as usize;
+   |                                             ^^^^^^^^^^^^^^^^^ integer-to-pointer cast
+   |
+   = note: this is on thread `native::tests::`
+   = note: stack backtrace:
+           0: cranelift::cranelift_jit::memory::system::PtrLen::with_size
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:30:45: 30:62
+           1: cranelift::cranelift_jit::memory::system::Memory::allocate
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:89:24: 89:47
+           2: <cranelift::cranelift_jit::SystemMemoryProvider as cranelift::cranelift_jit::JITMemoryProvider>::allocate
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:192:42: 192:73
+           3: cranelift::cranelift_jit::compiled_blob::CompiledBlob::new
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/compiled_blob.rs:49:19: 50:76
+           4: <cranelift::cranelift_jit::JITModule as cranelift::cranelift_module::Module>::define_function_with_control_plane
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/backend.rs:502:55: 510:10
+           5: <cranelift::cranelift_jit::JITModule as cranelift::cranelift_module::Module>::define_function
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-module-0.135.7/src/module.rs:959:9: 959:89
+           6: native::compile::compile_body
+               at crates/wizc/src/native/compile.rs:275:5: 276:49
+           7: native::compile_prepared_bodies
+               at crates/wizc/src/native.rs:1158:28: 1182:14
+           8: native::NativeProgram::compile_excluding
+               at crates/wizc/src/native.rs:734:13: 742:10
+           9: native::NativeProgram::compile_bounded
+               at crates/wizc/src/native.rs:693:19: 693:89
+           10: native::NativeProgram::compile_observed
+               at crates/wizc/src/native.rs:619:9: 619:73
+           11: native::NativeProgram::compile
+               at crates/wizc/src/native.rs:418:9: 418:56
+           12: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:406:24: 406:71
+           13: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers
+               at crates/wizc/src/native/tests.rs:437:39: 437:58
+           14: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:395:61: 395:61
+
+warning: integer-to-pointer cast
+  --> /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/page.rs:56:21
+   |
+56 |     Some(offset) => ((offset - 1) & !(size() - 1)) as *const T,
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ integer-to-pointer cast
+   |
+   = note: this is on thread `native::tests::`
+   = note: stack backtrace:
+           0: region::page::ceil::<()>
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/page.rs:56:21: 56:63
+           1: cranelift::cranelift_jit::memory::system::PtrLen::with_size
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:30:26: 30:63
+           2: cranelift::cranelift_jit::memory::system::Memory::allocate
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:89:24: 89:47
+           3: <cranelift::cranelift_jit::SystemMemoryProvider as cranelift::cranelift_jit::JITMemoryProvider>::allocate
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:194:40: 194:75
+           4: cranelift::cranelift_jit::compiled_blob::CompiledBlob::new
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/compiled_blob.rs:49:19: 50:76
+           5: <cranelift::cranelift_jit::JITModule as cranelift::cranelift_module::Module>::define_data
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/backend.rs:624:45: 641:14
+           6: native::compile::declare_field_paths
+               at crates/wizc/src/native/compile.rs:406:9: 407:45
+           7: native::compile::compile_body
+               at crates/wizc/src/native/compile.rs:269:23: 269:75
+           8: native::compile_prepared_bodies
+               at crates/wizc/src/native.rs:1158:28: 1182:14
+           9: native::NativeProgram::compile_excluding
+               at crates/wizc/src/native.rs:734:13: 742:10
+           10: native::NativeProgram::compile_bounded
+               at crates/wizc/src/native.rs:693:19: 693:89
+           11: native::NativeProgram::compile_observed
+               at crates/wizc/src/native.rs:619:9: 619:73
+           12: native::NativeProgram::compile
+               at crates/wizc/src/native.rs:418:9: 418:56
+           13: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:406:24: 406:71
+           14: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers
+               at crates/wizc/src/native/tests.rs:437:39: 437:58
+           15: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:395:61: 395:61
+
+warning: integer-to-pointer cast
+  --> /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/util.rs:10:25
+   |
+10 |   let size = page::ceil(size as *const T) as usize;
+   |                         ^^^^^^^^^^^^^^^^ integer-to-pointer cast
+   |
+   = note: this is on thread `native::tests::`
+   = note: stack backtrace:
+           0: region::util::round_to_page_boundaries::<u8>
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/util.rs:10:25: 10:41
+           1: region::protect::protect::<u8>
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/protect.rs:55:25: 55:70
+           2: cranelift::cranelift_jit::memory::system::Memory::set_readonly
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:119:17: 119:68
+           3: <cranelift::cranelift_jit::SystemMemoryProvider as cranelift::cranelift_jit::JITMemoryProvider>::finalize
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:186:9: 186:37
+           4: cranelift::cranelift_jit::JITModule::finalize_definitions
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/backend.rs:352:9: 352:48
+           5: native::NativeProgram::compile_excluding
+               at crates/wizc/src/native.rs:755:9: 756:36
+           6: native::NativeProgram::compile_bounded
+               at crates/wizc/src/native.rs:693:19: 693:89
+           7: native::NativeProgram::compile_observed
+               at crates/wizc/src/native.rs:619:9: 619:73
+           8: native::NativeProgram::compile
+               at crates/wizc/src/native.rs:418:9: 418:56
+           9: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:406:24: 406:71
+           10: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers
+               at crates/wizc/src/native/tests.rs:437:39: 437:58
+           11: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:395:61: 395:61
+
+error: unsupported operation: Miri does not support calls to mmap/mprotect with protections other than PROT_READ|PROT_WRITE
+  --> /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/os/unix.rs:50:9
+   |
+50 |   match libc::mprotect(base as *mut _, size, protection.to_native()) {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsupported operation occurred here
+   |
+   = help: this is likely not a bug in the program; it indicates that the program performed an operation that Miri does not support
+   = note: this is on thread `native::tests::`
+   = note: stack backtrace:
+           0: region::os::unix::protect
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/os/unix.rs:50:9: 50:69
+           1: region::protect::protect::<u8>
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/region-3.0.2/src/protect.rs:56:3: 56:48
+           2: cranelift::cranelift_jit::memory::system::Memory::set_readonly
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:119:17: 119:68
+           3: <cranelift::cranelift_jit::SystemMemoryProvider as cranelift::cranelift_jit::JITMemoryProvider>::finalize
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/memory/system.rs:186:9: 186:37
+           4: cranelift::cranelift_jit::JITModule::finalize_definitions
+               at /home/limb06/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-jit-0.135.7/src/backend.rs:352:9: 352:48
+           5: native::NativeProgram::compile_excluding
+               at crates/wizc/src/native.rs:755:9: 756:36
+           6: native::NativeProgram::compile_bounded
+               at crates/wizc/src/native.rs:693:19: 693:89
+           7: native::NativeProgram::compile_observed
+               at crates/wizc/src/native.rs:619:9: 619:73
+           8: native::NativeProgram::compile
+               at crates/wizc/src/native.rs:418:9: 418:56
+           9: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:406:24: 406:71
+           10: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers
+               at crates/wizc/src/native/tests.rs:437:39: 437:58
+           11: native::tests::copyable_generic_bodies_share_their_lists_on_both_tiers::{closure#0}
+               at crates/wizc/src/native/tests.rs:395:61: 395:61
+
+note: some details are omitted, run with `MIRIFLAGS=-Zmiri-backtrace=full` for a verbose backtrace
+
+error: aborting due to 1 previous error; 4 warnings emitted
+
+error: test failed, to rerun pass `-p wizc --lib`
+
+Caused by:
+  process didn't exit successfully: `/home/limb06/.rustup/toolchains/nightly-2026-09-01-x86_64-unknown-linux-gnu/bin/cargo-miri runner /home/limb06/wzk/nightly/target/miri/x86_64-unknown-linux-gnu/debug/build/wizc/61716cb9ef7cd3cc/out/wizc-61716cb9ef7cd3cc 'interp::heap::' 'interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing' 'check::types::unifier::tests::controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation' 'native::continuation::' 'native::helpers::tests::' 'native::tests::' --skip a_64_bit_negation_or_signed_quotient_stays_on_the_vm --skip a_call_result_delivered_in_the_same_state_constructs_in_its_arena --skip a_call_result_the_vm_delivered_is_checked_before_tree_construction --skip a_callee_failure_after_dispatch_runs_the_callers_resume_plan --skip a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena --skip a_cell_register_keeps_its_cell_across_a_native_region --skip a_child_limit_cancels_and_closes_its_waiting_sibling_before_root_cleanup --skip a_direct_frame_over_the_bound_leaves_its_body_indirect --skip a_direct_scalar_relay_retains_call_fuel_and_trap_continuations --skip a_failed_writeback_switches_the_caller_to_its_return_plan --skip a_four_call_chain_keeps_its_permits_across_entry_yields --skip a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle --skip a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int --skip a_guarded_write_copies_a_list_native_code_shared_like_the_vm --skip a_hot_native_loop_carries_only_what_it_uses --skip a_list_shared_by_a_call_result_is_copied_after_the_call_like_the_vm --skip a_loop_entered_from_the_loop_before_it_traps_like_the_vm --skip a_matched_call_argument_that_overflows_traps_like_the_vm --skip a_native_resource_limit_hands_the_frames_back_with_their_resume_plans --skip a_native_return_publishes_the_inserted_release_continuation --skip a_native_trap_hands_the_frames_back_with_their_resume_plans --skip a_projection_is_tagged_by_what_it_produces_not_by_its_destination --skip a_recursive_direct_frame_exports_its_terminal_panic_tail --skip a_refused_spawn_closes_what_it_would_have_moved --skip a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation --skip a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena --skip a_scalar_dictionary_target_keeps_native_return_and_trap_handback --skip a_shared_list_written_behind_a_second_loop_entry_is_copied_like_the_vm --skip a_shared_list_written_in_a_single_entry_loop_is_copied_like_the_vm --skip a_short_list_written_past_its_end_behind_a_second_loop_entry_traps_like_the_vm --skip a_short_list_written_past_its_end_in_a_single_entry_loop_traps_like_the_vm --skip a_spawn_refused_at_zero_allowance_publishes_nothing --skip a_struct_projection_does_not_fuse_a_shuffle_from_a_captured_slot --skip a_summed_index_written_behind_a_second_loop_entry_traps_like_the_vm --skip a_summed_index_written_in_a_single_entry_loop_traps_like_the_vm --skip a_suspended_continuation_resumes_its_trees_in_their_arena --skip a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it --skip a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away --skip a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena --skip a_trap_in_a_refused_loop_region_matches_the_vm --skip a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm --skip a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone --skip a_zero_limit_cleanup_spawn_has_an_unpublished_child_identity --skip admitted_overlapping_producers_seat_their_native_owner_after_consuming_inputs --skip aggregate_equality_never_compares_native_handles --skip an_acyclic_native_argument_region_retains_its_result_and_admission --skip an_address_outside_the_thread_stack_has_no_known_bound --skip an_inner_loop_entered_from_its_outer_loop_traps_like_the_vm --skip an_inout_writeback_followed_by_a_remainder_agrees_between_the_vm_and_native --skip an_unguarded_increment_traps_where_the_vm_does --skip atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs --skip borrowed_components_deliver_owners_without_fresh_call_admission --skip borrowing_a_packed_aggregate_does_not_steal_its_owner --skip built_allocation_after_reuse_failure_aborts_before_building --skip caller_regions_keep_native_callees_and_useful_continuations --skip cancellation_at_an_inserted_release_runs_the_realigned_plan --skip cancellation_before_native_reentry_keeps_the_physical_owner --skip cancellation_retires_a_reserved_child_without_running_its_body --skip children_inherit_the_limit_and_do_not_inherit_occupied_depth_or_ancestry --skip cleanup_is_exempt_while_explicit_close_and_helpers_count --skip compiles_an_integer_loop --skip component_entries_require_a_known_capture_preload_layout --skip counted_parameter_admission_never_proves_a_runtime_owner --skip counted_parameter_boundaries_move_every_declared_owner --skip counted_parameter_frontiers_use_original_dictionary_erasure --skip dictionary_dispatch_keeps_normal_and_abnormal_caller_ownership --skip direct_calls_reach_their_callees_at_any_distance --skip direct_calls_reject_an_uninitialized_declared_result --skip direct_helpers_return_without_replaying_the_parent_call --skip direct_tree_parameters_guard_a_vm_imported_representation --skip dominics_overflow_example_traps_at_the_addition --skip every_frame_of_a_suspended_recursion_resumes_in_its_arena --skip every_native_path_to_an_unchecked_access_runs_its_guard --skip every_reference_out_of_a_function_is_absolute --skip final_preflight_failure_keeps_every_owner_in_the_pending_plan --skip fresh_built_allocation_failure_aborts_before_building --skip fresh_value_allocation_failure_aborts_before_writing --skip full_field_paths_are_native_for_all_modes_and_keep_module_owned_constants --skip function_values_and_synthetic_defaults_obey_the_same_boundary --skip fused_packed_wrappers_preserve_an_interior_logical_root --skip guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries --skip helpers_called_at_the_stack_floor_fit_in_the_reserve --skip inout_parameters_survive_an_aggregate_return_fallback --skip inout_publication_separates_resumption_from_terminal_traps --skip inserted_release_keeps_restored_destinations_and_a_published_result --skip integer_remainder_wrap_case_agrees_with_wizzy --skip internal_borrowed_calls_keep_refused_and_guarded_owners --skip list_push_transfers_an_owned_tree_after_an_atomic_fallback --skip loops_keep_their_unchecked_list_accesses --skip memory_workload_loops_call_only_the_helpers_their_operations_need --skip memory_workloads_compile_natively_with_hot_paths --skip native_and_vm_calls_preserve_the_cancellation_admission_boundary --skip native_borrowed_return_delivers_an_owner_before_retiring_the_callee --skip native_closure_handoff_resumes_compiled_state_without_replaying_capture_preloads --skip native_components_ignore_an_unreachable_terminal_fallthrough --skip native_enum_references_preserve_values_and_callable_constructors --skip native_enum_references_require_a_known_nullary_value --skip native_execution_carries_the_root_capability --skip native_sequential_calls_retire_before_the_next_admission --skip native_small_recursive_calls_share_the_public_profile --skip native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery --skip native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel --skip native_traps_export_current_register_ownership --skip native_zero_profile_refuses_root_before_arithmetic --skip nominal_resource_dictionary_inout_preserves_success_and_abnormal_ownership --skip power_of_two_immediate_remainders_preserve_signed_semantics --skip refused_transferred_arguments_close_without_copyout_or_body_effects --skip rejects_a_body_with_heap_operations --skip rejects_a_generic_operation_inside_a_hot_loop --skip rejects_an_invalid_resume_pc --skip rejects_generic_recursive_execution --skip remaining_corpus_concurrency_keeps_non_scalar_results_and_scalar_tasks --skip remaining_corpus_inout_call_trap_keeps_its_vacancy_position --skip remaining_corpus_task_result_premises_choose_both_publication_paths --skip remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished --skip reports_the_exact_overflow_site --skip retained_linear_calls_preserve_fuel_refusal_and_opaque_owners --skip rooted_literal_allocation_failure_aborts_before_publication --skip roots_and_selected_tests_have_exact_fresh_allowances --skip stage_call_refuses_a_window_outside_the_direct_call_windows --skip the_loop_review_program_returns_its_negative_variant_natively --skip tree_proofs_stop_at_native_region_entries --skip try_transfers_the_actual_success_payload_and_propagates_linear_errors --skip unreached_built_failure_after_reuse_is_reported --skip unreached_fresh_built_failure_is_reported --skip unreached_fresh_value_failure_is_reported --skip unreached_rooted_literal_failure_is_reported --skip unreached_value_failure_after_reuse_is_reported --skip value_allocation_after_reuse_failure_aborts_before_writing --skip yields_and_resumes_an_integer_loop_at_exact_backedge_budgets --test-threads=1` (exit status: 1)
+note: test exited abnormally; to see the full output pass --no-capture to the harness.

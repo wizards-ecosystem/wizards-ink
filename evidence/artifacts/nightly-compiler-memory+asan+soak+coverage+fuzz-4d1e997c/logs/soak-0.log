@@ -1,0 +1,621 @@
+   Compiling wizrt-target-witness v0.0.1 (/home/limb06/wzk/nightly/crates/wizrt-target-witness)
+   Compiling wizc v0.0.1 (/home/limb06/wzk/nightly/crates/wizc)
+   Compiling wzi v0.0.1 (/home/limb06/wzk/nightly/crates/wzi)
+   Compiling wizrun v0.0.1 (/home/limb06/wzk/nightly/crates/wizrun)
+   Compiling wizrt v0.0.1 (/home/limb06/wzk/nightly/crates/wizrt)
+    Finished `release` profile [optimized] target(s) in 3m 45s
+     Running unittests src/lib.rs (target/release/deps/wizc-ab7f05f90df80d09)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2306 filtered out; finished in 0.00s
+
+     Running tests/artifact.rs (target/release/deps/artifact-f5243d5134199502)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/authority.rs (target/release/deps/authority-8ed7d5b90e2ad8a5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/authority_transition.rs (target/release/deps/authority_transition-8089a30b00df7130)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/backend_artifact_store.rs (target/release/deps/backend_artifact_store-73eb4f83769f119b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.00s
+
+     Running tests/bytes.rs (target/release/deps/bytes-a85f26cfccf8f72a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/call_depth_artifact.rs (target/release/deps/call_depth_artifact-677fc8c5fcfeb7bd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/call_depth_children.rs (target/release/deps/call_depth_children-2477ea731d43ce70)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/call_depth_defaults.rs (target/release/deps/call_depth_defaults-1d2d5d70177b2b26)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/call_depth_oracle.rs (target/release/deps/call_depth_oracle-b8cc0a2f81759836)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/call_depth_portable.rs (target/release/deps/call_depth_portable-487b161834b563b9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/capabilities.rs (target/release/deps/capabilities-694e1c5ab866f9fc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/capability_threats.rs (target/release/deps/capability_threats-2980bf50c0ea20ae)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/check.rs (target/release/deps/check-c94bbc7529d38e0b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 134 filtered out; finished in 0.00s
+
+     Running tests/claims.rs (target/release/deps/claims-a178b4a2eaa5a4d0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/compiler_allocation_faults.rs (target/release/deps/compiler_allocation_faults-350e25389d83b06c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/concurrency.rs (target/release/deps/concurrency-7f157a09db2c6071)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.00s
+
+     Running tests/const_stack.rs (target/release/deps/const_stack-3cbe49ff5b6200d9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/core_law.rs (target/release/deps/core_law-1bfdde4d003139b2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/core_oracle.rs (target/release/deps/core_oracle-5fb96d9e25db084e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+     Running tests/corpus.rs (target/release/deps/corpus-2f722273d10010ab)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/coverage.rs (target/release/deps/coverage-459355e3467dbdd1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (target/release/deps/determinism-8d12fa58cd1b883d)
+
+running 1 test
+test predictability_keys_hold_under_every_seeded_schedule ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 12.95s
+
+     Running tests/differential.rs (target/release/deps/differential-359c13766f6c7586)
+
+running 2 tests
+test a_long_soak_finds_nothing_either has been running for over 60 seconds
+test native_regions_agree_on_a_larger_generated_corpus has been running for over 60 seconds
+test native_regions_agree_on_a_larger_generated_corpus ... ok
+20000 programs, 7467 of them trapped
+test a_long_soak_finds_nothing_either ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 731.68s
+
+     Running tests/docs.rs (target/release/deps/docs-9ccb52245dd81a2e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests/effects.rs (target/release/deps/effects-e7cd6fcf1d06179f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+     Running tests/execution_contract.rs (target/release/deps/execution_contract-e808d17ffc87fb93)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests/exhaust_stack.rs (target/release/deps/exhaust_stack-24ced9ce44c7e3fd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/explain.rs (target/release/deps/explain-0400cf2b31a65927)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/fault_matrix.rs (target/release/deps/fault_matrix-ab1170c1b1fd6bc9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+     Running tests/fixits.rs (target/release/deps/fixits-03ea4772c94bccef)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/fixtures.rs (target/release/deps/fixtures-eadb34a6a64ecf1d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.00s
+
+     Running tests/float.rs (target/release/deps/float-bc7e1c29bb80dde9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/fmt.rs (target/release/deps/fmt-2d16cacdf03660f2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/generated.rs (target/release/deps/generated-2de2dd3a5dd18cb5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/guest_depth_boundaries.rs (target/release/deps/guest_depth_boundaries-81b9c8ae04be7e70)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/holes.rs (target/release/deps/holes-7fa2cd2cdac7b7b8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.00s
+
+     Running tests/imports.rs (target/release/deps/imports-8c44ae5992842809)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/in_place.rs (target/release/deps/in_place-e3aec80a62e8e1da)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/incremental.rs (target/release/deps/incremental-6a4c36de36313686)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running tests/inhabited.rs (target/release/deps/inhabited-73003dcea8bf4619)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+     Running tests/law.rs (target/release/deps/law-f479062f8bd66022)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running tests/leetcode.rs (target/release/deps/leetcode-72799556880f3abc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/links.rs (target/release/deps/links-7fb4e78f24131dc5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/list_any.rs (target/release/deps/list_any-2d17a3c481efe872)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/literal_roots.rs (target/release/deps/literal_roots-f9813e0f4b601997)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/memory.rs (target/release/deps/memory-7d8d0fd9c93af304)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.00s
+
+     Running tests/metamorphic.rs (target/release/deps/metamorphic-82290ad860fdb5e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/native_agreement.rs (target/release/deps/native_agreement-1c694241c2b751f7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 0.00s
+
+     Running tests/native_direct_calls.rs (target/release/deps/native_direct_calls-5e961270c5bb3ee1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/native_fallback_cost.rs (target/release/deps/native_fallback_cost-5714c5ff72b80600)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/native_main_thread.rs (target/release/deps/native_main_thread-fdb914afa7bf6245)
+native on the main thread matches the VM with 8154 KiB of its stack above the start
+     Running tests/native_translation.rs (target/release/deps/native_translation-bce7eb2a42eeadbe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/ordinary_stack.rs (target/release/deps/ordinary_stack-f1354dbd2c1436b3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/overloads.rs (target/release/deps/overloads-b6e4d1c7ea2d822a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 71 filtered out; finished in 0.00s
+
+     Running tests/prelude.rs (target/release/deps/prelude-54a9dd43eb9c7bc5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/problems.rs (target/release/deps/problems-51f5932e92273b24)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/program.rs (target/release/deps/program-0f695affa52c89b7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/project.rs (target/release/deps/project-fd9ef6b43c334072)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/properties.rs (target/release/deps/properties-c50da0ea4e60f4a7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/queries.rs (target/release/deps/queries-a5596b96d7d4cfe5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+
+     Running tests/range.rs (target/release/deps/range-d0af798bb5b439e5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/records.rs (target/release/deps/records-6944c56882d91909)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/rename.rs (target/release/deps/rename-1d9d6cc031792c05)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+
+     Running tests/resilience.rs (target/release/deps/resilience-5902d63a61884c32)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.00s
+
+     Running tests/resources.rs (target/release/deps/resources-0c63f92dd02e5039)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 111 filtered out; finished in 0.00s
+
+     Running tests/retention.rs (target/release/deps/retention-b8946993ec5d2633)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests/run.rs (target/release/deps/run-415d15347771aaae)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+
+     Running tests/runtime_observations.rs (target/release/deps/runtime_observations-95b65e65686a290e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests/scalar_oracle.rs (target/release/deps/scalar_oracle-9f02db055d40ce54)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.00s
+
+     Running tests/selfhost.rs (target/release/deps/selfhost-891677be52c31042)
+
+running 1 test
+test the_rehearsal_passes_its_own_tests_on_both_backends ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 6.93s
+
+     Running tests/separation_allocation_faults.rs (target/release/deps/separation_allocation_faults-3edea63075bfbec8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/spec_fences.rs (target/release/deps/spec_fences-6284ab53194ea1e8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests/termination.rs (target/release/deps/termination-d91563892c782d4d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/thesis.rs (target/release/deps/thesis-3fa7e7130f3c7435)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running tests/traits.rs (target/release/deps/traits-b01a3c10d1c2d366)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 0.00s
+
+     Running tests/treewalker_stack.rs (target/release/deps/treewalker_stack-22f8c12cd6fdc178)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/type_drop.rs (target/release/deps/type_drop-77e1d61b8b9dfa5a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/release/deps/vm-8ec3716eebeeb7f1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 111 filtered out; finished in 0.00s
+
+     Running tests/vocabulary.rs (target/release/deps/vocabulary-1fd6241fbd5723f5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/wirm_ownership.rs (target/release/deps/wirm_ownership-a0deeb5efaaaee6a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/deps/wizrt-50cfca6780ccb3df)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/artifact.rs (target/release/deps/artifact-5b5fb2d1e90e08b2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s
+
+     Running tests/call_depth.rs (target/release/deps/call_depth-14811a7f4647f921)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/release/deps/wizrt_target_witness-c71ccd62a44a0c98)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fixture.rs (target/release/deps/fixture-cc44b7710de1c46d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/wizrun-0c909dd7eb5b7c66)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/release/deps/cli-98053ac94daec974)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/wzi-51bedeaed5640c85)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 239 filtered out; finished in 0.00s
+
+     Running tests/call_depth.rs (target/release/deps/call_depth-6ef87be9f7756b7f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/release/deps/cli-b8b58304495f24a3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.00s
+
+     Running tests/compiler_limits.rs (target/release/deps/compiler_limits-777ae2a4da60e044)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running tests/coverage.rs (target/release/deps/coverage-b78bb1e787e5ced3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/launch.rs (target/release/deps/launch-6921120b956fe7dc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running tests/lsp.rs (target/release/deps/lsp-c4f8d7162a1da6c1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running tests/mcp.rs (target/release/deps/mcp-599b5da86a86ad5a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/merge.rs (target/release/deps/merge-d0aee554855dd0a3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running tests/runtime_observations.rs (target/release/deps/runtime_observations-22e50573a2ebc843)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/serve.rs (target/release/deps/serve-f8f9cb5b816bb4db)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+   Doc-tests wizc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests wizrt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests wizrt_target_witness
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
