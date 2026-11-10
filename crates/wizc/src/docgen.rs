@@ -11,6 +11,7 @@ use crate::check::world::{
     StructInfo, World,
 };
 use crate::project::ModuleData;
+use crate::span::Span;
 
 const HEAD: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -69,7 +70,12 @@ pub struct Entry {
     pub unknown: bool,
     /// What each function type in the signature lets a call exercise where it is written.
     pub function_types: Vec<String>,
+    /// For a function: allocates nothing, directly or through any call ([ADR-0193]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fip: Option<bool>,
     pub docs: String,
+    #[serde(skip)]
+    pub span: Span,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -232,9 +238,18 @@ fn module_entries(
         world
             .consts
             .iter()
-            .filter(|info| info.module == id && listed(&info.name, info.public))
-            .map(|info| {
-                entry_without_authority("let", &info.name, String::new(), Vec::new(), &info.docs)
+            .enumerate()
+            .filter(|(_, info)| info.module == id && listed(&info.name, info.public))
+            .map(|(position, info)| {
+                let ty = display(&session.checked.const_tys[position], &show_with(world, &[]));
+                entry_without_authority(
+                    "let",
+                    &info.name,
+                    format!(": {ty}"),
+                    Vec::new(),
+                    &info.docs,
+                    info.span,
+                )
             }),
     );
     entries
@@ -261,6 +276,10 @@ fn push_authority(page: &mut String, entry: &Entry) {
             "<p class=\"uses\">inferred: uses {}</p>",
             escape(&entry.inferred.join(", "))
         );
+    }
+    if let Some(fip) = entry.fip {
+        let shown = if fip { "fip" } else { "not fip" };
+        let _ = write!(page, "<p class=\"contract\">inferred: {shown}</p>");
     }
     if let Some(declared) = &entry.declared {
         let declared = if declared.is_empty() {
@@ -293,7 +312,14 @@ fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
         "struct"
     };
     if info.opaque && !private {
-        return entry_without_authority(kind, &info.name, String::new(), Vec::new(), &info.docs);
+        return entry_without_authority(
+            kind,
+            &info.name,
+            String::new(),
+            Vec::new(),
+            &info.docs,
+            info.span,
+        );
     }
     let names = show_with(world, &info.generic_names);
     let fields: Vec<String> = info
@@ -310,13 +336,21 @@ fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
             info.fields.iter().map(|(field, ty)| (field.as_str(), ty)),
         ),
         &info.docs,
+        info.span,
     )
 }
 
 fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
     let kind = if info.opaque { "opaque enum" } else { "enum" };
     if info.opaque && !private {
-        return entry_without_authority(kind, &info.name, String::new(), Vec::new(), &info.docs);
+        return entry_without_authority(
+            kind,
+            &info.name,
+            String::new(),
+            Vec::new(),
+            &info.docs,
+            info.span,
+        );
     }
     let names = show_with(world, &info.generic_names);
     let variants: Vec<String> = info
@@ -345,6 +379,7 @@ fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
         braced(&info.generic_names, &variants.join("\n")),
         Vec::new(),
         &info.docs,
+        info.span,
     )
 }
 
@@ -364,6 +399,7 @@ fn interface_entry(world: &World, module: &ModuleData, info: &InterfaceInfo) -> 
         braced(&info.generic_names, &requirements.join("\n")),
         Vec::new(),
         &info.docs,
+        info.span,
     )
 }
 
@@ -412,7 +448,9 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffec
         reserved,
         unknown: effects.unknown,
         function_types,
+        fip: Some(effects.is_fip()),
         docs: info.docs.clone(),
+        span: info.span,
     }
 }
 
@@ -422,6 +460,7 @@ fn entry_without_authority(
     signature: String,
     function_types: Vec<String>,
     docs: &str,
+    span: Span,
 ) -> Entry {
     Entry {
         kind,
@@ -432,7 +471,9 @@ fn entry_without_authority(
         reserved: Vec::new(),
         unknown: false,
         function_types,
+        fip: None,
         docs: docs.to_string(),
+        span,
     }
 }
 

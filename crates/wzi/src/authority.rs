@@ -187,7 +187,7 @@ fn render_transition(
         transition.source_pair.file, transition.source_pair.base_revision
     ))?;
     output.push_format(format_args!(
-        "Assessment: {:?}; public authority-bound compatibility: {:?}\nInferred authority exercise: {:?}; effective authority bound: {:?}\n",
+        "Assessment: {:?}; public authority-bound compatibility: {}\nInferred authority exercise: {:?}; effective authority bound: {:?}\n",
         transition.overall,
         transition.public_compatibility,
         transition.exercise.change,
@@ -346,6 +346,9 @@ fn inferred_summary(row: &FnEffects) -> String {
     }
     if !row.reserved.is_empty() {
         let _ = write!(shown, " (reserves {})", row.reserved.join(", "));
+    }
+    if row.fip {
+        shown.push_str(" (fip)");
     }
     shown
 }

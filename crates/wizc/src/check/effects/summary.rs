@@ -19,6 +19,8 @@ pub enum BehaviorFacet {
     Nondeterministic,
     Terminate,
     Nonportable,
+    /// Constructs a heap value or calls something that may; the complement is `fip`.
+    Allocate,
 }
 
 impl BehaviorFacet {
@@ -29,6 +31,7 @@ impl BehaviorFacet {
             Self::Nondeterministic => "nondeterministic",
             Self::Terminate => "terminate",
             Self::Nonportable => "nonportable",
+            Self::Allocate => "allocate",
         }
     }
 }
@@ -71,6 +74,11 @@ pub struct FnEffects {
 }
 
 impl FnEffects {
+    /// Allocates nothing, directly or through any call, with no unresolved code.
+    pub fn is_fip(&self) -> bool {
+        !self.unknown && !self.facets.contains(BehaviorFacet::Allocate)
+    }
+
     pub(super) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_with(&Controlled(budget))
     }
@@ -299,7 +307,11 @@ impl FnEffects {
         }
         if !authority_only {
             meter.work(1)?;
-            if !self.facets.is_empty() {
+            if self
+                .facets
+                .iter()
+                .any(|facet| *facet != BehaviorFacet::Allocate)
+            {
                 meter.poll()?;
                 return Ok(false);
             }

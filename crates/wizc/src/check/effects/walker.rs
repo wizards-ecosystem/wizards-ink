@@ -381,6 +381,11 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
+        if world::builtin_allocates(kind) {
+            found
+                .facets
+                .insert_in(self.budget, BehaviorFacet::Allocate)?;
+        }
         for &param in world::builtin_cleanup_params(kind) {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
@@ -590,6 +595,7 @@ impl<'budget> Walk<'budget> {
             BehaviorFacet::Nondeterministic,
             BehaviorFacet::Terminate,
             BehaviorFacet::Nonportable,
+            BehaviorFacet::Allocate,
         ] {
             self.budget.work(1)?;
             found.facets.insert_in(self.budget, facet)?;

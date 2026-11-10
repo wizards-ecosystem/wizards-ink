@@ -440,6 +440,10 @@ impl Service {
                 })?,
             )),
             QueryKind::Capabilities => self.capabilities_query(request, params),
+            QueryKind::PublicInterface
+            | QueryKind::DefHash
+            | QueryKind::InterfaceDiff
+            | QueryKind::DiffCertificate => self.interface_query(request, kind, params),
             QueryKind::Format => self.format_query(request, params),
             QueryKind::Explain => explain_query(request, params),
             QueryKind::Explained => Ok(QueryAnswer::Explained(
@@ -588,6 +592,64 @@ impl Service {
         let session = self.for_file_with_request(request, file)?;
         Ok(QueryAnswer::Capabilities(
             wizc::authority::manifest_with_request(session, request)?,
+        ))
+    }
+
+    fn interface_query<'request>(
+        &self,
+        request: &'request CompilerRequest,
+        kind: QueryKind,
+        params: &Value,
+    ) -> Result<QueryAnswer<'request>, QueryError> {
+        let answer = (|| {
+            Ok(match kind {
+                QueryKind::PublicInterface => QueryAnswer::PublicInterface(
+                    self.session_by(request, params, "file")?
+                        .public_interface_with_request(request)?,
+                ),
+                QueryKind::DefHash => QueryAnswer::DefHashes(
+                    self.session_by(request, params, "file")?
+                        .def_hashes_with_request(request)?,
+                ),
+                QueryKind::InterfaceDiff => {
+                    let (base, patch) = self.sessions_of(request, params)?;
+                    QueryAnswer::InterfaceDiff(wizc::api::interface_diff_with_request(
+                        request, base, patch,
+                    )?)
+                }
+                _ => {
+                    let (base, patch) = self.sessions_of(request, params)?;
+                    QueryAnswer::DiffCertificate(wizc::api::diff_certificate_with_request(
+                        request, base, patch,
+                    )?)
+                }
+            })
+        })();
+        answer.map_err(|error: InterfaceFailure| match error {
+            InterfaceFailure::Query(error) => error,
+            InterfaceFailure::Interface(wizc::api::InterfaceError::Compiler(error)) => error.into(),
+            InterfaceFailure::Interface(error) => request_error(request, format_args!("{error}")),
+        })
+    }
+
+    fn session_by(
+        &self,
+        request: &CompilerRequest,
+        params: &Value,
+        key: &str,
+    ) -> Result<&Session, QueryError> {
+        let file = value_text(request, &params[key], key)?;
+        self.for_file_with_request(request, file)
+    }
+
+    fn sessions_of(
+        &self,
+        request: &CompilerRequest,
+        params: &Value,
+    ) -> Result<(&Session, &Session), QueryError> {
+        Ok((
+            self.session_by(request, params, "base")?,
+            self.session_by(request, params, "file")?,
         ))
     }
 
@@ -949,3 +1011,20 @@ fn explain_query<'request>(
 
 #[cfg(test)]
 mod tests;
+
+enum InterfaceFailure {
+    Query(QueryError),
+    Interface(wizc::api::InterfaceError),
+}
+
+impl From<QueryError> for InterfaceFailure {
+    fn from(error: QueryError) -> Self {
+        Self::Query(error)
+    }
+}
+
+impl From<wizc::api::InterfaceError> for InterfaceFailure {
+    fn from(error: wizc::api::InterfaceError) -> Self {
+        Self::Interface(error)
+    }
+}

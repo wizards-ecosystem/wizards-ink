@@ -213,12 +213,12 @@ This is an authority comparison, not a complete API-compatibility certificate.
 | `cleanup` | Changes to type-parameter positions whose structural cleanup can run |
 | `nonescaping` | Changes to actual `fn` parameter positions inferred to keep their captures within the call |
 | `behavior` and `provenance` | Changed behavior facets and capture origins |
-| `public_compatibility` | Compatibility of a public function's effective ground-authority bound, or `notApplicable` for private functions |
+| `public_compatibility` | The interface verdict (below) of a public function's effective ground-authority bound, `unassessed`, or `not-applicable` for private functions |
 
 Nominal authority records its owning module and source, so equally spelled effects
 from different owners remain distinct. Adding an effect namespace member can widen a
 bound even when its printed `uses` clause stays the same. Newly exercising existing
-public headroom changes inference; widening the public bound is effect-breaking.
+public headroom changes inference; widening the public bound is `clause-breaking{effect}`.
 Forwarding and cleanup changes are reported separately; this classification does not
 certify compatibility of full callable rows.
 For a valid, complete admitted pair, the overall result is `noChange` only when every
@@ -232,6 +232,51 @@ then does not prove an authority decrease. Invalid clauses cannot authorize a
 headroom claim. Budget, cancellation, allocation and stale-revision failures remain
 typed operation outcomes. Every exit discards the candidate; no incomplete comparison
 is published after an operation refusal.
+
+## Interface queries
+
+Four catalogue queries, served identically by `wzi serve`, `wzi mcp` and the matching
+`--json` commands, read the public contract of a checked program
+([ADR-0193](../decisions/0193-interface-queries-carry-every-public-clause.md),
+extending [ADR-0034](../decisions/0034-effect-versioning.md) and
+[ADR-0040](../decisions/0040-fip-compatibility.md)). A program with error diagnostics has no
+interface: the query answers a structured error naming the side.
+
+| Query | Command | Answers |
+| --- | --- | --- |
+| `publicInterface` | `wzi interface` | Each `pub` item with the signature `wzi doc --json` renders, a function's declared `uses` ceiling and inferred `fip` clause, each `conform` block as an item of kind `conform`, and every item's `def_hash`. |
+| `interfaceDiff` | `wzi interface-diff BASE FILE` | One verdict and, per changed item, the clause that moved (`item`, `signature`, `uses`, `fip`) and its direction. |
+| `diffCertificate` | `wzi diff-certificate BASE FILE` | A bound, never a proof: *this diff cannot perform effects outside {...}, and no public signature changed* (or how many did). The set is the inferred authority of every function whose `def_hash` changed or that is new; a hole or unresolved call in one of them leaves the diff without a bound, and the sentence says so. |
+| `defHash` | `wzi def-hash` | The `sha256` of every declaration's canonical formatted text, private ones included, tagged `scheme = "fmt-1"`. |
+
+`def_hash` formats the declaration alone with the one canonical style, so reformatting
+never changes it and any edit to the declaration (a comment inside it included) does. A change of
+canonical form is a new scheme, never a silent change of hash. It serves caching and memoization and is not the
+storage model.
+
+The verdict is one type, shared with `public_compatibility` above:
+
+| Verdict | A `pub` change | Version it needs |
+| --- | --- | --- |
+| `additive` | A new item or conformance | minor |
+| `compatible` | A narrowed `uses` ceiling, or a change that leaves every clause alone | patch |
+| `clause-breaking{effect}` | A widened `uses` ceiling | major |
+| `breaking` | A changed signature, a removed item or conformance | major |
+
+A ceiling is widened when it names an effect that no effect of the earlier ceiling covers
+(`fs` covers `fs.read`). `clause-breaking{fip}` is the slot for the day `fip` can be asserted. The
+assertion spelling stays reserved, so in M2 an inferred `fip` change appears in `interfaceDiff` as a
+displayed delta with no verdict of its own and never sets the verdict. Flow labels and
+refinement clauses join the interface when the language gains them.
+
+`fip` is inferred in checking before any backend is chosen: a function is `fip` when it and
+everything it calls construct no heap value and it has no unresolved call, so it is the
+allocation-free subset of what ADR-0032 describes; a builtin counts as allocating unless it is
+on the closed list of those that read or compute in place. `wzi effects` and `wzi doc` show it beside the `uses` clause.
+
+`wzi publish` calls the version check on the registry's previous release: a bump smaller than the
+verdict needs is refused as `error[mislabelled-version]` with the changed items, the version it requires
+and the certificate sentence. The check is `wizc::api::check_version_bump_with_request`.
 
 ## Prefix typability
 
@@ -519,7 +564,7 @@ stay on the ordinary test path.
 | Command | Does |
 | --- | --- |
 | `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. |
-| `wzi effects [path]` | Effect tree of a module/function. |
+| `wzi effects [path]` | Effect tree of a module/function, with each function's inferred `fip` clause. |
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. |
 | `wzi serve` | The query service over stdio: one JSON object per line. |
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
@@ -558,6 +603,7 @@ value to that declaration.
 | `wzi build --wasm` | Component Model module. Planned, not built. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
+| `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
 | `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, and how each channel send and spawned capture crosses to another task. |

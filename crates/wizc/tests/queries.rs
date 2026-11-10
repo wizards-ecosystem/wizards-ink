@@ -1779,7 +1779,7 @@ fn callable_queries_track_body_changes_separately_from_admission() {
             .find(|row| row.function == "answer")
             .unwrap();
         let mut row = serde_json::to_value(row).unwrap();
-        for key in ["module", "function", "pub"] {
+        for key in ["module", "function", "pub", "fip"] {
             row.as_object_mut().unwrap().remove(key);
         }
         assert_eq!(

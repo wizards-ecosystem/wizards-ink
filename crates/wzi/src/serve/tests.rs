@@ -393,7 +393,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
             "serve_widening.wzi",
             BEFORE,
             CEILING,
-            ["changed", "effectBreaking", "unchanged", "widened"],
+            ["changed", "clause-breaking{effect}", "unchanged", "widened"],
         ),
     ] {
         let file = scratch(name, before);

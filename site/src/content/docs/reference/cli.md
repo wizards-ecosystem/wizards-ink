@@ -22,8 +22,12 @@ rest take the whole project.
 | `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
 | `new`                  | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                                            |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                               |
-| `effects`              | Print the effect tree: what every function can do.                                                                                                                    |
+| `effects`              | Print the effect tree: what every function can do, with `--json` rows carrying each function's inferred `fip` clause.                                                |
 | `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                               |
+| `interface`            | Print every `pub` item with its signature, `uses` ceiling, inferred `fip` clause and `def_hash`; `--json` for the same as data.                                      |
+| `interface-diff`       | Compare two programs' public interfaces: one verdict (`additive`, `compatible`, `clause-breaking{effect}` or `breaking`) and which clause moved.                       |
+| `diff-certificate`     | Bound what a change between two programs can do: the effects its changed functions can perform and how many public signatures changed.                                |
+| `def-hash`             | Print the `sha256` of every declaration's canonical formatted text, tagged `scheme = "fmt-1"`.                                                                         |
 | `doc`                  | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same and the diagnostics as data).          |
 | `explain-memory`       | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                                    |
 | `merge`                | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                                      |
@@ -73,7 +77,7 @@ The command uses the default compiler profile; it does not accept
 The report separates inferred authority exercise, the effects the function can
 exercise, from its effective authority bound, the permitted effects. Growth within
 an unchanged bound is an `Audit` assessment: the public authority-bound compatibility
-is `Compatible`, while inferred exercise is `Increased`. This compatibility result
+is `compatible`, while inferred exercise is `Increased`. This compatibility result
 concerns the ground authority bound, not the complete callable contract or package
 compatibility. Invalid candidates and unsupported comparisons are explicitly
 unassessed; known facts do not turn an unknown comparison into approval. Exit status

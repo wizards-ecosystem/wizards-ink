@@ -1,0 +1,5 @@
+import std.fs
+
+pub fn load(path: String) -> String uses fs.read {
+    ""
+}

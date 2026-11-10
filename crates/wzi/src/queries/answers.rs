@@ -1,8 +1,9 @@
 use std::fmt;
 
 use wizc::api::{
-    AuthorityTransition, FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location,
-    OwnedSarifReport, PrefixTypability, RetireWithRequest, Symbol, WorkspaceChange,
+    AuthorityTransition, DefinitionHash, DiffCertificate, FileDiagnostic, FnEffects, HoleAt,
+    HoleContext, Hover, InterfaceDiff, Location, OwnedSarifReport, PrefixTypability,
+    PublicInterface, RetireWithRequest, Symbol, WorkspaceChange,
 };
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Diagnostic;
@@ -88,6 +89,10 @@ pub(crate) enum QueryAnswer<'request> {
     Effects(Vec<FnEffects>),
     Capabilities(wizc::authority::Manifest),
     AuthorityTransition(Box<AuthorityTransition>),
+    PublicInterface(PublicInterface),
+    InterfaceDiff(InterfaceDiff),
+    DiffCertificate(DiffCertificate),
+    DefHashes(Vec<DefinitionHash>),
     Formatted(String),
     FormatDiagnostics(Vec<Diagnostic>),
     Explain {
@@ -127,6 +132,10 @@ impl QueryAnswer<'_> {
             Self::Effects(effects) => effects.retire_with_request(request),
             Self::Capabilities(manifest) => manifest.retire_with_request(request),
             Self::AuthorityTransition(transition) => transition.retire_with_request(request),
+            Self::PublicInterface(interface) => interface.retire_with_request(request),
+            Self::InterfaceDiff(diff) => diff.retire_with_request(request),
+            Self::DiffCertificate(certificate) => certificate.retire_with_request(request),
+            Self::DefHashes(hashes) => hashes.retire_with_request(request),
             Self::Formatted(text) => text.retire_with_request(request),
             Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
             Self::Explain {
@@ -171,6 +180,10 @@ impl serde::Serialize for QueryAnswer<'_> {
             Self::Effects(effects) => effects.serialize(serializer),
             Self::Capabilities(manifest) => manifest.serialize(serializer),
             Self::AuthorityTransition(transition) => transition.serialize(serializer),
+            Self::PublicInterface(interface) => interface.serialize(serializer),
+            Self::InterfaceDiff(diff) => diff.serialize(serializer),
+            Self::DiffCertificate(certificate) => certificate.serialize(serializer),
+            Self::DefHashes(hashes) => hashes.serialize(serializer),
             Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
             Self::FormatDiagnostics(diagnostics) => {
                 FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)

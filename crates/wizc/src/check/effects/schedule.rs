@@ -159,6 +159,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         let expression = self.ast.expr(expr);
         pending.push(|| Step::Abandon(expression.span))?;
+        self.note_allocation(expr, &expression.kind)?;
         match &expression.kind {
             ExprKind::Closure { body, .. } => {
                 self.schedule_closure(expr, *body, Some(position), pending)?;
@@ -411,7 +412,17 @@ impl<'budget> Walk<'budget> {
                 self.apply_call_summary(expr, &found)?;
                 retire_effects(self.budget, found)?;
             }
+            Some(CallTarget::StructCtor(_) | CallTarget::StructUpdate(_)) => self.allocates()?,
+            Some(CallTarget::Variant(enumeration, variant)) => {
+                if !self.world.enum_info(enumeration).variants[variant as usize]
+                    .1
+                    .is_empty()
+                {
+                    self.allocates()?;
+                }
+            }
             Some(CallTarget::Value) | None => {
+                self.allocates()?;
                 if let Some(callee) = callee {
                     pending.push(|| Step::Expr(callee, Position::Callee))?;
                 } else if let Some(row) = self.method_field_row(expr, target)? {
@@ -422,7 +433,6 @@ impl<'budget> Walk<'budget> {
                     self.effects.unknown = true;
                 }
             }
-            _ => {}
         }
         if !matches!(target, Some(CallTarget::Value) | None)
             && let Some(callee) = callee
@@ -433,6 +443,46 @@ impl<'budget> Walk<'budget> {
             }
         }
         Ok(())
+    }
+
+    fn note_allocation(&mut self, expr: ExprId, kind: &ExprKind) -> Result<(), CompilerError> {
+        match kind {
+            ExprKind::Closure { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::Spawn(_)
+            | ExprKind::MapLit(_) => self.allocates(),
+            ExprKind::List(elements) | ExprKind::Tuple(elements) if !elements.is_empty() => {
+                self.allocates()
+            }
+            ExprKind::Str(parts)
+                if parts
+                    .iter()
+                    .any(|part| matches!(part, ast::StrPart::Hole { .. })) =>
+            {
+                self.allocates()
+            }
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } => self.allocates_unless_scalar(expr),
+            _ => Ok(()),
+        }
+    }
+
+    fn allocates(&mut self) -> Result<(), CompilerError> {
+        self.effects
+            .facets
+            .insert_in(self.budget, BehaviorFacet::Allocate)?;
+        Ok(())
+    }
+
+    fn allocates_unless_scalar(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        let scalar = matches!(
+            self.tables.expr_tys.get(&expr),
+            Some(Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Bool | Ty::Never)
+        );
+        if scalar {
+            return Ok(());
+        }
+        self.allocates()
     }
 
     fn schedule_closure(

@@ -10,7 +10,7 @@ use std::fmt;
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
 use crate::check::traits::TraitSet;
-use crate::check::types::materialize::{Controlled, Materializer, Producer};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{
     ConformanceId, EnumId, FnId, InterfaceId, ModuleId, Row, StructId, Ty, TypeNames, WithParams,
 };
@@ -232,6 +232,12 @@ pub struct ConformanceInfo {
 }
 
 impl ConformanceInfo {
+    /// The conforming type applied to the conformance's own parameters.
+    pub fn conforming_type(&self) -> Option<Ty> {
+        let head = self.head?;
+        Some(ordinary(head.applied_to_params(&Ordinary, self.generics)))
+    }
+
     pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         prepare_texts_drop(&self.generic_names, meter)?;

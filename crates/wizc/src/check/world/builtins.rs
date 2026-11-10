@@ -408,6 +408,71 @@ pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
     builtin_metadata(kind).behavior
 }
 
+/// Whether a call may allocate; the builtins that read, compare or compute in place are the closed exception.
+pub fn builtin_allocates(kind: Builtin) -> bool {
+    use Builtin as B;
+    !matches!(
+        kind,
+        B::Panic
+            | B::Sqrt
+            | B::AbsInt
+            | B::AbsFloat
+            | B::MinInt
+            | B::MinFloat
+            | B::MaxInt
+            | B::MaxFloat
+            | B::Convert { .. }
+            | B::Integer(..)
+            | B::ToBits
+            | B::FromBits
+            | B::TotalKey
+            | B::CountOnes
+            | B::CheckedAddFloat
+            | B::CheckedSubFloat
+            | B::CheckedMulFloat
+            | B::CheckedDivFloat
+            | B::CheckedRemFloat
+            | B::CheckedSqrt
+            | B::ListLen
+            | B::ListGet
+            | B::ListContains
+            | B::ListIndexOf
+            | B::ListInsertionPoint
+            | B::ListSwap
+            | B::MapLen
+            | B::MapContainsKey
+            | B::SetLen
+            | B::SetContains
+            | B::DequeLen
+            | B::HeapLen
+            | B::StrLen
+            | B::StrByteCount
+            | B::StrContains
+            | B::StrStartsWith
+            | B::StrEndsWith
+            | B::StrCodePoint
+            | B::StrIsAsciiDigit
+            | B::StrIsAsciiAlpha
+            | B::StrIsAsciiAlphanumeric
+            | B::StrIsAsciiSpace
+            | B::BytesLen
+            | B::BytesGet
+            | B::OptUnwrap
+            | B::OptUnwrapOr
+            | B::OptIsSome
+            | B::OptIsNone
+            | B::ResUnwrap
+            | B::ResUnwrapOr
+            | B::ResIsOk
+            | B::ResIsErr
+            | B::TimeNowMs
+            | B::TimeSleepMs
+            | B::RandomInt
+            | B::RandomFloat
+            | B::Exit
+    )
+}
+
 /// The primitive effects a builtin performs, whose names standard modules own.
 pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
     builtin_metadata(kind).effects

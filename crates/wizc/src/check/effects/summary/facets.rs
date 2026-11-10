@@ -7,12 +7,13 @@ use crate::compiler_control::budget::Budget;
 
 use super::BehaviorFacet;
 
-const ALL: [BehaviorFacet; 5] = [
+const ALL: [BehaviorFacet; 6] = [
     BehaviorFacet::State,
     BehaviorFacet::Suspend,
     BehaviorFacet::Nondeterministic,
     BehaviorFacet::Terminate,
     BehaviorFacet::Nonportable,
+    BehaviorFacet::Allocate,
 ];
 
 type Iter = BitIter<BehaviorFacet>;

@@ -439,6 +439,7 @@ fn authority_projection_names_inference_and_ceiling_at_exact_boundaries() {
             "reserved": ["io"],
             "forwards": [],
             "cleanup_forwards": [],
+            "fip": true,
         }]),
     );
 }
