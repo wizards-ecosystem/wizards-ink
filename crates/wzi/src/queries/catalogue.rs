@@ -266,6 +266,33 @@ pub(crate) const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        kind: QueryKind::VersionCheck,
+        name: "versionCheck",
+        summary: "Whether a proposed version over the previous release is large enough for the                   interface diff from one open program to another: the diff when it is, a                   `mislabelled-version` refusal naming the changed items, the version required                   and the diff certificate when it is not.",
+        params: &[
+            text(
+                "base",
+                ParamRule::Required,
+                "path of a file in the previous release",
+            ),
+            text(
+                "file",
+                ParamRule::Required,
+                "path of a file in the proposed release",
+            ),
+            text(
+                "previous",
+                ParamRule::Required,
+                "the previous release's MAJOR.MINOR.PATCH version",
+            ),
+            text(
+                "proposed",
+                ParamRule::Required,
+                "the proposed MAJOR.MINOR.PATCH version",
+            ),
+        ],
+    },
+    Query {
         kind: QueryKind::DefHash,
         name: "defHash",
         summary: "The content hash of every declaration in the program containing a file: the \
@@ -348,6 +375,7 @@ pub(super) enum QueryKind {
     PublicInterface,
     InterfaceDiff,
     DiffCertificate,
+    VersionCheck,
     DefHash,
     Format,
     Explain,

@@ -742,7 +742,7 @@ fn transition_overall(
     }
 }
 
-fn nominal_authorities(
+pub(super) fn nominal_authorities(
     request: &CompilerRequest,
     view: ProgramView<'_>,
     set: &EffectSet,

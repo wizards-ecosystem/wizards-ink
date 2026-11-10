@@ -1,23 +1,17 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
-use crate::RootDatabase;
-use crate::ast;
-use crate::check::types::{WithParams, display};
-use crate::check::world::STD_MODULES;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, retire_aggregate_owner,
     retire_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::Severity;
-use crate::docgen::{self, Visibility};
-use crate::fmt::FormatError;
-use crate::project::ModuleData;
-use crate::sha256::sha256_hex;
-use crate::span::Span;
 
-use super::{RetireWithRequest, Session};
+use super::{NominalAuthority, ProgramView, RetireWithRequest, Session};
+use declared::{Declared, body_text};
+
+mod declared;
 
 const SCHEME: &str = "fmt-1";
 
@@ -57,6 +51,15 @@ impl Verdict {
             Self::ClauseBreaking(Clause::Effect)
         } else {
             Self::Compatible
+        }
+    }
+
+    /// The one verdict for an item entering or leaving the public interface, whether by being added or removed or by its `pub` moving.
+    fn of_visibility(was_public: bool, is_public: bool) -> Option<Self> {
+        match (was_public, is_public) {
+            (true, false) => Some(Self::Breaking),
+            (false, true) => Some(Self::Additive),
+            _ => None,
         }
     }
 
@@ -136,6 +139,8 @@ pub struct DefinitionHash {
 pub enum Moved {
     Item,
     Signature,
+    Bounds,
+    Default,
     Uses,
     Fip,
 }
@@ -302,28 +307,16 @@ impl fmt::Display for VersionRefusal {
 
 impl std::error::Error for VersionRefusal {}
 
-struct Declared {
-    module: String,
-    kind: &'static str,
-    name: String,
-    signature: String,
-    uses: Option<Vec<String>>,
-    fip: Option<bool>,
-    inferred: Vec<String>,
-    unknown: bool,
-    hash: DefHash,
-}
-
 impl Session {
     pub fn public_interface_with_request(
         &self,
         request: &CompilerRequest,
     ) -> Result<PublicInterface, InterfaceError> {
-        let declared = declarations(self, request, "program", Visibility::PublicOnly)?;
+        let declared = declared::read(self, request, "program")?;
         let meter = request.control();
         let mut items = Vec::new();
         let mut capacity = 0;
-        for declaration in &declared {
+        for declaration in declared.iter().filter(|declaration| declaration.public) {
             meter.work(1)?;
             admit_aggregate_owner(meter)?;
             let uses = declaration
@@ -342,6 +335,7 @@ impl Session {
             };
             push_admitting_shell(meter, &mut items, &mut capacity, item)?;
         }
+        declared::retire_all(request, declared)?;
         Ok(PublicInterface { items })
     }
 
@@ -349,7 +343,7 @@ impl Session {
         &self,
         request: &CompilerRequest,
     ) -> Result<Vec<DefinitionHash>, InterfaceError> {
-        let declared = declarations(self, request, "program", Visibility::IncludingPrivate)?;
+        let declared = declared::read(self, request, "program")?;
         let meter = request.control();
         let mut rows = Vec::new();
         let mut capacity = 0;
@@ -364,7 +358,35 @@ impl Session {
             };
             push_admitting_shell(meter, &mut rows, &mut capacity, row)?;
         }
+        declared::retire_all(request, declared)?;
         Ok(rows)
+    }
+}
+
+struct Sides {
+    before: Vec<Declared>,
+    after: Vec<Declared>,
+}
+
+impl Sides {
+    fn read(
+        request: &CompilerRequest,
+        base: &Session,
+        patch: &Session,
+    ) -> Result<Self, InterfaceError> {
+        let before = declared::read(base, request, "base")?;
+        match declared::read(patch, request, "patch") {
+            Ok(after) => Ok(Self { before, after }),
+            Err(error) => {
+                declared::retire_all(request, before)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn retire(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        declared::retire_all(request, self.before)?;
+        declared::retire_all(request, self.after)
     }
 }
 
@@ -373,9 +395,10 @@ pub fn interface_diff_with_request(
     base: &Session,
     patch: &Session,
 ) -> Result<InterfaceDiff, InterfaceError> {
-    let before = declarations(base, request, "base", Visibility::PublicOnly)?;
-    let after = declarations(patch, request, "patch", Visibility::PublicOnly)?;
-    diff(request, &before, &after)
+    let sides = Sides::read(request, base, patch)?;
+    let diff = diff(request, &sides.before, &sides.after);
+    sides.retire(request)?;
+    diff
 }
 
 pub fn diff_certificate_with_request(
@@ -383,59 +406,18 @@ pub fn diff_certificate_with_request(
     base: &Session,
     patch: &Session,
 ) -> Result<DiffCertificate, InterfaceError> {
-    let before = declarations(base, request, "base", Visibility::PublicOnly)?;
-    let after = declarations(patch, request, "patch", Visibility::PublicOnly)?;
-    let signatures_changed = diff(request, &before, &after)?
-        .changes
-        .iter()
-        .filter(|change| change.verdict.is_some() && change.direction != Direction::Added)
-        .map(|change| (&change.module, change.kind, &change.name))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
-    let before = declarations(base, request, "base", Visibility::IncludingPrivate)?;
-    let after = declarations(patch, request, "patch", Visibility::IncludingPrivate)?;
-    let meter = request.control();
-    let mut bounded = true;
-    let mut effects = std::collections::BTreeSet::new();
-    for declaration in &after {
-        meter.work(1)?;
-        let unchanged = before.iter().any(|old| {
-            old.module == declaration.module
-                && old.kind == declaration.kind
-                && old.name == declaration.name
-                && old.hash == declaration.hash
-        });
-        if declaration.kind != "fn" || unchanged {
-            continue;
-        }
-        bounded &= !declaration.unknown;
-        effects.extend(declaration.inferred.iter().cloned());
-    }
-    let effects: Vec<String> = effects.into_iter().collect();
-    let changed = match signatures_changed {
-        0 => "no public signature changed".to_string(),
-        1 => "one public signature changed".to_string(),
-        count => format!("{count} public signatures changed"),
-    };
-    let sentence = if bounded {
-        format!(
-            "this diff cannot perform effects outside {{{}}}, and {changed}",
-            effects.join(", ")
-        )
-    } else {
-        format!(
-            "this diff has no effect bound: a changed function has a hole or an unresolved call, and {changed}"
-        )
-    };
-    Ok(DiffCertificate {
-        bounded,
-        effects: copy_texts(request, &effects)?,
-        signatures_changed,
-        sentence: copy_prepaid_text(meter, &sentence)?,
-    })
+    let sides = Sides::read(request, base, patch)?;
+    let certificate = (|| {
+        let diff = diff(request, &sides.before, &sides.after)?;
+        let certificate = certificate(request, &sides, &diff);
+        diff.retire_with_request(request)?;
+        certificate
+    })();
+    sides.retire(request)?;
+    certificate
 }
 
-/// The one refusal `wzi publish` makes: a version bump smaller than the interface diff requires.
+/// The one refusal a registry makes: a version bump smaller than the interface diff requires.
 pub fn check_version_bump_with_request(
     request: &CompilerRequest,
     base: &Session,
@@ -454,7 +436,21 @@ pub fn check_version_bump_with_request(
             proposed: proposed.to_string(),
         });
     }
-    let diff = interface_diff_with_request(request, base, patch)?;
+    let sides = Sides::read(request, base, patch)?;
+    let outcome = judge(request, &sides, previous, proposed, old, new);
+    sides.retire(request)?;
+    outcome
+}
+
+fn judge(
+    request: &CompilerRequest,
+    sides: &Sides,
+    previous: &str,
+    proposed: &str,
+    old: (u64, u64, u64),
+    new: (u64, u64, u64),
+) -> Result<InterfaceDiff, VersionRefusal> {
+    let diff = diff(request, &sides.before, &sides.after)?;
     let required = diff.verdict.required_bump();
     let satisfied = match required {
         Bump::Major => new.0 > old.0,
@@ -469,23 +465,22 @@ pub fn check_version_bump_with_request(
         Bump::Minor => ("a new minor version", (old.0, old.1 + 1, 0)),
         Bump::Patch => ("a patch version or more", (old.0, old.1, old.2 + 1)),
     };
-    let certificate = diff_certificate_with_request(request, base, patch)?.sentence;
-    let changes = diff
-        .changes
-        .into_iter()
-        .filter(|change| {
-            change
-                .verdict
-                .is_some_and(|verdict| verdict.required_bump() >= required)
-        })
-        .collect();
+    let certificate = certificate(request, sides, &diff)?;
+    certificate.effects.retire_with_request(request)?;
+    let verdict = diff.verdict;
+    let (shown, dropped): (Vec<_>, Vec<_>) = diff.changes.into_iter().partition(|change| {
+        change
+            .verdict
+            .is_some_and(|verdict| verdict.required_bump() >= required)
+    });
+    dropped.retire_with_request(request)?;
     Err(VersionRefusal::Mislabelled(Box::new(MislabelledBump {
         previous: previous.to_string(),
         proposed: proposed.to_string(),
-        verdict: diff.verdict,
+        verdict,
         required: format!("{kind} ({}.{}.{})", next.0, next.1, next.2),
-        changes,
-        certificate,
+        changes: shown,
+        certificate: certificate.sentence,
     })))
 }
 
@@ -501,12 +496,28 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
+fn index<'declared>(
+    request: &CompilerRequest,
+    declared: &'declared [Declared],
+) -> Result<HashMap<declared::Key<'declared>, &'declared Declared>, CompilerError> {
+    let meter = request.control();
+    let mut found = HashMap::with_capacity(declared.len());
+    for declaration in declared {
+        meter.work(1)?;
+        found.insert(declaration.key(), declaration);
+    }
+    request.poll()?;
+    Ok(found)
+}
+
 fn diff(
     request: &CompilerRequest,
     before: &[Declared],
     after: &[Declared],
 ) -> Result<InterfaceDiff, InterfaceError> {
     let meter = request.control();
+    let old = index(request, before)?;
+    let new = index(request, after)?;
     let mut verdict = Verdict::Compatible;
     let mut changes = Vec::new();
     let mut capacity = 0;
@@ -517,93 +528,201 @@ fn diff(
         admit_aggregate_owner(meter)?;
         push_admitting_shell(meter, &mut changes, &mut capacity, change)
     };
-    let key = |declaration: &Declared| {
-        (
-            declaration.module.clone(),
-            declaration.kind,
-            declaration.name.clone(),
-        )
-    };
-    for old in before {
+    for was in before.iter().filter(|was| was.public) {
         meter.work(1)?;
-        let Some(new) = after.iter().find(|new| key(new) == key(old)) else {
+        let Some(now) = new.get(&was.key()).filter(|now| now.public) else {
             push(change(
                 request,
-                old,
+                was,
                 Moved::Item,
                 Direction::Removed,
-                Some(&old.signature),
+                Some(&was.signature),
                 None,
-                Some(Verdict::Breaking),
+                Verdict::of_visibility(true, false),
             )?)?;
             continue;
         };
-        if old.signature != new.signature {
-            push(change(
-                request,
-                new,
-                Moved::Signature,
-                Direction::Changed,
-                Some(&old.signature),
-                Some(&new.signature),
-                Some(Verdict::Breaking),
-            )?)?;
-        }
-        if let (Some(old_uses), Some(new_uses)) = (&old.uses, &new.uses) {
-            let widened = new_uses.iter().any(|path| !covered(old_uses, path));
-            let narrowed = old_uses.iter().any(|path| !covered(new_uses, path));
-            if widened || narrowed {
-                let direction = if widened {
-                    Direction::Widened
-                } else {
-                    Direction::Narrowed
-                };
-                let verdict = Verdict::of_ceiling(widened);
-                push(change(
-                    request,
-                    new,
-                    Moved::Uses,
-                    direction,
-                    Some(&uses_text(old_uses)),
-                    Some(&uses_text(new_uses)),
-                    Some(verdict),
-                )?)?;
-            }
-        }
-        if let (Some(old_fip), Some(new_fip)) = (old.fip, new.fip)
-            && old_fip != new_fip
-        {
-            let direction = if new_fip {
-                Direction::Gained
-            } else {
-                Direction::Lost
-            };
-            push(change(
-                request,
-                new,
-                Moved::Fip,
-                direction,
-                Some(fip_text(old_fip)),
-                Some(fip_text(new_fip)),
-                None,
-            )?)?;
-        }
+        moved(request, was, now, &mut push)?;
     }
-    for new in after {
+    for now in after.iter().filter(|now| now.public) {
         meter.work(1)?;
-        if !before.iter().any(|old| key(old) == key(new)) {
+        if !old.get(&now.key()).is_some_and(|was| was.public) {
             push(change(
                 request,
-                new,
+                now,
                 Moved::Item,
                 Direction::Added,
                 None,
-                Some(&new.signature),
-                Some(Verdict::Additive),
+                Some(&now.signature),
+                Verdict::of_visibility(false, true),
             )?)?;
         }
     }
     Ok(InterfaceDiff { verdict, changes })
+}
+
+/// The clauses of one `pub` item that moved between two versions of it.
+fn moved(
+    request: &CompilerRequest,
+    was: &Declared,
+    now: &Declared,
+    push: &mut impl FnMut(Change) -> Result<(), CompilerError>,
+) -> Result<(), InterfaceError> {
+    let (shown_before, shown_after) = if was.signature == now.signature {
+        (body_text(&was.body), body_text(&now.body))
+    } else {
+        (was.signature.clone(), now.signature.clone())
+    };
+    if was.body != now.body || was.bounds.len() != now.bounds.len() {
+        push(change(
+            request,
+            now,
+            Moved::Signature,
+            Direction::Changed,
+            Some(&shown_before),
+            Some(&shown_after),
+            Some(Verdict::Breaking),
+        )?)?;
+    } else {
+        let tightened = was
+            .bounds
+            .iter()
+            .zip(&now.bounds)
+            .any(|(was, now)| !now.within(was));
+        let loosened = was
+            .bounds
+            .iter()
+            .zip(&now.bounds)
+            .any(|(was, now)| !was.within(now));
+        if tightened || loosened {
+            let (direction, verdict) = if tightened {
+                (Direction::Added, Verdict::Breaking)
+            } else {
+                (Direction::Removed, Verdict::Compatible)
+            };
+            push(change(
+                request,
+                now,
+                Moved::Bounds,
+                direction,
+                Some(&was.signature),
+                Some(&now.signature),
+                Some(verdict),
+            )?)?;
+        }
+    }
+    if let Some((direction, verdict)) = defaults_moved(&was.defaults, &now.defaults) {
+        push(change(
+            request,
+            now,
+            Moved::Default,
+            direction,
+            Some(&was.signature),
+            Some(&now.signature),
+            Some(verdict),
+        )?)?;
+    }
+    if let (Some(old_ceiling), Some(new_ceiling), Some(old_uses), Some(new_uses)) =
+        (&was.ceiling, &now.ceiling, &was.uses, &now.uses)
+    {
+        let widened = lacks(request, new_ceiling, old_ceiling)?;
+        if widened || lacks(request, old_ceiling, new_ceiling)? {
+            let direction = if widened {
+                Direction::Widened
+            } else {
+                Direction::Narrowed
+            };
+            push(change(
+                request,
+                now,
+                Moved::Uses,
+                direction,
+                Some(&uses_text(old_uses)),
+                Some(&uses_text(new_uses)),
+                Some(Verdict::of_ceiling(widened)),
+            )?)?;
+        }
+    }
+    if let (Some(old_fip), Some(new_fip)) = (was.fip, now.fip)
+        && old_fip != new_fip
+    {
+        let direction = if new_fip {
+            Direction::Gained
+        } else {
+            Direction::Lost
+        };
+        push(change(
+            request,
+            now,
+            Moved::Fip,
+            direction,
+            Some(fip_text(old_fip)),
+            Some(fip_text(new_fip)),
+            None,
+        )?)?;
+    }
+    Ok(())
+}
+
+fn certificate(
+    request: &CompilerRequest,
+    sides: &Sides,
+    diff: &InterfaceDiff,
+) -> Result<DiffCertificate, InterfaceError> {
+    let meter = request.control();
+    let signatures_changed = diff
+        .changes
+        .iter()
+        .filter(|change| change.verdict.is_some() && change.direction != Direction::Added)
+        .map(|change| (&change.module, change.kind, &change.name))
+        .collect::<HashSet<_>>()
+        .len();
+    let old = index(request, &sides.before)?;
+    let mut unresolved = false;
+    let mut forwarding = false;
+    let mut effects = BTreeSet::new();
+    for now in sides.after.iter().filter(|now| now.kind == "fn") {
+        meter.work(1)?;
+        if let Some(was) = old.get(&now.key())
+            && was.hash == now.hash
+            && was.resolved == now.resolved
+            && was.unknown == now.unknown
+            && was.forwards == now.forwards
+            && !lacks(request, &was.ground, &now.ground)?
+            && !lacks(request, &now.ground, &was.ground)?
+        {
+            continue;
+        }
+        unresolved |= now.unknown;
+        forwarding |= now.forwards;
+        effects.extend(now.inferred.iter().cloned());
+    }
+    let effects: Vec<String> = effects.into_iter().collect();
+    let changed = match signatures_changed {
+        0 => "no public signature changed".to_string(),
+        1 => "one public signature changed".to_string(),
+        count => format!("{count} public signatures changed"),
+    };
+    let sentence = if unresolved {
+        format!(
+            "this diff has no effect bound: a changed function has a hole or an unresolved call, and {changed}"
+        )
+    } else if forwarding {
+        format!(
+            "this diff has no effect bound: a changed function forwards the authority of a function it is passed, and {changed}"
+        )
+    } else {
+        format!(
+            "this diff cannot perform effects outside {{{}}}, and {changed}",
+            effects.join(", ")
+        )
+    };
+    Ok(DiffCertificate {
+        bounded: !unresolved && !forwarding,
+        effects: copy_texts(request, &effects)?,
+        signatures_changed,
+        sentence: copy_prepaid_text(meter, &sentence)?,
+    })
 }
 
 fn change(
@@ -629,13 +748,48 @@ fn change(
     })
 }
 
-fn covered(ceiling: &[String], path: &str) -> bool {
-    ceiling.iter().any(|outer| {
-        path == outer
-            || path
-                .strip_prefix(outer.as_str())
-                .is_some_and(|rest| rest.starts_with('.'))
-    })
+/// Whether `left` names an effect `right` does not, by owning module and path.
+fn lacks(
+    request: &CompilerRequest,
+    left: &[NominalAuthority],
+    right: &[NominalAuthority],
+) -> Result<bool, CompilerError> {
+    let meter = request.control();
+    meter.work(right.len() as u64 + 1)?;
+    let known: HashSet<(&str, &str)> = right
+        .iter()
+        .map(|row| (row.module.as_str(), row.effect.as_str()))
+        .collect();
+    for row in left {
+        meter.work(1)?;
+        if !known.contains(&(row.module.as_str(), row.effect.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn defaults_moved(
+    before: &[Option<String>],
+    after: &[Option<String>],
+) -> Option<(Direction, Verdict)> {
+    if before.len() != after.len() {
+        return None;
+    }
+    let mut moved = None;
+    for (was, now) in before.iter().zip(after) {
+        let step = match (was, now) {
+            (Some(_), None) => (Direction::Removed, Verdict::Breaking),
+            (Some(was), Some(now)) if was != now => (Direction::Changed, Verdict::Breaking),
+            (None, Some(_)) => (Direction::Added, Verdict::Compatible),
+            _ => continue,
+        };
+        if step.1 == Verdict::Breaking {
+            return Some(step);
+        }
+        moved.get_or_insert(step);
+    }
+    moved
 }
 
 fn uses_text(paths: &[String]) -> String {
@@ -648,132 +802,6 @@ fn uses_text(paths: &[String]) -> String {
 
 fn fip_text(fip: bool) -> &'static str {
     if fip { "fip" } else { "not fip" }
-}
-
-fn declarations(
-    session: &Session,
-    request: &CompilerRequest,
-    side: &'static str,
-    visibility: Visibility,
-) -> Result<Vec<Declared>, InterfaceError> {
-    let found = session.diagnostics_with_request(request)?;
-    let errors = found
-        .iter()
-        .filter(|entry| entry.diagnostic.severity == Severity::Error)
-        .count();
-    found.retire_with_request(request)?;
-    if errors != 0 {
-        return Err(InterfaceError::Invalid { side, errors });
-    }
-    let database = RootDatabase::default();
-    let mut declared = Vec::new();
-    for module in docgen::collect(session, visibility) {
-        request.poll()?;
-        let data = session
-            .modules
-            .iter()
-            .find(|data| data.name == module.name)
-            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-        for entry in module.items {
-            let hash = def_hash(
-                request,
-                &database,
-                data,
-                entry.span,
-                &module.name,
-                &entry.name,
-            )?;
-            declared.push(Declared {
-                module: module.name.clone(),
-                kind: entry.kind,
-                name: entry.name,
-                signature: entry.signature,
-                uses: (entry.kind == "fn").then(|| entry.declared.unwrap_or_default()),
-                fip: entry.fip,
-                inferred: entry.inferred,
-                unknown: entry.unknown,
-                hash,
-            });
-        }
-    }
-    for (name, module, span) in conformances(session) {
-        let data = &session.modules[module];
-        let hash = def_hash(request, &database, data, span, &data.name, &name)?;
-        declared.push(Declared {
-            module: data.name.clone(),
-            kind: "conform",
-            name,
-            signature: String::new(),
-            uses: None,
-            fip: None,
-            inferred: Vec::new(),
-            unknown: false,
-            hash,
-        });
-    }
-    Ok(declared)
-}
-
-fn conformances(session: &Session) -> Vec<(String, usize, Span)> {
-    let world = &session.checked.world;
-    world
-        .conformances
-        .iter()
-        .filter(|info| {
-            !info.derived && info.module.0 as usize >= STD_MODULES && info.interface.is_some()
-        })
-        .filter_map(|info| {
-            let module = info.module.0 as usize - STD_MODULES;
-            let names = WithParams {
-                names: world,
-                params: &info.generic_names,
-            };
-            let head = display(&info.conforming_type()?, &names);
-            let interface = world.interface_info(info.interface?);
-            let args: Vec<String> = info.args.iter().map(|arg| display(arg, &names)).collect();
-            let args = if args.is_empty() {
-                String::new()
-            } else {
-                format!("<{}>", args.join(", "))
-            };
-            let ast::Item::Conform(item) = &session.modules[module].ast().items[info.item as usize]
-            else {
-                return None;
-            };
-            let span = item.span;
-            Some((format!("{head} to {}{args}", interface.name), module, span))
-        })
-        .collect()
-}
-
-fn def_hash(
-    request: &CompilerRequest,
-    database: &RootDatabase,
-    module: &ModuleData,
-    span: Span,
-    module_name: &str,
-    name: &str,
-) -> Result<DefHash, InterfaceError> {
-    let formatted = match crate::fmt::format_file_with_request(
-        request,
-        database,
-        &module.path,
-        span.text(&module.source),
-    ) {
-        Ok(text) => text,
-        Err(FormatError::Compiler(error)) => return Err(error.into()),
-        Err(FormatError::Diagnostics(_)) => {
-            return Err(InterfaceError::Unformattable {
-                module: module_name.to_string(),
-                name: name.to_string(),
-            });
-        }
-    };
-    request.control().work(formatted.len() as u64 / 64 + 1)?;
-    Ok(DefHash {
-        scheme: SCHEME,
-        sha256: sha256_hex(formatted.as_bytes()),
-    })
 }
 
 fn copy_hash(request: &CompilerRequest, hash: &DefHash) -> Result<DefHash, CompilerError> {
@@ -850,5 +878,17 @@ impl RetireWithRequest for DiffCertificate {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         self.effects.retire_with_request(request)?;
         retire_text(request.control(), &self.sentence)
+    }
+}
+
+impl RetireWithRequest for VersionRefusal {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        match self {
+            Self::Mislabelled(bump) => {
+                bump.changes.retire_with_request(request)?;
+                retire_text(request.control(), &bump.certificate)
+            }
+            Self::Unreadable { .. } | Self::NotNewer { .. } | Self::Interface(_) => Ok(()),
+        }
     }
 }

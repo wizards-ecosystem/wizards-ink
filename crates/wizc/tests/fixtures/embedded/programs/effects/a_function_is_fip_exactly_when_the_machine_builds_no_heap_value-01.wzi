@@ -1,0 +1,2050 @@
+import std.io
+import std.num
+import std.bytes
+import std.fs
+import std.env
+import std.time
+import std.random
+
+fn with_list(xs: List<Int> = [1, 2]) -> Int {
+    xs.len()
+}
+
+fn with_scalar(n: Int = 2) -> Int {
+    n
+}
+
+struct Pair {
+    first: Int
+    second: Int
+}
+
+fn with_struct(p: Pair = Pair(first: 1, second: 2)) -> Int {
+    p.first
+}
+
+let table = [1, 2, 3]
+
+let origin = Pair(first: 1, second: 2)
+
+fn list_new_call() -> List<Int> {
+    List()
+}
+
+fn list_new_base() {}
+
+fn list_new_run() {
+    let _ = list_new_call()
+}
+
+fn map_new_call() -> Map<Int, Int> {
+    Map()
+}
+
+fn map_new_base() {}
+
+fn map_new_run() {
+    let _ = map_new_call()
+}
+
+fn set_new_call() -> Set<Int> {
+    Set()
+}
+
+fn set_new_base() {}
+
+fn set_new_run() {
+    let _ = set_new_call()
+}
+
+fn deque_new_call() -> Deque<Int> {
+    Deque()
+}
+
+fn deque_new_base() {}
+
+fn deque_new_run() {
+    let _ = deque_new_call()
+}
+
+fn heap_new_call() -> Heap<Int> {
+    Heap()
+}
+
+fn heap_new_base() {}
+
+fn heap_new_run() {
+    let _ = heap_new_call()
+}
+
+fn bytes_new_call() -> Bytes {
+    Bytes()
+}
+
+fn bytes_new_base() {}
+
+fn bytes_new_run() {
+    let _ = bytes_new_call()
+}
+
+fn print_call(t: String) uses io {
+    print(t)
+}
+
+fn print_base() {
+    let t = "a b"
+}
+
+fn print_run() uses io {
+    let t = "a b"
+    print_call(t)
+}
+
+fn panic_call(t: String) {
+    panic(t)
+}
+
+fn panic_base() {
+    let t = "a b"
+}
+
+fn panic_run() {
+    let t = "a b"
+    panic_call(t)
+}
+
+fn sqrt_call(x: Float) -> Float {
+    x.sqrt()
+}
+
+fn sqrt_base() {
+    let x = 2.5
+}
+
+fn sqrt_run() {
+    let x = 2.5
+    let _ = sqrt_call(x)
+}
+
+fn abs_int_call(n: Int) -> Int {
+    n.abs()
+}
+
+fn abs_int_base() {
+    let n = 5
+}
+
+fn abs_int_run() {
+    let n = 5
+    let _ = abs_int_call(n)
+}
+
+fn abs_float_call(x: Float) -> Float {
+    x.abs()
+}
+
+fn abs_float_base() {
+    let x = 2.5
+}
+
+fn abs_float_run() {
+    let x = 2.5
+    let _ = abs_float_call(x)
+}
+
+fn min_int_call(n: Int) -> Int {
+    n.min(3)
+}
+
+fn min_int_base() {
+    let n = 5
+}
+
+fn min_int_run() {
+    let n = 5
+    let _ = min_int_call(n)
+}
+
+fn min_float_call(x: Float) -> Float {
+    x.min(1.5)
+}
+
+fn min_float_base() {
+    let x = 2.5
+}
+
+fn min_float_run() {
+    let x = 2.5
+    let _ = min_float_call(x)
+}
+
+fn max_int_call(n: Int) -> Int {
+    n.max(3)
+}
+
+fn max_int_base() {
+    let n = 5
+}
+
+fn max_int_run() {
+    let n = 5
+    let _ = max_int_call(n)
+}
+
+fn max_float_call(x: Float) -> Float {
+    x.max(1.5)
+}
+
+fn max_float_base() {
+    let x = 2.5
+}
+
+fn max_float_run() {
+    let x = 2.5
+    let _ = max_float_call(x)
+}
+
+fn convert_call(n: Int) -> Int8 {
+    Int8(n)
+}
+
+fn convert_base() {
+    let n = 5
+}
+
+fn convert_run() {
+    let n = 5
+    let _ = convert_call(n)
+}
+
+fn convert_checked_call(n: Int) -> Int8? {
+    n.checked_int8()
+}
+
+fn convert_checked_base() {
+    let n = 5
+}
+
+fn convert_checked_run() {
+    let n = 5
+    let _ = convert_checked_call(n)
+}
+
+fn integer_checked_call(n: Int) -> Int? {
+    n.checked_add(1)
+}
+
+fn integer_checked_base() {
+    let n = 5
+}
+
+fn integer_checked_run() {
+    let n = 5
+    let _ = integer_checked_call(n)
+}
+
+fn integer_wrapping_call(n: Int) -> Int {
+    num.wrapping_add(n, 1)
+}
+
+fn integer_wrapping_base() {
+    let n = 5
+}
+
+fn integer_wrapping_run() {
+    let n = 5
+    let _ = integer_wrapping_call(n)
+}
+
+fn integer_saturating_call(n: Int) -> Int {
+    num.saturating_add(n, 1)
+}
+
+fn integer_saturating_base() {
+    let n = 5
+}
+
+fn integer_saturating_run() {
+    let n = 5
+    let _ = integer_saturating_call(n)
+}
+
+fn count_ones_call(n: Int) -> Int {
+    n.count_ones()
+}
+
+fn count_ones_base() {
+    let n = 5
+}
+
+fn count_ones_run() {
+    let n = 5
+    let _ = count_ones_call(n)
+}
+
+fn to_bits_call(x: Float64) -> Uint64 {
+    num.to_bits(x)
+}
+
+fn to_bits_base() {
+    let x = Float64(2.5)
+}
+
+fn to_bits_run() {
+    let x = Float64(2.5)
+    let _ = to_bits_call(x)
+}
+
+fn from_bits_call(n: Uint64) -> Float64 {
+    num.from_bits(n)
+}
+
+fn from_bits_base() {
+    let n = Uint64(5)
+}
+
+fn from_bits_run() {
+    let n = Uint64(5)
+    let _ = from_bits_call(n)
+}
+
+fn total_key_call(x: Float64) -> Int {
+    num.total_key(x)
+}
+
+fn total_key_base() {
+    let x = Float64(2.5)
+}
+
+fn total_key_run() {
+    let x = Float64(2.5)
+    let _ = total_key_call(x)
+}
+
+fn checked_add_float_call(x: Float) -> Float? {
+    x.checked_add(1.5)
+}
+
+fn checked_add_float_base() {
+    let x = 2.5
+}
+
+fn checked_add_float_run() {
+    let x = 2.5
+    let _ = checked_add_float_call(x)
+}
+
+fn checked_sub_float_call(x: Float) -> Float? {
+    x.checked_sub(1.5)
+}
+
+fn checked_sub_float_base() {
+    let x = 2.5
+}
+
+fn checked_sub_float_run() {
+    let x = 2.5
+    let _ = checked_sub_float_call(x)
+}
+
+fn checked_mul_float_call(x: Float) -> Float? {
+    x.checked_mul(1.5)
+}
+
+fn checked_mul_float_base() {
+    let x = 2.5
+}
+
+fn checked_mul_float_run() {
+    let x = 2.5
+    let _ = checked_mul_float_call(x)
+}
+
+fn checked_div_float_call(x: Float) -> Float? {
+    x.checked_div(1.5)
+}
+
+fn checked_div_float_base() {
+    let x = 2.5
+}
+
+fn checked_div_float_run() {
+    let x = 2.5
+    let _ = checked_div_float_call(x)
+}
+
+fn checked_rem_float_call(x: Float) -> Float? {
+    x.checked_rem(1.5)
+}
+
+fn checked_rem_float_base() {
+    let x = 2.5
+}
+
+fn checked_rem_float_run() {
+    let x = 2.5
+    let _ = checked_rem_float_call(x)
+}
+
+fn checked_sqrt_call(x: Float) -> Float? {
+    x.checked_sqrt()
+}
+
+fn checked_sqrt_base() {
+    let x = 2.5
+}
+
+fn checked_sqrt_run() {
+    let x = 2.5
+    let _ = checked_sqrt_call(x)
+}
+
+fn list_push_call(xs: inout List<Int>) {
+    xs.push(4)
+}
+
+fn list_push_base() {
+    var xs = [3, 1, 2]
+}
+
+fn list_push_run() {
+    var xs = [3, 1, 2]
+    list_push_call(&xs)
+}
+
+fn list_pop_call(xs: inout List<Int>) -> Int? {
+    xs.pop()
+}
+
+fn list_pop_base() {
+    var xs = [3, 1, 2]
+}
+
+fn list_pop_run() {
+    var xs = [3, 1, 2]
+    let _ = list_pop_call(&xs)
+}
+
+fn list_len_call(xs: List<Int>) -> Int {
+    xs.len()
+}
+
+fn list_len_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_len_run() {
+    let xs = [3, 1, 2]
+    let _ = list_len_call(xs)
+}
+
+fn list_contains_call(xs: List<Int>) -> Bool {
+    xs.contains(1)
+}
+
+fn list_contains_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_contains_run() {
+    let xs = [3, 1, 2]
+    let _ = list_contains_call(xs)
+}
+
+fn list_swap_call(xs: inout List<Int>) {
+    xs.swap(0, 1)
+}
+
+fn list_swap_base() {
+    var xs = [3, 1, 2]
+}
+
+fn list_swap_run() {
+    var xs = [3, 1, 2]
+    list_swap_call(&xs)
+}
+
+fn list_get_call(xs: List<Int>) -> Int? {
+    xs.get(1)
+}
+
+fn list_get_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_get_run() {
+    let xs = [3, 1, 2]
+    let _ = list_get_call(xs)
+}
+
+fn list_sort_call(xs: inout List<Int>) {
+    xs.sort()
+}
+
+fn list_sort_base() {
+    var xs = [3, 1, 2]
+}
+
+fn list_sort_run() {
+    var xs = [3, 1, 2]
+    list_sort_call(&xs)
+}
+
+fn list_join_call(xs: List<String>) -> String {
+    xs.join(",")
+}
+
+fn list_join_base() {
+    let xs = ["a", "b"]
+}
+
+fn list_join_run() {
+    let xs = ["a", "b"]
+    let _ = list_join_call(xs)
+}
+
+fn list_concat_call(xs: List<Int>) -> List<Int> {
+    xs.concat(xs)
+}
+
+fn list_concat_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_concat_run() {
+    let xs = [3, 1, 2]
+    let _ = list_concat_call(xs)
+}
+
+fn list_index_of_call(xs: List<Int>) -> Int? {
+    xs.index_of(1)
+}
+
+fn list_index_of_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_index_of_run() {
+    let xs = [3, 1, 2]
+    let _ = list_index_of_call(xs)
+}
+
+fn list_insertion_point_call(xs: List<Int>) -> Int {
+    xs.insertion_point(2)
+}
+
+fn list_insertion_point_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_insertion_point_run() {
+    let xs = [3, 1, 2]
+    let _ = list_insertion_point_call(xs)
+}
+
+fn list_sorted_call(xs: List<Int>) -> List<Int> {
+    xs.sorted()
+}
+
+fn list_sorted_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_sorted_run() {
+    let xs = [3, 1, 2]
+    let _ = list_sorted_call(xs)
+}
+
+fn list_min_call(xs: List<Int>) -> Int? {
+    xs.min()
+}
+
+fn list_min_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_min_run() {
+    let xs = [3, 1, 2]
+    let _ = list_min_call(xs)
+}
+
+fn list_max_call(xs: List<Int>) -> Int? {
+    xs.max()
+}
+
+fn list_max_base() {
+    let xs = [3, 1, 2]
+}
+
+fn list_max_run() {
+    let xs = [3, 1, 2]
+    let _ = list_max_call(xs)
+}
+
+fn map_len_call(m: Map<Int, Int>) -> Int {
+    m.len()
+}
+
+fn map_len_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn map_len_run() {
+    let m = [1: 2, 3: 4]
+    let _ = map_len_call(m)
+}
+
+fn map_contains_key_call(m: Map<Int, Int>) -> Bool {
+    m.contains_key(1)
+}
+
+fn map_contains_key_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn map_contains_key_run() {
+    let m = [1: 2, 3: 4]
+    let _ = map_contains_key_call(m)
+}
+
+fn map_remove_call(m: inout Map<Int, Int>) -> Int? {
+    m.remove(1)
+}
+
+fn map_remove_base() {
+    var m = [1: 2, 3: 4]
+}
+
+fn map_remove_run() {
+    var m = [1: 2, 3: 4]
+    let _ = map_remove_call(&m)
+}
+
+fn map_keys_call(m: Map<Int, Int>) -> List<Int> {
+    m.keys()
+}
+
+fn map_keys_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn map_keys_run() {
+    let m = [1: 2, 3: 4]
+    let _ = map_keys_call(m)
+}
+
+fn map_values_call(m: Map<Int, Int>) -> List<Int> {
+    m.values()
+}
+
+fn map_values_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn map_values_run() {
+    let m = [1: 2, 3: 4]
+    let _ = map_values_call(m)
+}
+
+fn map_first_call(m: Map<Int, Int>) -> (Int, Int)? {
+    m.first_entry()
+}
+
+fn map_first_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn map_first_run() {
+    let m = [1: 2, 3: 4]
+    let _ = map_first_call(m)
+}
+
+fn set_add_call(s: inout Set<Int>) {
+    s.add(2)
+}
+
+fn set_add_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_add_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    set_add_call(&s)
+}
+
+fn set_remove_call(s: inout Set<Int>) -> Bool {
+    s.remove(1)
+}
+
+fn set_remove_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_remove_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_remove_call(&s)
+}
+
+fn set_len_call(s: Set<Int>) -> Int {
+    s.len()
+}
+
+fn set_len_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_len_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_len_call(s)
+}
+
+fn set_contains_call(s: Set<Int>) -> Bool {
+    s.contains(1)
+}
+
+fn set_contains_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_contains_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_contains_call(s)
+}
+
+fn set_union_call(s: Set<Int>) -> Set<Int> {
+    s.union(s)
+}
+
+fn set_union_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_union_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_union_call(s)
+}
+
+fn set_intersect_call(s: Set<Int>) -> Set<Int> {
+    s.intersect(s)
+}
+
+fn set_intersect_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_intersect_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_intersect_call(s)
+}
+
+fn set_difference_call(s: Set<Int>) -> Set<Int> {
+    s.difference(s)
+}
+
+fn set_difference_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn set_difference_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = set_difference_call(s)
+}
+
+fn deque_push_front_call(d: inout Deque<Int>) {
+    d.push_front(2)
+}
+
+fn deque_push_front_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_push_front_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    deque_push_front_call(&d)
+}
+
+fn deque_push_back_call(d: inout Deque<Int>) {
+    d.push_back(2)
+}
+
+fn deque_push_back_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_push_back_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    deque_push_back_call(&d)
+}
+
+fn deque_pop_front_call(d: inout Deque<Int>) -> Int? {
+    d.pop_front()
+}
+
+fn deque_pop_front_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_pop_front_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = deque_pop_front_call(&d)
+}
+
+fn deque_pop_back_call(d: inout Deque<Int>) -> Int? {
+    d.pop_back()
+}
+
+fn deque_pop_back_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_pop_back_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = deque_pop_back_call(&d)
+}
+
+fn deque_front_call(d: Deque<Int>) -> Int? {
+    d.front()
+}
+
+fn deque_front_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_front_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = deque_front_call(d)
+}
+
+fn deque_back_call(d: Deque<Int>) -> Int? {
+    d.back()
+}
+
+fn deque_back_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_back_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = deque_back_call(d)
+}
+
+fn deque_len_call(d: Deque<Int>) -> Int {
+    d.len()
+}
+
+fn deque_len_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn deque_len_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = deque_len_call(d)
+}
+
+fn heap_push_call(h: inout Heap<Int>) {
+    h.push(2)
+}
+
+fn heap_push_base() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+}
+
+fn heap_push_run() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+    heap_push_call(&h)
+}
+
+fn heap_pop_call(h: inout Heap<Int>) -> Int? {
+    h.pop()
+}
+
+fn heap_pop_base() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+}
+
+fn heap_pop_run() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+    let _ = heap_pop_call(&h)
+}
+
+fn heap_peek_call(h: Heap<Int>) -> Int? {
+    h.peek()
+}
+
+fn heap_peek_base() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+}
+
+fn heap_peek_run() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+    let _ = heap_peek_call(h)
+}
+
+fn heap_len_call(h: Heap<Int>) -> Int {
+    h.len()
+}
+
+fn heap_len_base() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+}
+
+fn heap_len_run() {
+    var h: Heap<Int> = Heap()
+    h.push(1)
+    let _ = heap_len_call(h)
+}
+
+fn str_len_call(t: String) -> Int {
+    t.len()
+}
+
+fn str_len_base() {
+    let t = "a b"
+}
+
+fn str_len_run() {
+    let t = "a b"
+    let _ = str_len_call(t)
+}
+
+fn str_byte_count_call(t: String) -> Int {
+    t.byte_count()
+}
+
+fn str_byte_count_base() {
+    let t = "a b"
+}
+
+fn str_byte_count_run() {
+    let t = "a b"
+    let _ = str_byte_count_call(t)
+}
+
+fn str_slice_call(t: String) -> String {
+    t.slice(0..1)
+}
+
+fn str_slice_base() {
+    let t = "a b"
+}
+
+fn str_slice_run() {
+    let t = "a b"
+    let _ = str_slice_call(t)
+}
+
+fn str_byte_slice_call(t: String) -> String {
+    t.byte_slice(0..1)
+}
+
+fn str_byte_slice_base() {
+    let t = "a b"
+}
+
+fn str_byte_slice_run() {
+    let t = "a b"
+    let _ = str_byte_slice_call(t)
+}
+
+fn str_chars_call(t: String) -> List<String> {
+    t.chars()
+}
+
+fn str_chars_base() {
+    let t = "a b"
+}
+
+fn str_chars_run() {
+    let t = "a b"
+    let _ = str_chars_call(t)
+}
+
+fn str_code_point_call(t: String) -> Int {
+    t.code_point()
+}
+
+fn str_code_point_base() {
+    let t = "a"
+}
+
+fn str_code_point_run() {
+    let t = "a"
+    let _ = str_code_point_call(t)
+}
+
+fn int_character_call(n: Int) -> String? {
+    n.character()
+}
+
+fn int_character_base() {
+    let n = 5
+}
+
+fn int_character_run() {
+    let n = 5
+    let _ = int_character_call(n)
+}
+
+fn str_repeat_call(t: String) -> String {
+    t.repeat(2)
+}
+
+fn str_repeat_base() {
+    let t = "a b"
+}
+
+fn str_repeat_run() {
+    let t = "a b"
+    let _ = str_repeat_call(t)
+}
+
+fn str_is_ascii_digit_call(t: String) -> Bool {
+    t.is_ascii_digit()
+}
+
+fn str_is_ascii_digit_base() {
+    let t = "a b"
+}
+
+fn str_is_ascii_digit_run() {
+    let t = "a b"
+    let _ = str_is_ascii_digit_call(t)
+}
+
+fn str_is_ascii_alpha_call(t: String) -> Bool {
+    t.is_ascii_alpha()
+}
+
+fn str_is_ascii_alpha_base() {
+    let t = "a b"
+}
+
+fn str_is_ascii_alpha_run() {
+    let t = "a b"
+    let _ = str_is_ascii_alpha_call(t)
+}
+
+fn str_is_ascii_alphanumeric_call(t: String) -> Bool {
+    t.is_ascii_alphanumeric()
+}
+
+fn str_is_ascii_alphanumeric_base() {
+    let t = "a b"
+}
+
+fn str_is_ascii_alphanumeric_run() {
+    let t = "a b"
+    let _ = str_is_ascii_alphanumeric_call(t)
+}
+
+fn str_is_ascii_space_call(t: String) -> Bool {
+    t.is_ascii_space()
+}
+
+fn str_is_ascii_space_base() {
+    let t = "a b"
+}
+
+fn str_is_ascii_space_run() {
+    let t = "a b"
+    let _ = str_is_ascii_space_call(t)
+}
+
+fn str_lines_call(t: String) -> List<String> {
+    t.lines()
+}
+
+fn str_lines_base() {
+    let t = "a b"
+}
+
+fn str_lines_run() {
+    let t = "a b"
+    let _ = str_lines_call(t)
+}
+
+fn str_split_call(t: String) -> List<String> {
+    t.split(" ")
+}
+
+fn str_split_base() {
+    let t = "a b"
+}
+
+fn str_split_run() {
+    let t = "a b"
+    let _ = str_split_call(t)
+}
+
+fn str_trim_call(t: String) -> String {
+    t.trim()
+}
+
+fn str_trim_base() {
+    let t = "a b"
+}
+
+fn str_trim_run() {
+    let t = "a b"
+    let _ = str_trim_call(t)
+}
+
+fn str_contains_call(t: String) -> Bool {
+    t.contains("a")
+}
+
+fn str_contains_base() {
+    let t = "a b"
+}
+
+fn str_contains_run() {
+    let t = "a b"
+    let _ = str_contains_call(t)
+}
+
+fn str_starts_with_call(t: String) -> Bool {
+    t.starts_with("a")
+}
+
+fn str_starts_with_base() {
+    let t = "a b"
+}
+
+fn str_starts_with_run() {
+    let t = "a b"
+    let _ = str_starts_with_call(t)
+}
+
+fn str_ends_with_call(t: String) -> Bool {
+    t.ends_with("b")
+}
+
+fn str_ends_with_base() {
+    let t = "a b"
+}
+
+fn str_ends_with_run() {
+    let t = "a b"
+    let _ = str_ends_with_call(t)
+}
+
+fn str_replace_call(t: String) -> String {
+    t.replace("a", "c")
+}
+
+fn str_replace_base() {
+    let t = "a b"
+}
+
+fn str_replace_run() {
+    let t = "a b"
+    let _ = str_replace_call(t)
+}
+
+fn str_to_upper_call(t: String) -> String {
+    t.to_upper()
+}
+
+fn str_to_upper_base() {
+    let t = "a b"
+}
+
+fn str_to_upper_run() {
+    let t = "a b"
+    let _ = str_to_upper_call(t)
+}
+
+fn str_to_lower_call(t: String) -> String {
+    t.to_lower()
+}
+
+fn str_to_lower_base() {
+    let t = "a b"
+}
+
+fn str_to_lower_run() {
+    let t = "a b"
+    let _ = str_to_lower_call(t)
+}
+
+fn str_parse_int_call(t: String) -> Result<Int, ParseError> {
+    t.parse_int()
+}
+
+fn str_parse_int_base() {
+    let t = "a b"
+}
+
+fn str_parse_int_run() {
+    let t = "a b"
+    let _ = str_parse_int_call(t)
+}
+
+fn str_parse_float_call(t: String) -> Result<Float, ParseError> {
+    t.parse_float()
+}
+
+fn str_parse_float_base() {
+    let t = "a b"
+}
+
+fn str_parse_float_run() {
+    let t = "a b"
+    let _ = str_parse_float_call(t)
+}
+
+fn bytes_len_call(b: Bytes) -> Int {
+    b.len()
+}
+
+fn bytes_len_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn bytes_len_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = bytes_len_call(b)
+}
+
+fn bytes_get_call(b: Bytes) -> Uint8? {
+    b.get(1)
+}
+
+fn bytes_get_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn bytes_get_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = bytes_get_call(b)
+}
+
+fn bytes_push_call(b: inout Bytes, v: Uint8) {
+    b.push(v)
+}
+
+fn bytes_push_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Uint8(9)
+}
+
+fn bytes_push_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Uint8(9)
+    bytes_push_call(&b, v)
+}
+
+fn bytes_concat_call(b: Bytes) -> Bytes {
+    b.concat(b)
+}
+
+fn bytes_concat_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn bytes_concat_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = bytes_concat_call(b)
+}
+
+fn list_to_bytes_call(xs: List<Uint8>) -> Bytes {
+    xs.to_bytes()
+}
+
+fn list_to_bytes_base() {
+    let xs = [Uint8(1), Uint8(2)]
+}
+
+fn list_to_bytes_run() {
+    let xs = [Uint8(1), Uint8(2)]
+    let _ = list_to_bytes_call(xs)
+}
+
+fn str_encode_utf8_call(t: String) -> Bytes {
+    t.encode_utf8()
+}
+
+fn str_encode_utf8_base() {
+    let t = "a b"
+}
+
+fn str_encode_utf8_run() {
+    let t = "a b"
+    let _ = str_encode_utf8_call(t)
+}
+
+fn bytes_decode_utf8_call(b: Bytes) -> Result<String, Utf8Error> {
+    b.decode_utf8()
+}
+
+fn bytes_decode_utf8_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn bytes_decode_utf8_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = bytes_decode_utf8_call(b)
+}
+
+fn bytes_number_read_call(b: Bytes) -> Int32? {
+    bytes.read_int32_le(b, 0)
+}
+
+fn bytes_number_read_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn bytes_number_read_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = bytes_number_read_call(b)
+}
+
+fn bytes_number_write_call(b: inout Bytes, v: Int32) {
+    bytes.write_int32_le(&b, 0, v)
+}
+
+fn bytes_number_write_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Int32(7)
+}
+
+fn bytes_number_write_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Int32(7)
+    bytes_number_write_call(&b, v)
+}
+
+fn bytes_number_push_call(b: inout Bytes, v: Int32) {
+    bytes.push_int32_le(&b, v)
+}
+
+fn bytes_number_push_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Int32(7)
+}
+
+fn bytes_number_push_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let v = Int32(7)
+    bytes_number_push_call(&b, v)
+}
+
+fn opt_unwrap_call(o: Int?) -> Int {
+    o.unwrap()
+}
+
+fn opt_unwrap_base() {
+    let seed = 1
+    let o = Some(seed + 1)
+}
+
+fn opt_unwrap_run() {
+    let seed = 1
+    let o = Some(seed + 1)
+    let _ = opt_unwrap_call(o)
+}
+
+fn opt_unwrap_or_call(o: Int?) -> Int {
+    o.unwrap_or(0)
+}
+
+fn opt_unwrap_or_base() {
+    let seed = 1
+    let o = Some(seed + 1)
+}
+
+fn opt_unwrap_or_run() {
+    let seed = 1
+    let o = Some(seed + 1)
+    let _ = opt_unwrap_or_call(o)
+}
+
+fn opt_is_some_call(o: Int?) -> Bool {
+    o.is_some()
+}
+
+fn opt_is_some_base() {
+    let seed = 1
+    let o = Some(seed + 1)
+}
+
+fn opt_is_some_run() {
+    let seed = 1
+    let o = Some(seed + 1)
+    let _ = opt_is_some_call(o)
+}
+
+fn opt_is_none_call(o: Int?) -> Bool {
+    o.is_none()
+}
+
+fn opt_is_none_base() {
+    let seed = 1
+    let o = Some(seed + 1)
+}
+
+fn opt_is_none_run() {
+    let seed = 1
+    let o = Some(seed + 1)
+    let _ = opt_is_none_call(o)
+}
+
+fn res_unwrap_call(r: Result<Int, ParseError>) -> Int {
+    r.unwrap()
+}
+
+fn res_unwrap_base() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+}
+
+fn res_unwrap_run() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+    let _ = res_unwrap_call(r)
+}
+
+fn res_unwrap_or_call(r: Result<Int, ParseError>) -> Int {
+    r.unwrap_or(0)
+}
+
+fn res_unwrap_or_base() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+}
+
+fn res_unwrap_or_run() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+    let _ = res_unwrap_or_call(r)
+}
+
+fn res_is_ok_call(r: Result<Int, ParseError>) -> Bool {
+    r.is_ok()
+}
+
+fn res_is_ok_base() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+}
+
+fn res_is_ok_run() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+    let _ = res_is_ok_call(r)
+}
+
+fn res_is_err_call(r: Result<Int, ParseError>) -> Bool {
+    r.is_err()
+}
+
+fn res_is_err_base() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+}
+
+fn res_is_err_run() {
+    let seed = 1
+    let r: Result<Int, ParseError> = Ok(seed + 1)
+    let _ = res_is_err_call(r)
+}
+
+fn index_list_call(xs: List<Int>) -> Int {
+    xs[1]
+}
+
+fn index_list_base() {
+    let xs = [3, 1, 2]
+}
+
+fn index_list_run() {
+    let xs = [3, 1, 2]
+    let _ = index_list_call(xs)
+}
+
+fn index_map_call(m: Map<Int, Int>) -> Int? {
+    m[1]
+}
+
+fn index_map_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn index_map_run() {
+    let m = [1: 2, 3: 4]
+    let _ = index_map_call(m)
+}
+
+fn index_bytes_call(b: Bytes) -> Uint8 {
+    b[1]
+}
+
+fn index_bytes_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn index_bytes_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = index_bytes_call(b)
+}
+
+fn for_list_call(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        total = total + x
+    }
+    total
+}
+
+fn for_list_base() {
+    let xs = [3, 1, 2]
+}
+
+fn for_list_run() {
+    let xs = [3, 1, 2]
+    let _ = for_list_call(xs)
+}
+
+fn for_map_call(m: Map<Int, Int>) -> Int {
+    var total = 0
+    for (k, v) in m {
+        total = total + k + v
+    }
+    total
+}
+
+fn for_map_base() {
+    let m = [1: 2, 3: 4]
+}
+
+fn for_map_run() {
+    let m = [1: 2, 3: 4]
+    let _ = for_map_call(m)
+}
+
+fn for_set_call(s: Set<Int>) -> Int {
+    var total = 0
+    for x in s {
+        total = total + x
+    }
+    total
+}
+
+fn for_set_base() {
+    var s: Set<Int> = Set()
+    s.add(1)
+}
+
+fn for_set_run() {
+    var s: Set<Int> = Set()
+    s.add(1)
+    let _ = for_set_call(s)
+}
+
+fn slice_list_call(xs: List<Int>) -> List<Int> {
+    xs[0..2]
+}
+
+fn slice_list_base() {
+    let xs = [3, 1, 2]
+}
+
+fn slice_list_run() {
+    let xs = [3, 1, 2]
+    let _ = slice_list_call(xs)
+}
+
+fn slice_bytes_call(b: Bytes) -> Bytes {
+    b[0..2]
+}
+
+fn slice_bytes_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn slice_bytes_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = slice_bytes_call(b)
+}
+
+fn for_deque_call(d: Deque<Int>) -> Int {
+    var total = 0
+    for x in d {
+        total = total + x
+    }
+    total
+}
+
+fn for_deque_base() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+}
+
+fn for_deque_run() {
+    var d: Deque<Int> = Deque()
+    d.push_back(1)
+    let _ = for_deque_call(d)
+}
+
+fn for_bytes_call(b: Bytes) -> Int {
+    var total = 0
+    for x in b {
+        total = total + 1
+    }
+    total
+}
+
+fn for_bytes_base() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+}
+
+fn for_bytes_run() {
+    var b = Bytes()
+    b.push(Uint8(1))
+    b.push(Uint8(2))
+    b.push(Uint8(3))
+    b.push(Uint8(4))
+    let _ = for_bytes_call(b)
+}
+
+fn for_range_call() -> Int {
+    var total = 0
+    for i in 0..3 {
+        total = total + i
+    }
+    total
+}
+
+fn for_range_base() {}
+
+fn for_range_run() {
+    let _ = for_range_call()
+}
+
+fn str_equal_call(t: String) -> Bool {
+    t == t
+}
+
+fn str_equal_base() {
+    let t = "a b"
+}
+
+fn str_equal_run() {
+    let t = "a b"
+    let _ = str_equal_call(t)
+}
+
+fn str_interpolate_call(t: String) -> String {
+    "{t}!"
+}
+
+fn str_interpolate_base() {
+    let t = "a b"
+}
+
+fn str_interpolate_run() {
+    let t = "a b"
+    let _ = str_interpolate_call(t)
+}
+
+fn tuple_literal_call(n: Int) -> (Int, Int) {
+    (n, n)
+}
+
+fn tuple_literal_base() {
+    let n = 5
+}
+
+fn tuple_literal_run() {
+    let n = 5
+    let _ = tuple_literal_call(n)
+}
+
+fn list_literal_call(n: Int) -> List<Int> {
+    [n, n]
+}
+
+fn list_literal_base() {
+    let n = 5
+}
+
+fn list_literal_run() {
+    let n = 5
+    let _ = list_literal_call(n)
+}
+
+fn scalar_arithmetic_call(n: Int) -> Int {
+    n * 2 + 1
+}
+
+fn scalar_arithmetic_base() {
+    let n = 5
+}
+
+fn scalar_arithmetic_run() {
+    let n = 5
+    let _ = scalar_arithmetic_call(n)
+}
+
+fn default_list_call() -> Int {
+    with_list()
+}
+
+fn default_list_base() {}
+
+fn default_list_run() {
+    let _ = default_list_call()
+}
+
+fn default_scalar_call() -> Int {
+    with_scalar()
+}
+
+fn default_scalar_base() {}
+
+fn default_scalar_run() {
+    let _ = default_scalar_call()
+}
+
+fn default_struct_call() -> Int {
+    with_struct()
+}
+
+fn default_struct_base() {}
+
+fn default_struct_run() {
+    let _ = default_struct_call()
+}
+
+fn constant_list_call() -> Int {
+    table.len()
+}
+
+fn constant_list_base() {}
+
+fn constant_list_run() {
+    let _ = constant_list_call()
+}
+
+fn default_list_twice_call() -> Int {
+    with_list() + with_list()
+}
+
+fn default_list_twice_base() {}
+
+fn default_list_twice_run() {
+    let _ = default_list_twice_call()
+}
+
+fn constant_list_twice_call() -> Int {
+    table.len() + table.len()
+}
+
+fn constant_list_twice_base() {}
+
+fn constant_list_twice_run() {
+    let _ = constant_list_twice_call()
+}
+
+fn default_struct_twice_call() -> Int {
+    with_struct() + with_struct()
+}
+
+fn default_struct_twice_base() {}
+
+fn default_struct_twice_run() {
+    let _ = default_struct_twice_call()
+}
+
+fn constant_struct_call() -> Int {
+    origin.first
+}
+
+fn constant_struct_base() {}
+
+fn constant_struct_run() {
+    let _ = constant_struct_call()
+}
+
+fn struct_ctor_call(n: Int) -> Pair {
+    Pair(first: n, second: n)
+}
+
+fn struct_ctor_base() {
+    let n = 5
+}
+
+fn struct_ctor_run() {
+    let n = 5
+    let _ = struct_ctor_call(n)
+}
+
+fn field_read_call(p: Pair) -> Int {
+    p.first
+}
+
+fn field_read_base() {
+    let n = 1
+    let p = Pair(first: n, second: n)
+}
+
+fn field_read_run() {
+    let n = 1
+    let p = Pair(first: n, second: n)
+    let _ = field_read_call(p)
+}
+
+fn chan_new_call() -> Channel<Int> {
+    channel(2)
+}
+
+fn chan_new_base() {}
+
+fn chan_new_run() {
+    let _ = chan_new_call()
+}
+
+fn chan_send_call(c: Channel<Int>) {
+    c.send(1)
+}
+
+fn chan_send_base() {
+    let c: Channel<Int> = channel(2)
+}
+
+fn chan_send_run() {
+    let c: Channel<Int> = channel(2)
+    chan_send_call(c)
+}
+
+fn chan_receive_call(c: Channel<Int>) -> Int? {
+    c.receive()
+}
+
+fn chan_receive_base() {
+    let c: Channel<Int> = channel(2)
+    c.send(1)
+}
+
+fn chan_receive_run() {
+    let c: Channel<Int> = channel(2)
+    c.send(1)
+    let _ = chan_receive_call(c)
+}
+
+fn chan_close_call(c: Channel<Int>) {
+    c.close()
+}
+
+fn chan_close_base() {
+    let c: Channel<Int> = channel(2)
+}
+
+fn chan_close_run() {
+    let c: Channel<Int> = channel(2)
+    chan_close_call(c)
+}
+
+fn io_eprint_call(t: String) uses io {
+    io.eprint(t)
+}
+
+fn io_eprint_base() {
+    let t = "a b"
+}
+
+fn io_eprint_run() uses io {
+    let t = "a b"
+    io_eprint_call(t)
+}
+
+fn time_now_ms_call() -> Int uses time {
+    time.now_ms()
+}
+
+fn time_now_ms_base() {}
+
+fn time_now_ms_run() uses time {
+    let _ = time_now_ms_call()
+}
+
+fn time_sleep_ms_call() uses time {
+    time.sleep_ms(0)
+}
+
+fn time_sleep_ms_base() {}
+
+fn time_sleep_ms_run() uses time {
+    time_sleep_ms_call()
+}
+
+fn random_int_call() -> Int uses random {
+    random.int(1, 6)
+}
+
+fn random_int_base() {}
+
+fn random_int_run() uses random {
+    let _ = random_int_call()
+}
+
+fn random_float_call() -> Float uses random {
+    random.float()
+}
+
+fn random_float_base() {}
+
+fn random_float_run() uses random {
+    let _ = random_float_call()
+}
+
+fn fs_exists_call() -> Bool uses fs.read {
+    fs.exists("b2fix-missing")
+}
+
+fn fs_exists_base() {}
+
+fn fs_exists_run() uses fs.read {
+    let _ = fs_exists_call()
+}
+
+fn env_args_call() -> List<String> uses env {
+    env.args()
+}
+
+fn env_args_base() {}
+
+fn env_args_run() uses env {
+    let _ = env_args_call()
+}
+
+fn env_var_call() -> String? uses env {
+    env.var("B2FIX_MISSING")
+}
+
+fn env_var_base() {}
+
+fn env_var_run() uses env {
+    let _ = env_var_call()
+}
+
+fn main() {}

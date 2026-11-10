@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use wizc::api::{FileDiagnostic, ProgramView, Session, SourcePositions};
+use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, Session, SourcePositions};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::span::At;
 
@@ -443,7 +443,8 @@ impl Service {
             QueryKind::PublicInterface
             | QueryKind::DefHash
             | QueryKind::InterfaceDiff
-            | QueryKind::DiffCertificate => self.interface_query(request, kind, params),
+            | QueryKind::DiffCertificate
+            | QueryKind::VersionCheck => self.interface_query(request, kind, params),
             QueryKind::Format => self.format_query(request, params),
             QueryKind::Explain => explain_query(request, params),
             QueryKind::Explained => Ok(QueryAnswer::Explained(
@@ -617,6 +618,17 @@ impl Service {
                         request, base, patch,
                     )?)
                 }
+                QueryKind::VersionCheck => {
+                    let (base, patch) = self.sessions_of(request, params)?;
+                    let previous = value_text(request, &params["previous"], "previous")?;
+                    let proposed = value_text(request, &params["proposed"], "proposed")?;
+                    QueryAnswer::InterfaceDiff(
+                        wizc::api::check_version_bump_with_request(
+                            request, base, patch, previous, proposed,
+                        )
+                        .map_err(InterfaceFailure::Version)?,
+                    )
+                }
                 _ => {
                     let (base, patch) = self.sessions_of(request, params)?;
                     QueryAnswer::DiffCertificate(wizc::api::diff_certificate_with_request(
@@ -629,6 +641,13 @@ impl Service {
             InterfaceFailure::Query(error) => error,
             InterfaceFailure::Interface(wizc::api::InterfaceError::Compiler(error)) => error.into(),
             InterfaceFailure::Interface(error) => request_error(request, format_args!("{error}")),
+            InterfaceFailure::Version(refusal) => {
+                let error = request_error(request, format_args!("{refusal}"));
+                match refusal.retire_with_request(request) {
+                    Ok(()) => error,
+                    Err(failure) => failure.into(),
+                }
+            }
         })
     }
 
@@ -1015,6 +1034,7 @@ mod tests;
 enum InterfaceFailure {
     Query(QueryError),
     Interface(wizc::api::InterfaceError),
+    Version(wizc::api::VersionRefusal),
 }
 
 impl From<QueryError> for InterfaceFailure {

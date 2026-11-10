@@ -1,0 +1,7 @@
+pub interface Named {
+    fn name(value: Self) -> String
+}
+
+pub fn show<T>(value: T) -> Int {
+    1
+}

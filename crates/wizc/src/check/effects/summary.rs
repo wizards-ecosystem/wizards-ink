@@ -69,6 +69,8 @@ pub struct FnEffects {
     pub origins: OrderedSet<CaptureOrigin>,
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,
+    /// Bit `n` is set when parameter `n`'s default builds a heap value at every call that omits it; every parameter past 63 shares bit 63.
+    pub default_builds: u64,
     pub facets: FacetSet,
     pub unknown: bool,
 }
@@ -108,6 +110,7 @@ impl FnEffects {
             budget.work(1)?;
             rebound.cleanup_params.insert_in(budget, *param)?;
         }
+        rebound.default_builds = self.default_builds;
         for facet in &self.facets {
             budget.work(1)?;
             rebound.facets.insert_in(budget, *facet)?;
@@ -172,6 +175,7 @@ impl FnEffects {
             origins,
             params,
             cleanup_params,
+            default_builds: 0,
             facets,
             unknown: false,
         })
@@ -200,6 +204,9 @@ impl FnEffects {
             changed |=
                 self.cleanup_params
                     .extend_with(meter, &other.cleanup_params, scalar_compare)?;
+            let merged = self.default_builds | other.default_builds;
+            changed |= merged != self.default_builds;
+            self.default_builds = merged;
         }
         changed |= self.facets.extend_with(meter, &other.facets)?;
         meter.work(1)?;
@@ -234,7 +241,7 @@ impl FnEffects {
             return Ok(false);
         }
         meter.work(1)?;
-        let equal = self.unknown == other.unknown;
+        let equal = self.unknown == other.unknown && self.default_builds == other.default_builds;
         meter.poll()?;
         Ok(equal)
     }
@@ -283,6 +290,7 @@ impl FnEffects {
             origins,
             params,
             cleanup_params,
+            default_builds: self.default_builds,
             facets,
             unknown: self.unknown,
         })

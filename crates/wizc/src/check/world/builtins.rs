@@ -408,69 +408,139 @@ pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
     builtin_metadata(kind).behavior
 }
 
-/// Whether a call may allocate; the builtins that read, compare or compute in place are the closed exception.
+/// Whether a call may build a heap value or grow storage; the runtime counters in `tests/effects.rs` hold each row to what the machine does.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table over the closed Builtin, listing every kind so a new one must choose"
+)]
 pub fn builtin_allocates(kind: Builtin) -> bool {
     use Builtin as B;
-    !matches!(
-        kind,
+    match kind {
+        B::Convert { checked, .. } => checked,
+        B::Integer(family, _) => family == Family::Checked,
+        B::BytesNumber(operation, ..) => operation != crate::bytes::Operation::Write,
         B::Panic
-            | B::Sqrt
-            | B::AbsInt
-            | B::AbsFloat
-            | B::MinInt
-            | B::MinFloat
-            | B::MaxInt
-            | B::MaxFloat
-            | B::Convert { .. }
-            | B::Integer(..)
-            | B::ToBits
-            | B::FromBits
-            | B::TotalKey
-            | B::CountOnes
-            | B::CheckedAddFloat
-            | B::CheckedSubFloat
-            | B::CheckedMulFloat
-            | B::CheckedDivFloat
-            | B::CheckedRemFloat
-            | B::CheckedSqrt
-            | B::ListLen
-            | B::ListGet
-            | B::ListContains
-            | B::ListIndexOf
-            | B::ListInsertionPoint
-            | B::ListSwap
-            | B::MapLen
-            | B::MapContainsKey
-            | B::SetLen
-            | B::SetContains
-            | B::DequeLen
-            | B::HeapLen
-            | B::StrLen
-            | B::StrByteCount
-            | B::StrContains
-            | B::StrStartsWith
-            | B::StrEndsWith
-            | B::StrCodePoint
-            | B::StrIsAsciiDigit
-            | B::StrIsAsciiAlpha
-            | B::StrIsAsciiAlphanumeric
-            | B::StrIsAsciiSpace
-            | B::BytesLen
-            | B::BytesGet
-            | B::OptUnwrap
-            | B::OptUnwrapOr
-            | B::OptIsSome
-            | B::OptIsNone
-            | B::ResUnwrap
-            | B::ResUnwrapOr
-            | B::ResIsOk
-            | B::ResIsErr
-            | B::TimeNowMs
-            | B::TimeSleepMs
-            | B::RandomInt
-            | B::RandomFloat
-            | B::Exit
-    )
+        | B::Sqrt
+        | B::AbsInt
+        | B::AbsFloat
+        | B::MinInt
+        | B::MinFloat
+        | B::MaxInt
+        | B::MaxFloat
+        | B::ToBits
+        | B::FromBits
+        | B::TotalKey
+        | B::CountOnes
+        | B::ListLen
+        | B::ListContains
+        | B::ListSwap
+        | B::ListInsertionPoint
+        | B::MapLen
+        | B::MapContainsKey
+        | B::SetRemove
+        | B::SetLen
+        | B::SetContains
+        | B::DequeLen
+        | B::HeapLen
+        | B::StrLen
+        | B::StrByteCount
+        | B::StrContains
+        | B::StrStartsWith
+        | B::StrEndsWith
+        | B::StrCodePoint
+        | B::StrIsAsciiDigit
+        | B::StrIsAsciiAlpha
+        | B::StrIsAsciiAlphanumeric
+        | B::StrIsAsciiSpace
+        | B::BytesLen
+        | B::OptIsSome
+        | B::OptIsNone
+        | B::ResIsOk
+        | B::ResIsErr
+        | B::Print
+        | B::IoEprint
+        | B::FsExists
+        | B::TimeNowMs
+        | B::TimeSleepMs
+        | B::RandomInt
+        | B::RandomFloat
+        | B::Exit
+        | B::ChanClose => false,
+        B::ListNew
+        | B::MapNew
+        | B::SetNew
+        | B::DequeNew
+        | B::HeapNew
+        | B::BytesNew
+        | B::CheckedAddFloat
+        | B::CheckedSubFloat
+        | B::CheckedMulFloat
+        | B::CheckedDivFloat
+        | B::CheckedRemFloat
+        | B::CheckedSqrt
+        | B::ListPush
+        | B::ListPop
+        | B::ListSort
+        | B::ListGet
+        | B::ListJoin
+        | B::ListConcat
+        | B::ListIndexOf
+        | B::ListSorted
+        | B::ListMin
+        | B::ListMax
+        | B::MapRemove
+        | B::MapKeys
+        | B::MapValues
+        | B::MapFirst
+        | B::SetAdd
+        | B::SetUnion
+        | B::SetIntersect
+        | B::SetDifference
+        | B::DequePushFront
+        | B::DequePushBack
+        | B::DequePopFront
+        | B::DequePopBack
+        | B::DequeFront
+        | B::DequeBack
+        | B::HeapPush
+        | B::HeapPop
+        | B::HeapPeek
+        | B::StrSlice
+        | B::StrByteSlice
+        | B::StrChars
+        | B::StrLines
+        | B::StrSplit
+        | B::StrTrim
+        | B::StrReplace
+        | B::StrToUpper
+        | B::StrToLower
+        | B::StrParseInt
+        | B::StrParseFloat
+        | B::BytesGet
+        | B::BytesPush
+        | B::BytesConcat
+        | B::ListToBytes
+        | B::StrEncodeUtf8
+        | B::BytesDecodeUtf8
+        | B::IntCharacter
+        | B::StrRepeat
+        | B::OptUnwrap
+        | B::OptUnwrapOr
+        | B::ResUnwrap
+        | B::ResUnwrapOr
+        | B::FsReadText
+        | B::FsWriteText
+        | B::FsReadBytes
+        | B::FsWriteBytes
+        | B::FsListDir
+        | B::EnvArgs
+        | B::EnvVar
+        | B::IoReadLine
+        | B::TaskJoin
+        | B::ChanNew
+        | B::ChanSend
+        | B::ChanReceive => true,
+    }
 }
 
 /// The primitive effects a builtin performs, whose names standard modules own.

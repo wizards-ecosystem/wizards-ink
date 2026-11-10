@@ -5,10 +5,13 @@ use std::fmt::Write;
 
 use crate::api::Session;
 use crate::check::effects::{EffectSet, FnEffects};
-use crate::check::types::{FnId, ModuleId, Row, Ty, TypeNames, WithParams, display};
+use crate::check::traits::{Trait, TraitSet};
+use crate::check::types::{
+    ConstId, EnumId, FnId, InterfaceId, ModuleId, Row, StructId, Ty, TypeNames, WithParams, display,
+};
 use crate::check::world::{
-    EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames, STD_MODULES,
-    StructInfo, World,
+    BoundWitness, EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames,
+    STD_MODULES, StructInfo, World,
 };
 use crate::project::ModuleData;
 use crate::span::Span;
@@ -55,6 +58,16 @@ p { margin: .5rem 0 }
 </style></head><body>
 "#;
 
+/// The checked definition an entry was rendered from.
+#[derive(Clone, Copy, Debug)]
+pub enum Origin {
+    Struct(StructId),
+    Enum(EnumId),
+    Interface(InterfaceId),
+    Fn(FnId),
+    Const(ConstId),
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct Entry {
     pub kind: &'static str,
@@ -76,6 +89,8 @@ pub struct Entry {
     pub docs: String,
     #[serde(skip)]
     pub span: Span,
+    #[serde(skip)]
+    pub origin: Origin,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -203,22 +218,34 @@ fn module_entries(
         world
             .structs
             .iter()
-            .filter(|info| info.module == id && listed(&info.name, info.public))
-            .map(|info| struct_entry(world, info, private)),
+            .enumerate()
+            .filter(|(_, info)| info.module == id && listed(&info.name, info.public))
+            .map(|(position, info)| {
+                let origin = Origin::Struct(StructId(position as u32));
+                struct_entry(world, info, private, origin)
+            }),
     );
     entries.extend(
         world
             .enums
             .iter()
-            .filter(|info| info.module == id && listed(&info.name, info.public))
-            .map(|info| enum_entry(world, info, private)),
+            .enumerate()
+            .filter(|(_, info)| info.module == id && listed(&info.name, info.public))
+            .map(|(position, info)| {
+                let origin = Origin::Enum(EnumId(position as u32));
+                enum_entry(world, info, private, origin)
+            }),
     );
     entries.extend(
         world
             .interfaces
             .iter()
-            .filter(|info| info.module == id && listed(&info.name, info.public))
-            .map(|info| interface_entry(world, module, info)),
+            .enumerate()
+            .filter(|(_, info)| info.module == id && listed(&info.name, info.public))
+            .map(|(position, info)| {
+                let origin = Origin::Interface(InterfaceId(position as u32));
+                interface_entry(world, module, info, origin)
+            }),
     );
     entries.extend(
         world
@@ -231,7 +258,14 @@ fn module_entries(
                     && !world.is_derived(FnId(*position as u32))
             })
             .map(|(position, info)| {
-                fn_entry(world, module, info, &session.checked.effects.fns[position])
+                let origin = Origin::Fn(FnId(position as u32));
+                fn_entry(
+                    world,
+                    module,
+                    info,
+                    &session.checked.effects.fns[position],
+                    origin,
+                )
             }),
     );
     entries.extend(
@@ -241,14 +275,14 @@ fn module_entries(
             .enumerate()
             .filter(|(_, info)| info.module == id && listed(&info.name, info.public))
             .map(|(position, info)| {
-                let ty = display(&session.checked.const_tys[position], &show_with(world, &[]));
                 entry_without_authority(
                     "let",
                     &info.name,
-                    format!(": {ty}"),
+                    String::new(),
                     Vec::new(),
                     &info.docs,
                     info.span,
+                    Origin::Const(ConstId(position as u32)),
                 )
             }),
     );
@@ -301,7 +335,7 @@ fn push_authority(page: &mut String, entry: &Entry) {
     }
 }
 
-fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
+fn struct_entry(world: &World, info: &StructInfo, private: bool, origin: Origin) -> Entry {
     let kind = if info.opaque && info.resource {
         "opaque resource"
     } else if info.opaque {
@@ -319,9 +353,11 @@ fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
             Vec::new(),
             &info.docs,
             info.span,
+            origin,
         );
     }
     let names = show_with(world, &info.generic_names);
+    let generics = generics_prefix(world, &info.generic_names, &info.bounds, &[], false);
     let fields: Vec<String> = info
         .fields
         .iter()
@@ -330,17 +366,18 @@ fn struct_entry(world: &World, info: &StructInfo, private: bool) -> Entry {
     entry_without_authority(
         kind,
         &info.name,
-        braced(&info.generic_names, &fields.join("\n")),
+        braced(&generics, &fields.join("\n")),
         function_type_notes(
             world,
             info.fields.iter().map(|(field, ty)| (field.as_str(), ty)),
         ),
         &info.docs,
         info.span,
+        origin,
     )
 }
 
-fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
+fn enum_entry(world: &World, info: &EnumInfo, private: bool, origin: Origin) -> Entry {
     let kind = if info.opaque { "opaque enum" } else { "enum" };
     if info.opaque && !private {
         return entry_without_authority(
@@ -350,9 +387,11 @@ fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
             Vec::new(),
             &info.docs,
             info.span,
+            origin,
         );
     }
     let names = show_with(world, &info.generic_names);
+    let generics = generics_prefix(world, &info.generic_names, &info.bounds, &[], false);
     let variants: Vec<String> = info
         .variants
         .iter()
@@ -376,18 +415,25 @@ fn enum_entry(world: &World, info: &EnumInfo, private: bool) -> Entry {
     entry_without_authority(
         kind,
         &info.name,
-        braced(&info.generic_names, &variants.join("\n")),
+        braced(&generics, &variants.join("\n")),
         Vec::new(),
         &info.docs,
         info.span,
+        origin,
     )
 }
 
-fn interface_entry(world: &World, module: &ModuleData, info: &InterfaceInfo) -> Entry {
+fn interface_entry(
+    world: &World,
+    module: &ModuleData,
+    info: &InterfaceInfo,
+    origin: Origin,
+) -> Entry {
     let names = RequirementNames {
         world,
         interface: info,
     };
+    let generics = generics_prefix(world, &info.generic_names, &info.bounds, &[], false);
     let requirements: Vec<String> = info
         .requirements
         .iter()
@@ -396,14 +442,21 @@ fn interface_entry(world: &World, module: &ModuleData, info: &InterfaceInfo) -> 
     entry_without_authority(
         "interface",
         &info.name,
-        braced(&info.generic_names, &requirements.join("\n")),
+        braced(&generics, &requirements.join("\n")),
         Vec::new(),
         &info.docs,
         info.span,
+        origin,
     )
 }
 
-fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffects) -> Entry {
+fn fn_entry(
+    world: &World,
+    module: &ModuleData,
+    info: &FnInfo,
+    effects: &FnEffects,
+    origin: Origin,
+) -> Entry {
     let names = show_with(world, &info.generic_names);
     let patterns: Vec<&str> = info
         .params
@@ -414,7 +467,7 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffec
         .params
         .iter()
         .zip(&patterns)
-        .map(|(param, pattern)| param_text(pattern, param, &names))
+        .map(|(param, pattern)| param_text(pattern, param, &names, default_text(module, param)))
         .collect();
     let function_types = function_type_notes(
         world,
@@ -440,7 +493,13 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffec
         name: info.name.clone(),
         signature: format!(
             "{}({}){returned}",
-            generics_prefix(&info.generic_names),
+            generics_prefix(
+                world,
+                &info.generic_names,
+                &info.bounds,
+                &info.witnesses,
+                true
+            ),
             params.join(", ")
         ),
         inferred,
@@ -451,6 +510,7 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffec
         fip: Some(effects.is_fip()),
         docs: info.docs.clone(),
         span: info.span,
+        origin,
     }
 }
 
@@ -461,6 +521,7 @@ fn entry_without_authority(
     function_types: Vec<String>,
     docs: &str,
     span: Span,
+    origin: Origin,
 ) -> Entry {
     Entry {
         kind,
@@ -474,6 +535,7 @@ fn entry_without_authority(
         fip: None,
         docs: docs.to_string(),
         span,
+        origin,
     }
 }
 
@@ -484,8 +546,7 @@ fn show_with<'world>(world: &'world World, generic_names: &'world [String]) -> W
     }
 }
 
-fn braced(generic_names: &[String], lines: &str) -> String {
-    let prefix = generics_prefix(generic_names);
+fn braced(prefix: &str, lines: &str) -> String {
     if prefix.is_empty() {
         format!("{{\n{lines}\n}}")
     } else {
@@ -537,7 +598,7 @@ fn requirement_line(
     let params: Vec<String> = requirement
         .params
         .iter()
-        .map(|param| param_text(pattern_text(module, param), param, names))
+        .map(|param| param_text(pattern_text(module, param), param, names, None))
         .collect();
     let returned = return_suffix(&requirement.return_type, names);
     let ceiling = effect_paths(world, &requirement.declared_effects);
@@ -562,9 +623,20 @@ fn pattern_text<'module>(module: &'module ModuleData, param: &ParamSig) -> &'mod
         .text(&module.source)
 }
 
-fn param_text(pattern: &str, param: &ParamSig, names: &dyn TypeNames) -> String {
+fn param_text(
+    pattern: &str,
+    param: &ParamSig,
+    names: &dyn TypeNames,
+    default: Option<&str>,
+) -> String {
     let mode = param.mode_prefix();
-    format!("{pattern}: {mode}{}", display(&param.ty, names))
+    let default = default.map_or_else(String::new, |text| format!(" = {text}"));
+    format!("{pattern}: {mode}{}{default}", display(&param.ty, names))
+}
+
+fn default_text<'module>(module: &'module ModuleData, param: &ParamSig) -> Option<&'module str> {
+    let default = param.default?;
+    Some(module.ast().expr(default).span.text(&module.source))
 }
 
 fn return_suffix(ty: &Ty, names: &dyn TypeNames) -> String {
@@ -584,12 +656,67 @@ fn effect_paths(world: &World, effects: &EffectSet) -> Vec<String> {
         .collect()
 }
 
-fn generics_prefix(generic_names: &[String]) -> String {
+/// `<T: Ord, U>`: the bounds a source would write, and `resource` before a function parameter that is not `Copy`.
+pub(crate) fn generics_prefix(
+    world: &World,
+    generic_names: &[String],
+    bounds: &[TraitSet],
+    witnesses: &[BoundWitness],
+    marked: bool,
+) -> String {
     if generic_names.is_empty() {
-        String::new()
-    } else {
-        format!("<{}>", generic_names.join(", "))
+        return String::new();
     }
+    let names = show_with(world, generic_names);
+    let shown: Vec<String> = generic_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let set = bounds.get(index);
+            let resource =
+                marked && !set.is_some_and(|set| set.contains(&Trait::Copy) || set.implies_copy());
+            let mut written: Vec<String> = set
+                .into_iter()
+                .flatten()
+                .filter(|bound| {
+                    **bound != Trait::Copy
+                        && !set
+                            .into_iter()
+                            .flatten()
+                            .any(|other| other.implied().contains(bound))
+                })
+                .map(|bound| bound.name().to_string())
+                .collect();
+            written.extend(
+                witnesses
+                    .iter()
+                    .filter(|witness| witness.param as usize == index)
+                    .map(|witness| {
+                        let interface = world.interface_info(witness.interface);
+                        if witness.args.is_empty() {
+                            return interface.name.clone();
+                        }
+                        let args: Vec<String> = witness
+                            .args
+                            .iter()
+                            .map(|arg| display(arg, &names))
+                            .collect();
+                        format!("{}<{}>", interface.name, args.join(", "))
+                    }),
+            );
+            let head = if resource {
+                format!("resource {name}")
+            } else {
+                name.clone()
+            };
+            if written.is_empty() {
+                head
+            } else {
+                format!("{head}: {}", written.join(" + "))
+            }
+        })
+        .collect();
+    format!("<{}>", shown.join(", "))
 }
 
 #[cfg(test)]

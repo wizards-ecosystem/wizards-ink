@@ -493,14 +493,25 @@ fn retire_nominal_collection(
     budget: &dyn Budget,
     atoms: &[super::NominalAuthority],
 ) -> Result<(), CompilerError> {
-    retire_collection(budget, atoms.iter(), !atoms.is_empty(), |budget, atom| {
-        retire_aggregate_owner(budget)?;
-        retire_text(budget, &atom.module)?;
-        if let Some(file) = &atom.file {
-            retire_text(budget, file)?;
-        }
-        retire_text(budget, &atom.effect)
-    })
+    retire_collection(budget, atoms.iter(), !atoms.is_empty(), retire_nominal)
+}
+
+fn retire_nominal(
+    budget: &dyn Budget,
+    atom: &super::NominalAuthority,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &atom.module)?;
+    if let Some(file) = &atom.file {
+        retire_text(budget, file)?;
+    }
+    retire_text(budget, &atom.effect)
+}
+
+impl RetireWithRequest for super::NominalAuthority {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        retire_nominal(request.control(), &self)
+    }
 }
 
 fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {

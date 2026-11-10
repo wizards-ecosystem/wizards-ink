@@ -1,7 +1,7 @@
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, Row, Ty};
-use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
+use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
@@ -278,7 +278,7 @@ impl<'budget> Walk<'budget> {
                     pending.push_value(*body)?;
                     let span = self.ast.pat(*pat).span;
                     pending.push(|| Step::Abandon(span))?;
-                    pending.push_value(*iterable)?;
+                    self.schedule_iterable(*iterable, pending)?;
                 }
                 ast::LoopKind::While { condition, body } => {
                     pending.push_value(*body)?;
@@ -294,6 +294,26 @@ impl<'budget> Walk<'budget> {
             }
         }
         Ok(())
+    }
+
+    /// A `for` over a range counts it and builds no range value; over a map it builds a tuple for each entry.
+    fn schedule_iterable(
+        &mut self,
+        iterable: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if matches!(self.tables.expr_tys.get(&iterable), Some(Ty::Map(..))) {
+            self.allocates()?;
+        }
+        let expression = self.ast.expr(iterable);
+        let ExprKind::Range { start, end, .. } = &expression.kind else {
+            return pending.push_value(iterable);
+        };
+        self.budget.work(1)?;
+        pending.push(|| Step::Abandon(expression.span))?;
+        pending.push_value(*end)?;
+        pending.push_value(*start)
     }
 
     fn schedule_pattern(
@@ -412,15 +432,9 @@ impl<'budget> Walk<'budget> {
                 self.apply_call_summary(expr, &found)?;
                 retire_effects(self.budget, found)?;
             }
-            Some(CallTarget::StructCtor(_) | CallTarget::StructUpdate(_)) => self.allocates()?,
-            Some(CallTarget::Variant(enumeration, variant)) => {
-                if !self.world.enum_info(enumeration).variants[variant as usize]
-                    .1
-                    .is_empty()
-                {
-                    self.allocates()?;
-                }
-            }
+            Some(
+                CallTarget::StructCtor(_) | CallTarget::StructUpdate(_) | CallTarget::Variant(..),
+            ) => {}
             Some(CallTarget::Value) | None => {
                 self.allocates()?;
                 if let Some(callee) = callee {
@@ -446,24 +460,57 @@ impl<'budget> Walk<'budget> {
     }
 
     fn note_allocation(&mut self, expr: ExprId, kind: &ExprKind) -> Result<(), CompilerError> {
-        match kind {
+        if self.builds_heap_value(expr, kind)? {
+            self.allocates()?;
+        }
+        Ok(())
+    }
+
+    /// Whether evaluating `kind` builds a heap value of its own, apart from its operands.
+    pub(super) fn builds_heap_value(
+        &self,
+        expr: ExprId,
+        kind: &ExprKind,
+    ) -> Result<bool, CompilerError> {
+        Ok(match kind {
             ExprKind::Closure { .. }
             | ExprKind::Range { .. }
             | ExprKind::Spawn(_)
-            | ExprKind::MapLit(_) => self.allocates(),
-            ExprKind::List(elements) | ExprKind::Tuple(elements) if !elements.is_empty() => {
-                self.allocates()
+            | ExprKind::MapLit(_) => true,
+            ExprKind::List(elements) | ExprKind::Tuple(elements) => !elements.is_empty(),
+            ExprKind::Str(parts) => parts
+                .iter()
+                .any(|part| matches!(part, ast::StrPart::Hole { .. })),
+            ExprKind::Call { .. } | ExprKind::MethodCall { .. } => {
+                self.budget.lookup(4)?;
+                match self
+                    .tables
+                    .call_resolutions
+                    .get(&expr)
+                    .map(|found| found.target)
+                {
+                    Some(CallTarget::StructCtor(_) | CallTarget::StructUpdate(_)) => true,
+                    Some(CallTarget::Variant(enumeration, variant)) => {
+                        !self.world.enum_info(enumeration).variants[variant as usize]
+                            .1
+                            .is_empty()
+                    }
+                    _ => false,
+                }
             }
-            ExprKind::Str(parts)
-                if parts
-                    .iter()
-                    .any(|part| matches!(part, ast::StrPart::Hole { .. })) =>
-            {
-                self.allocates()
+            ExprKind::Index { .. } => {
+                self.budget.lookup(4)?;
+                self.tables.index_kind.get(&expr) == Some(&IndexKind::MapKey)
             }
-            ExprKind::Unary { .. } | ExprKind::Binary { .. } => self.allocates_unless_scalar(expr),
-            _ => Ok(()),
-        }
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } => {
+                self.budget.lookup(4)?;
+                !matches!(
+                    self.tables.expr_tys.get(&expr),
+                    Some(Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Bool | Ty::Never)
+                )
+            }
+            _ => false,
+        })
     }
 
     fn allocates(&mut self) -> Result<(), CompilerError> {
@@ -471,18 +518,6 @@ impl<'budget> Walk<'budget> {
             .facets
             .insert_in(self.budget, BehaviorFacet::Allocate)?;
         Ok(())
-    }
-
-    fn allocates_unless_scalar(&mut self, expr: ExprId) -> Result<(), CompilerError> {
-        self.budget.lookup(4)?;
-        let scalar = matches!(
-            self.tables.expr_tys.get(&expr),
-            Some(Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Bool | Ty::Never)
-        );
-        if scalar {
-            return Ok(());
-        }
-        self.allocates()
     }
 
     fn schedule_closure(
@@ -778,6 +813,11 @@ impl<'budget> Walk<'budget> {
             let info = self.world.fn_info(id);
             for (index, source) in resolution.args.iter().enumerate() {
                 self.budget.work(1)?;
+                if matches!(source, ArgSource::Default(_))
+                    && found.default_builds & (1 << index.min(63)) != 0
+                {
+                    self.allocates()?;
+                }
                 if matches!(source, ArgSource::Default(_)) && info.params[index].read {
                     self.budget.lookup(4)?;
                     let args = self

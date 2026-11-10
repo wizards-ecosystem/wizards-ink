@@ -32,6 +32,18 @@ const CONFORMING: &str =
     include_str!("fixtures/embedded/programs/interface/conformances_are_interface_items-01.wzi");
 const NOT_CONFORMING: &str =
     include_str!("fixtures/embedded/programs/interface/conformances_are_interface_items-02.wzi");
+const TWO_CACHES: &str = include_str!(
+    "fixtures/embedded/programs/queries/equal_effect_text_from_distinct_retained_modules_stays_nominal-01.wzi"
+);
+const CACHE: &str = include_str!(
+    "fixtures/embedded/programs/queries/equal_effect_text_from_distinct_retained_modules_stays_nominal-02.wzi"
+);
+const NAMESPACE_READ: &str = include_str!(
+    "fixtures/embedded/programs/queries/sealed_namespace_members_are_compared_even_with_unchanged_display-01.wzi"
+);
+const NAMESPACE_WRITE: &str = include_str!(
+    "fixtures/embedded/programs/queries/sealed_namespace_members_are_compared_even_with_unchanged_display-02.wzi"
+);
 
 fn session(source: &str) -> Session {
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -40,12 +52,34 @@ fn session(source: &str) -> Session {
     session
 }
 
+fn program(sources: &[(&str, &str)]) -> Session {
+    let modules = sources
+        .iter()
+        .map(|(name, source)| {
+            wizc::project::analyze_source(name, &format!("{name}.wzi"), (*source).into()).unwrap()
+        })
+        .collect();
+    Session::from_modules(modules, 0).unwrap()
+}
+
 fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerProfile::default())
 }
 
 fn diff(base: &str, patch: &str) -> wizc::api::InterfaceDiff {
     interface_diff_with_request(&request(), &session(base), &session(patch)).unwrap()
+}
+
+fn diff_sessions(base: &Session, patch: &Session) -> wizc::api::InterfaceDiff {
+    interface_diff_with_request(&request(), base, patch).unwrap()
+}
+
+fn moved(result: &wizc::api::InterfaceDiff) -> Vec<(Moved, Direction)> {
+    result
+        .changes
+        .iter()
+        .map(|change| (change.clause, change.direction))
+        .collect()
 }
 
 #[test]
@@ -321,19 +355,76 @@ fn query_values_retire_within_the_request() {
         .unwrap()
         .retire_with_request(&request)
         .unwrap();
+    check_version_bump_with_request(&request, &base, &patch, "1.2.3", "1.2.4")
+        .unwrap_err()
+        .retire_with_request(&request)
+        .unwrap();
+    check_version_bump_with_request(&request, &base, &patch, "1.2.3", "2.0.0")
+        .unwrap()
+        .retire_with_request(&request)
+        .unwrap();
     request.try_publish().unwrap();
 }
 
 #[test]
 fn authority_transition_and_interface_diff_agree_on_the_same_edit() {
+    let two_caches_after = TWO_CACHES.replace("uses first.cache", "uses second.cache");
+    let split = |main: &str| {
+        vec![
+            ("main", main.to_string()),
+            ("first", CACHE.to_string()),
+            ("second", CACHE.to_string()),
+        ]
+    };
+    let single = |source: &str| vec![("main", source.to_string())];
+    let mut edits = Vec::new();
     for (before, after) in [
         (BEFORE, GROWTH),
         (GROWTH, BEFORE),
         (BEFORE, CEILING),
         (CEILING, BEFORE),
+        (NAMESPACE_READ, NAMESPACE_WRITE),
     ] {
-        let mut current = session(before);
+        edits.push((single(before), single(after)));
+    }
+    edits.push((split(TWO_CACHES), split(&two_caches_after)));
+    let build = |modules: &[(&str, String)]| {
+        program(
+            &modules
+                .iter()
+                .map(|(name, text)| (*name, text.as_str()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    for (before, after) in edits {
+        let (before_main, after_main) = (&before[0].1, &after[0].1);
+        let mut current = build(&before);
         let transition = current
+            .authority_transition_with_request(
+                &request(),
+                "main.wzi",
+                after_main,
+                0,
+                before_main.find("answer").unwrap() as u32,
+                after_main.find("answer").unwrap() as u32,
+            )
+            .unwrap();
+        assert_eq!(
+            transition.public_compatibility,
+            PublicCompatibility::Assessed(diff_sessions(&build(&before), &build(&after)).verdict),
+            "{before_main} => {after_main}"
+        );
+    }
+}
+
+#[test]
+fn a_visibility_move_is_unassessed_by_the_transition_and_decided_by_the_diff() {
+    let private = GROWTH.replace("pub fn", "fn");
+    for (before, after, verdict) in [
+        (GROWTH, private.as_str(), Verdict::Breaking),
+        (private.as_str(), GROWTH, Verdict::Additive),
+    ] {
+        let transition = session(before)
             .authority_transition_with_request(
                 &request(),
                 "main.wzi",
@@ -345,10 +436,254 @@ fn authority_transition_and_interface_diff_agree_on_the_same_edit() {
             .unwrap();
         assert_eq!(
             transition.public_compatibility,
-            PublicCompatibility::Assessed(diff(before, after).verdict),
-            "{before} => {after}"
+            PublicCompatibility::Unassessed
+        );
+        assert_eq!(diff(before, after).verdict, verdict);
+    }
+}
+
+#[test]
+fn an_effect_of_another_module_with_the_same_text_is_a_widening() {
+    let patch = TWO_CACHES.replace("uses first.cache", "uses second.cache");
+    let base = program(&[("main", TWO_CACHES), ("first", CACHE), ("second", CACHE)]);
+    let after = program(&[("main", &patch), ("first", CACHE), ("second", CACHE)]);
+    let result = diff_sessions(&base, &after);
+    assert_eq!(result.verdict, Verdict::ClauseBreaking(Clause::Effect));
+    assert_eq!(moved(&result), [(Moved::Uses, Direction::Widened)]);
+}
+
+#[test]
+fn a_new_namespace_member_widens_the_ceiling_that_names_the_namespace() {
+    let result = diff(NAMESPACE_READ, NAMESPACE_WRITE);
+    assert_eq!(result.verdict, Verdict::ClauseBreaking(Clause::Effect));
+    assert!(moved(&result).contains(&(Moved::Uses, Direction::Widened)));
+    let removed = diff(NAMESPACE_WRITE, NAMESPACE_READ);
+    assert_eq!(removed.verdict, Verdict::Breaking);
+    assert!(
+        removed
+            .changes
+            .iter()
+            .any(|change| change.kind == "effect" && change.direction == Direction::Removed)
+    );
+}
+
+#[test]
+fn generic_bounds_are_public_clauses() {
+    for (base, patch, verdict, direction) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-01.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-02.wzi"
+            ),
+            Verdict::Breaking,
+            Direction::Added,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-02.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-01.wzi"
+            ),
+            Verdict::Compatible,
+            Direction::Removed,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-03.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-04.wzi"
+            ),
+            Verdict::Breaking,
+            Direction::Added,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-05.wzi"
+            ),
+            include_str!(
+                "fixtures/embedded/programs/interface/generic_bounds_are_public_clauses-06.wzi"
+            ),
+            Verdict::Breaking,
+            Direction::Added,
+        ),
+    ] {
+        let result = diff(base, patch);
+        assert_eq!(result.verdict, verdict, "{base} => {patch}");
+        assert_eq!(
+            moved(&result),
+            [(Moved::Bounds, direction)],
+            "{base} => {patch}"
         );
     }
+}
+
+#[test]
+fn a_default_is_part_of_the_call_interface() {
+    let with = include_str!(
+        "fixtures/embedded/programs/interface/a_default_is_part_of_the_call_interface-01.wzi"
+    );
+    let without = include_str!(
+        "fixtures/embedded/programs/interface/a_default_is_part_of_the_call_interface-02.wzi"
+    );
+    let other = include_str!(
+        "fixtures/embedded/programs/interface/a_default_is_part_of_the_call_interface-03.wzi"
+    );
+    for (base, patch, verdict, direction) in [
+        (with, without, Verdict::Breaking, Direction::Removed),
+        (with, other, Verdict::Breaking, Direction::Changed),
+        (without, with, Verdict::Compatible, Direction::Added),
+    ] {
+        let result = diff(base, patch);
+        assert_eq!(result.verdict, verdict, "{base} => {patch}");
+        assert_eq!(
+            moved(&result),
+            [(Moved::Default, direction)],
+            "{base} => {patch}"
+        );
+    }
+    let spaced = with.replace("by: Int = 2", "by: Int=2");
+    assert!(diff(with, &spaced).changes.is_empty());
+}
+
+#[test]
+fn an_opaque_type_keeps_its_arity_and_bounds_public() {
+    let base = include_str!(
+        "fixtures/embedded/programs/interface/an_opaque_type_keeps_its_arity_and_bounds_public-01.wzi"
+    );
+    let arity = diff(
+        base,
+        include_str!(
+            "fixtures/embedded/programs/interface/an_opaque_type_keeps_its_arity_and_bounds_public-02.wzi"
+        ),
+    );
+    assert_eq!(arity.verdict, Verdict::Breaking);
+    let bounded = diff(
+        base,
+        include_str!(
+            "fixtures/embedded/programs/interface/an_opaque_type_keeps_its_arity_and_bounds_public-03.wzi"
+        ),
+    );
+    assert_eq!(bounded.verdict, Verdict::Breaking);
+    assert_eq!(moved(&bounded), [(Moved::Bounds, Direction::Added)]);
+    let sealed = diff(
+        base,
+        include_str!(
+            "fixtures/embedded/programs/interface/an_opaque_type_keeps_its_arity_and_bounds_public-04.wzi"
+        ),
+    );
+    assert!(sealed.changes.is_empty());
+    assert_eq!(sealed.verdict, Verdict::Compatible);
+}
+
+#[test]
+fn nominal_names_carry_their_module() {
+    let main = include_str!(
+        "fixtures/embedded/programs/interface/nominal_names_carry_their_module-01.wzi"
+    );
+    let point = include_str!(
+        "fixtures/embedded/programs/interface/nominal_names_carry_their_module-02.wzi"
+    );
+    let rebound = main.replace("a.Point", "b.Point");
+    let base = program(&[("main", main), ("a", point), ("b", point)]);
+    let patch = program(&[("main", &rebound), ("a", point), ("b", point)]);
+    let result = diff_sessions(&base, &patch);
+    assert_eq!(result.verdict, Verdict::Breaking);
+    let [change] = result.changes.as_slice() else {
+        panic!("{}", serde_json::to_string(&result).unwrap());
+    };
+    assert_ne!(change.before, change.after);
+}
+
+#[test]
+fn derived_conformances_are_public_facts() {
+    let with = include_str!(
+        "fixtures/embedded/programs/interface/derived_conformances_are_public_facts-01.wzi"
+    );
+    let without = include_str!(
+        "fixtures/embedded/programs/interface/derived_conformances_are_public_facts-02.wzi"
+    );
+    let removed = diff(with, without);
+    assert_eq!(removed.verdict, Verdict::Breaking);
+    assert!(
+        removed
+            .changes
+            .iter()
+            .any(|change| change.kind == "conform")
+    );
+    assert_eq!(diff(without, with).verdict, Verdict::Additive);
+    let items = session(with)
+        .public_interface_with_request(&request())
+        .unwrap()
+        .items;
+    assert!(
+        items
+            .iter()
+            .any(|item| item.kind == "conform" && item.name.contains("Json"))
+    );
+}
+
+#[test]
+fn private_conformances_are_not_public() {
+    let with = include_str!(
+        "fixtures/embedded/programs/interface/private_conformances_are_not_public-01.wzi"
+    );
+    let without = include_str!(
+        "fixtures/embedded/programs/interface/private_conformances_are_not_public-02.wzi"
+    );
+    let result = diff(with, without);
+    assert!(
+        result.changes.is_empty(),
+        "{}",
+        serde_json::to_string(&result).unwrap()
+    );
+    assert_eq!(result.verdict, Verdict::Compatible);
+    let items = session(with)
+        .public_interface_with_request(&request())
+        .unwrap()
+        .items;
+    assert!(items.iter().all(|item| item.kind != "conform"));
+    let hashes = session(with).def_hashes_with_request(&request()).unwrap();
+    assert!(hashes.iter().any(|row| row.kind == "conform"));
+}
+
+#[test]
+fn a_rebound_import_widens_the_certificate() {
+    let main = include_str!(
+        "fixtures/embedded/programs/interface/a_rebound_import_widens_the_certificate-01.wzi"
+    );
+    let run = include_str!(
+        "fixtures/embedded/programs/interface/a_rebound_import_widens_the_certificate-02.wzi"
+    );
+    let rebound = main.replace("import alpha as store", "import beta as store");
+    let base = program(&[("main", main), ("alpha", run), ("beta", run)]);
+    let patch = program(&[("main", &rebound), ("alpha", run), ("beta", run)]);
+    let certificate = diff_certificate_with_request(&request(), &base, &patch).unwrap();
+    assert!(certificate.bounded);
+    assert_eq!(certificate.effects, ["io"]);
+}
+
+#[test]
+fn a_forwarding_change_has_no_bound() {
+    let certificate = diff_certificate_with_request(
+        &request(),
+        &session(include_str!(
+            "fixtures/embedded/programs/interface/a_forwarding_change_has_no_bound-01.wzi"
+        )),
+        &session(include_str!(
+            "fixtures/embedded/programs/interface/a_forwarding_change_has_no_bound-02.wzi"
+        )),
+    )
+    .unwrap();
+    assert!(!certificate.bounded);
+    assert!(
+        certificate.sentence.contains("forwards"),
+        "{}",
+        certificate.sentence
+    );
 }
 
 #[test]

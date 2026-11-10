@@ -1,0 +1,3 @@
+pub struct Pair<T: Ord> {
+    first: T
+}
