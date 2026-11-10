@@ -1,6 +1,6 @@
 use wizrt::{
-    Body, Completion, Fault, Handle, Image, Instruction, RingOp, TargetDriver, Ticket, ValueType,
-    encode,
+    Body, Completion, FailureKind, Fault, Handle, Image, Instruction, RingOp, TargetDriver, Ticket,
+    ValueType, encode,
 };
 use wizrt_target_witness::BufferPlatform;
 
@@ -108,4 +108,52 @@ fn spawn_admits_a_valid_image_and_refuses_garbage() {
     assert_eq!(driver.spawned(), [child]);
     assert_eq!(driver.spawn(b"not an image"), Err(Fault::BadImage));
     assert_eq!(driver.spawned(), [child]);
+}
+
+#[test]
+fn a_hung_up_channel_fails_ring_operations_instead_of_blocking_or_succeeding() {
+    let mut driver = BufferPlatform::default();
+    let channel = driver.bootstrap().unwrap();
+    driver.feed(channel, b"tail").unwrap();
+    driver.hang_up(channel).unwrap();
+    let write = driver
+        .submit(RingOp::Write {
+            handle: channel,
+            data: b"x".to_vec(),
+        })
+        .unwrap();
+    let drain = driver
+        .submit(RingOp::Read {
+            handle: channel,
+            max: 8,
+        })
+        .unwrap();
+    let eof = driver
+        .submit(RingOp::Read {
+            handle: channel,
+            max: 8,
+        })
+        .unwrap();
+    let failed = |ticket| Completion::Failed {
+        ticket,
+        kind: FailureKind::PeerClosed,
+    };
+    assert_eq!(driver.complete().unwrap(), Some(failed(write)));
+    assert_eq!(
+        driver.complete().unwrap(),
+        Some(Completion::Read {
+            ticket: drain,
+            data: b"tail".to_vec()
+        })
+    );
+    assert_eq!(driver.complete().unwrap(), Some(failed(eof)));
+    assert_eq!(driver.sent(channel).unwrap(), b"");
+}
+
+#[test]
+fn bootstrap_is_refused_once_its_channel_is_closed() {
+    let mut driver = BufferPlatform::default();
+    let channel = driver.bootstrap().unwrap();
+    driver.close(channel).unwrap();
+    assert_eq!(driver.bootstrap(), Err(Fault::UnknownHandle(channel)));
 }

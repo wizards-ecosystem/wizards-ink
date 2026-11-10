@@ -73,20 +73,65 @@ HOST_BUDGET = {
     "wzi": HOST_TOOLING
     | {"wizc", "clap", "serde", "serde_json", "getrandom", "same-file"},
 }
-TARGET_DRIVER_REQUESTS = frozenset(
+TARGET_DRIVER_ITEMS = (
+    "pub struct Handle(pub u32);",
+    "pub struct Ticket(pub u64);",
+    """pub enum Request {
+    Handles,
+    RingIo,
+    MonotonicTime,
+    Spawn,
+    Bootstrap,
+}""",
+    """pub enum RingOp {
+    Read { handle: Handle, max: usize },
+    Write { handle: Handle, data: Vec<u8> },
+}""",
+    """pub enum Completion {
+    Read { ticket: Ticket, data: Vec<u8> },
+    Written { ticket: Ticket, len: usize },
+    Cancelled { ticket: Ticket },
+    Failed { ticket: Ticket, kind: FailureKind },
+}""",
+    """pub enum FailureKind {
+    PeerClosed,
+    Exhausted,
+    Other,
+}""",
+    """pub enum Fault {
+    Unsupported(Request),
+    UnknownHandle(Handle),
+    UnknownTicket(Ticket),
+    Busy(Handle),
+    BadImage,
+}""",
+    """pub trait TargetDriver {
+    type Error;
+
+    fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
+    fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
+
+    fn close(&mut self, handle: Handle) -> Result<(), Fault>;
+    fn submit(&mut self, op: RingOp) -> Result<Ticket, Fault>;
+    fn complete(&mut self) -> Result<Option<Completion>, Fault>;
+    fn cancel(&mut self, ticket: Ticket) -> Result<(), Fault>;
+    fn monotonic(&mut self) -> Result<u64, Fault>;
+    fn spawn(&mut self, image: &[u8]) -> Result<Handle, Fault>;
+    fn bootstrap(&mut self) -> Result<Handle, Fault>;
+}""",
+)
+TARGET_DRIVER_EXPORTS = frozenset(
     {
-        "stdout",
-        "stderr",
-        "close",
-        "submit",
-        "complete",
-        "cancel",
-        "monotonic",
-        "spawn",
-        "bootstrap",
+        "Completion",
+        "FailureKind",
+        "Fault",
+        "Handle",
+        "Request",
+        "RingOp",
+        "TargetDriver",
+        "Ticket",
     }
 )
-WINDOWS_JOB_SETTLE_SECONDS = 2.0
 WINDOWS_BOOTSTRAP = "--internal-windows-job-bootstrap"
 ARTIFACT_MAGIC = b"WIZART\0\0"
 ARTIFACT_MAJOR = 1
@@ -291,6 +336,9 @@ class _WindowsJob:
     kill_on_close = 0x00002000
     process_set_quota = 0x0100
     process_terminate = 0x0001
+    query_limited = 0x1000
+    synchronize = 0x00100000
+    wait_timeout = 0x102
 
     def __init__(self):
         if os.name != "nt":
@@ -347,8 +395,27 @@ class _WindowsJob:
                 ("total_terminated_processes", wintypes.DWORD),
             )
 
+        class ProcessIdList(ctypes.Structure):
+            _fields_ = (
+                ("assigned", wintypes.DWORD),
+                ("listed", wintypes.DWORD),
+                ("process_ids", ctypes.c_size_t * 256),
+            )
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._ctypes = ctypes
+        self._id_list_type = ProcessIdList
+        self._wait = kernel32.WaitForSingleObject
+        self._wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        self._wait.restype = wintypes.DWORD
+        self._query_image = kernel32.QueryFullProcessImageNameW
+        self._query_image.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        )
+        self._query_image.restype = wintypes.BOOL
         self._accounting_type = BasicAccountingInformation
         self._close_handle = kernel32.CloseHandle
         self._close_handle.argtypes = (wintypes.HANDLE,)
@@ -424,6 +491,37 @@ class _WindowsJob:
         ):
             self._raise_last_error("QueryInformationJobObject")
         return accounting.active_processes
+
+    def live_processes(self):
+        if self.active_processes() == 0:
+            return []
+        ctypes = self._ctypes
+        listing = self._id_list_type()
+        if not self._query(
+            self._handle, 3, ctypes.byref(listing), ctypes.sizeof(listing), None
+        ):
+            self._raise_last_error("QueryInformationJobObject")
+        live = []
+        for process_id in listing.process_ids[: listing.listed]:
+            process = self._open_process(self.query_limited | self.synchronize, False, process_id)
+            if not process:
+                if ctypes.get_last_error() != 87:
+                    live.append({"pid": process_id, "image": None})
+                continue
+            try:
+                if self._wait(process, 0) == self.wait_timeout:
+                    live.append({"pid": process_id, "image": self._image(process)})
+            finally:
+                self._close_handle(process)
+        return live
+
+    def _image(self, process):
+        ctypes = self._ctypes
+        size = ctypes.c_uint32(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not self._query_image(process, 0, buffer, ctypes.byref(size)):
+            return None
+        return Path(buffer.value).name
 
     def terminate(self):
         if not self._terminate(self._handle, 1):
@@ -624,6 +722,7 @@ def run_controlled(
     timed_out = False
     cleanup_required = False
     forced_cleanup = False
+    live_processes = []
     stdout_state = {}
     stderr_state = {}
     try:
@@ -668,9 +767,8 @@ def run_controlled(
                 process, termination_grace_seconds, windows_job
             )
         else:
-            if windows_job is not None and not _wait_for_empty_windows_job(
-                windows_job, WINDOWS_JOB_SETTLE_SECONDS
-            ):
+            live_processes = windows_job.live_processes() if windows_job is not None else []
+            if live_processes:
                 cleanup_required = True
                 forced_cleanup = _stop_process_tree(
                     process, termination_grace_seconds, windows_job
@@ -777,6 +875,7 @@ def run_controlled(
         "control_error": control_error,
         "exit_code": process.returncode if process is not None else None,
         "forced_process_tree_cleanup": forced_cleanup,
+        "live_processes": live_processes,
         "process_tree_cleanup_required": cleanup_required,
         "seconds": round(time.monotonic() - started, 3),
         "spawn_error": spawn_error,
@@ -1010,12 +1109,7 @@ def _reject_manifest_target_controls(document, package, label):
         )
 
 
-def _resolved_manifest_dependency(
-    source_root, manifest_path, document, table_name, alias, expected_package, expected_path
-):
-    dependencies = document.get(table_name, {})
-    if not isinstance(dependencies, dict) or alias not in dependencies:
-        raise GateFailure(f"{manifest_path.name} must declare {table_name}.{alias}")
+def _effective_dependency(source_root, manifest_path, table_name, dependencies, alias):
     specification = dependencies[alias]
     base = manifest_path.parent
     if isinstance(specification, dict) and specification.get("workspace") is True:
@@ -1027,6 +1121,18 @@ def _resolved_manifest_dependency(
             raise GateFailure(f"workspace.dependencies does not define {alias}")
         specification = workspace_dependencies[alias]
         base = source_root
+    return specification, base
+
+
+def _resolved_manifest_dependency(
+    source_root, manifest_path, document, table_name, alias, expected_package, expected_path
+):
+    dependencies = document.get(table_name, {})
+    if not isinstance(dependencies, dict) or alias not in dependencies:
+        raise GateFailure(f"{manifest_path.name} must declare {table_name}.{alias}")
+    specification, base = _effective_dependency(
+        source_root, manifest_path, table_name, dependencies, alias
+    )
     if not isinstance(specification, dict):
         raise GateFailure(f"{table_name}.{alias} must be a local path dependency")
     if not set(specification).issubset({"package", "path", "version"}):
@@ -1048,7 +1154,10 @@ def _verify_host_budget(source_root):
             raise GateFailure(f"host-tooling manifest is missing or linked: {crate}")
         document = tomllib.loads(manifest.read_text(encoding="utf-8"))
         for location, table in _dependency_tables(document):
-            for alias, specification in table.items():
+            for alias in table:
+                specification, _ = _effective_dependency(
+                    source_root, manifest, location, table, alias
+                )
                 name = alias
                 if isinstance(specification, dict):
                     name = specification.get("package", alias)
@@ -1058,20 +1167,29 @@ def _verify_host_budget(source_root):
                     )
 
 
-def _verify_target_driver_requests(code):
-    opening = re.search(r"^pub trait TargetDriver\s*\{", code, re.MULTILINE)
-    if opening is None:
-        raise GateFailure("wizrt does not declare TargetDriver")
-    depth = 1
-    index = opening.end()
-    while depth and index < len(code):
-        depth += {"{": 1, "}": -1}.get(code[index], 0)
-        index += 1
-    if depth:
-        raise GateFailure("wizrt TargetDriver is not closed")
-    requests = set(re.findall(r"\bfn\s+(\w+)", code[opening.end() : index]))
-    if requests != TARGET_DRIVER_REQUESTS:
-        raise GateFailure(f"wizrt TargetDriver names an unexpected request set: {sorted(requests)}")
+def _compact(code):
+    return "".join(code.split())
+
+
+def _verify_target_driver_contract(driver_code, library_code):
+    compact = _compact(driver_code)
+    for item in TARGET_DRIVER_ITEMS:
+        if _compact(item) not in compact:
+            name = re.split(r"[{(]", item)[0].strip()
+            raise GateFailure(f"wizrt driver.rs does not declare the closed contract item: {name}")
+    exported = re.search(r"^pub use driver::\{([^}]*)\};", library_code, re.MULTILINE)
+    names = {name.strip() for name in exported.group(1).split(",")} - {""} if exported else set()
+    if names != TARGET_DRIVER_EXPORTS:
+        raise GateFailure("wizrt lib.rs does not re-export exactly the TargetDriver contract")
+    if re.search(r"^mod driver;\s*$", library_code, re.MULTILINE) is None:
+        raise GateFailure("wizrt lib.rs must declare the private driver module")
+
+
+def _top_level(code, position):
+    depth = 0
+    for character in code[:position]:
+        depth += {"{": 1, "}": -1}.get(character, 0)
+    return depth == 0
 
 
 def _strict_json(data, label):
@@ -1206,38 +1324,6 @@ def _cargo_dependency_graph(source_root, document):
                 result.append((alias, package_id, kind["kind"], kind["target"]))
         return result
 
-    names_by_id = {
-        package.get("id"): package.get("name")
-        for package in packages
-        if isinstance(package, dict)
-    }
-
-    def closure(name):
-        seen = set()
-        pending = [package_ids[name]]
-        while pending:
-            node = node_by_id.get(pending.pop())
-            if node is None or not isinstance(node.get("deps"), list):
-                raise GateFailure(f"cargo metadata omitted a {name} dependency node")
-            for dependency in node["deps"]:
-                kinds = dependency.get("dep_kinds") if isinstance(dependency, dict) else None
-                package_id = dependency.get("pkg") if isinstance(dependency, dict) else None
-                if not isinstance(kinds, list) or not isinstance(package_id, str):
-                    raise GateFailure(f"cargo metadata contains a malformed {name} dependency")
-                if package_id not in seen and any(
-                    isinstance(kind, dict) and kind.get("kind") != "dev" for kind in kinds
-                ):
-                    seen.add(package_id)
-                    pending.append(package_id)
-        return {names_by_id.get(package_id) for package_id in seen}
-
-    for name in ("wizrt", "wizrun", "wizrt-target-witness"):
-        reached = sorted(HOST_TOOLING & closure(name))
-        if reached:
-            raise GateFailure(
-                f"{name} reaches host-tooling dependency {reached[0]} in the shipped-runtime closure"
-            )
-
     expected = {
         "wizrt": [],
         "wizrun": [("wizrt", package_ids["wizrt"], None, None)],
@@ -1290,8 +1376,9 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("wizrt is not declared no_std")
     if re.search(r"^extern crate alloc;\s*$", library_code, re.MULTILINE) is None:
         raise GateFailure("wizrt does not declare its alloc seam")
-    if re.search(r"^#!\[forbid\(unsafe_code\)\]\s*$", library_code, re.MULTILINE) is None:
-        raise GateFailure("wizrt does not forbid unsafe code")
+    forbid = re.search(r"^#!\[forbid\(unsafe_code\)\]\s*$", library_code, re.MULTILINE)
+    if forbid is None or not _top_level(library_code, forbid.start()):
+        raise GateFailure("wizrt does not forbid unsafe code at the crate root")
     tokens = _runtime_tokens(library_source, library_code)
     _verify_host_budget(source_root)
 
@@ -1320,11 +1407,17 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
             )
         if re.search(r"\bunsafe\b", code):
             raise GateFailure(f"wizrt source contains unsafe code: {path.relative_to(source_root)}")
+        if re.search(r"#\s*\[\s*path\b|\binclude\s*!", code):
+            raise GateFailure(
+                f"wizrt source redirects module sources: {path.relative_to(source_root)}"
+            )
 
     driver = source_root / "crates" / "wizrt" / "src" / "driver.rs"
     if not driver.is_file() or _is_link(driver):
         raise GateFailure("wizrt does not declare TargetDriver in driver.rs")
-    _verify_target_driver_requests(_rust_without_comments(driver.read_text(encoding="utf-8")))
+    _verify_target_driver_contract(
+        _rust_without_comments(driver.read_text(encoding="utf-8")), library_code
+    )
 
     runner = tomllib.loads(runner_manifest.read_text(encoding="utf-8"))
     runner_package = runner.get("package")

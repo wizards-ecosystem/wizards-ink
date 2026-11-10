@@ -11,7 +11,7 @@ mod execute;
 mod image;
 
 pub use codec::{DecodeError, EncodeError, decode, encode};
-pub use driver::{Completion, Fault, Handle, Request, RingOp, TargetDriver, Ticket};
+pub use driver::{Completion, FailureKind, Fault, Handle, Request, RingOp, TargetDriver, Ticket};
 pub use execute::{
     CallSite, ExecutionError, ExecutionLimits, Outcome, ResourceLimit, Trap, execute,
     execute_with_limits, run, run_with_limits,

@@ -9,7 +9,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wizrt::{Completion, Fault, Handle, RingOp, Ticket};
+use wizrt::{Completion, FailureKind, Fault, Handle, RingOp, Ticket};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BufferError {
@@ -20,6 +20,7 @@ pub enum BufferError {
 struct Channel {
     inbox: VecDeque<u8>,
     outbox: Vec<u8>,
+    peer_closed: bool,
 }
 
 #[derive(Debug)]
@@ -71,6 +72,11 @@ impl BufferPlatform {
         Ok(())
     }
 
+    pub fn hang_up(&mut self, handle: Handle) -> Result<(), Fault> {
+        self.channel(handle)?.peer_closed = true;
+        Ok(())
+    }
+
     pub fn sent(&self, handle: Handle) -> Result<&[u8], Fault> {
         let channel = self
             .channels
@@ -94,7 +100,7 @@ impl BufferPlatform {
             RingOp::Read { handle, .. } => self
                 .channels
                 .get(&handle.0)
-                .is_some_and(|channel| !channel.inbox.is_empty()),
+                .is_some_and(|channel| channel.peer_closed || !channel.inbox.is_empty()),
             RingOp::Write { .. } => true,
         }
     }
@@ -102,16 +108,29 @@ impl BufferPlatform {
     fn perform(&mut self, ticket: Ticket, op: RingOp) -> Result<Completion, Fault> {
         match op {
             RingOp::Read { handle, max } => {
-                let inbox = &mut self.channel(handle)?.inbox;
-                let take = max.min(inbox.len());
+                let channel = self.channel(handle)?;
+                if channel.inbox.is_empty() {
+                    return Ok(Completion::Failed {
+                        ticket,
+                        kind: FailureKind::PeerClosed,
+                    });
+                }
+                let take = max.min(channel.inbox.len());
                 Ok(Completion::Read {
                     ticket,
-                    data: inbox.drain(..take).collect(),
+                    data: channel.inbox.drain(..take).collect(),
                 })
             }
             RingOp::Write { handle, data } => {
                 let len = data.len();
-                self.channel(handle)?.outbox.extend(data);
+                let channel = self.channel(handle)?;
+                if channel.peer_closed {
+                    return Ok(Completion::Failed {
+                        ticket,
+                        kind: FailureKind::PeerClosed,
+                    });
+                }
+                channel.outbox.extend(data);
                 Ok(Completion::Written { ticket, len })
             }
         }
@@ -198,6 +217,9 @@ impl wizrt::TargetDriver for BufferPlatform {
     }
 
     fn bootstrap(&mut self) -> Result<Handle, Fault> {
+        if !self.channels.contains_key(&Self::BOOTSTRAP.0) {
+            return Err(Fault::UnknownHandle(Self::BOOTSTRAP));
+        }
         Ok(Self::BOOTSTRAP)
     }
 }

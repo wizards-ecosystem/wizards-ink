@@ -13,6 +13,8 @@ struct Capture {
 impl TargetDriver for Capture {
     type Error = &'static str;
 
+    wizrt::refuse_all_but_console!();
+
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
         self.stdout.push_str(text);
         Ok(())

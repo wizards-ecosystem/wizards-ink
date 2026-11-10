@@ -11,7 +11,6 @@ pub enum Request {
     Handles,
     RingIo,
     MonotonicTime,
-    Console,
     Spawn,
     Bootstrap,
 }
@@ -27,6 +26,14 @@ pub enum Completion {
     Read { ticket: Ticket, data: Vec<u8> },
     Written { ticket: Ticket, len: usize },
     Cancelled { ticket: Ticket },
+    Failed { ticket: Ticket, kind: FailureKind },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FailureKind {
+    PeerClosed,
+    Exhausted,
+    Other,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,31 +51,44 @@ pub trait TargetDriver {
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
     fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
 
-    fn close(&mut self, _handle: Handle) -> Result<(), Fault> {
-        Err(Fault::Unsupported(Request::Handles))
-    }
+    fn close(&mut self, handle: Handle) -> Result<(), Fault>;
+    fn submit(&mut self, op: RingOp) -> Result<Ticket, Fault>;
+    fn complete(&mut self) -> Result<Option<Completion>, Fault>;
+    fn cancel(&mut self, ticket: Ticket) -> Result<(), Fault>;
+    fn monotonic(&mut self) -> Result<u64, Fault>;
+    fn spawn(&mut self, image: &[u8]) -> Result<Handle, Fault>;
+    fn bootstrap(&mut self) -> Result<Handle, Fault>;
+}
 
-    fn submit(&mut self, _op: RingOp) -> Result<Ticket, Fault> {
-        Err(Fault::Unsupported(Request::RingIo))
-    }
+#[macro_export]
+macro_rules! refuse_all_but_console {
+    () => {
+        fn close(&mut self, _handle: $crate::Handle) -> Result<(), $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::Handles))
+        }
 
-    fn complete(&mut self) -> Result<Option<Completion>, Fault> {
-        Err(Fault::Unsupported(Request::RingIo))
-    }
+        fn submit(&mut self, _op: $crate::RingOp) -> Result<$crate::Ticket, $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::RingIo))
+        }
 
-    fn cancel(&mut self, _ticket: Ticket) -> Result<(), Fault> {
-        Err(Fault::Unsupported(Request::RingIo))
-    }
+        fn complete(&mut self) -> Result<Option<$crate::Completion>, $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::RingIo))
+        }
 
-    fn monotonic(&mut self) -> Result<u64, Fault> {
-        Err(Fault::Unsupported(Request::MonotonicTime))
-    }
+        fn cancel(&mut self, _ticket: $crate::Ticket) -> Result<(), $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::RingIo))
+        }
 
-    fn spawn(&mut self, _image: &[u8]) -> Result<Handle, Fault> {
-        Err(Fault::Unsupported(Request::Spawn))
-    }
+        fn monotonic(&mut self) -> Result<u64, $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::MonotonicTime))
+        }
 
-    fn bootstrap(&mut self) -> Result<Handle, Fault> {
-        Err(Fault::Unsupported(Request::Bootstrap))
-    }
+        fn spawn(&mut self, _image: &[u8]) -> Result<$crate::Handle, $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::Spawn))
+        }
+
+        fn bootstrap(&mut self) -> Result<$crate::Handle, $crate::Fault> {
+            Err($crate::Fault::Unsupported($crate::Request::Bootstrap))
+        }
+    };
 }

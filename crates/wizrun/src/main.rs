@@ -13,6 +13,8 @@ struct Host {
 impl wizrt::TargetDriver for Host {
     type Error = std::io::Error;
 
+    wizrt::refuse_all_but_console!();
+
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
         self.stdout.write_all(text.as_bytes())
     }
