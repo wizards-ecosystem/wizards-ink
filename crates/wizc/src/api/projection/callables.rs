@@ -1,5 +1,5 @@
 use crate::api::retirement::retire_text_collection;
-use crate::api::{CallableFacts, CaptureOrigin, module_id};
+use crate::api::{CallableFacts, CaptureOrigin, EvidenceFact, module_id};
 use crate::ast;
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
@@ -73,6 +73,7 @@ impl Projection<'_, '_> {
             reserved: Vec::new(),
             forwards: Vec::new(),
             cleanup_forwards: Vec::new(),
+            evidence: Vec::new(),
             row: None,
         })
     }
@@ -279,6 +280,7 @@ impl Projection<'_, '_> {
             retire_text_collection(meter, &declared)?;
             None
         };
+        let evidence = self.evidence_facts(found)?;
         admit_aggregate_owner(meter)?;
         Ok(CallableFacts {
             inferred,
@@ -289,8 +291,47 @@ impl Projection<'_, '_> {
             reserved,
             forwards,
             cleanup_forwards,
+            evidence,
             row: None,
         })
+    }
+
+    fn evidence_facts(
+        &self,
+        found: &crate::check::effects::FnEffects,
+    ) -> Result<Vec<EvidenceFact>, CompilerError> {
+        let meter = self.meter();
+        let mut facts = Vec::new();
+        let mut capacity = 0;
+        for entry in &found.evidence {
+            meter.work(1)?;
+            let via = entry.via;
+            let item = self
+                .view
+                .modules
+                .get(via.module as usize - crate::check::world::STD_MODULES)
+                .and_then(|module| module.lowered.module.items.get(via.item as usize));
+            let Some(ast::Item::Foreign(def)) = item else {
+                return Err(meter.stop_error(CompilerError::Invalidated));
+            };
+            let Some(member) = def.members.get(via.member as usize) else {
+                return Err(meter.stop_error(CompilerError::Invalidated));
+            };
+            let kind = match def.kind {
+                ast::ForeignKind::Binding => "binding",
+                ast::ForeignKind::Component => "component",
+            };
+            admit_aggregate_owner(meter)?;
+            let fact = EvidenceFact {
+                class: copy_prepaid_text(meter, entry.class.name())?,
+                via: format_prepaid_text(
+                    meter,
+                    format_args!("{kind} {}.{}", def.name.text, member.name.text),
+                )?,
+            };
+            push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
+        }
+        Ok(facts)
     }
 }
 
@@ -318,12 +359,24 @@ pub(super) fn copy_callable_facts(
         };
         push_admitting_shell(budget, &mut origins, &mut capacity, copied)?;
     }
+    let mut evidence = Vec::new();
+    let mut evidence_capacity = 0;
+    for fact in &facts.evidence {
+        budget.work(1)?;
+        admit_aggregate_owner(budget)?;
+        let copied = EvidenceFact {
+            class: copy_prepaid_text(budget, &fact.class)?,
+            via: copy_prepaid_text(budget, &fact.via)?,
+        };
+        push_admitting_shell(budget, &mut evidence, &mut evidence_capacity, copied)?;
+    }
     Ok(CallableFacts {
         inferred,
         declared,
         behavior,
         unknown: facts.unknown,
         origins,
+        evidence,
         reserved: copy_selected_texts(budget, facts.reserved.iter().map(String::as_str))?,
         forwards: copy_selected_texts(budget, facts.forwards.iter().map(String::as_str))?,
         cleanup_forwards: copy_selected_texts(

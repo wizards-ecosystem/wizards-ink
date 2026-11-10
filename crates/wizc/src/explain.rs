@@ -1069,8 +1069,56 @@ isolated `component`, or a generated, contract-checked native binding. Each boun
 records what the program trusts and reports its evidence class; ordinary Wizzy code
 does not locally suspend the language's guarantees.
 
-See docs/decisions/0026-interop-components.md and
-docs/decisions/0128-there-are-two-foreign-boundaries.md.",
+See docs/decisions/0026-interop-components.md,
+docs/decisions/0128-there-are-two-foreign-boundaries.md and
+docs/decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md.",
+    ),
+    (
+        "unsupported-boundary",
+        "A `binding` or `component` declaration asks for a call the compiler cannot make.
+
+A native binding reaches foreign code through a closed table of call shapes: at most
+eight arguments, two of them floating, integers of at most 64 bits, and views and
+strings that cross as pointers for the call. A component crosses by the canonical ABI.
+The message names one closed reason: `shape`, `variadic`, `aggregate-by-value`,
+`callback-context`, `callback-duration`, `async-canonical-abi` or `import-kind`.
+
+    fn many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int)
+        symbol \"many\"                 // unsupported-boundary: shape
+
+Narrow the signature to a shape the table holds, or wrap the library in a function that
+does. A missing shape is a stop, not a silent fallback.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "callback-suspends",
+        "A callable that foreign code calls back may suspend.
+
+A foreign call enters Wizzy without a scheduler turn, so the callable runs to completion:
+it never parks, and cancellation waits until the foreign call returns. A callable whose
+effects include `suspend`, such as one that joins a task, receives from a channel or
+spawns one, cannot be entered that way. The message names the call where it parks.
+
+    fn waits(task: Task<Int>) -> Int {
+        task.join()                   // callback-suspends: `join`
+    }
+
+Hand foreign code a callable that only computes, and join or receive after the foreign
+call returns.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-vocabulary",
+        "A clause of a `binding` or `component` declaration names a word outside its closed set.
+
+Each clause takes a fixed set of words: `abi c`, `trust` `trusted-native` or `opaque-native`,
+`affinity` `any` or `loader`, `returns` one of `value`, `status`, `size-or-error`, `handle` or
+`nullable-handle`, `blocking` `none`, `bounded` or `unbounded`, and `reentrancy none`. Nothing is
+read from a C header, so a word the set lacks is not guessed at.
+
+See docs/spec/15-foreign-boundaries.md.",
     ),
     (
         "no-pointers",

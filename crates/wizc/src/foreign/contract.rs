@@ -1,0 +1,805 @@
+use std::collections::HashSet;
+
+use crate::ast::{
+    ClauseWord, ForeignClause, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Name,
+    Param, PatKind, TypeId, TypeRefKind,
+};
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+/// Why a boundary is outside what the compiler can call through, from ADR-0195 and ADR-0196.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reason {
+    Shape,
+    Variadic,
+    AggregateByValue,
+    CallbackContext,
+    CallbackDuration,
+    AsyncCanonicalAbi,
+    ImportKind,
+}
+
+impl Reason {
+    pub const ALL: [Self; 7] = [
+        Self::Shape,
+        Self::Variadic,
+        Self::AggregateByValue,
+        Self::CallbackContext,
+        Self::CallbackDuration,
+        Self::AsyncCanonicalAbi,
+        Self::ImportKind,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shape => "shape",
+            Self::Variadic => "variadic",
+            Self::AggregateByValue => "aggregate-by-value",
+            Self::CallbackContext => "callback-context",
+            Self::CallbackDuration => "callback-duration",
+            Self::AsyncCanonicalAbi => "async-canonical-abi",
+            Self::ImportKind => "import-kind",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Finding {
+    pub code: &'static str,
+    pub reason: Option<Reason>,
+    pub span: Span,
+    pub message: String,
+}
+
+impl Finding {
+    fn new(code: &'static str, span: Span, message: String) -> Self {
+        Self {
+            code,
+            reason: None,
+            span,
+            message,
+        }
+    }
+
+    fn unsupported(reason: Reason, span: Span, detail: &str) -> Self {
+        Self {
+            code: "unsupported-boundary",
+            reason: Some(reason),
+            span,
+            message: format!("unsupported boundary, reason `{}`: {detail}", reason.name()),
+        }
+    }
+
+    pub fn diagnostic(&self) -> Diagnostic {
+        Diagnostic::error(self.code, self.span, self.message.clone())
+    }
+}
+
+const ABI: &[&str] = &["c"];
+const TRUST: &[&str] = &["trusted-native", "opaque-native"];
+const AFFINITY: &[&str] = &["any", "loader"];
+const RETURNS: &[&str] = &[
+    "value",
+    "status",
+    "size-or-error",
+    "handle",
+    "nullable-handle",
+];
+const BLOCKING: &[&str] = &["none", "bounded", "unbounded"];
+const REENTRANCY: &[&str] = &["none"];
+const HEADER: &[&str] = &["abi", "trust", "affinity", "twin", "error", "resource"];
+const FUNCTION: &[&str] = &[
+    "symbol",
+    "returns",
+    "blocking",
+    "callbacks",
+    "reentrancy",
+    "cleanup",
+];
+const SCALARS: &[&str] = &[
+    "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "Uint8", "Uint16", "Uint32", "Uint64",
+];
+const FLOATS: &[&str] = &["Float", "Float32", "Float64"];
+const MAX_ARGUMENTS: usize = 8;
+const MAX_FLOATS: usize = 2;
+
+pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {
+    let mut found = Vec::new();
+    match def.kind {
+        ForeignKind::Binding => binding(def, module, &mut found),
+        ForeignKind::Component => component(def, module, &mut found),
+    }
+    found
+}
+
+fn binding(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
+    let mut seen = HashSet::new();
+    let mut resources: Vec<&str> = Vec::new();
+    for clause in &def.clauses {
+        let key = clause.key.text.as_str();
+        if !HEADER.contains(&key) {
+            found.push(Finding::new(
+                "foreign-unknown-clause",
+                clause.key.span,
+                format!(
+                    "a binding has no `{key}` clause: its header takes {}",
+                    spelled(HEADER)
+                ),
+            ));
+            continue;
+        }
+        if key != "resource" && !seen.insert(key) {
+            found.push(Finding::new(
+                "foreign-duplicate-clause",
+                clause.key.span,
+                format!("`{key}` is written once per binding"),
+            ));
+            continue;
+        }
+        match key {
+            "abi" => {
+                closed(clause, key, ABI, found);
+            }
+            "trust" => {
+                closed(clause, key, TRUST, found);
+            }
+            "affinity" => {
+                closed(clause, key, AFFINITY, found);
+            }
+            "twin" => one_word(clause, key, "a module name or `none`", found),
+            "error" => one_word(clause, key, "the error enum's name", found),
+            _ => resource_clause(clause, &mut resources, found),
+        }
+    }
+    for key in ["abi", "trust", "affinity", "twin"] {
+        if !seen.contains(key) {
+            found.push(Finding::new(
+                "foreign-missing-clause",
+                def.name.span,
+                format!(
+                    "`{}` needs a `{key}` clause: no field of the contract is inferred",
+                    def.name.text
+                ),
+            ));
+        }
+    }
+    let error = def
+        .clauses
+        .iter()
+        .find(|clause| clause.key.text == "error")
+        .and_then(|clause| clause.words.first())
+        .map(|word| word.text.as_str());
+    let mut names = HashSet::new();
+    for member in &def.members {
+        if member.kind != MemberKind::Fn {
+            continue;
+        }
+        if !names.insert(member.name.text.as_str()) {
+            found.push(Finding::new(
+                "duplicate-foreign-name",
+                member.name.span,
+                format!("`{}` is already declared in this binding", member.name.text),
+            ));
+        }
+        native_fn(member, module, &resources, error, found);
+    }
+}
+
+fn resource_clause<'def>(
+    clause: &'def ForeignClause,
+    resources: &mut Vec<&'def str>,
+    found: &mut Vec<Finding>,
+) {
+    let words = &clause.words;
+    let shape = matches!(
+        words.as_slice(),
+        [name, cleanup, symbol, ..]
+            if !name.string && cleanup.text == "cleanup" && !cleanup.string && symbol.string
+    );
+    if !shape {
+        found.push(Finding::new(
+            "foreign-clause-shape",
+            clause.span,
+            "a resource clause reads `resource Name cleanup \"symbol\"`, optionally ending `transfer yes`".to_string(),
+        ));
+        return;
+    }
+    check_symbol(&words[2], found);
+    match &words[3..] {
+        [] => {}
+        [transfer, yes] if transfer.text == "transfer" && yes.text == "yes" => {}
+        _ => found.push(Finding::new(
+            "foreign-clause-shape",
+            clause.span,
+            "after its cleanup symbol a resource clause takes only `transfer yes`".to_string(),
+        )),
+    }
+    resources.push(&words[0].text);
+}
+
+struct Signature {
+    names: Vec<String>,
+    arguments: usize,
+    floats: usize,
+}
+
+fn native_fn(
+    member: &ForeignMember,
+    module: &Module,
+    resources: &[&str],
+    error: Option<&str>,
+    found: &mut Vec<Finding>,
+) {
+    let mut clauses = Vec::new();
+    let mut seen = HashSet::new();
+    for clause in &member.clauses {
+        let key = clause.key.text.as_str();
+        if !FUNCTION.contains(&key) {
+            let place = if HEADER.contains(&key) {
+                "after a function, where only its own clauses go"
+            } else {
+                "in a binding function"
+            };
+            found.push(Finding::new(
+                "foreign-unknown-clause",
+                clause.key.span,
+                format!(
+                    "no `{key}` clause {place}: a function takes {}, and `uses`",
+                    spelled(FUNCTION)
+                ),
+            ));
+        } else if !seen.insert(key) {
+            found.push(Finding::new(
+                "foreign-duplicate-clause",
+                clause.key.span,
+                format!("`{key}` is written once per function"),
+            ));
+        } else {
+            clauses.push(clause);
+        }
+    }
+    for key in FUNCTION {
+        if !seen.contains(key) {
+            found.push(Finding::new(
+                "foreign-missing-clause",
+                member.name.span,
+                format!(
+                    "`{}` needs a `{key}` clause: no field of the contract is inferred",
+                    member.name.text
+                ),
+            ));
+        }
+    }
+    let clause = |key: &str| {
+        clauses
+            .iter()
+            .find(|clause| clause.key.text == key)
+            .copied()
+    };
+    if let Some(symbol) = clause("symbol") {
+        match symbol.words.as_slice() {
+            [word] if word.string => check_symbol(word, found),
+            _ => found.push(Finding::new(
+                "foreign-clause-shape",
+                symbol.span,
+                "`symbol` takes the C symbol as one string".to_string(),
+            )),
+        }
+    }
+    let returns = clause("returns").and_then(|returns| closed(returns, "returns", RETURNS, found));
+    for (key, vocabulary) in [("blocking", BLOCKING), ("reentrancy", REENTRANCY)] {
+        if let Some(clause) = clause(key) {
+            closed(clause, key, vocabulary, found);
+        }
+    }
+    if let Some(cleanup) = clause("cleanup") {
+        match cleanup.words.as_slice() {
+            [word] if word.string => check_symbol(word, found),
+            [word] if word.text == "none" => {}
+            _ => found.push(Finding::new(
+                "foreign-clause-shape",
+                cleanup.span,
+                "`cleanup` takes `none` or the C symbol as one string".to_string(),
+            )),
+        }
+    }
+    let signature = native_params(member, module, resources, found);
+    if let Some(callbacks) = clause("callbacks") {
+        native_callbacks(callbacks, &signature, member, module, found);
+    }
+    if signature.arguments > MAX_ARGUMENTS || signature.floats > MAX_FLOATS {
+        found.push(Finding::unsupported(
+            Reason::Shape,
+            member.name.span,
+            &format!(
+                "`{}` crosses {} arguments, {} of them floating, and the table holds at most {MAX_ARGUMENTS} and {MAX_FLOATS}",
+                member.name.text, signature.arguments, signature.floats
+            ),
+        ));
+    }
+    native_return(member, module, resources, error, returns, found);
+}
+
+fn native_params(
+    member: &ForeignMember,
+    module: &Module,
+    resources: &[&str],
+    found: &mut Vec<Finding>,
+) -> Signature {
+    let mut signature = Signature {
+        names: Vec::new(),
+        arguments: 0,
+        floats: 0,
+    };
+    for param in &member.params {
+        let name = param_name(module, param);
+        signature
+            .names
+            .push(name.map_or_else(String::new, |name| name.text.clone()));
+        let ty = module.ty(param.ty);
+        let (shape, text) = classify(module, param.ty);
+        let width = match shape {
+            Shape::Integer => 1,
+            Shape::Float => {
+                signature.floats += 1;
+                1
+            }
+            Shape::Text if param.read => 1,
+            Shape::View if param.read || param.inout => 2,
+            Shape::Function => 2,
+            Shape::Path if resources.contains(&text.as_str()) => 1,
+            Shape::Optional(handle) if resources.contains(&handle.as_str()) => 1,
+            Shape::Aggregate => {
+                found.push(Finding::unsupported(
+                    Reason::AggregateByValue,
+                    ty.span,
+                    &format!("a parameter of type `{text}` would cross by value"),
+                ));
+                0
+            }
+            _ => {
+                found.push(Finding::unsupported(
+                    Reason::Shape,
+                    ty.span,
+                    &format!(
+                        "a parameter of type `{text}` has no place in the shape table: it takes a scalar, `read Bytes`, `inout Bytes`, `read String`, a resource of this binding, or a callback"
+                    ),
+                ));
+                0
+            }
+        };
+        signature.arguments += width;
+    }
+    signature
+}
+
+fn native_callbacks(
+    clause: &ForeignClause,
+    signature: &Signature,
+    member: &ForeignMember,
+    module: &Module,
+    found: &mut Vec<Finding>,
+) {
+    let words = clause.words.as_slice();
+    if matches!(words, [none] if none.text == "none") {
+        return;
+    }
+    let [callback, via, position, abort, value] = words else {
+        found.push(Finding::new(
+            "foreign-clause-shape",
+            clause.span,
+            "`callbacks` reads `none` or `<parameter> via <n> abort <integer>`".to_string(),
+        ));
+        return;
+    };
+    if via.text != "via" || abort.text != "abort" {
+        found.push(Finding::new(
+            "foreign-clause-shape",
+            clause.span,
+            "`callbacks` reads `none` or `<parameter> via <n> abort <integer>`".to_string(),
+        ));
+        return;
+    }
+    let function_param = member.params.iter().enumerate().find(|(index, param)| {
+        signature.names.get(*index).map(String::as_str) == Some(callback.text.as_str())
+            && matches!(module.ty(param.ty).kind, TypeRefKind::Fn { .. })
+    });
+    if function_param.is_none() {
+        found.push(Finding::unsupported(
+            Reason::CallbackContext,
+            callback.span,
+            &format!("`{}` names no function-typed parameter of `{}`, so no callback reaches foreign code", callback.text, member.name.text),
+        ));
+    }
+    match position.text.parse::<usize>() {
+        Ok(at) if at < signature.arguments => {}
+        _ => found.push(Finding::unsupported(
+            Reason::CallbackContext,
+            position.span,
+            &format!(
+                "`via {}` names no C argument: the call has {}, numbered from 0, and the callback context is one of them",
+                position.text, signature.arguments
+            ),
+        )),
+    }
+    if value.string || value.text.parse::<i64>().is_err() {
+        found.push(Finding::new(
+            "foreign-clause-shape",
+            value.span,
+            "`abort` takes the integer foreign code receives when the callback fails".to_string(),
+        ));
+    }
+}
+
+fn native_return(
+    member: &ForeignMember,
+    module: &Module,
+    resources: &[&str],
+    error: Option<&str>,
+    returns: Option<&str>,
+    found: &mut Vec<Finding>,
+) {
+    let Some(returns) = returns else {
+        return;
+    };
+    let Some(ty) = member.return_type else {
+        if returns != "value" {
+            found.push(Finding::new(
+                "foreign-return-mismatch",
+                member.name.span,
+                format!(
+                    "`returns {returns}` needs a return type on `{}`",
+                    member.name.text
+                ),
+            ));
+        }
+        return;
+    };
+    let span = module.ty(ty).span;
+    let (shape, text) = classify(module, ty);
+    let fine = match returns {
+        "value" => matches!(shape, Shape::Integer | Shape::Float),
+        "handle" => matches!(&shape, Shape::Path if resources.contains(&text.as_str())),
+        "nullable-handle" => {
+            matches!(&shape, Shape::Optional(handle) if resources.contains(&handle.as_str()))
+        }
+        _ => {
+            let Some((ok, failure)) = result_parts(module, ty) else {
+                found.push(Finding::new(
+                    "foreign-return-mismatch",
+                    span,
+                    format!("`returns {returns}` pairs with `Result<_, Error>`, not `{text}`"),
+                ));
+                return;
+            };
+            if error.is_none_or(|error| error != failure) {
+                found.push(Finding::new(
+                    "foreign-return-mismatch",
+                    span,
+                    format!("the error type `{failure}` is not the binding's `error` enum"),
+                ));
+            }
+            let (ok_shape, _) = classify(module, ok);
+            let wanted = if returns == "status" {
+                matches!(module.ty(ok).kind, TypeRefKind::Tuple(ref items) if items.is_empty())
+            } else {
+                matches!(ok_shape, Shape::Integer)
+            };
+            if !wanted {
+                found.push(Finding::new(
+                    "foreign-return-mismatch",
+                    span,
+                    if returns == "status" {
+                        "`returns status` pairs with `Result<(), Error>`".to_string()
+                    } else {
+                        "`returns size-or-error` pairs with `Result<Int, Error>`".to_string()
+                    },
+                ));
+            }
+            return;
+        }
+    };
+    if !fine {
+        match shape {
+            Shape::Aggregate => found.push(Finding::unsupported(
+                Reason::AggregateByValue,
+                span,
+                &format!("a result of type `{text}` would cross by value"),
+            )),
+            _ => found.push(Finding::new(
+                "foreign-return-mismatch",
+                span,
+                format!("`returns {returns}` does not produce `{text}`"),
+            )),
+        }
+    }
+}
+
+fn component(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
+    let mut worlds = 0;
+    for clause in &def.clauses {
+        if clause.key.text == "world" {
+            worlds += 1;
+            match clause.words.as_slice() {
+                [word] if word.string && is_world(&word.text) && worlds == 1 => {}
+                _ if worlds > 1 => found.push(Finding::new(
+                    "foreign-duplicate-clause",
+                    clause.key.span,
+                    "`world` is written once per component".to_string(),
+                )),
+                _ => found.push(Finding::new(
+                    "component-world-form",
+                    clause.span,
+                    "`world` takes one string of the form `package:namespace/world`".to_string(),
+                )),
+            }
+        } else {
+            found.push(Finding::new(
+                "foreign-unknown-clause",
+                clause.key.span,
+                format!(
+                    "a component has no `{}` clause: it takes `world`",
+                    clause.key.text
+                ),
+            ));
+        }
+    }
+    if worlds == 0 {
+        found.push(Finding::new(
+            "foreign-missing-clause",
+            def.name.span,
+            format!(
+                "`{}` needs a `world` clause naming the WIT world it implements",
+                def.name.text
+            ),
+        ));
+    }
+    let resources: Vec<&str> = def
+        .members
+        .iter()
+        .filter(|member| member.kind == MemberKind::Resource)
+        .map(|member| member.name.text.as_str())
+        .collect();
+    let mut names = HashSet::new();
+    for member in &def.members {
+        if !names.insert((
+            member.kind == MemberKind::Resource,
+            member.name.text.as_str(),
+        )) {
+            found.push(Finding::new(
+                "duplicate-foreign-name",
+                member.name.span,
+                format!(
+                    "`{}` is already declared in this component",
+                    member.name.text
+                ),
+            ));
+        }
+        component_member(member, module, &resources, found);
+        for method in &member.methods {
+            component_member(method, module, &resources, found);
+        }
+    }
+}
+
+fn component_member(
+    member: &ForeignMember,
+    module: &Module,
+    resources: &[&str],
+    found: &mut Vec<Finding>,
+) {
+    for param in &member.params {
+        canonical(module, param.ty, resources, found);
+    }
+    if let Some(ty) = member.return_type {
+        canonical(module, ty, resources, found);
+    }
+}
+
+fn canonical(module: &Module, ty: TypeId, resources: &[&str], found: &mut Vec<Finding>) {
+    let reference = module.ty(ty);
+    match &reference.kind {
+        TypeRefKind::Path { segments, args } => {
+            let name = segments.last().map_or("", |name| name.text.as_str());
+            let known = SCALARS.contains(&name)
+                || FLOATS.contains(&name)
+                || matches!(name, "String" | "Bytes")
+                || resources.contains(&name);
+            let generic = match name {
+                "List" | "Option" => args.len() == 1,
+                "Result" => args.len() == 2,
+                _ => false,
+            };
+            if !(known && args.is_empty() || generic) {
+                found.push(Finding::unsupported(
+                    Reason::Shape,
+                    reference.span,
+                    &format!("`{}` has no canonical ABI form: values cross as numbers, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and this component's resources", describe(module, ty)),
+                ));
+                return;
+            }
+            for &arg in args {
+                canonical(module, arg, resources, found);
+            }
+        }
+        TypeRefKind::Tuple(items) => {
+            for &item in items {
+                canonical(module, item, resources, found);
+            }
+        }
+        TypeRefKind::Optional(inner) => canonical(module, *inner, resources, found),
+        TypeRefKind::Fn { .. } => found.push(Finding::unsupported(
+            Reason::ImportKind,
+            reference.span,
+            "a function value does not cross the canonical ABI: a component calls only the imports its declaration lists",
+        )),
+        TypeRefKind::Missing => {}
+    }
+}
+
+fn closed<'clause>(
+    clause: &'clause ForeignClause,
+    key: &str,
+    vocabulary: &[&str],
+    found: &mut Vec<Finding>,
+) -> Option<&'clause str> {
+    match clause.words.as_slice() {
+        [word] if !word.string && vocabulary.contains(&word.text.as_str()) => {
+            Some(word.text.as_str())
+        }
+        [word] if !word.string => {
+            found.push(Finding::new(
+                "foreign-vocabulary",
+                word.span,
+                format!(
+                    "`{}` is not a `{key}`: the closed set is {}",
+                    word.text,
+                    spelled(vocabulary)
+                ),
+            ));
+            None
+        }
+        _ => {
+            found.push(Finding::new(
+                "foreign-clause-shape",
+                clause.span,
+                format!("`{key}` takes one word from {}", spelled(vocabulary)),
+            ));
+            None
+        }
+    }
+}
+
+fn one_word(clause: &ForeignClause, key: &str, wanted: &str, found: &mut Vec<Finding>) {
+    match clause.words.as_slice() {
+        [word] if !word.string => {}
+        _ => found.push(Finding::new(
+            "foreign-clause-shape",
+            clause.span,
+            format!("`{key}` takes {wanted}"),
+        )),
+    }
+}
+
+fn check_symbol(word: &ClauseWord, found: &mut Vec<Finding>) {
+    let text = word.text.as_str();
+    let valid = text
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        found.push(Finding::new(
+            "foreign-symbol",
+            word.span,
+            format!("`{text}` is not a C symbol: letters, digits and underscores, not starting with a digit"),
+        ));
+    }
+}
+
+fn spelled(vocabulary: &[&str]) -> String {
+    vocabulary
+        .iter()
+        .map(|word| format!("`{word}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn is_world(text: &str) -> bool {
+    let part = |text: &str| {
+        text.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase())
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let Some((package, rest)) = text.split_once(':') else {
+        return false;
+    };
+    let Some((namespace, world)) = rest.split_once('/') else {
+        return false;
+    };
+    let world = world.split_once('@').map_or(world, |(world, _)| world);
+    part(package) && part(namespace) && part(world)
+}
+
+enum Shape {
+    Integer,
+    Float,
+    Text,
+    View,
+    Function,
+    Aggregate,
+    Optional(String),
+    Path,
+}
+
+fn classify(module: &Module, ty: TypeId) -> (Shape, String) {
+    let text = describe(module, ty);
+    let shape = match &module.ty(ty).kind {
+        TypeRefKind::Path { segments, args } => {
+            let name = segments.last().map_or("", |name| name.text.as_str());
+            match (name, args.as_slice()) {
+                (name, []) if SCALARS.contains(&name) => Shape::Integer,
+                (name, []) if FLOATS.contains(&name) => Shape::Float,
+                ("String", []) => Shape::Text,
+                ("Bytes", []) => Shape::View,
+                ("Option", [inner]) => Shape::Optional(describe(module, *inner)),
+                ("List" | "Map" | "Set" | "Deque", _) => Shape::Aggregate,
+                _ => Shape::Path,
+            }
+        }
+        TypeRefKind::Optional(inner) => Shape::Optional(describe(module, *inner)),
+        TypeRefKind::Tuple(items) if !items.is_empty() => Shape::Aggregate,
+        TypeRefKind::Fn { .. } => Shape::Function,
+        TypeRefKind::Tuple(_) | TypeRefKind::Missing => Shape::Path,
+    };
+    (shape, text)
+}
+
+fn result_parts(module: &Module, ty: TypeId) -> Option<(TypeId, String)> {
+    match &module.ty(ty).kind {
+        TypeRefKind::Path { segments, args }
+            if segments.last().is_some_and(|name| name.text == "Result") && args.len() == 2 =>
+        {
+            Some((args[0], describe(module, args[1])))
+        }
+        _ => None,
+    }
+}
+
+fn describe(module: &Module, ty: TypeId) -> String {
+    match &module.ty(ty).kind {
+        TypeRefKind::Path { segments, args } => {
+            let path = segments
+                .iter()
+                .map(|name| name.text.as_str())
+                .collect::<Vec<_>>()
+                .join(".");
+            if args.is_empty() {
+                path
+            } else {
+                let args: Vec<_> = args.iter().map(|&arg| describe(module, arg)).collect();
+                format!("{path}<{}>", args.join(", "))
+            }
+        }
+        TypeRefKind::Tuple(items) => {
+            let items: Vec<_> = items.iter().map(|&item| describe(module, item)).collect();
+            format!("({})", items.join(", "))
+        }
+        TypeRefKind::Optional(inner) => format!("{}?", describe(module, *inner)),
+        TypeRefKind::Fn { .. } => "fn(..)".to_string(),
+        TypeRefKind::Missing => "?".to_string(),
+    }
+}
+
+fn param_name<'module>(module: &'module Module, param: &Param) -> Option<&'module Name> {
+    match &module.pat(param.pat).kind {
+        PatKind::Path {
+            segments,
+            args: None,
+        } if segments.len() == 1 => segments.first(),
+        _ => None,
+    }
+}

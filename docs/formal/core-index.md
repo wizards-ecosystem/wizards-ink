@@ -75,11 +75,12 @@ neither a general proof nor final M1 qualification.
 | `G-PROGRAM` | closed program | `crates/wizc/tests/project.rs`, `crates/wizc/tests/vm.rs` |
 | `G-TYPE` | types | `crates/wizc/tests/check.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/bytes_mean_the_same_on_every_backend-01.wzi` |
 | `G-SUMMARY` | capture summaries | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/authority.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-02.wzi` |
+| `G-EVIDENCE` | evidence sets | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/src/check/effects/summary/tests.rs`, `crates/wizc/src/foreign/evidence.rs` |
 | `G-PLACE` | places | `crates/wizc/tests/in_place.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `G-VALUE` | values | `crates/wizc/tests/differential.rs`, `crates/wizc/tests/memory.rs`, `crates/wizc/src/vm/memory/oracle.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/float.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-02.wzi` |
 | `G-PATTERN` | patterns | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/check/a_labeled_variant_takes_the_struct_rules-01.wzi` |
 | `G-TERM` | terms | `crates/wizc/tests/run.rs`, `crates/wizc/tests/vm.rs` |
-| `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs` |
+| `G-SIGNAL` | abrupt results | `crates/wizc/tests/run.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/src/interp/failure/tests.rs` |
 | `G-MACHINE` | machine configuration | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_oracle.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `S-TRAITS` | structural predicates | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/check/raw_floats_have_no_equality_order_or_hash-01.wzi` |
 | `S-JUDGMENT` | typing/ownership judgment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
@@ -94,6 +95,8 @@ neither a general proof nor final M1 qualification.
 | `S-SCOPE` | scope typing, task handle regions | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
+| `S-BINDING` | native binding well-formedness | `crates/wizc/tests/foreign_spine.rs` |
+| `S-COMPONENT` | component well-formedness | `crates/wizc/tests/foreign_spine.rs` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
 | `S-DERIVE` | derived JSON conformances | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-14.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
@@ -128,6 +131,7 @@ neither a general proof nor final M1 qualification.
 | `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/core_oracle/suspension.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi` |
 | `R-CHILD-FAIL` | child failure | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/call_depth_children.rs` |
 | `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
+| `R-DIRTY` | nested entry for foreign calls | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/src/vm/exec/tests/dirty.rs` |
 | `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi` |
 | `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi` |
 | `R-RECEIVE` | channel receive | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-08.wzi` |
@@ -154,6 +158,7 @@ must name at least one rule of
 | `item.effect` | `E-PROGRAM`, `G-SUMMARY` | `crates/wizc/tests/effects.rs` |
 | `item.interface` | `E-PROGRAM`, `S-CONFORM` | `crates/wizc/tests/traits.rs` |
 | `item.conformance` | `E-PROGRAM`, `S-CONFORM`, `S-ENTAIL`, `E-REQUIRE` | `crates/wizc/tests/traits.rs` |
+| `item.foreign` | `E-PROGRAM`, `S-BINDING`, `S-COMPONENT` | `crates/wizc/tests/foreign_spine.rs` |
 | `expr.missing` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
 | `expr.hole` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/holes.rs` |
 | `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/core_oracle.rs` |

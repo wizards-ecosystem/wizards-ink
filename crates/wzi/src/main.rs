@@ -225,6 +225,9 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         json: bool,
+        /// Print what each evidence class proves instead of reporting a program
+        #[arg(long, conflicts_with_all = ["file", "json"])]
+        explain_evidence: bool,
     },
     /// Run a program's `fn main()`
     Run {
@@ -430,7 +433,11 @@ fn main() -> ExitCode {
             },
         ),
         Command::Build { file, output } => build(file.as_deref(), &output),
-        Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
+        Command::Capabilities {
+            file,
+            json,
+            explain_evidence,
+        } => capabilities(file.as_deref(), json, explain_evidence),
         Command::Test { run } => test(&run),
         Command::New { name } => new_project(&name),
         Command::Fmt {

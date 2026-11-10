@@ -402,3 +402,61 @@ fn every_operation_stops_at_the_work_limit_and_on_cancellation() {
         Some(CompilerError::Cancelled)
     );
 }
+
+#[test]
+fn evidence_joins_by_union_through_every_copy_and_calls_leave_authority_alone() {
+    use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId, headline};
+
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let entry = |class, member| EvidenceEntry {
+        class,
+        via: ForeignId {
+            module: 1,
+            item: 0,
+            member,
+        },
+    };
+    let native = entry(EvidenceClass::TrustedNative, 0);
+    let component = entry(EvidenceClass::ComponentEnforced, 1);
+
+    let mut wrapper = FnEffects::new_in(&budget).unwrap();
+    wrapper.evidence.insert_in(&budget, native).unwrap();
+    let mut plugin = FnEffects::new_in(&budget).unwrap();
+    plugin.evidence.insert_in(&budget, component).unwrap();
+    let silent = FnEffects::new_in(&budget).unwrap();
+
+    let mut caller = FnEffects::new_in(&budget).unwrap();
+    assert!(caller.evidence.is_empty());
+    assert_eq!(headline(&caller.evidence), EvidenceClass::Proved);
+    assert!(!caller.absorb_in(&budget, &silent).unwrap());
+    assert!(caller.absorb_in(&budget, &wrapper).unwrap());
+    assert!(caller.absorb_in(&budget, &plugin).unwrap());
+    assert!(!caller.absorb_in(&budget, &wrapper).unwrap());
+    assert_eq!(
+        caller.evidence.iter().copied().collect::<Vec<_>>(),
+        [component, native],
+        "ordered by class, then by where it is declared"
+    );
+    assert_eq!(headline(&caller.evidence), EvidenceClass::TrustedNative);
+
+    for kept in [
+        caller.copy_in(&budget).unwrap(),
+        caller.captured_in(&budget).unwrap(),
+    ] {
+        assert_eq!(kept.evidence, caller.evidence);
+    }
+    let mut relayed = FnEffects::new_in(&budget).unwrap();
+    relayed.absorb_direct_in(&budget, &caller).unwrap();
+    assert_eq!(relayed.evidence, caller.evidence);
+    assert_ne!(relayed.evidence, plugin.evidence);
+
+    assert!(!caller.is_empty_in(&budget).unwrap());
+    assert!(
+        caller.is_authority_free_in(&budget).unwrap(),
+        "evidence reports a reach and grants nothing"
+    );
+    assert!(
+        silent.is_empty_in(&budget).unwrap(),
+        "a callable with no foreign reach bills and reports nothing"
+    );
+}

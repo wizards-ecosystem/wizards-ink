@@ -183,7 +183,7 @@ impl Session {
             ast::Item::Effect(def) => {
                 self.collect_effect_paths(budget, index, &def.path, true, occurrences)
             }
-            ast::Item::Test(_) => Ok(()),
+            ast::Item::Test(_) | ast::Item::Foreign(_) => Ok(()),
             ast::Item::Interface(def) => {
                 self.collect_interface_declaration(budget, index, def, occurrences, interfaces)
             }

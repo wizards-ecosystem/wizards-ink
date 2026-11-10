@@ -76,6 +76,19 @@ impl Names<'_> {
                 Ok(())
             }
             ast::Item::Conform(def) => self.generics(&def.generics),
+            ast::Item::Foreign(def) => {
+                self.check(&def.name, NameClass::Snake, "foreign declaration")?;
+                for member in &def.members {
+                    self.budget.work(1)?;
+                    let class = if member.kind == ast::MemberKind::Resource {
+                        NameClass::UpperCamel
+                    } else {
+                        NameClass::Snake
+                    };
+                    self.check(&member.name, class, "foreign member")?;
+                }
+                Ok(())
+            }
         }
     }
 

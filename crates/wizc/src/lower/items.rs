@@ -2,9 +2,9 @@ use NodeKind as N;
 use TokenKind as T;
 
 use crate::ast::{
-    ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, Field, FnDef, GenericParam, Import,
-    InterfaceDef, Item, ItemId, Name, Param, Requirement, StrPart, StructDef, TestDef, UsesClause,
-    Variant,
+    ClauseWord, ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, Field, FnDef, ForeignClause,
+    ForeignDef, ForeignKind, ForeignMember, GenericParam, Import, InterfaceDef, Item, ItemId,
+    MemberKind, Name, Param, Requirement, StrPart, StructDef, TestDef, UsesClause, Variant,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
@@ -37,6 +37,7 @@ impl Lowerer<'_, '_, '_> {
                     | N::EffectItem
                     | N::InterfaceItem
                     | N::ConformItem
+                    | N::ForeignItem
             ) {
                 continue;
             }
@@ -62,6 +63,7 @@ impl Lowerer<'_, '_, '_> {
                 N::EffectItem => self.effect_item(child)?,
                 N::InterfaceItem => self.interface_item(child)?,
                 N::ConformItem => self.conform_item(child, &mut next_item)?,
+                N::ForeignItem => self.foreign_item(child)?,
                 _ => unreachable!("only item nodes reach item lowering"),
             }
         }
@@ -373,6 +375,163 @@ impl Lowerer<'_, '_, '_> {
             self.fn_item(function, Some(conformance))?;
         }
         Ok(())
+    }
+
+    fn foreign_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        let public = self.item_has_prefix(node, T::Pub)?;
+        let kind = if self.has(node, T::Reserved)? {
+            ForeignKind::Component
+        } else {
+            ForeignKind::Binding
+        };
+        let name = self.item_name(node)?;
+        let origin = match self.string_child(node)? {
+            Some(string) => self.string_word(string)?,
+            None => name.clone(),
+        };
+        let mut clauses = Vec::new();
+        let mut clauses_capacity = 0;
+        let mut members: Vec<ForeignMember> = Vec::new();
+        let mut members_capacity = 0;
+        for child in self.nodes(node, |kind| {
+            matches!(
+                kind,
+                N::ForeignClause | N::ForeignMember | N::MemberClause | N::UsesClause
+            )
+        })? {
+            self.meter.work(1)?;
+            match self.kind(child)? {
+                N::ForeignClause => {
+                    let clause = self.foreign_clause(child)?;
+                    push(self.meter, &mut clauses, &mut clauses_capacity, clause)?;
+                }
+                N::ForeignMember => {
+                    let member = self.foreign_member(child)?;
+                    push(self.meter, &mut members, &mut members_capacity, member)?;
+                }
+                N::UsesClause => match members.last_mut() {
+                    Some(member) if member.uses.is_none() => {
+                        member.uses = Some(self.uses_clause(child)?);
+                    }
+                    _ => self.error(
+                        "foreign-unknown-clause",
+                        self.span(child)?,
+                        format_args!("`uses` belongs below the signature of a function, once"),
+                    )?,
+                },
+                _ => {
+                    let clause = self.foreign_clause(child)?;
+                    match members.last_mut() {
+                        Some(member) => member.clauses.push(clause),
+                        None => clauses.push(clause),
+                    }
+                }
+            }
+        }
+        let span = self.span(node)?;
+        let docs = self.docs(node)?;
+        self.meter.nodes(1)?;
+        self.push_item(Item::Foreign(ForeignDef {
+            docs,
+            kind,
+            name,
+            origin,
+            clauses,
+            members,
+            public,
+            span,
+        }))
+    }
+
+    fn foreign_member(&mut self, member: NodeId) -> Result<ForeignMember, CompilerError> {
+        let kind = match self.item_declaration(member)?.map(|token| token.kind) {
+            Some(T::Import) => MemberKind::Import,
+            Some(T::Resource) => MemberKind::Resource,
+            _ => MemberKind::Fn,
+        };
+        let name = self.item_name(member)?;
+        let params = self.params_of(member)?;
+        let return_type = if self.has(member, T::Arrow)? {
+            self.type_child(member)?
+                .map(|node| self.lower_type(node))
+                .transpose()?
+        } else {
+            None
+        };
+        let uses = self.uses_of(member)?;
+        let mut methods = Vec::new();
+        let mut capacity = 0;
+        for method in self.nodes(member, |kind| kind == N::ForeignMember)? {
+            self.meter.work(1)?;
+            let method = self.foreign_member(method)?;
+            push(self.meter, &mut methods, &mut capacity, method)?;
+        }
+        let span = self.span(member)?;
+        self.meter.nodes(1)?;
+        Ok(ForeignMember {
+            kind,
+            name,
+            params,
+            return_type,
+            uses,
+            clauses: Vec::new(),
+            methods,
+            span,
+        })
+    }
+
+    fn foreign_clause(&mut self, node: NodeId) -> Result<ForeignClause, CompilerError> {
+        let span = self.span(node)?;
+        let key = match self.idents(node)?.into_iter().next() {
+            Some(key) => key,
+            None => self.item_name(node)?,
+        };
+        let mut words = Vec::new();
+        let mut capacity = 0;
+        for child in self.nodes(node, |kind| {
+            matches!(kind, N::ClauseWord | N::StringExpr | N::RejectedStringExpr)
+        })? {
+            self.meter.work(1)?;
+            let word = if self.kind(child)? == N::ClauseWord {
+                let span = self.span(child)?;
+                ClauseWord {
+                    text: self.meter.copy_text(span.text(self.source))?,
+                    string: false,
+                    span,
+                }
+            } else {
+                let text = self.string_word(child)?;
+                ClauseWord {
+                    text: text.text,
+                    string: true,
+                    span: text.span,
+                }
+            };
+            self.meter.nodes(1)?;
+            push(self.meter, &mut words, &mut capacity, word)?;
+        }
+        self.meter.nodes(1)?;
+        Ok(ForeignClause { key, words, span })
+    }
+
+    /// A plain string of a foreign declaration: no `{}` holes.
+    fn string_word(&mut self, string: NodeId) -> Result<Name, CompilerError> {
+        let span = self.span(string)?;
+        let mut text = String::new();
+        let mut capacity = 0;
+        for part in self.string_parts(string)? {
+            self.meter.work(1)?;
+            match part {
+                StrPart::Text(part) => self.meter.append_text(&mut text, &mut capacity, &part)?,
+                StrPart::Hole { .. } => self.error(
+                    "foreign-string-hole",
+                    span,
+                    format_args!("a string in a foreign declaration is plain: no `{{}}` holes"),
+                )?,
+            }
+        }
+        self.meter.nodes(1)?;
+        Ok(Name { text, span })
     }
 
     fn uses_clause(&mut self, node: NodeId) -> Result<UsesClause, CompilerError> {

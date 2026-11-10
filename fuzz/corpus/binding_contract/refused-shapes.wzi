@@ -1,0 +1,12 @@
+binding wide from "libwide" {
+    abi rust
+    colour red
+    fn many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, i: Int, j: List<Int>)
+        symbol "9many"
+        returns number
+        callbacks maybe
+}
+component plugin from "plugin.wasm" {
+    world "plugin"
+    import log(f: fn(Int) -> Int)
+}

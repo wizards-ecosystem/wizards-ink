@@ -227,8 +227,9 @@ best-effort and never sound. Since effects are capability capture sets at the co
 tracking can graduate scopes to soundness-backed claims: the future manifest-soundness
 theorem in [formal.md](formal.md).
 
-**Escape hatches are top-of-lattice.** Anything reaching `unsafe.ffi`, `proc.spawn`,
-or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
+**Escape hatches are top-of-lattice.** Anything reaching `proc.spawn`, `opaque-native` code
+([ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md)), or dynamic code loading
+reports as **⊤ full-authority-equivalent**, never as a peer of
 `fs.read`; the NDSS 2025 Deno study (`cited` in
 [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)) found that gap in Deno's permissions.
 Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks

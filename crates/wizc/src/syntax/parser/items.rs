@@ -61,6 +61,9 @@ impl Parser<'_, '_, '_> {
             self.advance()?;
             self.close(visibility, ErrorTree)?;
         }
+        if let Some(boundary) = self.foreign_head(after_pub)? {
+            return self.foreign_item(boundary);
+        }
         match kind {
             T::Import => self.import_item()?,
             T::Struct | T::Resource => self.struct_item()?,
@@ -436,7 +439,7 @@ impl Parser<'_, '_, '_> {
     }
 
     /// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
-    fn sync_to_member(&mut self) -> Result<(), CompilerError> {
+    pub(super) fn sync_to_member(&mut self) -> Result<(), CompilerError> {
         if self.at_member_end()? {
             return Ok(());
         }
@@ -452,7 +455,10 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn end_member(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
+    pub(super) fn end_member(
+        &mut self,
+        missing: std::fmt::Arguments<'_>,
+    ) -> Result<(), CompilerError> {
         if !self.at_member_end()? {
             self.error_here("expected", missing)?;
             self.sync_to_member()?;
@@ -476,7 +482,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn at_member_end(&self) -> Result<bool, CompilerError> {
+    pub(super) fn at_member_end(&self) -> Result<bool, CompilerError> {
         Ok(self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()?)
     }
 }

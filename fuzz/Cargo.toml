@@ -72,3 +72,10 @@ path = "fuzz_targets/compiler_budgets.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "binding_contract"
+path = "fuzz_targets/binding_contract.rs"
+test = false
+doc = false
+bench = false

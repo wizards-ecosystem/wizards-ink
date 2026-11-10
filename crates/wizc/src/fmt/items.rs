@@ -41,6 +41,7 @@ impl Builder<'_> {
                 self.declaration_with_members(node, N::RequirementItem, Emit::Requirement)
             }
             N::ConformItem => self.conform_item(node),
+            N::ForeignItem => self.foreign_item(node),
             _ => self.verbatim(node),
         }
     }
@@ -265,6 +266,124 @@ impl Builder<'_> {
         }
         let head = self.arena.concat(head)?;
         self.walk_braced(head, close, &members, emit, false)
+    }
+
+    fn foreign_item(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        let mut head = Buffer::new();
+        let mut lines = Buffer::new();
+        let mut close = None;
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => match self.kind(index) {
+                    T::LBrace => self.push_space_token(&mut head, index)?,
+                    T::RBrace => close = Some(index),
+                    _ => self.push_token_space(&mut head, index)?,
+                },
+                SignificantChild::Node(inner) if self.tree.kind(inner) == N::StringExpr => {
+                    let doc = self.expr(inner)?;
+                    head.push(self.budget, doc)?;
+                }
+                SignificantChild::Node(inner) => lines.push(self.budget, inner)?,
+            }
+        }
+        let head = self.arena.concat(head)?;
+        self.walk_braced(head, close, &lines, Emit::Foreign, false)
+    }
+
+    pub(super) fn foreign_line(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        match self.tree.kind(node) {
+            N::ForeignMember => self.foreign_member(node),
+            N::ForeignClause => self.foreign_clause(node),
+            N::MemberClause => {
+                let indent = self.arena.text("    ")?;
+                let clause = self.foreign_clause(node)?;
+                self.concat([indent, clause])
+            }
+            N::UsesClause => {
+                let indent = self.arena.text("    ")?;
+                let (uses, _) = self.uses_clause(node)?;
+                self.concat([indent, uses])
+            }
+            _ => self.verbatim(node),
+        }
+    }
+
+    fn foreign_clause(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        let mut parts = Buffer::new();
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => self.push_token(&mut parts, index)?,
+                SignificantChild::Node(inner) => {
+                    self.push_space(&mut parts)?;
+                    let doc = if self.tree.kind(inner) == N::ClauseWord {
+                        self.clause_word(inner)?
+                    } else {
+                        self.expr(inner)?
+                    };
+                    parts.push(self.budget, doc)?;
+                }
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn clause_word(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        let mut parts = Buffer::new();
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            if let SignificantChild::Token(index) = child {
+                self.push_token(&mut parts, index)?;
+            }
+        }
+        self.arena.concat(parts)
+    }
+
+    fn foreign_member(&mut self, node: NodeId) -> Result<DocId, CompilerError> {
+        let mut head = Buffer::new();
+        let mut methods = Buffer::new();
+        let mut close = None;
+        let mut braced = false;
+        for child in self.significant_children(node)? {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => match self.kind(index) {
+                    T::Fn | T::Import | T::Resource => self.push_token_space(&mut head, index)?,
+                    T::Arrow => {
+                        self.push_space_token(&mut head, index)?;
+                        self.push_space(&mut head)?;
+                    }
+                    T::LBrace => {
+                        braced = true;
+                        self.push_space_token(&mut head, index)?;
+                    }
+                    T::RBrace => close = Some(index),
+                    _ => self.push_token(&mut head, index)?,
+                },
+                SignificantChild::Node(inner) => match self.tree.kind(inner) {
+                    N::ParamList => {
+                        let doc = self.param_list_in_signature(inner)?;
+                        head.push(self.budget, doc)?;
+                    }
+                    N::UsesClause => {
+                        self.push_space(&mut head)?;
+                        let (uses, _) = self.uses_clause(inner)?;
+                        head.push(self.budget, uses)?;
+                    }
+                    N::ForeignMember => methods.push(self.budget, inner)?,
+                    _ => {
+                        let doc = self.type_ref(inner)?;
+                        head.push(self.budget, doc)?;
+                    }
+                },
+            }
+        }
+        let head = self.arena.concat(head)?;
+        if braced {
+            return self.walk_braced(head, close, &methods, Emit::Foreign, false);
+        }
+        self.arena.group(head)
     }
 
     fn const_item(&mut self, node: NodeId) -> Result<DocId, CompilerError> {

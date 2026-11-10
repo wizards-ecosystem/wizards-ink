@@ -107,11 +107,11 @@ impl Vm<'_> {
             module: panic.unwind_module,
             span: panic.unwind_span,
         };
-        let cleanup_owner = self
-            .frames
+        let floor = self.dirty_floor();
+        let cleanup_owner = self.frames[floor..]
             .iter()
             .rposition(|frame| frame.cleanup.is_some())
-            .map(|index| index + 1);
+            .map(|index| floor + index + 1);
         let mut observed_failure = None;
         let (primary, target_depth, resume) = match cleanup_owner {
             Some(depth) => {
@@ -127,7 +127,7 @@ impl Vm<'_> {
                 };
                 (primary, depth, UnwindResume::CleanupOp)
             }
-            None => (panic, 0, UnwindResume::Escape),
+            None => (panic, floor, UnwindResume::Escape),
         };
         let cursor = self.entry_unwind_cursor(site);
         self.unwind = Some(Unwind {
@@ -212,7 +212,7 @@ impl Vm<'_> {
                 continue;
             }
             // The last frame waits for its detached scopes once its owners are clean.
-            if self.frames.len() == 1 {
+            if self.frames.len() == self.dirty_floor() + 1 {
                 match self.retire_detached_scope(site) {
                     Some(true) => continue,
                     Some(false) => return Ok(None),

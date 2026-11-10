@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::api::{At, FileRename, WorkspaceEdits};
+use crate::api::{At, EvidenceFact, FileRename, WorkspaceEdits};
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::TextEdit;
 use crate::span::Span;
@@ -28,6 +28,7 @@ fn callable() -> CallableFacts {
         reserved: vec!["time".to_string()],
         forwards: vec!["callback".to_string()],
         cleanup_forwards: vec!["T".to_string()],
+        evidence: Vec::new(),
         row: None,
     }
 }
@@ -528,4 +529,27 @@ fn hole_fit_transfer_retires_every_discarded_owner_at_an_exact_boundary() {
     assert!(matches!(run(&cancelled), Err(CompilerError::Cancelled)));
     assert_eq!(cancelled.usage(), CompilerUsage::default());
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+}
+
+#[test]
+fn evidence_facts_retire_with_their_callable() {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let facts = CallableFacts {
+        evidence: vec![EvidenceFact {
+            class: "trusted-native".to_string(),
+            via: "binding zstd.compress".to_string(),
+        }],
+        ..callable()
+    };
+    let bare = CallableFacts {
+        evidence: Vec::new(),
+        ..callable()
+    };
+    retire_callable(request.control(), &bare).unwrap();
+    let without = request.usage().work;
+    retire_callable(request.control(), &facts).unwrap();
+    assert!(
+        request.usage().work - without > without,
+        "the evidence is walked and retired too"
+    );
 }

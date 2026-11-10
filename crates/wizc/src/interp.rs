@@ -613,6 +613,7 @@ fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
 fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => writeln!(rendered, "suppressed {limit}"),
+        FailureCause::ComponentTrap(fault) => writeln!(rendered, "suppressed {fault}"),
         _ => writeln!(rendered, "suppressed panic: {}", panic.message),
     }
     .expect("a String accepts every write");

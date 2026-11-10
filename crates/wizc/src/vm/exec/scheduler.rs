@@ -286,6 +286,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
+        assert!(
+            self.dirty.is_empty(),
+            "a dirty entry runs only callables with no suspend fact, so none parks"
+        );
         // A non-root task leaves the deadlock to the root's wake in `schedule`.
         if reason.is_some() && self.current == 0 && self.nothing_can_run(None) {
             return Err(self.deadlock(site));
@@ -410,7 +414,7 @@ impl Vm<'_> {
         anchor: Option<crate::vm::coverage::CodeAnchor>,
     ) -> bool {
         let cancelling = self.task(self.current).cancelling;
-        let shielded = cancelling && self.cleanup_shielded();
+        let shielded = cancelling && self.cancellation_held();
         self.observe_transition(
             self.current_key(),
             crate::runtime::observations::Kind::CancellationCheckpoint {
@@ -518,6 +522,11 @@ impl Vm<'_> {
 
     pub(super) fn cleanup_shielded(&self) -> bool {
         self.unwind.is_some() || self.frames.iter().any(|frame| frame.cleanup.is_some())
+    }
+
+    /// Cancellation waits at a checkpoint while cleanup runs or a dirty entry is live.
+    pub(super) fn cancellation_held(&self) -> bool {
+        self.cleanup_shielded() || !self.dirty.is_empty()
     }
 
     /// The current program point: the top frame's, or, when that frame holds

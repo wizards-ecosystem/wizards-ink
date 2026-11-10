@@ -185,7 +185,10 @@ interface and a type's conformance to it ([chapter 10](10-traits.md)). A program
 either word as a name is refused with `keyword-name`, whose message names ADR-0133. `to`
 in `conform Point to Describe` stays an ordinary name everywhere else, and so does `read`
 outside the parameter mode in `handles: read List<Handle>`
-([chapter 5](05-functions.md#read-parameters)).
+([chapter 5](05-functions.md#read-parameters)). `binding` and `component` begin a
+foreign declaration at the head of an item, as in `binding zstd from "libzstd" { ... }`
+([chapter 15](15-foreign-boundaries.md)); `binding` is a word only there and an ordinary
+name everywhere else, while `component` stays reserved as a name.
 
 Claimed by recorded future designs (cannot be used as identifiers now):
 

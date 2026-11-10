@@ -155,6 +155,24 @@ impl fmt::Display for ResourceLimit {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ComponentFault {
+    pub component: String,
+    pub instance: u64,
+    pub code: String,
+    pub message: String,
+}
+
+impl fmt::Display for ComponentFault {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "component trap: {} (instance {}) trapped with {}: {}",
+            self.component, self.instance, self.code, self.message
+        )
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum FailureCause {
     Panic,
     /// The panic every task being blocked raises ([R-DEADLOCK]).
@@ -162,6 +180,7 @@ pub enum FailureCause {
     Cancellation,
     Termination(u8),
     ResourceLimit(ResourceLimit),
+    ComponentTrap(ComponentFault),
 }
 
 impl FailureCause {
@@ -171,6 +190,7 @@ impl FailureCause {
             Self::Cancellation => "cancellation",
             Self::Termination(_) => "termination",
             Self::ResourceLimit(_) => "resource-limit",
+            Self::ComponentTrap(_) => "component-trap",
         }
     }
 

@@ -496,7 +496,7 @@ impl Vm<'_> {
     pub(super) fn failure_pending(&self) -> bool {
         let task = self.task(self.current);
         let floor = self.cleanup_floor().min(task.open.len());
-        (task.cancelling && !self.cleanup_shielded())
+        (task.cancelling && !self.cancellation_held())
             || task.open[floor..]
                 .iter()
                 .any(|scope| self.scope(*scope).failure.is_some())

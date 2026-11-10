@@ -1,4 +1,4 @@
-use crate::api::retirement::RetireWithRequest;
+use crate::api::retirement::{RetireWithRequest, retire_evidence};
 use crate::api::{CallableFacts, FnEffects};
 use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
@@ -7,7 +7,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
-    retire_aggregate_owner, retire_text, text_eq, u64_len,
+    retire_aggregate_owner, retire_collection, retire_text, text_eq, u64_len,
 };
 
 use super::texts::add_len;
@@ -100,6 +100,20 @@ impl Projection<'_, '_> {
             self.meter().work(1)?;
             full_authority |= row.full_authority;
         }
+        let opaque = crate::foreign::evidence::EvidenceClass::OpaqueNative.name();
+        for declaration in program
+            .declarations
+            .iter()
+            .chain(&package.declarations)
+            .chain(&tests.declarations)
+        {
+            self.meter().work(1)?;
+            full_authority |= declaration
+                .callable
+                .evidence
+                .iter()
+                .any(|fact| fact.class == opaque);
+        }
         admit_aggregate_owner(self.meter())?;
         Ok(crate::authority::Manifest {
             program,
@@ -133,8 +147,15 @@ impl Projection<'_, '_> {
                 reserved,
                 forwards,
                 cleanup_forwards,
+                evidence,
                 row: _,
             } = self.function_facts(id)?;
+            retire_collection(
+                meter,
+                evidence.iter(),
+                !evidence.is_empty(),
+                retire_evidence,
+            )?;
             retire_aggregate_owner(meter)?;
             admit_aggregate_owner(meter)?;
             let row = FnEffects {

@@ -252,7 +252,10 @@ impl World {
                     )?;
                     drafts.conformances.push(update);
                 }
-                ast::Item::Import(_) | ast::Item::Effect(_) | ast::Item::Test(_) => {}
+                ast::Item::Import(_)
+                | ast::Item::Effect(_)
+                | ast::Item::Test(_)
+                | ast::Item::Foreign(_) => {}
             }
         }
         for update in &drafts.conformances {
