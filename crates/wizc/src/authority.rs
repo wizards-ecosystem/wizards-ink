@@ -51,26 +51,44 @@ pub struct ManifestDeclaration {
 #[derive(Clone, Default, Debug)]
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
+    scoped: Vec<(String, String)>,
 }
+
+const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
 
 impl Allowance {
     /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
+    /// `effect:target` narrows the grant to one target, enforced when a capability is narrowed ([ADR-0187]).
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
         if allow.is_empty() && !deny_all {
-            return Ok(Self { effects: None });
+            return Ok(Self::default());
         }
         let mut effects = BTreeSet::new();
+        let mut scoped = Vec::new();
         for grant in allow {
-            if grant.contains(':') {
-                return Err(AllowanceError::Scoped(grant.clone()));
+            let Some((effect, target)) = grant.split_once(':') else {
+                if world.effects.lookup(grant).is_none() {
+                    return Err(AllowanceError::Unknown(grant.clone()));
+                }
+                effects.insert(grant.clone());
+                continue;
+            };
+            if NO_TARGET.contains(&effect) {
+                return Err(AllowanceError::NoTarget(effect.to_string()));
             }
-            if world.effects.lookup(grant).is_none() {
-                return Err(AllowanceError::Unknown(grant.clone()));
+            if world.effects.lookup(effect).is_none() {
+                return Err(AllowanceError::Unknown(effect.to_string()));
             }
-            effects.insert(grant.clone());
+            check_target(grant, effect, target)?;
+            let entry = (effect.to_string(), target.to_string());
+            if !scoped.contains(&entry) {
+                scoped.push(entry);
+            }
         }
+        scoped.sort();
         Ok(Self {
             effects: Some(effects),
+            scoped,
         })
     }
 
@@ -79,15 +97,17 @@ impl Allowance {
         let Some(granted) = &self.effects else {
             return true;
         };
-        granted.iter().any(|grant| {
-            let Some(outer) = world.effects.lookup(grant) else {
-                return false;
-            };
-            let Some(inner) = world.effects.lookup(effect) else {
-                return false;
-            };
-            world.effects.covers(outer, inner)
-        })
+        let Some(inner) = world.effects.lookup(effect) else {
+            return false;
+        };
+        let covers = |grant: &str| {
+            world
+                .effects
+                .lookup(grant)
+                .is_some_and(|outer| world.effects.covers(outer, inner))
+        };
+        granted.iter().any(|grant| covers(grant))
+            || self.scoped.iter().any(|(grant, _)| covers(grant))
     }
 
     /// What a program needs and was not given; empty means it may start.
@@ -104,24 +124,107 @@ impl Allowance {
         missing.dedup();
         missing
     }
+
+    /// The bound each needed effect carries: none when an unscoped grant covers it, else the union of the scoped targets that do.
+    fn bounds(&self, world: &World, needed: &[String]) -> Vec<Bound> {
+        let Some(granted) = &self.effects else {
+            return Vec::new();
+        };
+        let covers = |grant: &str, effect: &str| match (
+            world.effects.lookup(grant),
+            world.effects.lookup(effect),
+        ) {
+            (Some(outer), Some(inner)) => world.effects.covers(outer, inner),
+            _ => false,
+        };
+        let mut bounds = Vec::new();
+        for effect in needed {
+            if granted.iter().any(|grant| covers(grant, effect)) {
+                continue;
+            }
+            for (grant, target) in &self.scoped {
+                if covers(grant, effect) {
+                    bounds.push(Bound {
+                        effect: effect.clone(),
+                        target: target.clone(),
+                    });
+                }
+            }
+        }
+        bounds.sort();
+        bounds.dedup();
+        bounds
+    }
+}
+
+fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), AllowanceError> {
+    let refuse = |reason: &str| AllowanceError::Target {
+        grant: grant.to_string(),
+        reason: reason.to_string(),
+    };
+    if target.is_empty() {
+        return Err(refuse("the target is empty"));
+    }
+    match effect {
+        "fs" | "fs.read" | "fs.write" => Ok(()),
+        "env" => {
+            for name in target.split(',') {
+                let mut chars = name.chars();
+                let leads = chars
+                    .next()
+                    .is_some_and(|first| first == '_' || first.is_ascii_alphabetic());
+                if !leads || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric()) {
+                    return Err(refuse("`env` takes variable names separated by commas"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(refuse("this effect has no target form yet")),
+    }
 }
 
 #[derive(Debug)]
 pub enum AllowanceError {
-    /// A scoped grant like `net:api.example.com`, which needs capability values to mean anything.
-    Scoped(String),
     Unknown(String),
+    /// `time:x`: the effect names a capability with nothing to narrow.
+    NoTarget(String),
+    Target {
+        grant: String,
+        reason: String,
+    },
+}
+
+impl std::fmt::Display for AllowanceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(grant) => write!(formatter, "no effect named `{grant}`"),
+            Self::NoTarget(effect) => write!(formatter, "`{effect}` takes no target"),
+            Self::Target { grant, reason } => write!(formatter, "`--allow {grant}`: {reason}"),
+        }
+    }
+}
+
+/// One scoped entry of the root: the effect and the target the launch narrowed it to.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Bound {
+    pub effect: String,
+    pub target: String,
 }
 
 /// The ground effects the checked entry needs and the allowance covered, in canonical form ([ADR-0123]).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RootGrant {
     effects: Vec<String>,
+    bounds: Vec<Bound>,
 }
 
 impl RootGrant {
     pub fn effects(&self) -> &[String] {
         &self.effects
+    }
+
+    pub fn bounds(&self) -> &[Bound] {
+        &self.bounds
     }
 }
 
@@ -138,7 +241,11 @@ impl Launch {
         if !missing.is_empty() {
             return Err(LaunchRefusal { withheld: missing });
         }
-        Ok(Self::unflagged(checked))
+        let effects = granted(checked);
+        let bounds = allowance.bounds(checked.world(), &effects);
+        Ok(Self {
+            root: RootGrant { effects, bounds },
+        })
     }
 
     /// The launch a run with no narrowing flags performs.
@@ -146,6 +253,7 @@ impl Launch {
         Self {
             root: RootGrant {
                 effects: granted(checked),
+                bounds: Vec::new(),
             },
         }
     }

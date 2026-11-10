@@ -111,12 +111,12 @@ fn an_authority_free_capability_entry_survives_deny_all() {
 }
 
 #[test]
-fn a_scoped_grant_is_still_refused() {
+fn a_target_on_an_effect_with_nothing_to_narrow_is_refused() {
     let dir = program("scoped", ROOT);
-    let refused = wzi(&dir, &["run", "main.wzi", "--allow", "net:api.example.com"]);
+    let refused = wzi(&dir, &["run", "main.wzi", "--allow", "time:x"]);
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("narrows an effect to one target"),
+        String::from_utf8_lossy(&refused.stderr).contains("`time` takes no target"),
         "{}",
         combined_output(&refused)
     );

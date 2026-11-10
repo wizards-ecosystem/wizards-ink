@@ -143,18 +143,10 @@ pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
 pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
     use wizc::authority::AllowanceError;
     match error {
-        AllowanceError::Scoped(grant) => {
-            // `effect:target`: splitting on `.` would offer `net:api` for `net:api.example.com`.
-            let whole = grant.split(':').next().unwrap_or(grant.as_str());
-            format!(
-                "error: `--allow {grant}` narrows an effect to one target, and narrowing is an \
-                 attenuation of the root capability rather than a flag: the root exists, but \
-                 nothing narrows it yet. Grant the whole effect: `--allow {whole}`"
-            )
-        }
         AllowanceError::Unknown(grant) => format!(
             "error: no effect named `{grant}`: `wzi effects` lists what this program declares"
         ),
+        AllowanceError::NoTarget(_) | AllowanceError::Target { .. } => format!("error: {error}"),
     }
 }
 

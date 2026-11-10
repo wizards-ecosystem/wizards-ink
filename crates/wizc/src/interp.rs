@@ -340,10 +340,20 @@ pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
         MainAbi::RootCaps => {
-            let granted = launch.root().effects().iter().cloned().map(Value::str);
+            let root = launch.root();
+            let granted = root.effects().iter().cloned().map(Value::str);
+            let bounds = root.bounds().iter().map(|bound| {
+                Value::Tuple(heap::Heap::new(vec![
+                    Value::str(bound.effect.clone()),
+                    Value::str(bound.target.clone()),
+                ]))
+            });
             vec![Value::Struct {
                 id: checked.world.caps,
-                fields: heap::Heap::new(vec![Value::List(WzList::from_values(granted))]),
+                fields: heap::Heap::new(vec![
+                    Value::List(WzList::from_values(granted)),
+                    Value::List(WzList::from_values(bounds)),
+                ]),
             }]
         }
     }

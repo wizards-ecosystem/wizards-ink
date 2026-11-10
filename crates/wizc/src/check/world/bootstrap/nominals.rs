@@ -1,6 +1,8 @@
 use crate::check::traits::TraitSet;
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
+use crate::check::world::materialize::{
+    WorldProducer, leaf, record, text, text_record, tuple, unary,
+};
 use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::span::Span;
@@ -78,6 +80,26 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
                         (
                             text(meter, "granted")?,
                             unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?
+                        )
+                    )
+                )?,
+                record(
+                    meter,
+                    || Ok(
+                        (
+                            text(meter, "bounds")?,
+                            unary(
+                                meter,
+                                tuple(
+                                    meter,
+                                    sequence![
+                                        meter;
+                                        leaf(meter, || Ty::Str)?,
+                                        leaf(meter, || Ty::Str)?
+                                    ]
+                                )?,
+                                Ty::List
+                            )?
                         )
                     )
                 )?

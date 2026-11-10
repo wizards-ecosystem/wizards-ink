@@ -1,4 +1,4 @@
-use wizc::authority::{Allowance, AllowanceError, Launch, LaunchRefusal};
+use wizc::authority::{Allowance, Launch, LaunchRefusal};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 
@@ -78,13 +78,10 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
 }
 
 #[test]
-fn unsupported_target_grants_are_refused_before_execution() {
+fn a_target_beyond_the_grammar_is_refused_before_execution() {
     let (_, checked) = clean(PURE);
-    for flag in ["fs.read:./data", "net:api.example.com"] {
-        assert!(matches!(
-            Allowance::parse(checked.world(), &[flag.to_string()], false),
-            Err(AllowanceError::Scoped(_))
-        ));
+    for flag in ["time:x", "net:api.example.com", "fs.read:"] {
+        assert!(Allowance::parse(checked.world(), &[flag.to_string()], false).is_err());
     }
 }
 

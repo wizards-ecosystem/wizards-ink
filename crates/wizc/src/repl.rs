@@ -848,12 +848,7 @@ impl From<CompileError> for ReplError {
 impl fmt::Display for ReplError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Allowance(AllowanceError::Scoped(grant)) => {
-                write!(formatter, "scoped grant `{grant}` is not supported")
-            }
-            Self::Allowance(AllowanceError::Unknown(effect)) => {
-                write!(formatter, "unknown effect `{effect}`")
-            }
+            Self::Allowance(error) => error.fmt(formatter),
             Self::Compiler(error) => error.fmt(formatter),
             Self::Rejected(rejection) => rejection.fmt(formatter),
         }
