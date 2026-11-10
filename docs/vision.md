@@ -30,6 +30,14 @@ are published beside the wins, as comparisons on a named machine.
 The bet is wrong if representative programs need ownership annotations to run acceptably, or if
 readers cannot predict where copies happen.
 
+The second bet is about coding agents. Because the compiler answers what can appear at a position,
+what authority code holds and what a failed check means, an agent writing Wizzy reaches a correct
+program that stays inside its authority more often, and in fewer repair turns, than the same agent
+writing Python, TypeScript, Go or Rust. We expect to lose where a task leans on library knowledge,
+because models have seen far less Wizzy. G-137 measures three areas on named hosts and models:
+first-run check and test results, repair turns to a green run, and authority violations. The bet is
+wrong if Wizzy leads the best of those languages in none of them.
+
 ## What the compiler carries
 
 The compiler should understand types, side effects, resource ownership,
@@ -197,7 +205,9 @@ optimized RC + borrow inference), **Koka** (effect typing, Perceus, functional-i
 **Pony** (reference capabilities, ORCA), **Austral** (linear types + capability security),
 **Move** (resource types), **OCaml** (ADTs, inference, effect handlers), **Erlang/BEAM &
 Gleam** (per-process isolation, lightweight concurrency), **Kotlin** (pragmatic syntax),
-**Nim** (ARC/ORC), **Lobster** (invisible lifetime inference), **Scala Caprese** (capture
+**Nim** (ARC/ORC), **Lobster** (invisible lifetime inference), **Goose** (lifetimes
+inferred per reference root, compiler-assigned data stacks, inline variable-size layout),
+**Hylo** (mutable value semantics, projections), **Inko** (escape analysis after inlining), **Scala Caprese** (capture
 checking, effects *as* capabilities), **WebAssembly**, **MLIR** (multi-level IR),
 **Cranelift**, and current AI-assisted-compiler research (typed holes, partial programs,
 structured compiler interfaces).
