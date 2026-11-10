@@ -85,7 +85,7 @@ fn a_manifest_keeps_real_declarations_and_their_separate_capture_facts() {
         serde_json::json!({
             "inferred": [], "declared": ["io"], "reserved": ["io"],
             "behavior": [], "origins": [], "forwards": [],
-            "cleanup_forwards": [], "unknown": false
+            "cleanup_forwards": [], "evidence": [], "unknown": false
         })
     );
     let shout = declaration(&found.package, "main", "shout");

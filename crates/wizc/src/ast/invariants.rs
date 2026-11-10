@@ -3,9 +3,9 @@ use crate::compiler_control::budget::Budget;
 use crate::span::Span;
 
 use super::{
-    Arg, Block, EnumDef, Expr, ExprId, ExprKind, GenericParam, InterfaceDef, Item, ItemId,
-    LoopKind, Module, Name, Param, Pat, PatId, PatKind, StmtKind, StructDef, TypeId, TypeRef,
-    TypeRefKind, UsesClause,
+    Arg, Block, EnumDef, Expr, ExprId, ExprKind, ForeignClause, ForeignDef, ForeignMember,
+    GenericParam, InterfaceDef, Item, ItemId, LoopKind, Module, Name, Param, Pat, PatId, PatKind,
+    StmtKind, StructDef, TypeId, TypeRef, TypeRefKind, UsesClause,
 };
 
 struct ArenaCheck<'source> {
@@ -155,6 +155,7 @@ impl ArenaCheck<'_> {
                     && self.type_in_bounds(item.interface)?
             }
             Item::Interface(item) => self.interface_item(item)?,
+            Item::Foreign(item) => self.foreign_item(item)?,
         })
     }
 
@@ -190,6 +191,57 @@ impl ArenaCheck<'_> {
                 if !self.external(external.as_ref())? {
                     return Ok(false);
                 }
+            }
+        }
+        Ok(true)
+    }
+
+    fn foreign_item(&self, item: &ForeignDef) -> Result<bool, CompilerError> {
+        if !self.span(item.span)? || !self.name(&item.name)? || !self.name(&item.origin)? {
+            return Ok(false);
+        }
+        for clause in &item.clauses {
+            if !self.foreign_clause(clause)? {
+                return Ok(false);
+            }
+        }
+        for member in &item.members {
+            if !self.foreign_member(member)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn foreign_clause(&self, clause: &ForeignClause) -> Result<bool, CompilerError> {
+        if !self.span(clause.span)? || !self.name(&clause.key)? {
+            return Ok(false);
+        }
+        for word in &clause.words {
+            if !self.span(word.span)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn foreign_member(&self, member: &ForeignMember) -> Result<bool, CompilerError> {
+        if !self.span(member.span)?
+            || !self.name(&member.name)?
+            || !self.params(&member.params)?
+            || !self.optional_type(member.return_type)?
+            || !self.uses(member.uses.as_ref())?
+        {
+            return Ok(false);
+        }
+        for clause in &member.clauses {
+            if !self.foreign_clause(clause)? {
+                return Ok(false);
+            }
+        }
+        for method in &member.methods {
+            if !self.foreign_member(method)? {
+                return Ok(false);
             }
         }
         Ok(true)

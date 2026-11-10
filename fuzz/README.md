@@ -13,6 +13,7 @@ case in a fresh forkserver child.
 | `bytecode_validator` | Every accepted image validates, re-encodes canonically, and decodes to the same image |
 | `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
 | `compiler_budgets` | Every compiler phase returns the same typed outcome, detail, and construction, retirement, answer, and publication accounting under the same boundary profile |
+| `binding_contract` | Arbitrary `binding` and `component` declaration text never panics the contract validation, and every refusal is a named diagnostic whose `unsupported-boundary` carries one of the seven closed reasons |
 
 The compiler-budget target keeps each phase result alive through observation and then
 retires it through its canonical request boundary. Lex, parse, and lower retire their
@@ -24,7 +25,7 @@ allocation for analysis and no unmetered outcome formatting.
 
 ## Tracked seed corpora
 
-The checked corpus contains 46 seeds and 13,843 bytes. The selection considered the
+The checked corpus contains 50 seeds and 15,282 bytes. The selection considered the
 1,284 `.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
 then kept one compact seed for each materially different accepted, recovery, rollback,
 budget, backend, or bytecode shape.
@@ -38,6 +39,7 @@ budget, backend, or bytecode shape.
 | `bytecode_validator` | One canonical portable bytecode v1 image, limited to 1 MiB | 4 | 3,164 |
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
 | `compiler_budgets` | Nine bytes select the profile fields modulo six; lossy UTF-8 source follows, limited to 8 KiB | 7 | 2,330 |
+| `binding_contract` | Bytes from offset zero, decoded with lossy UTF-8, limited to 16 KiB | 4 | 1,439 |
 
 [`corpus/inventory.json`](corpus/inventory.json) binds every seed to its exact encoding,
 source fixture or generator, semantic coverage shape, and SHA-256 digest. For each target,
@@ -70,7 +72,7 @@ boundary. The unit fixture
 `formatting_refuses_source_size_before_reading_invalid_bytes_beyond_the_limit` cover the
 encoding error and its precedence against the source-byte limit. Pulling filesystem input
 loading into a lexer, parser, formatter, rollback, or phase-budget target would mix a
-different boundary into that target's invariant. The fixed seven-target matrix therefore
+different boundary into that target's invariant. The fixed target matrix therefore
 keeps this exact fixture coverage.
 
 Install the pinned driver and run one target through the evidence-producing wrapper:
@@ -89,7 +91,7 @@ python3 scripts/fuzz_matrix.py --target lexer --seconds-per-target 300
 A successful run exits with status zero and writes a passing
 `target/fuzz-matrix/execution.json`.
 
-Omit `--target` to run all seven targets. Reports, logs, staged inputs, AFL queues and
+Omit `--target` to run every target. Reports, logs, staged inputs, AFL queues and
 findings are written under `target/fuzz-matrix/`. The runner refuses output outside the
 repository's `target/` directory, replays every tracked corpus and regression input twice,
 and never changes a tracked seed. AFL receives those combined inputs. Before fuzzing,

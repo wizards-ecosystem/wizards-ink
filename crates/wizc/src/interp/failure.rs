@@ -88,6 +88,11 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
                 FailureSite::HostEntry => json!({ "kind": "host-entry" }),
             };
         }
+        FailureCause::ComponentTrap(fault) => {
+            value["component"] = json!(fault.component);
+            value["instance"] = json!(fault.instance);
+            value["code"] = json!(fault.code);
+        }
         FailureCause::Termination(code) => value["code"] = json!(code),
         FailureCause::Panic | FailureCause::Deadlock | FailureCause::Cancellation => {}
     }

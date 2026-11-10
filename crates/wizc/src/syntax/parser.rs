@@ -1,6 +1,7 @@
 mod controls;
 mod driver;
 mod expressions;
+mod foreign;
 mod functions;
 mod items;
 mod literals;
@@ -62,7 +63,7 @@ const REFUSED_WORDS: [(&str, &str, &str); 6] = [
     (
         "unsafe",
         "no-unsafe",
-        "Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128)",
+        "Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128, ADR-0195)",
     ),
 ];
 
@@ -86,7 +87,7 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
     ("fip", "`fip` is the inferred allocation badge, ADR-0032"),
     (
         "component",
-        "a `component` is the isolated foreign boundary, ADR-0026 and ADR-0128",
+        "a `component` is the isolated foreign boundary, declared as `component name from \"artifact.wasm\" { ... }` at the head of an item (ADR-0026, ADR-0128, ADR-0196)",
     ),
     (
         "shared",
@@ -98,7 +99,7 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
     ),
     (
         "extern",
-        "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128); a linked symbol is neither",
+        "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128, ADR-0195); a linked symbol is neither",
     ),
 ];
 

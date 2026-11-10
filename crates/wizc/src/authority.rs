@@ -10,7 +10,7 @@ use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
 /// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
-const FULL_AUTHORITY: &[&str] = &["unsafe", "ffi", "proc"];
+const FULL_AUTHORITY: &[&str] = &["proc"];
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Requirement {

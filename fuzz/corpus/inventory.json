@@ -72,6 +72,44 @@
         "shape": "record-copy-and-mutation-statement"
       }
     ],
+    "binding_contract": [
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
+          "fuzz/fuzz_targets/binding_contract.rs"
+        ],
+        "path": "callback-resource.wzi",
+        "sha256": "dd20fc40e9b2b60c1ad3e7f3ef8164801f8f2a74ae77276151ee301ae755295f",
+        "shape": "binding-callback-and-resource"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
+          "fuzz/fuzz_targets/binding_contract.rs"
+        ],
+        "path": "component-session.wzi",
+        "sha256": "cd6ae22671f0fbd302cf9e7431f961aa5bccafaa9fc96dacd5dd0152b4c4eb6a",
+        "shape": "component-resource-session"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
+          "fuzz/fuzz_targets/binding_contract.rs"
+        ],
+        "path": "refused-shapes.wzi",
+        "sha256": "13f0bf65b84ed32aa2d13d87aa820cc8930cc0fa3384c06afd6d75f292eac9d5",
+        "shape": "refused-vocabulary-and-shapes"
+      },
+      {
+        "encoding": "lossy-utf8-source",
+        "origins": [
+          "fuzz/fuzz_targets/binding_contract.rs"
+        ],
+        "path": "size-or-error.wzi",
+        "sha256": "542869afd6a418cb418b649a8d03114f7357caf1e771ebf854b0e5ead2729c96",
+        "shape": "binding-size-or-error"
+      }
+    ],
     "bytecode_validator": [
       {
         "encoding": "portable-image-v1",

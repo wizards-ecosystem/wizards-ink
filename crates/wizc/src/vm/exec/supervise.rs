@@ -189,6 +189,7 @@ impl Vm<'_> {
             .collect();
         let kind = match panic.cause {
             FailureCause::ResourceLimit(_) => 1,
+            FailureCause::ComponentTrap(_) => 2,
             _ => 0,
         };
         Value::Fault(Heap::new(Fault {
@@ -208,7 +209,7 @@ impl Vm<'_> {
 pub(super) fn is_contained(panic: &Panic) -> bool {
     matches!(
         panic.cause,
-        FailureCause::Panic | FailureCause::ResourceLimit(_)
+        FailureCause::Panic | FailureCause::ResourceLimit(_) | FailureCause::ComponentTrap(_)
     )
 }
 

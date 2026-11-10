@@ -526,14 +526,18 @@ impl Vm<'_> {
     pub(super) fn failure_pending(&self) -> bool {
         let task = self.task(self.current);
         let floor = self.cleanup_floor().min(task.open.len());
-        (task.cancelling && !self.cleanup_shielded())
-            || task.open[floor..]
-                .iter()
-                .any(|scope| self.scope(*scope).raises_failure())
+        self.dirty.is_empty()
+            && ((task.cancelling && !self.cleanup_shielded())
+                || task.open[floor..]
+                    .iter()
+                    .any(|scope| self.scope(*scope).raises_failure()))
     }
 
     /// The scope still running under a failed scope, whose raise waits until it ends.
     pub(super) fn awaited_failure_scope(&self) -> Option<usize> {
+        if !self.dirty.is_empty() {
+            return None;
+        }
         let open = &self.task(self.current).open;
         let floor = self.cleanup_floor().min(open.len());
         let failed = open[floor..]
@@ -548,6 +552,9 @@ impl Vm<'_> {
     /// A scope whose child failed raises at its owner's next checkpoint, so a task parked
     /// elsewhere learns of it.
     pub(super) fn pending_failure(&mut self, site: Site) -> Option<Box<Panic>> {
+        if !self.dirty.is_empty() {
+            return None;
+        }
         if std::mem::take(&mut self.task_mut(self.current).deadlocked) {
             return Some(self.deadlock(site));
         }

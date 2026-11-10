@@ -100,6 +100,20 @@ impl Projection<'_, '_> {
             self.meter().work(1)?;
             full_authority |= row.full_authority;
         }
+        let opaque = crate::foreign::evidence::EvidenceClass::OpaqueNative.name();
+        for declaration in program
+            .declarations
+            .iter()
+            .chain(&package.declarations)
+            .chain(&tests.declarations)
+        {
+            self.meter().work(1)?;
+            full_authority |= declaration
+                .callable
+                .evidence
+                .iter()
+                .any(|fact| fact.class == opaque);
+        }
         admit_aggregate_owner(self.meter())?;
         Ok(crate::authority::Manifest {
             program,
@@ -133,6 +147,7 @@ impl Projection<'_, '_> {
                 reserved,
                 forwards,
                 cleanup_forwards,
+                evidence,
                 row: _,
             } = self.function_facts(id)?;
             retire_aggregate_owner(meter)?;
@@ -149,6 +164,7 @@ impl Projection<'_, '_> {
                 reserved,
                 forwards,
                 cleanup_forwards,
+                evidence,
             };
             push_admitting_shell(meter, &mut rows, &mut rows_capacity, row)?;
         }

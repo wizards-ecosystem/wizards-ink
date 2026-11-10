@@ -357,6 +357,7 @@ impl<'program> Vm<'program> {
             const_frames: 0,
             saved_main: None,
             unwind: None,
+            dirty: Vec::new(),
             root_failure: None,
             terminating: false,
             termination_owner: None,

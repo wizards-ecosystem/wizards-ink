@@ -187,6 +187,9 @@ fn cause(failure: &Panic) -> Cause {
         FailureCause::Panic | FailureCause::Deadlock => Cause::Panic(failure.message.clone()),
         FailureCause::Cancellation => Cause::Cancellation,
         FailureCause::Termination(code) => Cause::Termination(*code),
+        FailureCause::ComponentTrap(_) => {
+            unreachable!("no oracle program instantiates a component")
+        }
         FailureCause::ResourceLimit(limit) => Cause::Depth {
             limit: limit.limit,
             attempted: limit.attempted,

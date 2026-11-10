@@ -3,6 +3,7 @@
 
 mod calls;
 mod channels;
+mod dirty;
 mod entry;
 mod frames;
 #[cfg(not(target_family = "wasm"))]
@@ -207,6 +208,8 @@ pub struct Vm<'program> {
     /// The logical locals an outermost resumed frame left behind.
     saved_main: Option<MainState>,
     unwind: Option<Unwind>,
+    /// The frame count under each live `[R-DIRTY]` entry, innermost last.
+    dirty: Vec<usize>,
     root_failure: Option<Box<Panic>>,
     terminating: bool,
     termination_owner: Option<usize>,
@@ -316,7 +319,7 @@ impl Vm<'_> {
         }
         if self.fuel == 0 {
             self.fuel = FUEL;
-            if self.const_frames == 0 {
+            if self.const_frames == 0 && self.dirty.is_empty() {
                 return self.scheduler_turn(Site { module, span });
             }
         }
@@ -815,7 +818,7 @@ impl Vm<'_> {
                     && frame.persistent_slots.is_none()
                     && self.current != 0
                     && self.task(self.current).cancelling
-                    && !self.cleanup_shielded()
+                    && !self.cancellation_held()
                 {
                     let (anchor, site) = (frame.observed_anchor, Site { module, span });
                     self.cancellation_checkpoint(site, anchor);

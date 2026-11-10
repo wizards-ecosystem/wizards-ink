@@ -141,6 +141,7 @@ meanings.
 | `origins` | Nominal authority origins and their capture provenance |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
+| `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `proved` |
 | `row` | For a value of function type, the rule its type's row follows where the type is written: forwarded in a bare parameter, authority-free elsewhere when bare, written, or inferred in a body; absent for a declared function |
 
 An empty `inferred` list with `unknown: true` does not establish authority freedom.
@@ -170,7 +171,9 @@ uses the same callable facts for each source-located declaration, alongside sepa
 inferred requirement sets for the entry, loaded public functions and test blocks. The
 serve and MCP `capabilities` operation returns that report for the program containing a
 `file`, and `wzi capabilities --json` prints the same structure, so every client reads
-`inferred` and `declared` as separate fields. Installed-package update auditing remains
+`inferred` and `declared` as separate fields. Each declaration also prints an `Evidence`
+line, `proved` unless it reaches foreign code, and `wzi capabilities --explain-evidence`
+prints what each class proves. Installed-package update auditing remains
 later work.
 
 The `suspend` fact describes possible suspension, not a measured wait. A task may yield

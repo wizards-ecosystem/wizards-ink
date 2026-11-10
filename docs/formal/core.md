@@ -118,13 +118,14 @@ ordinary parameters remain by-value. This distinction is
 `[G-SUMMARY]` A summary is the ADR-0080 tuple:
 
 ```text
-S = (A, O, P, Q, H, U)
+S = (A, O, P, Q, H, E, U)
 
 A : finite set of nominal authority ids
 O : finite set of (authority id, ambient | captured | supplied | retained)
 P : finite set of forwarded callable/capability parameter positions
 Q : finite set of type-parameter positions whose cleanup may run
 H : subset of {state, suspend, nondeterministic, terminate, nonportable}
+E : finite set of (component-enforced | trusted-native | opaque-native, foreign id)
 U : Boolean unknown/top bit
 ```
 
@@ -136,6 +137,15 @@ to `supplied`. A `retained` origin records authority held by a function value th
 stores, returns or passes into a position whose row admits it; it is not in `A`, and
 calling the function does not exercise it. The source `uses` projection is canonical
 `(A, P, Q)` authority only. Behavior facets and `U` never disappear under projection.
+
+`[G-EVIDENCE]` `E` is the evidence set of ADR-0197. A foreign function or component export
+contributes one entry naming its class and itself; a call, an interface-bound call, a stored
+callable and a generic instantiation join the callee's `E` into the caller's by union, so no
+operation removes an entry. A function that creates a function value, and places it in a field,
+a result or an argument, holds the value's `E`; a call that meets a bound with a conformance joins the `E` of that
+conformance's implementations. `proved` is `E = {}`, the headline class of a summary is the
+greatest class in `E` under `proved < component-enforced < trusted-native < opaque-native`, and
+`E` grants nothing: it is not in `A`, and `top(S)` ignores it.
 
 ### 1.3 Places, values, patterns, and terms
 
@@ -232,9 +242,10 @@ r ::= value(v) | return(v) | break | continue
     | resource-limit(budget, limit, attempted, task, site, callee, stack, suppressed*)
     | cancel(site, suppressed*)
     | terminate(code, site, suppressed*)
+    | component-trap(component, instance, code, message, site, stack, suppressed*)
 ```
 
-`resource-limit` and `terminate` are distinct from panic and cancellation. A suppressed
+`resource-limit`, `component-trap` and `terminate` are distinct from panic and cancellation. A suppressed
 reason retains its own kind and site. For guest depth, `budget = "guest-call-depth"`,
 `limit` is `u32`, and `attempted` is `u64`. `task` and `callee` are logical identities;
 `site` is a source site or an explicitly unavailable host-entry site. Stack and spawn
@@ -493,6 +504,26 @@ not a value. A requirement call `r(e0, e*)` where `e0 : alpha` and `(alpha : i<s
 `Gamma` has `r`'s signature with `Self := alpha` and `i`'s parameters `:= sigma*`; its
 summary is `r`'s ceiling as supplied authority with every behavior facet, because the
 implementation it reaches is chosen by the caller's type argument.
+
+`[S-BINDING]` A `binding` item `b` is well formed when its header has exactly one each of
+`abi c`, `trust` in {trusted-native, opaque-native}, `affinity` in {any, loader}, `twin` and
+`error`, and each `resource R cleanup "symbol"` names a distinct `R`. Each of its functions
+`f` has exactly one each of `symbol`, `returns` in {value, status, size-or-error, handle,
+nullable-handle}, `blocking` in {none, bounded, unbounded}, `callbacks`, `reentrancy none`
+and `cleanup`, and its signature agrees with `returns`. The C arguments of `f` number at most
+eight, at most two of them floating: a scalar and a `read String` or resource are one, a
+`read Bytes` or `inout Bytes` is two, a callback is two, its thunk and then its context. `inout`
+appears only on `Bytes`. A function parameter is a callback only when `callbacks p via n abort
+a` names it, once, and then `n` is the index of its context; its own parameters and result are
+scalars or nothing. Every `uses` row names declared effects. A refusal is `unsupported-boundary`
+with the reason `shape`, `aggregate-by-value` or `callback-context`, or a named clause
+error. `b` introduces no value, type or effect.
+
+`[S-COMPONENT]` A `component` item is well formed when it has exactly one `world` of the form
+`package:namespace/world`, distinct member names, and signatures whose types are numbers,
+`Bool`, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and its own resources. A
+function type in a signature is `unsupported-boundary` with the reason `import-kind`, and any
+other type is the reason `shape`. The item introduces no value, type or effect.
 
 ### 2.3 Total auxiliary functions
 
@@ -1056,10 +1087,11 @@ the scope is left under `[R-SCOPE]`.
 
 `[R-DOMAIN-FAIL]` The failure `[R-CHILD-FAIL]` stores in a domain scope is not raised at
 the owner. Once the child has retired, with the shielded unwind of `[R-UNWIND]` complete
-and every scope the child opened retired, the owner inspects the stored primary. A panic
-or a resource-limit applies `[R-RESTART]`; when no restart remains, the owner leaves the
-domain under `[R-SCOPE]` and the expression has the value `Err(fault)`. The fault holds the
-primary's kind (`Panic` or `ResourceLimit`), message, site and rendered report, the
+and every scope the child opened retired, the owner inspects the stored primary. A panic,
+a resource-limit or a component trap applies `[R-RESTART]`; when no restart remains, the
+owner leaves the domain under `[R-SCOPE]` and the expression has the value `Err(fault)`.
+The fault holds the primary's kind (`Panic`, `ResourceLimit` or `ComponentTrap`), message,
+site and rendered report, the
 incarnation and restart count, the failures suppressed on the primary as faults, and the
 retained primary as `chain`; `propagate` raises that primary again with the `supervise`
 site pushed on its stack. The failed stack is never resumed and no value of the failed
@@ -1076,6 +1108,16 @@ again. The scope is quiescent when the next child starts, so incarnations never 
 and nothing the previous incarnation performed is replayed. With the count equal to `n`,
 `[R-DOMAIN-FAIL]` returns the last incarnation's fault. There is no clock, window or
 backoff.
+
+`[R-DIRTY]` A foreign call holding task `t` may enter a callable `g` whose summary has no
+`suspend` and no `U`. The entry runs `g` to completion as ordinary `[R-CALL]` steps of `t`,
+under `t`'s guest-call count, with no scheduling decision, no `cancel` delivered at a
+checkpoint, and no suspension. If `g` ends with `value(v)` the entry yields `v`. If it ends
+with a panic or a resource limit `r`, the entry yields `r` to the foreign call, which returns
+its declared abort value to foreign code and raises `r` at its own call site on return; no
+unwind crosses the foreign frame. A deadlock or an outer scope's failure is not delivered
+inside the entry, and a `g` that tries to park ends the entry with a panic. A cancellation requested before or during the entry is
+still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
 ### 6.3 Channels
 

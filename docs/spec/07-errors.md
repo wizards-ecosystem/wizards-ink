@@ -277,8 +277,7 @@ quiet. Cleanup failures during that unwind are suppressed on the fault. The code
 holds the `Fault` is the supervisor, outside the failed stack; it cannot catch or resume
 anything inside it.
 
-`supervise` contains a panic and a resource limit, and a component trap when components
-exist. It does not contain cancellation, process termination, a deadlock, a capability
+`supervise` contains a panic and a resource limit, and a component trap. It does not contain cancellation, process termination, a deadlock, a capability
 denial or a native crash. Cancellation delivered to the supervisor reaches the body as it
 reaches a sibling, and the expression yields no value. `supervise` is not an effect, and
 the body's effects count against the enclosing function as a `scope` body's do.

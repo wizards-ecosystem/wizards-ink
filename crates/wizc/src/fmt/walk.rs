@@ -53,6 +53,8 @@ pub(super) enum Emit {
     /// One payload entry of a variant: a type, or a labeled field.
     Payload,
     Requirement,
+    /// One line of a foreign declaration: a clause, a member or a member's clause.
+    Foreign,
 }
 
 #[derive(Clone, Copy)]
@@ -250,6 +252,10 @@ impl<'builder> Builder<'builder> {
             Emit::Type | Emit::Payload => self.emit_type(node),
             Emit::Requirement => {
                 let doc = self.fn_item(node)?;
+                self.complete(doc)
+            }
+            Emit::Foreign => {
+                let doc = self.foreign_line(node)?;
                 self.complete(doc)
             }
         }

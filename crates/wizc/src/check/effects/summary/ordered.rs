@@ -9,6 +9,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
 use super::CaptureOrigin;
+use crate::foreign::evidence::EvidenceEntry;
 
 macro_rules! controlled {
     ($ty:ty, $compare:ident) => {
@@ -272,6 +273,8 @@ controlled!(u32, scalar_compare);
 controlled!(FnId, scalar_compare);
 
 controlled!(CaptureOrigin, origin_compare);
+
+controlled!(EvidenceEntry, scalar_compare);
 
 pub(super) fn scalar_compare<M: Materializer, T: Ord>(
     meter: &M,

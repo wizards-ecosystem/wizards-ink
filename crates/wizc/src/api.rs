@@ -763,6 +763,8 @@ pub struct FnEffects {
     pub forwards: Vec<String>,
     /// Type parameters whose structural cleanup this function may run.
     pub cleanup_forwards: Vec<String>,
+    /// The foreign reaches of the function ([ADR-0197]); empty means `proved`.
+    pub evidence: Vec<EvidenceFact>,
 }
 
 /// Checked callable facts; incomplete inference is a known lower bound.
@@ -776,9 +778,17 @@ pub struct CallableFacts {
     pub reserved: Vec<String>,
     pub forwards: Vec<String>,
     pub cleanup_forwards: Vec<String>,
+    /// The foreign reaches of the callable ([ADR-0197]); empty means `proved`.
+    pub evidence: Vec<EvidenceFact>,
     /// What a function-typed value's row says a call may exercise; absent for a declared function.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct EvidenceFact {
+    pub class: String,
+    pub via: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]

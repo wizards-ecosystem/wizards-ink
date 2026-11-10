@@ -67,7 +67,11 @@ pub(super) fn authority_transition(
     ExitCode::SUCCESS
 }
 
-pub(super) fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
+pub(super) fn capabilities(file: Option<&Path>, json: bool, explain_evidence: bool) -> ExitCode {
+    if explain_evidence {
+        println!("{}", wizc::foreign::evidence::explain());
+        return ExitCode::SUCCESS;
+    }
     let request = CompilerRequest::new(CompilerProfile::default());
     let session = match open_session_with_request(&request, file) {
         Ok(session) => session,
@@ -297,6 +301,7 @@ fn render_manifest_category(
             &facts.reserved,
         )?;
         render_manifest_row(request, output, CAPABILITY_ROW, "Behavior", &facts.behavior)?;
+        render_evidence(request, output, &facts.evidence)?;
         for origin in &facts.origins {
             request.work(1)?;
             output.push_format(format_args!(
@@ -446,6 +451,28 @@ fn render_transition_comparisons(
         }
     }
     Ok(())
+}
+
+fn render_evidence(
+    request: &CompilerRequest,
+    output: &mut CompilerAnswer<'_>,
+    evidence: &[wizc::api::EvidenceFact],
+) -> Result<(), CompilerError> {
+    output.push_str("      Evidence: ")?;
+    if evidence.is_empty() {
+        output.push_str("proved")?;
+    }
+    for (index, fact) in evidence.iter().enumerate() {
+        request.work(1)?;
+        if index > 0 {
+            output.push_str(", ")?;
+        }
+        output.push_format(format_args!("{} ({})", fact.class, fact.via))?;
+    }
+    output.push_str(
+        "
+",
+    )
 }
 
 fn render_manifest_row(

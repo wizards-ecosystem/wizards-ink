@@ -688,6 +688,7 @@ impl Repl {
                 },
                 crate::ast::Item::Test(_)
                 | crate::ast::Item::Effect(_)
+                | crate::ast::Item::Foreign(_)
                 | crate::ast::Item::Conform(_) => continue,
             };
             if (name.span.start as usize) < kept_end

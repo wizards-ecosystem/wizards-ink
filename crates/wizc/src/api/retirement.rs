@@ -11,8 +11,8 @@ use crate::project::{FormatSource, FormatSourceFile, LoadError, charge_path_reti
 
 use super::rename::retire_workspace_change;
 use super::{
-    CallableFacts, CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext,
-    Hover, Location, RenameFailure, Symbol, WorkspaceChange,
+    CallableFacts, CaptureOrigin, Definition, EvidenceFact, FileDiagnostic, Fit, FnEffects, HoleAt,
+    HoleContext, Hover, Location, RenameFailure, Symbol, WorkspaceChange,
 };
 
 /// Controlled retirement for compiler-owned query values before publication.
@@ -463,6 +463,12 @@ pub(super) fn retire_callable(
     retire_text_collection(budget, &facts.reserved)?;
     retire_text_collection(budget, &facts.forwards)?;
     retire_text_collection(budget, &facts.cleanup_forwards)?;
+    retire_collection(
+        budget,
+        facts.evidence.iter(),
+        !facts.evidence.is_empty(),
+        retire_evidence,
+    )?;
     if let Some(row) = &facts.row {
         retire_text(budget, row)?;
     }
@@ -507,6 +513,15 @@ fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), Compil
     retire_collection(budget, positions.iter(), !positions.is_empty(), |_, _| {
         Ok(())
     })
+}
+
+pub(super) fn retire_evidence(
+    budget: &dyn Budget,
+    fact: &EvidenceFact,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &fact.class)?;
+    retire_text(budget, &fact.via)
 }
 
 fn retire_capture_origin(budget: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
@@ -561,6 +576,12 @@ fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), Com
     retire_text_collection(budget, &effects.reserved)?;
     retire_text_collection(budget, &effects.forwards)?;
     retire_text_collection(budget, &effects.cleanup_forwards)?;
+    retire_collection(
+        budget,
+        effects.evidence.iter(),
+        !effects.evidence.is_empty(),
+        retire_evidence,
+    )?;
     budget.poll()
 }
 

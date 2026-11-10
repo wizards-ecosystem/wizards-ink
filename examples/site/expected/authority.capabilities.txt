@@ -8,6 +8,7 @@ running it can:
       Declared authority: fs.read, io
       Reserved headroom: none
       Behavior: nonportable, state
+      Evidence: proved
       Origin: std.fs.read (ambient)
       Origin: std.io (ambient)
       Forwards: none
@@ -22,6 +23,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.map at <prelude>:14:8 [433..436]
@@ -29,6 +31,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: f
       Cleanup forwards: U
     <prelude>.filter at <prelude>:22:8 [584..590]
@@ -36,6 +39,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: keep
       Cleanup forwards: none
     <prelude>.count at <prelude>:32:8 [764..769]
@@ -43,6 +47,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: counted
       Cleanup forwards: none
     <prelude>.all at <prelude>:42:8 [938..941]
@@ -50,6 +55,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: holds
       Cleanup forwards: none
     <prelude>.any at <prelude>:51:8 [1091..1094]
@@ -57,6 +63,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: holds
       Cleanup forwards: none
     <prelude>.sum at <prelude>:60:8 [1243..1246]
@@ -64,6 +71,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.last at <prelude>:68:8 [1352..1356]
@@ -71,6 +79,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.reversed at <prelude>:72:8 [1416..1424]
@@ -78,6 +87,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.to_set at <prelude>:82:8 [1584..1590]
@@ -85,6 +95,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.map at <prelude>:90:8 [1709..1712]
@@ -92,6 +103,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: f
       Cleanup forwards: T
     <prelude>.sort_by_key at <prelude>:97:8 [1848..1859]
@@ -99,6 +111,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: key
       Cleanup forwards: none
     <prelude>.inner at <prelude>:113:8 [2227..2232]
@@ -106,6 +119,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.filled at <prelude>:119:8 [2326..2332]
@@ -113,6 +127,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.insert_if_absent at <prelude>:127:8 [2467..2483]
@@ -120,6 +135,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
     <prelude>.pop_front_while at <prelude>:133:8 [2623..2638]
@@ -127,6 +143,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: removed
       Cleanup forwards: none
     <prelude>.pop_back_while at <prelude>:142:8 [2842..2856]
@@ -134,6 +151,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: removed
       Cleanup forwards: none
     <prelude>.restart at <prelude>:167:8 [3509..3516]
@@ -154,6 +172,7 @@ running its tests can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: nonportable, state
+      Evidence: proved
       Origin: std.fs.read (ambient)
       Forwards: none
       Cleanup forwards: none

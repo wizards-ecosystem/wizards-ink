@@ -17,6 +17,16 @@ pub enum NodeKind {
     ConformItem,
     /// The conforming type in a `conform` header: a path and its own parameters.
     ConformTarget,
+    /// `binding name from "library" { ... }` or `component name from "artifact" { ... }`.
+    ForeignItem,
+    /// A function, import or resource a foreign declaration lists.
+    ForeignMember,
+    /// One line of a foreign declaration: a closed word, then its words and strings.
+    ForeignClause,
+    /// A clause line under a binding function: the function's, not the binding's.
+    MemberClause,
+    /// A run of touching tokens in a clause: `size-or-error`, `a.b`, `-1`.
+    ClauseWord,
 
     GenericParamList,
     GenericParam,

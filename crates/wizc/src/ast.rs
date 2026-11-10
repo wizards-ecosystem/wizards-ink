@@ -265,6 +265,63 @@ pub enum Item {
     Effect(EffectDef),
     Interface(InterfaceDef),
     Conform(ConformDef),
+    Foreign(ForeignDef),
+}
+
+/// `binding name from "library" { ... }` or `component name from "artifact" { ... }`: one contract, written clause by clause ([ADR-0195], [ADR-0196]).
+#[derive(Clone, Debug)]
+pub struct ForeignDef {
+    pub docs: String,
+    pub kind: ForeignKind,
+    pub name: Name,
+    /// The library or artifact, a plain string.
+    pub origin: Name,
+    pub clauses: Vec<ForeignClause>,
+    pub members: Vec<ForeignMember>,
+    pub public: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ForeignKind {
+    Binding,
+    Component,
+}
+
+/// One line: a word, then words and strings. The vocabulary of each word is the contract's, not the grammar's.
+#[derive(Clone, Debug)]
+pub struct ForeignClause {
+    pub key: Name,
+    pub words: Vec<ClauseWord>,
+    pub span: Span,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ClauseWord {
+    pub text: String,
+    /// Written as a string, not as a word.
+    pub string: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemberKind {
+    Fn,
+    Import,
+    Resource,
+}
+
+/// A function, an import or a resource of a foreign declaration. A binding function keeps its clauses; a component resource keeps its methods.
+#[derive(Clone, Debug)]
+pub struct ForeignMember {
+    pub kind: MemberKind,
+    pub name: Name,
+    pub params: Vec<Param>,
+    pub return_type: Option<TypeId>,
+    pub uses: Option<UsesClause>,
+    pub clauses: Vec<ForeignClause>,
+    pub methods: Vec<Self>,
+    pub span: Span,
 }
 
 /// `interface Name<Params> { fn requirement(...) }` ([ADR-0133]).

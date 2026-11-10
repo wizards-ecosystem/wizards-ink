@@ -224,6 +224,17 @@ impl World {
                 }
                 ast::Item::Test(def) => stage_test(meter, module_id, def, &mut staged)?,
                 ast::Item::Import(_) => {}
+                ast::Item::Foreign(def) => {
+                    meter.work(foreign_work(def))?;
+                    for finding in crate::foreign::contract::validate(def, module) {
+                        meter.staged_diagnostic(
+                            staged_diagnostics,
+                            finding.code,
+                            finding.span,
+                            format_args!("{}", finding.message),
+                        )?;
+                    }
+                }
                 ast::Item::Interface(def) => {
                     self.stage_interface(
                         meter,
@@ -643,6 +654,15 @@ impl World {
         let staged = meter.diagnostic_staging()?;
         self.register_module_with(&meter, name, module, diagnostics, storage, staged)
     }
+}
+
+fn foreign_work(def: &ast::ForeignDef) -> usize {
+    fn size(member: &ast::ForeignMember) -> usize {
+        1 + member.params.len()
+            + member.clauses.len()
+            + member.methods.iter().map(size).sum::<usize>()
+    }
+    8 * (1 + def.clauses.len() + def.members.iter().map(size).sum::<usize>())
 }
 
 fn declare_effect<M: DeclarationPolicy>(

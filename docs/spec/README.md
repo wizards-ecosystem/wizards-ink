@@ -1,6 +1,6 @@
 # Wizzy language specification
 
-These thirteen chapters define Wizzy's syntax and semantics under the accepted
+These chapters define Wizzy's syntax and semantics under the accepted
 [decision records](../decisions/). Consult [STATUS.md](../../STATUS.md) for what is
 implemented and the [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md), frozen at the
 evidence tag, for evidence by decision through ADR-0173.
@@ -20,6 +20,7 @@ evidence tag, for evidence by decision through ADR-0173.
 | [11. Concurrency](11-concurrency.md) | `spawn`, `scope` and `supervise`, `Task<T>`, `Channel<T>`, cancellation, preemption |
 | [12. Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13. Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
+| [15. Foreign boundaries](15-foreign-boundaries.md) | `binding` and `component` declarations, their closed vocabularies, evidence classes, the dirty entry |
 
 The generated [prelude and primitive inventory](prelude-inventory.md) lists every standard
 name with its signature, authority and behavior.

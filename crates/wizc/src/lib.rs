@@ -17,6 +17,7 @@ pub mod docgen;
 pub mod execution;
 pub mod explain;
 pub mod fmt;
+pub mod foreign;
 pub mod interp;
 pub mod inventory;
 pub mod lower;

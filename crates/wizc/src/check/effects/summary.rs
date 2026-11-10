@@ -1,6 +1,8 @@
+mod evidence;
 mod facets;
 mod ordered;
 
+pub use evidence::EvidenceSet;
 pub(in crate::check) use ordered::OrderedSet;
 
 use crate::check::definitions::rebind::Rebinding;
@@ -67,6 +69,8 @@ pub struct FnEffects {
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,
     pub facets: FacetSet,
+    /// The foreign reaches of the callable, joined by union through every call; empty is `proved`.
+    pub evidence: EvidenceSet,
     pub unknown: bool,
 }
 
@@ -104,6 +108,10 @@ impl FnEffects {
             budget.work(1)?;
             rebound.facets.insert_in(budget, *facet)?;
         }
+        for entry in &self.evidence {
+            budget.work(1)?;
+            rebound.evidence.insert_in(budget, *entry)?;
+        }
         budget.work(1)?;
         rebound.unknown = self.unknown;
         budget.poll()?;
@@ -128,6 +136,15 @@ impl FnEffects {
         other: &Self,
     ) -> Result<bool, CompilerError> {
         self.absorb_with(&Controlled(budget), other, true)
+    }
+
+    pub(super) fn absorb_evidence_in(
+        &mut self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        self.evidence
+            .extend_with(&Controlled(budget), &other.evidence)
     }
 
     pub(super) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
@@ -156,6 +173,7 @@ impl FnEffects {
         let params = OrderedSet::new_with(meter)?;
         let cleanup_params = OrderedSet::new_with(meter)?;
         let facets = FacetSet::new_with(meter)?;
+        let evidence = EvidenceSet::default();
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
@@ -165,6 +183,7 @@ impl FnEffects {
             params,
             cleanup_params,
             facets,
+            evidence,
             unknown: false,
         })
     }
@@ -194,6 +213,7 @@ impl FnEffects {
                     .extend_with(meter, &other.cleanup_params, scalar_compare)?;
         }
         changed |= self.facets.extend_with(meter, &other.facets)?;
+        changed |= self.evidence.extend_with(meter, &other.evidence)?;
         meter.work(1)?;
         if !self.unknown && other.unknown {
             meter.work(2)?;
@@ -220,7 +240,8 @@ impl FnEffects {
             && self
                 .cleanup_params
                 .equal_with(meter, &other.cleanup_params, scalar_compare)?
-            && self.facets.equal_with(meter, &other.facets)?;
+            && self.facets.equal_with(meter, &other.facets)?
+            && self.evidence.equal_with(meter, &other.evidence)?;
         if !equal {
             meter.poll()?;
             return Ok(false);
@@ -241,6 +262,7 @@ impl FnEffects {
         work = meter.add(work, self.params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.cleanup_params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.facets.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.evidence.retirement_work_with(meter)?)?;
         meter.poll()?;
         Ok(work)
     }
@@ -267,6 +289,7 @@ impl FnEffects {
         let params = self.params.copy_with(meter)?;
         let cleanup_params = self.cleanup_params.copy_with(meter)?;
         let facets = self.facets.copy_with(meter)?;
+        let evidence = self.evidence.copy_with(meter)?;
         meter.work(1)?;
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
@@ -276,6 +299,7 @@ impl FnEffects {
             params,
             cleanup_params,
             facets,
+            evidence,
             unknown: self.unknown,
         })
     }
@@ -299,7 +323,7 @@ impl FnEffects {
         }
         if !authority_only {
             meter.work(1)?;
-            if !self.facets.is_empty() {
+            if !self.facets.is_empty() || !self.evidence.is_empty() {
                 meter.poll()?;
                 return Ok(false);
             }

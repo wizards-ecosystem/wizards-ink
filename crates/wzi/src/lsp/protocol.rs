@@ -141,6 +141,12 @@ impl fmt::Display for CallableText<'_> {
             formatter.write_str("\n\n")?;
             text_row(formatter, "Cleanup forwards", &facts.cleanup_forwards)?;
         }
+        if !facts.evidence.is_empty() {
+            formatter.write_str("\n\nEvidence:")?;
+            for fact in &facts.evidence {
+                write!(formatter, "\n{} ({})", fact.class, fact.via)?;
+            }
+        }
         formatter.write_str("\n\n")?;
         formatter.write_str(crate::queries::SUSPENSION_NOTE)
     }

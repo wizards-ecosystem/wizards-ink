@@ -25,6 +25,7 @@ surface_map!(item_key, Item, ITEM_KEYS, {
     Item::Effect(..) => "item.effect",
     Item::Interface(..) => "item.interface",
     Item::Conform(..) => "item.conformance",
+    Item::Foreign(..) => "item.foreign",
 });
 
 surface_map!(expr_key, ExprKind, EXPR_KEYS, {

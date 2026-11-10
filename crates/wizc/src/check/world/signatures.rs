@@ -252,6 +252,9 @@ impl World {
                     )?;
                     drafts.conformances.push(update);
                 }
+                ast::Item::Foreign(def) => {
+                    self.check_foreign_uses(meter, module_id, &def.members, output.diagnostics)?;
+                }
                 ast::Item::Import(_) | ast::Item::Effect(_) | ast::Item::Test(_) => {}
             }
         }

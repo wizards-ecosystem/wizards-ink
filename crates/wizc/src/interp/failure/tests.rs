@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::check::types::ModuleId;
-use crate::execution::{CallableIdentity, ResourceLimit, TaskKey};
+use crate::execution::{CallableIdentity, ComponentFault, ResourceLimit, TaskKey};
 
 fn failure(cause: FailureCause) -> Panic {
     Panic {
@@ -105,4 +105,28 @@ fn host_entry_projection_never_invents_a_source_caller() {
         Vec::new(),
     );
     assert_eq!(root.to_json()["site"], json!({ "kind": "host-entry" }));
+}
+
+#[test]
+fn a_component_trap_travels_the_carrier_with_its_payload() {
+    let fault = ComponentFault {
+        component: "formatter".to_string(),
+        instance: 3,
+        code: "unreachable".to_string(),
+        message: "wasm trap: wasm `unreachable` instruction executed".to_string(),
+    };
+    let mut root = failure(FailureCause::ComponentTrap(fault.clone()));
+    root.suppressed.push(failure(FailureCause::Cancellation));
+    let value = root.to_json();
+    assert_eq!(value["kind"], "component-trap");
+    assert_eq!(value["component"], "formatter");
+    assert_eq!(value["instance"], 3);
+    assert_eq!(value["code"], "unreachable");
+    assert_eq!(value["suppressed"][0]["kind"], "cancellation");
+    assert_eq!(
+        fault.to_string(),
+        "component trap: formatter (instance 3) trapped with unreachable: wasm trap: wasm `unreachable` instruction executed"
+    );
+    assert_ne!(root, failure(FailureCause::Panic));
+    assert!(!root.cause.is_cancellation() && root.cause.termination().is_none());
 }

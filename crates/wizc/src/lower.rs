@@ -260,6 +260,8 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
             N::EffectItem => token.kind == T::Effect,
             N::InterfaceItem => token.kind == T::Interface,
             N::ConformItem => token.kind == T::Conform,
+            N::ForeignItem => matches!(token.kind, T::Ident | T::Reserved),
+            N::ForeignMember => matches!(token.kind, T::Fn | T::Import | T::Resource),
             _ => false,
         })
     }
