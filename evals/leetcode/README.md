@@ -110,7 +110,7 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 ## Retained evidence
 
 The current result is the requalification at `adc0c92f`: all 131 present programs pass on the VM,
-and [qualification.json](qualification.json) qualifies 130 of the 150 tasks. LC271 passes but
+and [qualification.json](qualification.json) qualifies 128 of the 150 tasks, having dropped LC10 and LC238 until their changed sources are requalified. LC271 passes but
 stays unqualified, because its statement is premium-only. Every comparison family ran its full
 original-domain population on the VM, Python, Go and Rust against an independent oracle, with
 allocation observers and one warmup and three timed samples, on one Linux machine. Since

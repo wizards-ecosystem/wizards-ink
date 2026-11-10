@@ -206,7 +206,7 @@
     },
     "builtins": {
       "name": "support.function.builtin.wzi",
-      "match": "\\b(?:print|panic|assert|channel|send|receive|close|exit|code_point|character|checked_abs|checked_add|checked_sub|checked_mul|checked_div|checked_int|checked_rem|checked_neg|checked_shl|checked_shr|checked_sqrt)\\b"
+      "match": "\\b(?:print|panic|assert|channel|send|receive|close|exit|code_point|character|checked_abs|checked_add|checked_sub|checked_mul|checked_div|checked_int|checked_rem|checked_neg|checked_pow|checked_shl|checked_shr|checked_sqrt)\\b"
     },
     "calls": {
       "name": "entity.name.function.call.wzi",

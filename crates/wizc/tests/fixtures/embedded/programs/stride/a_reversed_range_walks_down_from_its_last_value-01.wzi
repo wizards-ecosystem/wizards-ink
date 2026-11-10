@@ -14,6 +14,28 @@ fn count(window: Stride) -> Int {
     total
 }
 
+fn literal(first: Int, last: Int) -> String {
+    var seen = ""
+    for i in (first..last).reversed() {
+        seen = "{seen}{i} "
+    }
+    for i in (first..=last).reversed() {
+        seen = "{seen}{i} "
+    }
+    seen
+}
+
+fn literal_total(first: Int, last: Int) -> Int {
+    var total = 0
+    for i in (first..last).reversed() {
+        total = total * 10 + i
+    }
+    for i in (first..=last).reversed() {
+        total = total * 10 + i
+    }
+    total
+}
+
 fn main() uses io {
     let maximum = 9223372036854775807
     let minimum = -maximum - 1
@@ -24,6 +46,7 @@ fn main() uses io {
     print("[{walk((5..2).reversed())}]")
     print("[{walk((5..=2).reversed())}]")
     print("[{walk(((maximum - 2)..=maximum).reversed())}]")
+    print("[{walk(((maximum - 2)..maximum).reversed())}]")
     print("[{walk((minimum..(minimum + 3)).reversed())}]")
     print("[{walk((minimum..=(minimum + 1)).reversed())}]")
     print("[{walk((minimum..minimum).reversed())}]")
@@ -32,6 +55,12 @@ fn main() uses io {
     print(
         "{count(((maximum - 2)..=maximum).reversed())} {count((minimum..=(minimum + 1)).reversed())} {count((minimum..minimum).reversed())} {count((maximum..=maximum).reversed())}",
     )
+
+    print(
+        "[{literal(1, 4)}] [{literal(maximum - 2, maximum)}] [{literal(minimum, minimum)}] [{literal(5, 2)}]",
+    )
+
+    print("{literal_total(1, 4)} {literal_total(5, 2)} {literal_total(maximum, maximum)}")
 
     let stored = (0..4).reversed()
     var twice = 0

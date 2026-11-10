@@ -885,9 +885,17 @@ impl dyn Host + '_ {
         span: Span,
     ) -> Result<Value, Box<Panic>> {
         let left = args[0].as_integer().expect("an integer argument");
+        if op == IntOp::Pow && args.int(1) < 0 {
+            let exponent = args.int(1);
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("pow exponent {exponent} is negative"),
+            ));
+        }
         let (right, count) = match op {
             IntOp::Neg | IntOp::Abs => (None, None),
-            IntOp::Shl | IntOp::Shr => (None, Some(args.int(1))),
+            IntOp::Shl | IntOp::Shr | IntOp::Pow => (None, Some(args.int(1))),
             _ => (
                 Some(args[1].as_integer().expect("an integer argument")),
                 None,

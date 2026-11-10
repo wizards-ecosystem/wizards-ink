@@ -248,6 +248,7 @@ pub enum IntOp {
     Abs,
     Shl,
     Shr,
+    Pow,
 }
 
 impl IntOp {
@@ -263,18 +264,21 @@ impl IntOp {
             (Family::Checked, Self::Abs) => "checked_abs",
             (Family::Checked, Self::Shl) => "checked_shl",
             (Family::Checked, Self::Shr) => "checked_shr",
+            (Family::Checked, Self::Pow) => "checked_pow",
             (Family::Wrapping, Self::Add) => "wrapping_add",
             (Family::Wrapping, Self::Sub) => "wrapping_sub",
             (Family::Wrapping, Self::Mul) => "wrapping_mul",
             (Family::Wrapping, Self::Div) => "wrapping_div",
             (Family::Wrapping, Self::Neg) => "wrapping_neg",
             (Family::Wrapping, Self::Abs) => "wrapping_abs",
+            (Family::Wrapping, Self::Pow) => "wrapping_pow",
             (Family::Saturating, Self::Add) => "saturating_add",
             (Family::Saturating, Self::Sub) => "saturating_sub",
             (Family::Saturating, Self::Mul) => "saturating_mul",
             (Family::Saturating, Self::Div) => "saturating_div",
             (Family::Saturating, Self::Neg) => "saturating_neg",
             (Family::Saturating, Self::Abs) => "saturating_abs",
+            (Family::Saturating, Self::Pow) => "saturating_pow",
             (Family::Wrapping | Family::Saturating, Self::Rem | Self::Shl | Self::Shr) => {
                 unreachable!("a remainder or shift cannot overflow its domain")
             }
@@ -288,6 +292,7 @@ impl IntOp {
             Self::Rem | Self::Shl | Self::Shr => family == Family::Checked,
             Self::Div => family == Family::Checked || kind.is_signed(),
             Self::Neg | Self::Abs => kind.is_signed(),
+            Self::Pow => kind == IntKind::I64,
         }
     }
 
@@ -300,6 +305,7 @@ impl IntOp {
         count: Option<i64>,
     ) -> Result<Option<FixedInt>, IntFault> {
         let right = || right.expect("a binary operation's right operand");
+        let exponent = || u64::try_from(count.expect("an exponent")).expect("a checked exponent");
         Ok(match (family, self) {
             (Family::Checked, Self::Add) => left.checked_add(right()),
             (Family::Checked, Self::Sub) => left.checked_sub(right()),
@@ -310,18 +316,21 @@ impl IntOp {
             (Family::Checked, Self::Abs) => left.checked_abs(),
             (Family::Checked, Self::Shl) => left.shift_left(count.expect("a shift count")),
             (Family::Checked, Self::Shr) => left.shift_right(count.expect("a shift count")),
+            (Family::Checked, Self::Pow) => left.checked_pow(exponent()),
             (Family::Wrapping, Self::Add) => Some(left.wrapping_add(right())),
             (Family::Wrapping, Self::Sub) => Some(left.wrapping_sub(right())),
             (Family::Wrapping, Self::Mul) => Some(left.wrapping_mul(right())),
             (Family::Wrapping, Self::Div) => Some(left.wrapping_div(right())?),
             (Family::Wrapping, Self::Neg) => Some(left.wrapping_neg()),
             (Family::Wrapping, Self::Abs) => Some(left.wrapping_abs()),
+            (Family::Wrapping, Self::Pow) => Some(left.wrapping_pow(exponent())),
             (Family::Saturating, Self::Add) => Some(left.saturating_add(right())),
             (Family::Saturating, Self::Sub) => Some(left.saturating_sub(right())),
             (Family::Saturating, Self::Mul) => Some(left.saturating_mul(right())),
             (Family::Saturating, Self::Div) => Some(left.saturating_div(right())?),
             (Family::Saturating, Self::Neg) => Some(left.saturating_neg()),
             (Family::Saturating, Self::Abs) => Some(left.saturating_abs()),
+            (Family::Saturating, Self::Pow) => Some(left.saturating_pow(exponent())),
             (Family::Wrapping | Family::Saturating, Self::Rem | Self::Shl | Self::Shr) => {
                 unreachable!("a remainder or shift cannot overflow its domain")
             }
@@ -545,6 +554,10 @@ impl FixedInt {
         self.exact().negative
     }
 
+    pub fn checked_pow(self, exponent: u64) -> Option<Self> {
+        self.power(exponent, Self::checked_mul)
+    }
+
     pub fn checked_add(self, other: Self) -> Option<Self> {
         self.exact_binary(other, i128::checked_add, u128::checked_add)
     }
@@ -603,6 +616,12 @@ impl FixedInt {
     }
 
     #[must_use]
+    pub fn wrapping_pow(self, exponent: u64) -> Self {
+        self.power(exponent, |a, b| Some(a.wrapping_mul(b)))
+            .expect("wrapping multiplication always answers")
+    }
+
+    #[must_use]
     pub fn wrapping_neg(self) -> Self {
         Self::wrap(self.kind, self.bits().wrapping_neg())
     }
@@ -639,6 +658,12 @@ impl FixedInt {
     pub fn saturating_mul(self, other: Self) -> Self {
         self.checked_mul(other)
             .unwrap_or_else(|| self.saturated(self.is_negative() == other.is_negative()))
+    }
+
+    #[must_use]
+    pub fn saturating_pow(self, exponent: u64) -> Self {
+        self.checked_pow(exponent)
+            .unwrap_or_else(|| self.saturated(!self.is_negative() || exponent.is_multiple_of(2)))
     }
 
     #[must_use]
@@ -761,6 +786,21 @@ impl FixedInt {
     fn unsigned_pair(self, other: Self) -> (u128, u128) {
         debug_assert_eq!(self.kind, other.kind);
         (self.bits(), other.bits())
+    }
+
+    fn power(self, exponent: u64, multiply: impl Fn(Self, Self) -> Option<Self>) -> Option<Self> {
+        let mut result = Self::wrap(self.kind, 1);
+        let (mut factor, mut left) = (self, exponent);
+        while left > 0 {
+            if left % 2 == 1 {
+                result = multiply(result, factor)?;
+            }
+            left /= 2;
+            if left > 0 {
+                factor = multiply(factor, factor)?;
+            }
+        }
+        Some(result)
     }
 
     #[must_use]

@@ -1033,19 +1033,6 @@ impl World {
             return invalid_type(meter, args);
         }
         meter.work(meter.add(1, name.len())?)?;
-        if let Some(def) = self
-            .prelude_module
-            .and_then(|prelude| self.declared_type(prelude, name))
-            .filter(|def| self.type_is_pub(*def))
-        {
-            return self.check_def_arity_with(
-                meter,
-                scope.bound_scope(),
-                TypeApplication { def, args, span },
-                output,
-            );
-        }
-        meter.work(meter.add(1, name.len())?)?;
         let interface = self.module(module_id).interfaces.contains_key(name)
             || self.prelude_module.is_some_and(|prelude| {
                 self.module(prelude)
@@ -1053,6 +1040,14 @@ impl World {
                     .get(name)
                     .is_some_and(|id| self.interface_info(*id).public)
             });
+        if !interface && let Some(def) = self.public_prelude_type(name) {
+            return self.check_def_arity_with(
+                meter,
+                scope.bound_scope(),
+                TypeApplication { def, args, span },
+                output,
+            );
+        }
         if interface {
             report_error(
                 meter,

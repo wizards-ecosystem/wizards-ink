@@ -476,6 +476,19 @@ impl World {
         row
     }
 
+    pub fn public_prelude_type(&self, name: &str) -> Option<TypeDef> {
+        self.prelude_module
+            .and_then(|prelude| self.declared_type(prelude, name))
+            .filter(|def| self.type_is_pub(*def))
+    }
+
+    pub fn is_range_reversal(&self, id: FnId) -> bool {
+        let info = self.fn_info(id);
+        self.is_prelude(info.module)
+            && info.name == "reversed"
+            && matches!(&info.params[..], [param] if matches!(param.ty, Ty::Struct(range, _) if range == self.range))
+    }
+
     pub fn stride(&self) -> Option<StructId> {
         match self.declared_type(self.prelude_module?, "Stride") {
             Some(TypeDef::Struct(id)) => Some(id),

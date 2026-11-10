@@ -13,9 +13,8 @@ use crate::check::world::{
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
-    admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, format_text,
-    next_len, push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text,
-    u64_len,
+    admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, next_len,
+    push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
@@ -440,16 +439,16 @@ fn push_declared_type_entries(
         if !world.is_prelude(info.module) || !info.public {
             continue;
         }
-        let signature = format_text(
+        let mut signature = PrepaidTextBuffer::default();
+        signature.append_format(budget, format_args!("type {}", info.name))?;
+        append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
+        let entry = effect_free_entry(
             budget,
-            format_args!(
-                "pub {}type {}",
-                if info.opaque { "opaque " } else { "" },
-                info.name
-            ),
+            "prelude",
+            &info.name,
+            Cow::Owned(signature.into_inner()),
+            "type",
         )?;
-        let entry =
-            effect_free_entry(budget, "prelude", &info.name, Cow::Owned(signature), "type")?;
         rows.push(budget, entry)?;
     }
     Ok(())

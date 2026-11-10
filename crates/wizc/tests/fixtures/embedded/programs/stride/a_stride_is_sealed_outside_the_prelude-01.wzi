@@ -1,5 +1,5 @@
 fn main() uses io {
     let walk = (0..2).reversed()
-    print("{walk.start}")
-    let made = Stride(start: 0, end: 2, inclusive: false)
+    print("{walk.window}")
+    let made = Stride(window: 0..2)
 }

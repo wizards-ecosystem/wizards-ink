@@ -114,15 +114,17 @@ pub fn pow(base: Int, exponent: Int) -> Int {
     result
 }
 
-pub fn remove<T>(items: inout List<T>, at: Int) -> T {
-    let removed = items[at]
+pub fn remove<resource T>(items: inout List<T>, at: Int) -> T {
+    let length = items.len()
+    if at < 0 || at >= length {
+        panic("index {at} is out of bounds (length {length})")
+    }
     var next = at + 1
-    while next < items.len() {
+    while next < length {
         items.swap(next - 1, next)
         next += 1
     }
-    let _ = items.pop()
-    removed
+    items.pop().unwrap()
 }
 
 pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {

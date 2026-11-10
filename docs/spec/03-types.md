@@ -163,12 +163,15 @@ bound. Those two families are in `std.num` and are called `num.wrapping_add(a, b
 | `a % b` | `a.checked_rem(b)` | | |
 | `-a`, `a.abs()` | `a.checked_neg()`, `a.checked_abs()` | `wrapping_neg`, `wrapping_abs` | `saturating_neg`, `saturating_abs` |
 | `n << k`, `n >> k` | `n.checked_shl(k)`, `n.checked_shr(k)` | | |
+| `pow(b, n)` | `b.checked_pow(n)` | `wrapping_pow` | `saturating_pow` |
 | `x.sqrt()` | `x.checked_sqrt()` | | |
 | `Uint8(x)` and the other conversions | `x.checked_uint8()` and the others | | |
 
 `pow(base, exponent)` is `base` multiplied by itself `exponent` times on `Int`, so `pow(b, 0)`
-is `1`. It panics where the multiplications overflow, as `*` does, and on a negative
-exponent.
+is `1`. It panics where the multiplications overflow, as `*` does. `checked_pow` answers `None`
+there, `wrapping_pow` answers the product modulo the width and `saturating_pow` the nearer
+bound. A negative exponent has no integer answer, which is not one of the cases `None` stands
+for, so all four panic on it. The `pow` family exists on `Int` only.
 
 The integer forms exist at every integer type, `Int` included. `wrapping_div`,
 `saturating_div`, and the negation and absolute-value forms exist on signed types only,

@@ -110,7 +110,7 @@ regenerated and reviewed.
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
-| `prelude` | `Stride` | `pub opaque type Stride` | type | none | none |
+| `prelude` | `Stride` | `type Stride` | type | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
 | `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none |
 | `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none |
@@ -279,6 +279,7 @@ regenerated and reviewed.
 | `prelude` | `checked_neg` | `fn checked_neg(Int16) -> Option<Int16>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int32) -> Option<Int32>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int8) -> Option<Int8>` | primitive | none | none |
+| `prelude` | `checked_pow` | `fn checked_pow(Int, Int) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Float, Float) -> Option<Float>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int, Int) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int128, Int128) -> Option<Int128>` | primitive | none | none |
@@ -474,7 +475,7 @@ regenerated and reviewed.
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
-| `prelude` | `remove` | `fn remove<T>(inout List<T>, Int) -> T` | Wizzy | none | none |
+| `prelude` | `remove` | `fn remove<resource T>(inout List<T>, Int) -> T` | Wizzy | none | forwards cleanup T |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
 | `prelude` | `reversed` | `fn reversed(Range) -> Stride` | Wizzy | none | none |
@@ -613,6 +614,7 @@ regenerated and reviewed.
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int8) -> Int8` | primitive | none | none |
+| `std.num` | `saturating_pow` | `fn saturating_pow(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int16, Int16) -> Int16` | primitive | none | none |
@@ -662,6 +664,7 @@ regenerated and reviewed.
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int8) -> Int8` | primitive | none | none |
+| `std.num` | `wrapping_pow` | `fn wrapping_pow(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int16, Int16) -> Int16` | primitive | none | none |
