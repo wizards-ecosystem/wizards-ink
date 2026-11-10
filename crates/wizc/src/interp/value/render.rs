@@ -177,7 +177,7 @@ impl<'value> Rendering<'_, 'value> {
             Value::Closure(_) => self.text.push_str("fn(..)"),
             Value::Task(_) => self.text.push_str("task"),
             Value::Chan(_) => self.text.push_str("channel"),
-            Value::FaultChain(_) => self.text.push_str("fault"),
+            Value::Fault(_) => self.text.push_str("fault"),
         }
     }
 }

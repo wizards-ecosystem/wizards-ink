@@ -693,7 +693,7 @@ impl World {
             return materialize::leaf(meter, || ty);
         }
         match name {
-            "Range" | "Caps" | "Utf8Error" | "FaultChain" => {
+            "Range" | "Caps" | "Utf8Error" | "Fault" => {
                 self.lower_standard_struct(meter, name, args, span, output)
             }
             "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
@@ -893,7 +893,7 @@ impl World {
         let id = match name {
             "Range" => self.range,
             "Caps" => self.caps,
-            "FaultChain" => self.fault_chain,
+            "Fault" => self.fault,
             _ => self.utf8_error,
         };
         nominal(meter, id, args, Ty::Struct)
@@ -1133,7 +1133,6 @@ pub(super) fn scalar_type(name: &str) -> Option<Ty> {
         "Bool" => Some(Ty::Bool),
         "String" => Some(Ty::Str),
         "Bytes" => Some(Ty::Bytes),
-        "Never" => Some(Ty::Never),
         _ => IntKind::named(name)
             .map(Ty::integer)
             .or_else(|| FloatKind::named(name).map(Ty::Raw)),

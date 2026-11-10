@@ -537,7 +537,7 @@ fn type_signature(name: &str) -> &'static str {
         "Task" => "type Task<T: Transfer>",
         "Channel" => "type Channel<T: Transfer>",
         "Caps" => "pub opaque type Caps",
-        "FaultChain" => "pub opaque type FaultChain",
+        "Fault" => "pub opaque type Fault",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

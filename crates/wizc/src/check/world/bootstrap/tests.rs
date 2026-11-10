@@ -424,11 +424,11 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
     let ordinary = World::new();
     let control = CompilerControl::new(CompilerProfile::default());
     let controlled = World::new_in(&control).unwrap();
-    assert_eq!(controlled.builtins.len(), 607);
+    assert_eq!(controlled.builtins.len(), 615);
     assert_eq!(controlled.range, StructId(0));
     assert_eq!(controlled.caps, StructId(1));
     assert_eq!(controlled.utf8_error, StructId(2));
-    assert_eq!(controlled.fault_chain, StructId(3));
+    assert_eq!(controlled.fault, StructId(3));
     assert_eq!(controlled.option, EnumId(0));
     assert_eq!(controlled.result, EnumId(1));
     assert_eq!(controlled.parse_error, EnumId(2));

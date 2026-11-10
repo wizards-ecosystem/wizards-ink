@@ -168,54 +168,8 @@ pub fn restart(limit: Int) -> Restart {
     if limit < 0 {
         panic("restart(limit:) needs a limit of 0 or more")
     }
+    if limit > 4294967295 {
+        panic("restart(limit:) needs a limit of 4294967295 or less")
+    }
     Restart(limit: limit)
-}
-
-/// What `supervise` returns for a body that panicked or hit a resource limit.
-pub opaque struct Fault {
-    kind: FaultKind
-    message: String
-    summary: String
-    report: String
-    site: String
-    incarnation: Int
-    restarts: Int
-    suppressed: List<Fault>
-    chain: FaultChain
-}
-
-pub fn kind(fault: Fault) -> FaultKind {
-    fault.kind
-}
-
-pub fn message(fault: Fault) -> String {
-    fault.message
-}
-
-pub fn summary(fault: Fault) -> String {
-    fault.summary
-}
-
-pub fn report(fault: Fault) -> String {
-    fault.report
-}
-
-pub fn site(fault: Fault) -> String {
-    fault.site
-}
-
-pub fn incarnation(fault: Fault) -> Int {
-    fault.incarnation
-}
-
-pub fn restarts(fault: Fault) -> Int {
-    fault.restarts
-}
-
-pub fn suppressed(fault: Fault) -> List<Fault> {
-    fault.suppressed
-}
-
-pub fn propagate(fault: Fault) -> Never {
-    raise_fault(fault.chain)
 }

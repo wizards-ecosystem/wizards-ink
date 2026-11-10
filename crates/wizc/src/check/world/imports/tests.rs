@@ -615,7 +615,7 @@ fn type_import_values_have_their_own_admissions() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(183, 325));
+    assert_eq!(budget.control.usage(), usage(185, 325));
     assert_eq!(
         implicit_world.module(main).types["Error"],
         TypeDef::Enum(implicit_world.fs_error)

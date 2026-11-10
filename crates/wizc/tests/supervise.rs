@@ -5,7 +5,10 @@ use wizc::check::Checked;
 use wizc::execution::{ExecutionOptions, ExecutionProfile};
 use wizc::interp::{self, ModuleUnit, RunOutcome};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::ProductionDriver;
+use wizc::runtime::observations::{
+    Backend, Collector, Kind, Limits, ObservedDriver, Supervision, Timing,
+};
+use wizc::runtime::{ProductionDriver, SimulationDriver};
 use wizc::vm;
 
 const REQUEST: [&str; 2] = [
@@ -85,6 +88,23 @@ const ACCESSORS: [&str; 2] = [
     include_str!("fixtures/embedded/programs/supervise/a_fault_answers_its_accessors-02.wzi"),
 ];
 
+const SENDABLE: &str =
+    include_str!("fixtures/embedded/programs/supervise/a_fault_is_sendable-01.wzi");
+const NEVER: &str =
+    include_str!("fixtures/embedded/programs/supervise/a_never_cannot_be_written-01.wzi");
+
+const OUTER_FAILURE: &str = include_str!(
+    "fixtures/embedded/programs/supervise/an_outer_failure_is_not_outlived_by_a_restart-01.wzi"
+);
+
+const SHIELDED: &str = include_str!(
+    "fixtures/embedded/programs/supervise/cleanup_finishes_through_a_supervised_body-01.wzi"
+);
+
+const LEAVES: &str = include_str!(
+    "fixtures/embedded/programs/supervise/return_and_try_leave_the_supervised_body-01.wzi"
+);
+
 const LINEAR: [&str; 2] = [
     include_str!(
         "fixtures/embedded/programs/supervise/a_restarted_body_cannot_take_a_linear_value-01.wzi"
@@ -97,6 +117,9 @@ const NOT_TRANSFER: &str =
     include_str!("fixtures/embedded/programs/supervise/a_supervised_value_must_be_transfer-01.wzi");
 const NOT_A_RESTART: &str =
     include_str!("fixtures/embedded/programs/supervise/a_policy_must_be_a_restart-01.wzi");
+const HUGE_LIMIT: &str = include_str!(
+    "fixtures/embedded/programs/supervise/a_restart_limit_above_u32_is_a_panic-01.wzi"
+);
 const NEGATIVE_LIMIT: &str =
     include_str!("fixtures/embedded/programs/supervise/a_negative_restart_limit_is_a_panic-01.wzi");
 const TREE_WALKER: &str =
@@ -317,8 +340,7 @@ fn restart_runs_the_body_again_and_gives_up_after_its_limit() {
             "run x",
             "run x",
             "run x",
-            "run x",
-            "restarts 3, incarnation 3",
+            "restarts 2, incarnation 2",
             "panic: always x",
         ])
     );
@@ -380,6 +402,119 @@ fn a_fault_answers_its_accessors() {
 }
 
 #[test]
+fn a_fault_is_sendable_nested_spawned_and_through_a_channel() {
+    let run = run(SENDABLE, None);
+    assert_eq!(run.outcome.code, 0, "{:?}", run.outcome.failure);
+    assert_eq!(
+        run.stdout,
+        lines(&[
+            "nested: fault boom",
+            "spawned: fault boom",
+            "received: panic: boom",
+        ])
+    );
+}
+
+#[test]
+fn never_is_not_a_type_a_program_can_write() {
+    let found = diagnostics(NEVER);
+    assert!(
+        found
+            .iter()
+            .any(|message| message.starts_with("unknown-type") && message.contains("`Never`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_failed_enclosing_scope_stops_a_restart_and_is_delivered_after_its_children_unwind() {
+    let run = run(OUTER_FAILURE, None);
+    assert_eq!(run.outcome.code, 1);
+    assert_eq!(run.stdout, lines(&["serve", "slow 1 closed"]));
+    assert!(
+        run.outcome
+            .failure
+            .is_some_and(|failure| failure.starts_with("panic: b failed")
+                && !failure.contains("serve failed")),
+        "the contained body fault is not a suppressed failure"
+    );
+}
+
+#[test]
+fn a_cleanup_that_waits_in_supervise_finishes_when_its_task_is_cancelled() {
+    let run = run(SHIELDED, None);
+    assert_eq!(run.outcome.code, 1);
+    assert_eq!(run.stdout, lines(&["working", "settled 7", "closed 7"]));
+    assert!(
+        run.outcome
+            .failure
+            .is_some_and(|failure| failure.starts_with("panic: sibling failed")),
+    );
+}
+
+#[test]
+fn the_observation_trace_numbers_each_incarnation() {
+    let supervised = std::thread::spawn(|| {
+        let (modules, checked) = checked(RESTART[0]);
+        let units = units(&modules);
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let mut inner = SimulationDriver::new(47);
+        let mut observed = ObservedDriver::new(
+            &mut inner,
+            Collector::new(
+                &units,
+                Backend::Vm,
+                47,
+                ExecutionProfile::default(),
+                Timing::Logical,
+                Limits::default(),
+            ),
+        );
+        vm::run_main_with_driver(&checked, &units, &launch, &mut observed);
+        observed
+            .collector
+            .events
+            .iter()
+            .filter_map(|event| match event.observation.kind {
+                Kind::Supervised {
+                    outcome,
+                    incarnation,
+                    restarts,
+                } => Some((outcome, incarnation, restarts)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    })
+    .join()
+    .expect("no overflow");
+    assert_eq!(
+        supervised,
+        vec![
+            (Supervision::Restarted, 0, 1),
+            (Supervision::Restarted, 1, 2),
+            (Supervision::Returned, 2, 2),
+        ]
+    );
+}
+
+#[test]
+fn return_and_try_leave_the_supervised_body_and_not_the_function() {
+    let run = run(LEAVES, None);
+    assert_eq!(run.outcome.code, 0, "{:?}", run.outcome.failure);
+    assert_eq!(
+        run.stdout,
+        lines(&[
+            "after the body",
+            "110",
+            "after the body",
+            "Ok(3)",
+            "after the body",
+            "Err(\"not positive\")",
+        ])
+    );
+}
+
+#[test]
 fn a_restarted_body_cannot_take_a_linear_value() {
     let found = diagnostics(LINEAR[0]);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -405,14 +540,22 @@ fn a_supervised_value_must_be_transfer_and_a_policy_must_be_a_restart() {
 }
 
 #[test]
-fn a_negative_restart_limit_is_a_panic() {
-    let run = run(NEGATIVE_LIMIT, None);
-    assert_eq!(run.outcome.code, 1);
-    assert!(
-        run.outcome
-            .failure
-            .is_some_and(|failure| failure.contains("restart(limit:) needs a limit of 0 or more"))
-    );
+fn a_restart_limit_outside_zero_to_u32_max_is_a_panic() {
+    for (source, message) in [
+        (NEGATIVE_LIMIT, "restart(limit:) needs a limit of 0 or more"),
+        (
+            HUGE_LIMIT,
+            "restart(limit:) needs a limit of 4294967295 or less",
+        ),
+    ] {
+        let run = run(source, None);
+        assert_eq!(run.outcome.code, 1);
+        assert!(
+            run.outcome
+                .failure
+                .is_some_and(|failure| failure.contains(message))
+        );
+    }
 }
 
 #[test]
@@ -485,7 +628,11 @@ fn the_native_tier_refuses_a_function_with_supervise_and_the_vm_runs_it() {
 fn termination_and_deadlock_are_not_faults() {
     let quit = run(EXIT, None);
     assert_eq!(quit.outcome.code, 3);
-    assert_eq!(quit.stdout, "");
+    assert_eq!(
+        quit.stdout,
+        "quit ran
+"
+    );
 
     let stuck = run(DEADLOCK, None);
     assert_eq!(stuck.outcome.code, 1);

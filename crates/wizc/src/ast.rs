@@ -104,9 +104,25 @@ impl Module {
 
     /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
     pub fn shown_span(&self, span: Span) -> Span {
-        self.shown_spans().shown(span)
+        let Some(derived) = &self.derived else {
+            return span;
+        };
+        if span.start < derived.text.start {
+            return span;
+        }
+        for item in self.derived_items() {
+            if let Item::Conform(block) = item
+                && block.span.start <= span.start
+                && span.end <= block.span.end
+                && let Some(named) = self.block_origin(block)
+            {
+                return named;
+            }
+        }
+        Span::new(derived.text.start, derived.text.start)
     }
 
+    /// `shown_span` for many spans: the blocks and their origins are found once.
     pub fn shown_spans(&self) -> ShownSpans {
         let Some(derived) = &self.derived else {
             return ShownSpans::default();
@@ -114,27 +130,27 @@ impl Module {
         let blocks = self
             .derived_items()
             .iter()
-            .filter_map(|item| {
-                let Item::Conform(block) = item else {
-                    return None;
-                };
-                let named = block.target.first().and_then(|target| {
-                    self.written_items().iter().find_map(|written| {
-                        let name = match written {
-                            Item::Struct(def) => &def.name,
-                            Item::Enum(def) => &def.name,
-                            _ => return None,
-                        };
-                        (name.text == target.text).then_some(name.span)
-                    })
-                });
-                Some((block.span, named))
+            .filter_map(|item| match item {
+                Item::Conform(block) => Some((block.span, self.block_origin(block))),
+                _ => None,
             })
             .collect();
         ShownSpans {
             text_start: Some(derived.text.start),
             blocks,
         }
+    }
+
+    fn block_origin(&self, block: &ConformDef) -> Option<Span> {
+        let target = block.target.first()?;
+        self.written_items().iter().find_map(|written| {
+            let name = match written {
+                Item::Struct(def) => &def.name,
+                Item::Enum(def) => &def.name,
+                _ => return None,
+            };
+            (name.text == target.text).then_some(name.span)
+        })
     }
 
     pub fn expr(&self, id: ExprId) -> &Expr {

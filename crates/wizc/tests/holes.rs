@@ -255,10 +255,8 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
         vec![
             ("fallback", "exact"),
             ("make_zero()", "refine"),
-            ("incarnation(_)", "refine"),
             ("inner(_)", "refine"),
             ("make_one(_)", "refine"),
-            ("restarts(_)", "refine"),
             ("sum(_)", "refine"),
             ("count(_, _)", "refine"),
             ("make_two(_, _)", "refine"),

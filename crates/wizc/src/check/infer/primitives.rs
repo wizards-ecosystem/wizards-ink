@@ -139,7 +139,7 @@ impl Checker<'_> {
         self.share_type(ty)
     }
 
-    /// A struct the prelude declares, such as `Fault`; `None` when the check has no prelude.
+    /// A struct the prelude declares, such as `Restart`; `None` when the check has no prelude.
     pub(super) fn prelude_struct_type(&mut self, name: &str) -> CheckResult<Option<Ty>> {
         let Some(prelude) = self.world.prelude_module else {
             return Ok(None);
@@ -151,6 +151,11 @@ impl Checker<'_> {
         };
         let ty = materialize::struct_type(self.budget, id, Vec::new())?;
         Ok(Some(self.share_type(ty)?))
+    }
+
+    pub(super) fn fault_type(&mut self) -> CheckResult<Ty> {
+        let ty = materialize::struct_type(self.budget, self.world.fault, Vec::new())?;
+        self.share_type(ty)
     }
 
     pub(super) fn function_type(

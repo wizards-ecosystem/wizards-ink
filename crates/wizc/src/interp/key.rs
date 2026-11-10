@@ -392,7 +392,7 @@ impl<'source> KeyBuild<'source> {
             | Value::Closure(_)
             | Value::Task(_)
             | Value::Chan(_)
-            | Value::FaultChain(_) => return None,
+            | Value::Fault(_) => return None,
         }
         Some(())
     }

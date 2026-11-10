@@ -15,7 +15,7 @@ pub(super) fn nominals<M: WorldProducer>(
         range(meter)?,
         caps(meter)?,
         utf8_error(meter)?,
-        fault_chain(meter)?
+        fault(meter)?
     ];
     let enums = sequence![
         meter,
@@ -119,15 +119,15 @@ fn utf8_error<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
     })
 }
 
-fn fault_chain<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
+fn fault<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
     record(meter, || {
         Ok(StructInfo {
             module: ModuleId(0),
-            name: text(meter, "FaultChain")?,
+            name: text(meter, "Fault")?,
             name_span: Span::new(0, 0),
             docs: text(
                 meter,
-                "The failure a `Fault` retains, which `propagate` raises again.",
+                "What `supervise` returns for a body that panicked or hit a resource limit; its accessors are built in.",
             )?,
             generics: 0,
             generic_names: sequence![meter; ],

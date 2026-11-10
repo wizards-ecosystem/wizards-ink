@@ -45,7 +45,7 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Channel",
     "Range",
     "Caps",
-    "FaultChain",
+    "Fault",
     "Never",
 ];
 
@@ -83,7 +83,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Task",
     "Channel",
     "Caps",
-    "FaultChain",
+    "Fault",
 ];
 
 /// Interpreter dispatch tag: one per builtin implementation.
@@ -221,7 +221,15 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
-    FaultRaise,
+    FaultKind,
+    FaultMessage,
+    FaultSummary,
+    FaultReport,
+    FaultSite,
+    FaultIncarnation,
+    FaultRestarts,
+    FaultSuppressed,
+    FaultPropagate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -302,7 +310,15 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::DequeNew
         | B::Print
         | B::Panic
-        | B::FaultRaise
+        | B::FaultKind
+        | B::FaultMessage
+        | B::FaultSummary
+        | B::FaultReport
+        | B::FaultSite
+        | B::FaultIncarnation
+        | B::FaultRestarts
+        | B::FaultSuppressed
+        | B::FaultPropagate
         | B::Sqrt
         | B::AbsInt
         | B::AbsFloat
@@ -569,7 +585,15 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ListNew
         | B::DequeNew
         | B::Panic
-        | B::FaultRaise
+        | B::FaultKind
+        | B::FaultMessage
+        | B::FaultSummary
+        | B::FaultReport
+        | B::FaultSite
+        | B::FaultIncarnation
+        | B::FaultRestarts
+        | B::FaultSuppressed
+        | B::FaultPropagate
         | B::Sqrt
         | B::AbsInt
         | B::AbsFloat

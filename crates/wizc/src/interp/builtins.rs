@@ -10,9 +10,9 @@ use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
-    Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string, checked_float,
-    compare_values, float_binary, render_debug, render_float, repeat_text, slice_string,
-    values_equal,
+    Fault, Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
+    checked_float, compare_values, float_binary, render_debug, render_float, repeat_text,
+    slice_string, values_equal,
 };
 use crate::numeric::{
     Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
@@ -122,6 +122,14 @@ impl BuiltinArgs {
             unreachable!("a checked Str argument")
         };
         text
+    }
+
+    #[inline(always)]
+    fn fault(&self, index: usize) -> &Fault {
+        let Value::Fault(fault) = &self.values[index] else {
+            unreachable!("a checked Fault argument")
+        };
+        fault
     }
 
     #[inline(always)]
@@ -825,15 +833,29 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             B::Exit => self.exit(args, module, span),
-            B::FaultRaise => {
-                let Value::FaultChain(chain) = &args[0] else {
-                    unreachable!("the checker types the argument as a fault chain")
-                };
-                let mut raised = chain.panic.clone();
+            B::FaultKind => {
+                let kind = args.fault(0).kind;
+                plain(Value::Enum {
+                    id: self.world().fault_kind,
+                    variant: kind,
+                    payload: Heap::new(Vec::new()),
+                })
+            }
+            B::FaultMessage => plain(Value::str(args.fault(0).panic.message.clone())),
+            B::FaultSummary => plain(Value::str(args.fault(0).summary.clone())),
+            B::FaultReport => plain(Value::str(args.fault(0).report.clone())),
+            B::FaultSite => plain(Value::str(args.fault(0).site.clone())),
+            B::FaultIncarnation | B::FaultRestarts => {
+                plain(Value::Int(i64::from(args.fault(0).restarts)))
+            }
+            B::FaultSuppressed => plain(Value::List(WzList::new(args.fault(0).suppressed.clone()))),
+            B::FaultPropagate => {
+                let fault = args.fault(0);
+                let mut raised = fault.panic.clone();
                 raised.stack.push(crate::interp::StackEntry {
                     name: "supervise".to_string(),
-                    module: chain.supervisor.0,
-                    span: chain.supervisor.1,
+                    module: fault.supervisor.0,
+                    span: fault.supervisor.1,
                 });
                 raised.unwind_module = module;
                 raised.unwind_span = span;

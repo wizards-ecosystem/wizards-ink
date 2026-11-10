@@ -3,7 +3,7 @@ use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, tuple, unary};
 
-use super::{FAULT_CHAIN, FS_ERROR, OPTION, RESULT};
+use super::{FAULT, FAULT_KIND, FS_ERROR, OPTION, RESULT};
 
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
@@ -15,6 +15,7 @@ pub(super) fn append<M: WorldProducer>(
     files(meter, signatures, capacity)?;
     host(meter, signatures, capacity)?;
     concurrency(meter, signatures, capacity)?;
+    faults(meter, signatures, capacity)?;
     Ok(())
 }
 
@@ -390,14 +391,91 @@ fn concurrency<M: WorldProducer>(
             sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Chan)?],
             tuple(meter, sequence![meter; ])?,
             B::ChanClose
+        )?
+    ];
+    Ok(())
+}
+
+fn faults<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
+        signature(
+            meter,
+            "kind",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            nominal(meter, FAULT_KIND, sequence![meter; ], Ty::Enum)?,
+            B::FaultKind
         )?,
         signature(
             meter,
-            "raise_fault",
+            "message",
             0,
-            sequence![meter; nominal(meter, FAULT_CHAIN, sequence![meter; ], Ty::Struct)?],
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Str)?,
+            B::FaultMessage
+        )?,
+        signature(
+            meter,
+            "summary",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Str)?,
+            B::FaultSummary
+        )?,
+        signature(
+            meter,
+            "report",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Str)?,
+            B::FaultReport
+        )?,
+        signature(
+            meter,
+            "site",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Str)?,
+            B::FaultSite
+        )?,
+        signature(
+            meter,
+            "incarnation",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Int)?,
+            B::FaultIncarnation
+        )?,
+        signature(
+            meter,
+            "restarts",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Int)?,
+            B::FaultRestarts
+        )?,
+        signature(
+            meter,
+            "suppressed",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
+            unary(meter, nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?, Ty::List)?,
+            B::FaultSuppressed
+        )?,
+        signature(
+            meter,
+            "propagate",
+            0,
+            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
             leaf(meter, || Ty::Never)?,
-            B::FaultRaise
+            B::FaultPropagate
         )?
     ];
     Ok(())

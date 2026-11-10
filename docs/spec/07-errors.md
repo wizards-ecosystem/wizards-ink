@@ -287,7 +287,7 @@ the body's effects count against the enclosing function as a `scope` body's do.
 
 With no policy the body runs once and a failure is returned. The one policy is
 `restart(limit: n)`, a call that yields an opaque prelude `Restart` value; `restart` is an
-ordinary function, and a negative limit panics. The body then runs again as a fresh child
+ordinary function, and a limit below 0 or above 4294967295 panics. The body then runs again as a fresh child
 task, up to `n` more times, entering from its start with fresh copies of the values it
 captured. After `n` restarts the last incarnation's fault is returned with `restarts()`
 equal to `n`. A restarted body cannot capture a linear value, since a moved capture does
@@ -306,7 +306,9 @@ own policy.
 
 ### `Fault`
 
-`Fault` is a prelude `pub opaque` `Data` type, so it may be sent between tasks.
+`Fault` is a compiler-owned opaque `Data` type, so it may be sent between tasks, returned
+from a `spawn` or an outer `supervise`, and carried through a `Channel<Fault>`. It is `Copy`
+and `Transfer` and has no `Show`, `Eq`, `Ord` or `Hash`. Its methods are built in.
 
 | Method | Answers |
 | --- | --- |
@@ -315,14 +317,16 @@ own policy.
 | `summary()` | one line: `panic: ...` or the resource-limit text |
 | `report()` | the multi-line text the root prints for the same failure: location, stack, suppressed causes |
 | `site()` | `path:line:column` of the failure |
-| `incarnation()` | the number of the run that failed, from 0 |
+| `incarnation()` | the number of the run that failed, from 0; the last run's number is the restart count, so it equals `restarts()` |
 | `restarts()` | how many times the body was started again |
 | `suppressed()` | the cleanup failures suppressed on it, as `List<Fault>` |
 | `propagate()` | `Never`: raises the retained failure again, with the `supervise` site added to its stack |
 
-`report()` carries no redaction yet; the redaction of
-[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md)
-arrives with the report privacy rules of G-134.
+`report()` carries no redaction yet: it renders exactly what the root prints, so a secret in a
+panic message or a path appears in it. The redaction
+[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) names waits on
+the report privacy rules of G-134, the hold on this row, so do not send `report()` out of the
+process until it lands.
 
 To convert, match: `Err(fault) => Err(AppError.Internal(fault.summary()))`. To make
 `try` read, conform `Fault` to `ConvertsTo`, and `try supervise { ... }` converts on its own.
@@ -340,6 +344,11 @@ fn handle(n: Int) -> Result<Int, AppError> {
     Ok(value + 1)
 }
 ```
+
+The body is a closure, so `return` and `try` inside it leave the body and not the enclosing
+function: `return 10` makes the body's value `10`, and a failing `try` makes it the `Err`,
+so `supervise { try parse(n) }` is an `Ok` of that `Result`. The trace's `supervised` events
+carry the failed incarnation number and the restart count.
 
 `supervise` needs the bytecode VM. The tree-walking interpreter refuses it with the same
 structured-concurrency error as `scope`, and the native tier does not compile a function

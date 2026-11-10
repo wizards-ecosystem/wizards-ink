@@ -17,9 +17,7 @@ binary data indexed by `Byte`: `Bytes()`, `to_bytes` (a `List<Byte>` as bytes, s
 `decode_utf8`, which returns `Result<String, Utf8Error>`. The helpers that take a callback
 (`map`, `filter`, `sort_by_key`, `count`, `all`, `any`, `pop_front_while`, and `pop_back_while`)
 are ordinary Wizzy functions in the prelude, so a callback passed to them may suspend like
-any other code. `supervise` returns the prelude's `Fault`, with its accessors `kind`, `message`,
-`summary`, `report`, `site`, `incarnation`, `restarts`, `suppressed` and `propagate`, and
-takes the `Restart` policy that `restart(limit: n)` builds. So are the collection helpers `sum`, `last`, `reversed`, `to_set`,
+any other code. So are the collection helpers `sum`, `last`, `reversed`, `to_set`,
 `to_list` (a range's integers as a list), `insert_if_absent` (a map entry that starts a
 group), and `inner` (the value inside a `Desc`, which makes `Heap<Desc<T>>` a max-heap).
 These generic helpers take copyable elements. List `map` is the exception on its output side:
@@ -31,6 +29,10 @@ The read-only queries whose receiver may hold a resource take it as a `read` par
 they leave it with the caller: `len` on `List`, `Deque` and `Map`, `contains_key` and `keys`
 on `Map`, `is_some` and `is_none` on `Option`, and `is_ok` and `is_err` on `Result`
 ([chapter 5 of the specification](../spec/05-functions/#read-parameters)).
+
+`supervise` returns the compiler's own `Fault`, with its built-in accessors `kind`, `message`,
+`summary`, `report`, `site`, `incarnation`, `restarts`, `suppressed` and `propagate`, and
+takes the `Restart` policy that `restart(limit: n)` builds.
 
 The host modules are imported with `import std.<module>`, which binds `<module>`, or
 `import std.<module> as <name>` to bind another name. Each declares the

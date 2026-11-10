@@ -48,6 +48,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Bytes` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Fault` | **✗** | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |
 | `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |

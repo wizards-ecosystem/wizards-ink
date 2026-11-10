@@ -1,0 +1,5 @@
+fn main() {
+    let _ = supervise restart(limit: 4294967296) {
+        1
+    }
+}

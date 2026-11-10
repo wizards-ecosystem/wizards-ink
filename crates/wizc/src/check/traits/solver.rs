@@ -43,7 +43,11 @@ impl Table {
             let mut changed = false;
             for index in 0..table.structs.len() {
                 meter.work(1)?;
-                let next = table.struct_formula(&world.structs[index], meter)?;
+                let next = table.struct_formula(
+                    &world.structs[index],
+                    index == world.fault.0 as usize,
+                    meter,
+                )?;
                 changed |= replace(&mut table.structs[index], next, meter)?;
             }
             for index in 0..table.enums.len() {
@@ -85,8 +89,12 @@ impl Table {
     fn struct_formula<M: Producer>(
         &self,
         info: &StructInfo,
+        is_fault: bool,
         meter: &M,
     ) -> Result<Formula, M::Error> {
+        if is_fault && self.wanted == Trait::Transfer {
+            return Formula::new(false, meter);
+        }
         if info.opaque && info.module != self.from {
             if self.wanted == Trait::Copy && !info.resource {
                 return every_param(info.generics, meter);

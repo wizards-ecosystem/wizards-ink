@@ -1,4 +1,5 @@
-fn quit() -> Int uses proc {
+fn quit() -> Int uses io, proc {
+    print("quit ran")
     exit(3)
 }
 

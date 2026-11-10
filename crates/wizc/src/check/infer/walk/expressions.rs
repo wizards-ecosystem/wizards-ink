@@ -528,14 +528,11 @@ impl<'input> Walk<'input> {
         thunk: ExprId,
         span: Span,
     ) -> CheckResult<()> {
-        let (Some(restart), Some(_)) = (
-            checker.prelude_struct_type("Restart")?,
-            checker.prelude_struct_type("Fault")?,
-        ) else {
+        let Some(restart) = checker.prelude_struct_type("Restart")? else {
             checker.error(
                 "supervise-needs-prelude",
                 span,
-                "`supervise` returns the prelude's `Fault`, and this check has no prelude",
+                "`supervise` takes the prelude's `Restart`, and this check has no prelude",
             )?;
             self.result(materialize::error_type(checker.budget)?)?;
             return Ok(());
@@ -550,9 +547,7 @@ impl<'input> Walk<'input> {
                         span,
                         "a supervised body hands its value to the code that drew the domain",
                     )?;
-                    let fault = checker
-                        .prelude_struct_type("Fault")?
-                        .expect("the prelude declared `Fault` above");
+                    let fault = checker.fault_type()?;
                     checker.result_of(return_type.take(), fault)?
                 }
                 _ => materialize::error_type(checker.budget)?,

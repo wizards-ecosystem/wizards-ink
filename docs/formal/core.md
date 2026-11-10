@@ -159,8 +159,9 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
     | task(i) | channel(i) | chain(r)
 ```
 
-`chain(r)` is the retained failure a `Fault` carries (`[R-DOMAIN-FAIL]`); it is immutable,
-and its only operation is `raise_fault`, which `propagate` calls.
+`chain(r)` is the retained failure a `Fault` carries (`[R-DOMAIN-FAIL]`); it is immutable and
+moves between tasks like any value of `Fault`, and the builtin `propagate` is the only
+operation that reads it.
 `fixed(k, n)` holds an exact integer `n` inside the domain of `k`. `raw(w, bits)` holds the
 bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
 canonicalizes a NaN. `bytes(o*)` holds a finite sequence of octets `0 <= o <= 255`; it is a
@@ -429,7 +430,9 @@ followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
 `[S-SUPERVISE]` `supervise(p?, e)` checks `e` as `[S-SPAWN]` checks a spawned expression,
 except that no enclosing `scope` is needed (`depth` may be zero), and requires its result
 type `tau` to satisfy `Transfer`. It has type `Result(tau, Fault)`, where `Fault` is the
-prelude's opaque `Data` type. A policy `p`, when written, has type `Restart`, and then
+compiler's own opaque `Data` type: it satisfies `Transfer` and `Copy`, and not `Show`, `Eq`,
+`Ord` or `Hash`. `propagate` is a builtin of type `Fault -> Never`; no program writes `Never`.
+`return` and `try` in `e` leave the body, as in any closure. A policy `p`, when written, has type `Restart`, and then
 every capture satisfies `Copy`: a linear capture is rejected with
 `restart-needs-copy-captures`, because a moved capture does not survive the first
 incarnation. The summary of `e` joins the enclosing function's, and the enclosing

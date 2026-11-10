@@ -5,7 +5,7 @@ fn flaky(tag: String) -> Int uses io {
 
 fn main() uses io {
     let tag = "x"
-    match supervise restart(limit: 3) {
+    match supervise restart(limit: 2) {
         flaky(tag)
     } {
         Ok(value) => print("{value}")

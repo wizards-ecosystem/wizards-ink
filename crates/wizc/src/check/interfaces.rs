@@ -125,18 +125,18 @@ enum AppError {
     Failed(String)
 }
 
-struct Fault<T> {
+struct Failure<T> {
     cause: T
 }
 
-conform Fault<T: Named> to ConvertsTo<AppError> {
-    fn convert(fault: Fault<T>) -> AppError {
+conform Failure<T: Named> to ConvertsTo<AppError> {
+    fn convert(fault: Failure<T>) -> AppError {
         AppError.Failed(fault.cause.named())
     }
 }
 
-fn fail(code: Int) -> Result<Int, Fault<Code>> {
-    Err(Fault(cause: Code(value: code)))
+fn fail(code: Int) -> Result<Int, Failure<Code>> {
+    Err(Failure(cause: Code(value: code)))
 }
 
 fn settle<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {

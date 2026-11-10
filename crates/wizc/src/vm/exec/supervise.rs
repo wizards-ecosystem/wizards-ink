@@ -1,9 +1,7 @@
 use std::cell::RefCell;
 
-use crate::check::types::StructId;
-use crate::check::world::TypeDef;
 use crate::execution::FailureCause;
-use crate::interp::value::{ClosureValue, FaultChain, Heap, TaskResult, Value, WzList};
+use crate::interp::value::{ClosureValue, Fault, Heap, TaskResult, Value};
 use crate::interp::{Panic, failure_location, render_with};
 use crate::runtime::observations::{Kind, Supervision};
 use crate::vm::code::Reg;
@@ -28,6 +26,10 @@ impl Vm<'_> {
         }
         if let Some(panic) = self.pending_failure(site) {
             return Err(panic);
+        }
+        if let Some(scope) = self.awaited_failure_scope() {
+            self.retry();
+            return self.park(Some(WaitReason::Scope(scope)), site);
         }
         match drawn {
             Some(scope) => self.settle_domain(scope, base, dst, site),
@@ -76,6 +78,7 @@ impl Vm<'_> {
             restarts: 0,
             thunk: (limit > 0).then_some(thunk),
             handle,
+            cleanup_failed: false,
         });
         self.retry();
         self.park(Some(WaitReason::Scope(scope)), site)
@@ -107,22 +110,29 @@ impl Vm<'_> {
                 panic
             }
         };
-        if !matches!(
-            panic.cause,
-            FailureCause::Panic | FailureCause::ResourceLimit(_)
-        ) {
+        if !is_contained(&panic) {
             return Err(panic);
         }
         if domain.restarts < domain.limit {
+            self.observe_supervision(
+                Supervision::Restarted,
+                domain.restarts,
+                domain.restarts + 1,
+                site,
+            );
             domain.restarts += 1;
-            self.observe_supervision(Supervision::Restarted, &domain, site);
             let thunk = domain.thunk.clone().expect("a restart keeps its thunk");
             domain.handle = self.start_incarnation(&thunk, domain.site)?;
             self.scope_mut(scope).domain = Some(domain);
             self.retry();
             return self.park(Some(WaitReason::Scope(scope)), site);
         }
-        self.observe_supervision(Supervision::Returned, &domain, site);
+        self.observe_supervision(
+            Supervision::Returned,
+            domain.restarts,
+            domain.restarts,
+            site,
+        );
         let fault = self.fault_value(&panic, domain.restarts, site);
         self.leave_scope(scope);
         self.set_reg(base, dst, self.result_value(1, fault));
@@ -141,13 +151,21 @@ impl Vm<'_> {
         }
     }
 
-    fn observe_supervision(&mut self, outcome: Supervision, domain: &Domain, site: Site) {
+    /// `incarnation` is the run that failed; `restarts` counts the re-entries made once this
+    /// outcome is settled.
+    fn observe_supervision(
+        &mut self,
+        outcome: Supervision,
+        incarnation: u32,
+        restarts: u32,
+        site: Site,
+    ) {
         self.observe_transition(
             self.current_key(),
             Kind::Supervised {
                 outcome,
-                incarnation: domain.restarts,
-                restarts: domain.restarts,
+                incarnation,
+                restarts,
             },
             Some(site),
         );
@@ -162,50 +180,36 @@ impl Vm<'_> {
     }
 
     fn fault_value(&self, panic: &Panic, restarts: u32, site: Site) -> Value {
-        let world = &self.checked.world;
-        let prelude = world
-            .prelude_module
-            .expect("a running program has the prelude");
-        let Some(TypeDef::Struct(fault)) = world.declared_type(prelude, "Fault") else {
-            unreachable!("the prelude declares `Fault`")
-        };
-        self.fault_of(fault, panic, restarts, site)
-    }
-
-    fn fault_of(&self, fault: StructId, panic: &Panic, restarts: u32, site: Site) -> Value {
         let locations = &self.program.locations;
         let report = render_with(panic, locations);
         let summary = report.lines().next().unwrap_or_default().to_string();
         let suppressed = contained(panic)
             .into_iter()
-            .map(|failure| self.fault_of(fault, failure, restarts, site))
+            .map(|failure| self.fault_value(failure, restarts, site))
             .collect();
         let kind = match panic.cause {
             FailureCause::ResourceLimit(_) => 1,
             _ => 0,
         };
-        Value::Struct {
-            id: fault,
-            fields: Heap::new(vec![
-                Value::Enum {
-                    id: self.checked.world.fault_kind,
-                    variant: kind,
-                    payload: Heap::new(Vec::new()),
-                },
-                Value::str(panic.message.clone()),
-                Value::str(summary),
-                Value::str(report),
-                Value::str(failure_location(panic, locations)),
-                Value::Int(i64::from(restarts)),
-                Value::Int(i64::from(restarts)),
-                Value::List(WzList::new(suppressed)),
-                Value::FaultChain(Heap::new(FaultChain {
-                    panic: panic.clone(),
-                    supervisor: (site.module, site.span),
-                })),
-            ]),
-        }
+        Value::Fault(Heap::new(Fault {
+            panic: panic.clone(),
+            supervisor: (site.module, site.span),
+            kind,
+            summary,
+            report,
+            site: failure_location(panic, locations),
+            restarts,
+            suppressed,
+        }))
     }
+}
+
+/// Whether a supervisor turns the failure into a `Fault` and not an exit.
+pub(super) fn is_contained(panic: &Panic) -> bool {
+    matches!(
+        panic.cause,
+        FailureCause::Panic | FailureCause::ResourceLimit(_)
+    )
 }
 
 /// The failures a fault reports as suppressed: cleanup failures, looking through the cancellations
@@ -229,7 +233,7 @@ fn restart_limit(policy: &Value) -> u32 {
     let Value::Int(limit) = fields[0] else {
         unreachable!("a `Restart` holds an Int limit")
     };
-    u32::try_from(limit).unwrap_or(u32::MAX)
+    u32::try_from(limit).expect("`restart` refused a limit outside u32")
 }
 
 /// The body's value, taken out of its handle.
