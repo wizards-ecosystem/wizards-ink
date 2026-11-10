@@ -136,6 +136,13 @@ calling its public API can:
       Behavior: none
       Forwards: removed
       Cleanup forwards: none
+    <prelude>.restart at <prelude>:167:8 [3509..3516]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Forwards: none
+      Cleanup forwards: none
 
 running its tests can:
   inferred requirements:
