@@ -270,6 +270,14 @@ impl Places {
                 self.shared(slots, site)?;
                 self.overwrite(dst);
             }
+            Op::Supervise(dst, closure, policy) => {
+                self.read(Owner::Local(closure), site)?;
+                if let Some(policy) = policy {
+                    self.read(Owner::Local(policy), site)?;
+                }
+                self.shared(slots, site)?;
+                self.overwrite(dst);
+            }
             Op::Cleanup(scratch, plan) => {
                 let drops = &program.cleanups[plan as usize].entries;
                 for drop in drops {

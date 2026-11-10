@@ -53,6 +53,7 @@ surface_map!(expr_key, ExprKind, EXPR_KEYS, {
     ExprKind::Try(..) => "expr.try",
     ExprKind::Spawn(..) => "expr.spawn",
     ExprKind::Scope { .. } => "expr.scope",
+    ExprKind::Supervise { .. } => "expr.supervise",
     ExprKind::List(..) => "expr.list",
     ExprKind::MapLit(..) => "expr.map",
     ExprKind::Tuple(..) => "expr.tuple",

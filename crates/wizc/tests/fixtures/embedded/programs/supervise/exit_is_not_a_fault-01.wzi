@@ -1,0 +1,13 @@
+fn quit() -> Int uses proc {
+    exit(3)
+}
+
+fn main() uses io, proc {
+    match supervise restart(limit: 2) {
+        quit()
+    } {
+        Ok(value) => print("{value}")
+        Err(fault) => print("converted {fault.summary()}")
+    }
+    print("after")
+}

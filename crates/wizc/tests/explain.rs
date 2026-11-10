@@ -130,6 +130,9 @@ const PROGRAMS: &[&str] = &[
     include_str!(
         "fixtures/embedded/programs/explain/nothing_these_programs_report_is_left_unexplained-36.wzi"
     ),
+    include_str!(
+        "fixtures/embedded/programs/explain/nothing_these_programs_report_is_left_unexplained-37.wzi"
+    ),
 ];
 
 fn compiler_sources() -> Vec<String> {

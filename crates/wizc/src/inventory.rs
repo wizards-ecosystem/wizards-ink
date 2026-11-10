@@ -533,9 +533,11 @@ fn type_signature(name: &str) -> &'static str {
         "ParseError" => "type ParseError",
         "Utf8Error" => "type Utf8Error",
         "Desc" => "type Desc<T>",
+        "FaultKind" => "type FaultKind",
         "Task" => "type Task<T: Transfer>",
         "Channel" => "type Channel<T: Transfer>",
         "Caps" => "pub opaque type Caps",
+        "FaultChain" => "pub opaque type FaultChain",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

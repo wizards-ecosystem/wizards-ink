@@ -297,7 +297,7 @@ fn transfer(program: &Program, body: &Body, watched: &BTreeSet<Reg>, state: &mut
     }
     if matches!(
         op,
-        Op::Call(..) | Op::CallDefault(..) | Op::ScopeExit | Op::Spawn(..)
+        Op::Call(..) | Op::CallDefault(..) | Op::ScopeExit | Op::Spawn(..) | Op::Supervise(..)
     ) {
         for cell in &body.cells {
             state.remove(cell);
@@ -453,7 +453,8 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
         | Op::Format(..)
         | Op::Some(..)
         | Op::None(..)
-        | Op::Spawn(..) => NONSCALAR,
+        | Op::Spawn(..)
+        | Op::Supervise(..) => NONSCALAR,
         Op::Call(..)
         | Op::IterElem(..)
         | Op::Release(..)

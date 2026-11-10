@@ -13,11 +13,11 @@ evidence tag, for evidence by decision through ADR-0173.
 | [04. Expressions and control flow](04-expressions-and-control-flow.md) | `for` / `while` / `loop`, `if` as an expression, typed holes, ranges, tuples, precedence |
 | [05. Functions](05-functions.md) | UFCS, labels and defaults, closures and escape analysis, effect clauses |
 | [06. Pattern matching](06-pattern-matching.md) | `match`, exhaustiveness with an example of a missing case, guards, or-patterns |
-| [07. Errors](07-errors.md) | `Result`, the `try` prefix, panics, no exceptions |
+| [07. Errors](07-errors.md) | `Result`, the `try` prefix, panics, `supervise` and `Fault`, no exceptions |
 | [08. Strings](08-strings.md) | Always-on `{}` interpolation, format specs, tagged strings (design) |
 | [09. Modules](09-modules.md) | `import`, `pub`, projects, `fn main()` |
 | [10. Traits](10-traits.md) | `Show` / `Eq` / `Ord` / `Hash` / `Transfer` / `Copy` derived structurally; bounds are the only trait syntax; interfaces conformed to explicitly |
-| [11. Concurrency](11-concurrency.md) | `spawn` and `scope`, `Task<T>`, `Channel<T>`, cancellation, preemption |
+| [11. Concurrency](11-concurrency.md) | `spawn`, `scope` and `supervise`, `Task<T>`, `Channel<T>`, cancellation, preemption |
 | [12. Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13. Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
 

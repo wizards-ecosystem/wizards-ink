@@ -91,6 +91,7 @@ neither a general proof nor final M1 qualification.
 | `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi` |
 | `S-PRIMITIVE` | primitive typing | `crates/wizc/tests/prelude.rs`, `crates/wizc/tests/traits.rs` |
 | `S-SPAWN` | spawned typing | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/linear/tests.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-03.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi` |
+| `S-SUPERVISE` | supervised typing | `crates/wizc/tests/supervise.rs`, `crates/wizc/src/check/linear/tests.rs` |
 | `S-SCOPE` | scope typing, task handle regions | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
@@ -127,6 +128,9 @@ neither a general proof nor final M1 qualification.
 | `R-JOIN` | task joining | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-05.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-13.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-17.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_join_after_its_scope_exits_fails-01.wzi` |
 | `R-SCOPE` | structured scope | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/core_oracle/suspension.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/an_unjoined_task_result_closes_when_its_scope_exits-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_failing_scope_closes_its_unjoined_results_in_its_own_task-02.wzi` |
 | `R-CHILD-FAIL` | child failure | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/call_depth_children.rs` |
+| `R-SUPERVISE` | supervised domain | `crates/wizc/tests/supervise.rs` |
+| `R-DOMAIN-FAIL` | domain failure as a value | `crates/wizc/tests/supervise.rs`, `crates/wizc/tests/backend_artifact_store.rs` |
+| `R-RESTART` | restart policy | `crates/wizc/tests/supervise.rs` |
 | `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
 | `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi` |
 | `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi` |
@@ -179,6 +183,7 @@ must name at least one rule of
 | `expr.try` | `E-EXPR`, `E-SUGAR`, `R-CONTROL`, `E-REQUIRE` | `crates/wizc/tests/run.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi` |
 | `expr.spawn` | `E-EXPR`, `S-SPAWN`, `R-SPAWN` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-10.wzi` |
 | `expr.scope` | `E-EXPR`, `S-SCOPE`, `R-SCOPE` | `crates/wizc/tests/determinism.rs` |
+| `expr.supervise` | `E-EXPR`, `S-SUPERVISE`, `R-SUPERVISE`, `R-DOMAIN-FAIL`, `R-RESTART` | `crates/wizc/tests/supervise.rs` |
 | `expr.list` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
 | `expr.map` | `E-EXPR`, `G-VALUE`, `R-MAP` | `crates/wizc/tests/resources.rs` |
 | `expr.tuple` | `E-EXPR`, `G-VALUE` | `crates/wizc/tests/run.rs` |
@@ -216,4 +221,4 @@ must name at least one rule of
 | `T4` | `specified` | `S-READS`, `S-OVERLAP`, `S-CALL`, `R-CALL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/two_phase_calls_agree-01.wzi` |
 | `T5` | `specified` | `S-TRAITS`, `S-SPAWN`, `R-SPAWN`, `R-JOIN`, `R-CHANNEL`, `R-SEND`, `R-RECEIVE`, `R-CLOSE-CHANNEL` | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/traits/transfer_is_derived_structurally-01.wzi` |
 | `T6` | `specified` | `R-SCHEDULE` | `crates/wizc/tests/concurrency.rs` |
-| `T7` | `specified` | `R-CALL`, `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CHILD-FAIL`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |
+| `T7` | `specified` | `R-CALL`, `R-CLEAN`, `R-UNWIND`, `R-SCOPE`, `R-CHILD-FAIL`, `R-SUPERVISE`, `R-DOMAIN-FAIL`, `R-RESTART`, `R-CANCEL`, `R-TERMINATE`, `R-MAIN` | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/termination.rs` |

@@ -466,6 +466,8 @@ pub enum Value {
     Task(Heap<RefCell<TaskResult>>),
     /// The one reference-semantic value: how two green tasks share anything.
     Chan(Heap<RefCell<ChanState>>),
+    /// The failure a `Fault` retains.
+    FaultChain(Heap<FaultChain>),
 }
 
 impl Value {
@@ -525,6 +527,7 @@ impl Value {
             Self::Closure(closure) => closure.strong_count(),
             Self::Task(task) => task.strong_count(),
             Self::Chan(channel) => channel.strong_count(),
+            Self::FaultChain(chain) => chain.strong_count(),
             Self::Int(_)
             | Self::Float(_)
             | Self::Fixed(_)
@@ -797,6 +800,17 @@ impl HeapPayload for TaskResult {
             super::heap::retire_owned(std::iter::once(value), work);
         }
     }
+}
+
+/// A supervised body's failure and the site of the `supervise` that returned it.
+#[derive(Debug)]
+pub struct FaultChain {
+    pub panic: crate::interp::Panic,
+    pub supervisor: (ModuleId, crate::span::Span),
+}
+
+impl HeapPayload for FaultChain {
+    fn drain_into(&mut self, _work: &mut Vec<Value>) {}
 }
 
 #[derive(Debug)]
@@ -1307,6 +1321,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     Value::Closure(closure) => closure.drain_into(work),
                     Value::Task(task) => task.drain_into(work),
                     Value::Chan(channel) => channel.drain_into(work),
+                    Value::FaultChain(chain) => chain.drain_into(work),
                     Value::Int(_)
                     | Value::Float(_)
                     | Value::Fixed(_)

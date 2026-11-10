@@ -1,0 +1,17 @@
+fn flaky(tag: String) -> Int uses io {
+    print("run {tag}")
+    panic("always {tag}")
+}
+
+fn main() uses io {
+    let tag = "x"
+    match supervise restart(limit: 3) {
+        flaky(tag)
+    } {
+        Ok(value) => print("{value}")
+        Err(fault) => {
+            print("restarts {fault.restarts()}, incarnation {fault.incarnation()}")
+            print(fault.summary())
+        }
+    }
+}

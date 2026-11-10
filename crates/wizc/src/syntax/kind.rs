@@ -72,6 +72,7 @@ pub enum NodeKind {
     TryExpr,
     SpawnExpr,
     ScopeExpr,
+    SuperviseExpr,
 
     PathPat,
     PatArgList,

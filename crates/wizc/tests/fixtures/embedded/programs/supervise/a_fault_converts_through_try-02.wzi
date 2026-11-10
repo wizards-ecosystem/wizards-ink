@@ -1,0 +1,24 @@
+enum AppError {
+    Internal(String)
+}
+
+fn risky(n: Int) -> Int {
+    if n > 1 {
+        panic("n too big")
+    }
+    n
+}
+
+fn handle(n: Int) -> Result<Int, AppError> {
+    let value = risky(n)
+    Ok(value + 1)
+}
+
+fn main() uses io {
+    for n in [1, 5] {
+        match handle(n) {
+            Ok(value) => print("ok {value}")
+            Err(AppError.Internal(text)) => print("internal {text}")
+        }
+    }
+}

@@ -1,0 +1,14 @@
+fn main() uses io {
+    let seed = [0]
+    let outcome: Result<Int, Fault> = supervise restart(limit: 2) {
+        var mine = seed
+        mine.push(mine.len())
+        print("attempt holds {mine.len()} entries")
+        panic("always")
+    }
+    match outcome {
+        Ok(_) => print("ok")
+        Err(fault) =>
+            print("gave up after {fault.restarts()}, seed holds {seed.len()} entry")
+    }
+}

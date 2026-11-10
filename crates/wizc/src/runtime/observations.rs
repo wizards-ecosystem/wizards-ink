@@ -74,6 +74,14 @@ pub enum Checkpoint {
     Delivered,
 }
 
+/// What a supervised body's fault came to: its body entered again, or the fault handed back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Supervision {
+    Restarted,
+    Returned,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostOperation {
@@ -167,6 +175,11 @@ pub enum Kind {
     ScopeFailureCheckpoint {
         outcome: Checkpoint,
     },
+    Supervised {
+        outcome: Supervision,
+        incarnation: u32,
+        restarts: u32,
+    },
     Native {
         transition: NativeTransition,
     },
@@ -207,6 +220,7 @@ impl Kind {
             Self::ScopeFailureCheckpoint { outcome } => {
                 Category::ScopeFailureCheckpoint { outcome }
             }
+            Self::Supervised { outcome, .. } => Category::Supervised { outcome },
             Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
@@ -369,6 +383,9 @@ pub enum Category {
     },
     ScopeFailureCheckpoint {
         outcome: Checkpoint,
+    },
+    Supervised {
+        outcome: Supervision,
     },
     Native {
         transition: NativeTransition,

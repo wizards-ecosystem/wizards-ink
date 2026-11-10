@@ -226,6 +226,12 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Try(inner) => self.schedule_try(expr, position, *inner, pending)?,
             ExprKind::Spawn(thunk) => self.schedule_spawn(*thunk, pending)?,
+            ExprKind::Supervise { policy, thunk } => {
+                self.schedule_spawn(*thunk, pending)?;
+                if let Some(policy) = policy {
+                    pending.push_value(*policy)?;
+                }
+            }
             ExprKind::Scope { body } => pending.push_value(*body)?,
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
                 pending.extend(

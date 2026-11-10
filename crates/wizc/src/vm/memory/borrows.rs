@@ -67,6 +67,7 @@ impl CallBorrows<'_> {
                     | Op::CallDefault(..)
                     | Op::ConstRef(..)
                     | Op::Spawn(..)
+                    | Op::Supervise(..)
                     | Op::ScopeEnter
                     | Op::ScopeExit
                     | Op::Cleanup(..)

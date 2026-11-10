@@ -825,6 +825,20 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             B::Exit => self.exit(args, module, span),
+            B::FaultRaise => {
+                let Value::FaultChain(chain) = &args[0] else {
+                    unreachable!("the checker types the argument as a fault chain")
+                };
+                let mut raised = chain.panic.clone();
+                raised.stack.push(crate::interp::StackEntry {
+                    name: "supervise".to_string(),
+                    module: chain.supervisor.0,
+                    span: chain.supervisor.1,
+                });
+                raised.unwind_module = module;
+                raised.unwind_span = span;
+                Err(Box::new(raised))
+            }
         }
     }
 

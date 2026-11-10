@@ -109,6 +109,7 @@ fn deep_task_trees_cancel_without_host_recursion() {
             failure: None,
             results: Vec::new(),
             settled_at: 0,
+            domain: None,
         }));
         vm.tasks.push(Some(Task {
             key: child_key,

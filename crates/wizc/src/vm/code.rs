@@ -428,6 +428,8 @@ pub enum Op {
 
     /// Starts the thunk in `src` on a green task attached to the innermost open scope.
     Spawn(Reg, Reg),
+    /// Runs the thunk in `closure` as the one child of a fault domain and answers its `Result<T, Fault>`; a `Restart` in `policy` runs a faulted body again. Re-runs when it parks, so it has no resume point.
+    Supervise(Reg, Reg, Option<Reg>),
     ScopeEnter,
     /// Waits for every task of the innermost scope; re-runs when it parks, so it has no resume point.
     ScopeExit,
@@ -511,6 +513,7 @@ impl Op {
             | Self::IterAdvance(dst, _)
             | Self::IterElem(dst, _, _)
             | Self::Spawn(dst, _)
+            | Self::Supervise(dst, _, _)
             | Self::Store(
                 Place {
                     root: Root::Local(dst),
@@ -669,6 +672,7 @@ pub struct Program {
     /// Closure site to body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
+    pub(crate) locations: crate::interp::Locations,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) identity: Arc<()>,
 }
@@ -869,6 +873,7 @@ impl Default for Program {
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             closure_bodies: std::collections::HashMap::new(),
             checked_identity: None,
+            locations: crate::interp::Locations::default(),
             #[cfg(not(target_family = "wasm"))]
             identity: Arc::new(()),
         }

@@ -14,6 +14,13 @@ expected contents is a cache hit. Different contents under the same key reject t
 request. A missing artifact is written and read back before the release is written.
 Other requests can still complete after an ordinary dependency error.
 
+`serve` handles the same requests with each `build` inside `supervise`, so a request
+whose handling panics ends that request alone. The supervisor prints
+`result <id> faulted: <message>` and the next request proceeds. The test
+`backend supervised` has the simulation inject a failure at every host operation of that
+run; each failure inside a request's domain faults that request, and the other requests
+publish.
+
 Each dependency task owns a resource containing its result and a capacity-one completion
 channel. Leaving the task's scope closes that resource and sends the result to the parent.
 The parent waits for both

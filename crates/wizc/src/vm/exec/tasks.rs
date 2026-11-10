@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::heap::{TaskActivation, TaskContext};
-use crate::interp::value::{Capture, ChanState, Heap, TaskKey, TaskResult, Value, drain_deferred};
+use crate::interp::value::{
+    Capture, ChanState, ClosureValue, Heap, TaskKey, TaskResult, Value, drain_deferred,
+};
 use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, OwnershipClass, Reg};
@@ -237,6 +239,19 @@ impl ScopeResult {
     }
 }
 
+/// The fault domain a `supervise` drew around its one child.
+pub(super) struct Domain {
+    /// The frame and resume point of the `supervise` instruction that drew it.
+    pub(super) frame: usize,
+    pub(super) pc: usize,
+    pub(super) site: Site,
+    pub(super) limit: u32,
+    pub(super) restarts: u32,
+    /// The thunk a restart enters again, kept only when there is a restart to make.
+    pub(super) thunk: Option<Heap<ClosureValue>>,
+    pub(super) handle: Heap<RefCell<TaskResult>>,
+}
+
 /// One `scope { }` block. A retiring child clears its own place, and holes are compacted once they
 /// outnumber the tasks still in the ledger, which keeps cancellation's order and the memory
 /// bounded.
@@ -253,9 +268,16 @@ pub(super) struct Scope {
     /// Every child's result in spawn order, less those already settled.
     pub(super) results: Vec<ScopeResult>,
     pub(super) settled_at: usize,
+    /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
+    pub(super) domain: Option<Domain>,
 }
 
 impl Scope {
+    /// A failed child raises at its owner's next checkpoint, unless a supervisor takes it as a value.
+    fn raises_failure(&self) -> bool {
+        self.failure.is_some() && self.domain.is_none()
+    }
+
     pub(super) fn living_children(&self) -> Vec<TaskKey> {
         self.children.iter().flatten().copied().collect()
     }
@@ -454,6 +476,7 @@ impl Vm<'_> {
             failure: None,
             results: Vec::new(),
             settled_at: 0,
+            domain: None,
         };
         let id = if let Some(id) = self.free_scopes.pop_first() {
             self.scopes[id] = Some(scope);
@@ -483,11 +506,16 @@ impl Vm<'_> {
             self.park(Some(WaitReason::Scope(scope)), site)?;
             return Ok(false);
         }
-        self.task_mut(current).open.pop();
+        self.leave_scope(scope);
+        Ok(true)
+    }
+
+    /// Leaves the quiescent innermost scope, closing the results no join took.
+    pub(super) fn leave_scope(&mut self, scope: usize) {
+        self.task_mut(self.current).open.pop();
         let results = self.scope_mut(scope).exit_results();
         retire_results(results);
         self.free_scope(scope);
-        Ok(true)
     }
 
     /// Whether the current task has a cancellation or failed scope to take, so a yielding
@@ -499,7 +527,7 @@ impl Vm<'_> {
         (task.cancelling && !self.cleanup_shielded())
             || task.open[floor..]
                 .iter()
-                .any(|scope| self.scope(*scope).failure.is_some())
+                .any(|scope| self.scope(*scope).raises_failure())
     }
 
     /// A scope whose child failed raises at its owner's next checkpoint, so a task parked
@@ -516,7 +544,7 @@ impl Vm<'_> {
         let floor = self.cleanup_floor().min(open.len());
         let Some(failed) = open[floor..]
             .iter()
-            .position(|scope| self.scope(*scope).failure.is_some())
+            .position(|scope| self.scope(*scope).raises_failure())
         else {
             self.observe_transition(
                 self.current_key(),

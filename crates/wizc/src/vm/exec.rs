@@ -9,6 +9,7 @@ mod frames;
 mod native;
 mod places;
 mod scheduler;
+mod supervise;
 mod tasks;
 mod unwind;
 
@@ -979,6 +980,10 @@ impl Vm<'_> {
                 let task = self.start_task(thunk, Site { module, span })?;
                 self.regs[base + src as usize] = Slot::Uninit;
                 self.set_reg(base, dst, task);
+            }
+            Op::Supervise(dst, closure, policy) => {
+                self.supervise(base, dst, closure, policy, Site { module, span })?;
+                return Ok(None);
             }
             Op::ScopeEnter => self.open_scope(),
             Op::ScopeExit => {

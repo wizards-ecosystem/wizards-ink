@@ -616,7 +616,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             }
             ast::ExprKind::Hole => self.refuse_hole(expr, span),
             ast::ExprKind::Scope { .. } => self.refuse_scope(expr, span),
-            ast::ExprKind::Spawn(_) => {
+            ast::ExprKind::Spawn(_) | ast::ExprKind::Supervise { .. } => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(span, Signal::Break),

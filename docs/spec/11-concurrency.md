@@ -1,7 +1,7 @@
 # Wizzy Spec, 11. Concurrency (v0.2)
 
-This chapter defines `scope`, `spawn`, `Task<T>`, `Channel<T>`, failure and cancellation,
-preemption, and how values cross between tasks.
+This chapter defines `scope`, `spawn`, `supervise`, `Task<T>`, `Channel<T>`, failure and
+cancellation, preemption, and how values cross between tasks.
 
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) and
@@ -9,7 +9,8 @@ Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md),
 [ADR-0083](../decisions/0083-one-runtime-driver.md),
 [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md), and
-[ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md). Design:
+[ADR-0182](../decisions/0182-scope-deterministic-leaves-the-language.md), and
+[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md). Design:
 [design/concurrency.md](../design/concurrency.md).
 
 Concurrent work in Wizzy runs as green tasks: units of work that the runtime schedules
@@ -78,6 +79,27 @@ task: the parent's binding is unavailable after the `spawn`, exactly as after an
 a task that is cancelled before it starts closes what it took. A spawned task therefore
 cannot share mutable state with its parent by accident, so the only channel for sharing
 is a `Channel`, and it is spelled out.
+
+## Supervised domains
+
+`supervise [policy] { body }` runs its body as the single child task of a scope the
+expression opens, and evaluates to `Result<T, Fault>` ([chapter 7](07-errors.md#supervised-domains)).
+Where a `scope` raises its first child's failure at its owner, a supervised scope hands it
+to its owner as a value once the child has retired:
+
+1. The body starts like a spawned expression: captures copied or moved, a fresh guest-call
+   count, its result `Transfer`. No enclosing `scope` is needed.
+2. A panic or resource limit in the body ends the body's task by the usual shielded
+   unwind. The failure is stored in the domain, the owner waits for the domain to be
+   quiet, and the expression becomes `Err(fault)` instead of raising.
+3. With `restart(limit: n)` the domain then starts the body again as a fresh child, up to
+   `n` times. Incarnations never overlap, because the next one starts only after the
+   previous one has retired.
+4. Cancellation is not a fault. A supervisor that is cancelled cancels its body and
+   the expression yields no value, as any other wait does.
+
+A `supervise` inside a task is an ordinary expression there, so a supervisor can run in a
+`spawn`ed task or inside another supervised body.
 
 ## `Task<T>`
 

@@ -53,6 +53,8 @@ use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);
 const UTF8_ERROR: StructId = StructId(2);
+const FAULT_CHAIN: StructId = StructId(3);
+const FAULT_KIND: EnumId = EnumId(5);
 const OPTION: EnumId = EnumId(0);
 const RESULT: EnumId = EnumId(1);
 const PARSE_ERROR: EnumId = EnumId(2);
@@ -174,6 +176,7 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "receive",
     "close",
     "exit",
+    "raise_fault",
 ];
 
 const NUM_BUILTINS: [Builtin; 15] = [
@@ -341,11 +344,13 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         range: RANGE,
         caps: CAPS,
         utf8_error: UTF8_ERROR,
+        fault_chain: FAULT_CHAIN,
         option: OPTION,
         result: RESULT,
         parse_error: PARSE_ERROR,
         fs_error: FS_ERROR,
         desc: DESC,
+        fault_kind: FAULT_KIND,
         resource_shapes: ResourceShapes::empty(meter)?,
         trait_tables: traits::TableCache::unsettled(meter)?,
         storage,

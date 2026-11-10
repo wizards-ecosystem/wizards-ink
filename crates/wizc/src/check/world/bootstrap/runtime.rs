@@ -3,7 +3,7 @@ use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, tuple, unary};
 
-use super::{FS_ERROR, OPTION, RESULT};
+use super::{FAULT_CHAIN, FS_ERROR, OPTION, RESULT};
 
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
@@ -390,6 +390,14 @@ fn concurrency<M: WorldProducer>(
             sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Chan)?],
             tuple(meter, sequence![meter; ])?,
             B::ChanClose
+        )?,
+        signature(
+            meter,
+            "raise_fault",
+            0,
+            sequence![meter; nominal(meter, FAULT_CHAIN, sequence![meter; ], Ty::Struct)?],
+            leaf(meter, || Ty::Never)?,
+            B::FaultRaise
         )?
     ];
     Ok(())

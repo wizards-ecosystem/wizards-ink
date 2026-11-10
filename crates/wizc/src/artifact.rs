@@ -378,7 +378,9 @@ fn instruction_name(instruction: Op) -> &'static str {
         Op::Concat(..) | Op::Format(..) => "string formatting",
         Op::IsVariant(..) | Op::Some(..) | Op::None(..) => "enum operation",
         Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) => "aggregate iteration",
-        Op::Spawn(..) | Op::ScopeEnter | Op::ScopeExit => "structured concurrency",
+        Op::Spawn(..) | Op::Supervise(..) | Op::ScopeEnter | Op::ScopeExit => {
+            "structured concurrency"
+        }
         Op::CallDefault(..) => "default-argument call",
         Op::Assign(..) | Op::Load(..) | Op::Store(..) => "non-local transfer",
         Op::Call(..)

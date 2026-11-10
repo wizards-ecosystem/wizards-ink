@@ -1,0 +1,27 @@
+resource Handle {
+    name: String
+    fragile: Bool
+}
+
+fn close(value: Handle) uses io {
+    match value {
+        Handle(name: name, fragile: fragile) => {
+            print("closing {name}")
+            if fragile {
+                panic("close failed {name}")
+            }
+        }
+    }
+}
+
+fn work() -> Int uses io {
+    let first = Handle(name: "first", fragile: false)
+    let second = Handle(name: "second", fragile: true)
+    let third = Handle(name: "third", fragile: false)
+    panic("work failed")
+}
+
+fn main() uses io {
+    print("{work()}")
+    print("end")
+}

@@ -43,6 +43,32 @@ pub struct Name {
     pub span: Span,
 }
 
+/// Where a module shows its derived source: at the declaration each block came from.
+#[derive(Clone, Default, Debug)]
+pub struct ShownSpans {
+    text_start: Option<u32>,
+    blocks: Vec<(Span, Option<Span>)>,
+}
+
+impl ShownSpans {
+    pub fn shown(&self, span: Span) -> Span {
+        let Some(start) = self.text_start else {
+            return span;
+        };
+        if span.start < start {
+            return span;
+        }
+        let covering = self
+            .blocks
+            .iter()
+            .find(|(block, _)| block.start <= span.start && span.end <= block.end);
+        match covering {
+            Some((_, Some(named))) => *named,
+            _ => Span::new(start, start),
+        }
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
@@ -78,35 +104,37 @@ impl Module {
 
     /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
     pub fn shown_span(&self, span: Span) -> Span {
+        self.shown_spans().shown(span)
+    }
+
+    pub fn shown_spans(&self) -> ShownSpans {
         let Some(derived) = &self.derived else {
-            return span;
+            return ShownSpans::default();
         };
-        if span.start < derived.text.start {
-            return span;
-        }
-        for item in self.derived_items() {
-            let Item::Conform(block) = item else {
-                continue;
-            };
-            if block.span.start > span.start || span.end > block.span.end {
-                continue;
-            }
-            let Some(target) = block.target.first() else {
-                break;
-            };
-            for written in self.written_items() {
-                let name = match written {
-                    Item::Struct(def) => &def.name,
-                    Item::Enum(def) => &def.name,
-                    _ => continue,
+        let blocks = self
+            .derived_items()
+            .iter()
+            .filter_map(|item| {
+                let Item::Conform(block) = item else {
+                    return None;
                 };
-                if name.text == target.text {
-                    return name.span;
-                }
-            }
-            break;
+                let named = block.target.first().and_then(|target| {
+                    self.written_items().iter().find_map(|written| {
+                        let name = match written {
+                            Item::Struct(def) => &def.name,
+                            Item::Enum(def) => &def.name,
+                            _ => return None,
+                        };
+                        (name.text == target.text).then_some(name.span)
+                    })
+                });
+                Some((block.span, named))
+            })
+            .collect();
+        ShownSpans {
+            text_start: Some(derived.text.start),
+            blocks,
         }
-        Span::new(derived.text.start, derived.text.start)
     }
 
     pub fn expr(&self, id: ExprId) -> &Expr {
@@ -497,6 +525,11 @@ pub enum ExprKind {
     /// Every task spawned inside a scope finishes before it leaves.
     Scope {
         body: ExprId,
+    },
+    /// `supervise [policy] { body }`: the body is lowered into a no-argument closure that runs as a fault domain's one child task.
+    Supervise {
+        policy: Option<ExprId>,
+        thunk: ExprId,
     },
     List(Vec<ExprId>),
     MapLit(Vec<(ExprId, ExprId)>),

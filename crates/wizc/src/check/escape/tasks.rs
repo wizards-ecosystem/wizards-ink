@@ -655,6 +655,15 @@ impl<'budget> Walk<'budget, '_> {
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*thunk))?;
             }
+            ExprKind::Supervise { policy, thunk } => {
+                self.steps.push(|| Step::Value(0))?;
+                self.steps.push(|| Step::Discard)?;
+                self.steps.push(|| Step::Expr(*thunk))?;
+                if let Some(policy) = policy {
+                    self.steps.push(|| Step::Discard)?;
+                    self.steps.push(|| Step::Expr(*policy))?;
+                }
+            }
             ExprKind::Scope { body, .. } => {
                 self.depth += 1;
                 self.steps.push(|| Step::LeaveScope(expr))?;

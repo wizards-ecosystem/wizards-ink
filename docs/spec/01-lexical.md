@@ -176,7 +176,7 @@ Reserved in v0.1:
 ```
 fn let var struct enum match if else for while loop in break continue
 return try import as pub inout true false test assert uses effect
-spawn scope resource opaque interface conform
+spawn scope supervise resource opaque interface conform
 ```
 
 `interface` and `conform` joined this list at M1 under

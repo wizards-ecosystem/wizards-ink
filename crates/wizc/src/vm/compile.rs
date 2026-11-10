@@ -470,6 +470,7 @@ fn new_compiler<'checked>(
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
+            locations: crate::interp::Locations::of(units),
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),

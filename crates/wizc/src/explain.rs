@@ -472,6 +472,23 @@ See docs/spec/12-resources.md, docs/spec/05-functions.md and
 docs/spec/11-concurrency.md.",
     ),
     (
+        "restart-needs-copy-captures",
+        "\
+A `supervise restart(limit: n)` body captured a resource.
+
+A restarted body runs again from its start, up to `n` more times, with the values
+it captured. A resource moves into the first run and is closed or consumed there,
+so a second run would have nothing to start from.
+
+    let ledger = open(\"held\").unwrap()
+    supervise restart(limit: 2) { post(ledger) }    // error
+
+Open the resource inside the body, or drop the policy so the body runs once and
+takes the resource the way a spawned task does.
+
+See docs/spec/07-errors.md.",
+    ),
+    (
         "large-send",
         "\
 A channel send may copy a value whose size has no bound.
@@ -2189,8 +2206,8 @@ A declaration or a type import used a built-in type's name.
 
 `Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
 `Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
-`Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `Task`,
-`Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
+`Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `FaultKind`,
+`FaultChain`, `Task`, `Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do. Give the
 import its own name with `as`.
 

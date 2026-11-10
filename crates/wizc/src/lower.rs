@@ -380,6 +380,7 @@ fn is_expr_kind(kind: NodeKind) -> bool {
             | N::TryExpr
             | N::SpawnExpr
             | N::ScopeExpr
+            | N::SuperviseExpr
             | N::Block
             | N::BreakStmt
             | N::ContinueStmt

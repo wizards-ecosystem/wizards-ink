@@ -1,0 +1,17 @@
+fn run_plugin(plugin: fn(Int) -> Int, input: Int) -> Result<Int, String> {
+    Ok(plugin(input))
+}
+
+fn main() uses io {
+    let offset = 7
+    let steady = fn(x: Int) -> Int { x + offset }
+    let broken = fn(x: Int) -> Int { x / (x - 5) }
+    for input in [1, 5, 9] {
+        for plugin in [steady, broken] {
+            match run_plugin(plugin, input) {
+                Ok(value) => print("{input} -> {value}")
+                Err(text) => print("{input} -> {text}")
+            }
+        }
+    }
+}

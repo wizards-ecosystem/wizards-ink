@@ -510,6 +510,65 @@ pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
+    render_with(panic, units)
+}
+
+pub(crate) trait Locate {
+    fn locate(&self, module: ModuleId, span: Span) -> String;
+}
+
+impl Locate for [ModuleUnit<'_>] {
+    fn locate(&self, module: ModuleId, span: Span) -> String {
+        let unit = unit_of(self, module);
+        position(
+            &unit.path,
+            unit.source,
+            unit.ast.shown_span(span).start as usize,
+        )
+    }
+}
+
+/// The text of every module, so a running program can render where a failure was.
+#[derive(Debug, Default)]
+pub struct Locations(Vec<Located>);
+
+#[derive(Debug)]
+struct Located {
+    path: String,
+    source: String,
+    shown: crate::ast::ShownSpans,
+}
+
+impl Locations {
+    pub(crate) fn of(units: &[ModuleUnit<'_>]) -> Self {
+        Self(
+            units
+                .iter()
+                .map(|unit| Located {
+                    path: unit.path.clone(),
+                    source: unit.source.to_string(),
+                    shown: unit.ast.shown_spans(),
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Locate for Locations {
+    fn locate(&self, module: ModuleId, span: Span) -> String {
+        let located = self
+            .0
+            .get(module.0 as usize - crate::check::world::STD_MODULES)
+            .expect("every module the checker saw is in the program's locations");
+        position(
+            &located.path,
+            &located.source,
+            located.shown.shown(span).start as usize,
+        )
+    }
+}
+
+pub(crate) fn render_with(panic: &Panic, units: &(impl Locate + ?Sized)) -> String {
     let mut rendered = match &panic.cause {
         FailureCause::ResourceLimit(limit) => format!("{limit}\n"),
         _ => format!("panic: {}\n", panic.message),
@@ -523,7 +582,7 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
             rendered,
             "  in {} at {}",
             entry.name,
-            locate(units, entry.module, entry.span)
+            units.locate(entry.module, entry.span)
         )
         .expect("a String accepts every write");
     };
@@ -563,7 +622,7 @@ fn unit_of<'units>(
     })
 }
 
-fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
+pub(crate) fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
     let mut pending = panic.suppressed.iter().rev().collect::<Vec<_>>();
     std::iter::from_fn(move || {
         let failure = pending.pop()?;
@@ -572,14 +631,14 @@ fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
     })
 }
 
-fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
+fn render_suppressed(panic: &Panic, units: &(impl Locate + ?Sized)) -> String {
     let mut rendered = String::new();
     for suppressed in suppressed_causes(panic) {
         if let Some(code) = suppressed.cause.termination() {
             writeln!(
                 rendered,
                 "suppressed exit({code})\n  --> {}",
-                locate(units, suppressed.module, suppressed.span)
+                units.locate(suppressed.module, suppressed.span)
             )
             .expect("a String accepts every write");
         } else if !suppressed.cause.is_cancellation() {
@@ -589,28 +648,26 @@ fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     rendered
 }
 
-fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
+pub(crate) fn failure_location(panic: &Panic, units: &(impl Locate + ?Sized)) -> String {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => match limit.site {
             FailureSite::HostEntry => "host entry (source caller unavailable)".to_string(),
-            FailureSite::Source { module, span } => locate(units, module, span),
+            FailureSite::Source { module, span } => units.locate(module, span),
         },
-        _ => locate(units, panic.module, panic.span),
+        _ => units.locate(panic.module, panic.span),
     }
 }
 
-fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
-    let unit = unit_of(units, module);
-    let start = unit.ast.shown_span(span).start as usize;
-    let head = &unit.source[..start];
+fn position(path: &str, source: &str, start: usize) -> String {
+    let head = &source[..start];
     let line_ends =
         head.matches('\n').count() + head.matches('\r').count() - head.matches("\r\n").count();
     let line_start = head.rfind(['\n', '\r']).map_or(0, |end| end + 1);
     let column = head[line_start..].chars().count() + 1;
-    format!("{}:{}:{}", unit.path, line_ends + 1, column)
+    format!("{path}:{}:{column}", line_ends + 1)
 }
 
-fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], rendered: &mut String) {
+fn render_one_suppressed(panic: &Panic, units: &(impl Locate + ?Sized), rendered: &mut String) {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => writeln!(rendered, "suppressed {limit}"),
         _ => writeln!(rendered, "suppressed panic: {}", panic.message),

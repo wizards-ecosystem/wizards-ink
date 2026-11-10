@@ -14,7 +14,8 @@ pub(super) fn nominals<M: WorldProducer>(
         &mut storage.structs;
         range(meter)?,
         caps(meter)?,
-        utf8_error(meter)?
+        utf8_error(meter)?,
+        fault_chain(meter)?
     ];
     let enums = sequence![
         meter,
@@ -23,7 +24,8 @@ pub(super) fn nominals<M: WorldProducer>(
         result(meter)?,
         parse_error(meter)?,
         fs_error(meter)?,
-        desc(meter)?
+        desc(meter)?,
+        fault_kind(meter)?
     ];
     meter.poll()?;
     Ok((structs, enums))
@@ -110,6 +112,29 @@ fn utf8_error<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             ],
             public: true,
             opaque: false,
+            resource: false,
+            close: None,
+            span: Span::new(0, 0),
+        })
+    })
+}
+
+fn fault_chain<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
+    record(meter, || {
+        Ok(StructInfo {
+            module: ModuleId(0),
+            name: text(meter, "FaultChain")?,
+            name_span: Span::new(0, 0),
+            docs: text(
+                meter,
+                "The failure a `Fault` retains, which `propagate` raises again.",
+            )?,
+            generics: 0,
+            generic_names: sequence![meter; ],
+            bounds: sequence![meter; ],
+            fields: sequence![meter; ],
+            public: true,
+            opaque: true,
             resource: false,
             close: None,
             span: Span::new(0, 0),
@@ -217,6 +242,30 @@ fn parse_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
                         )
                     )
                 )?
+            ],
+            labels: sequence![meter; ],
+            public: true,
+            opaque: false,
+        })
+    })
+}
+
+fn fault_kind<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
+    record(meter, || {
+        Ok(EnumInfo {
+            module: ModuleId(0),
+            name: text(meter, "FaultKind")?,
+            name_span: Span::new(0, 0),
+            docs: text(meter, "Why a supervised body ended.")?,
+            generics: 0,
+            generic_names: sequence![meter; ],
+            bounds: sequence![meter; ],
+            span: Span::new(0, 0),
+            variants: sequence![
+                meter;
+                record(meter, || Ok((text(meter, "Panic")?, sequence![meter; ])))?,
+                record(meter, || Ok((text(meter, "ResourceLimit")?, sequence![meter; ])))?,
+                record(meter, || Ok((text(meter, "ComponentTrap")?, sequence![meter; ])))?
             ],
             labels: sequence![meter; ],
             public: true,

@@ -45,6 +45,7 @@ pub enum TokenKind {
     Effect,
     Spawn,
     Scope,
+    Supervise,
     Resource,
     Opaque,
     Interface,
@@ -144,6 +145,7 @@ impl TokenKind {
                 | Self::Effect
                 | Self::Spawn
                 | Self::Scope
+                | Self::Supervise
                 | Self::Resource
                 | Self::Opaque
                 | Self::Interface
@@ -184,6 +186,7 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "effect" => T::Effect,
         "spawn" => T::Spawn,
         "scope" => T::Scope,
+        "supervise" => T::Supervise,
         "resource" => T::Resource,
         "opaque" => T::Opaque,
         "interface" => T::Interface,

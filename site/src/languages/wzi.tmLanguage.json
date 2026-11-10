@@ -194,7 +194,7 @@
     },
     "keywords": {
       "name": "keyword.control.wzi",
-      "match": "\\b(?:fn|let|var|struct|enum|match|if|else|for|while|loop|in|break|continue|return|try|import|as|pub|inout|true|false|test|assert|uses|effect|spawn|scope|resource|opaque|interface|conform)\\b"
+      "match": "\\b(?:fn|let|var|struct|enum|match|if|else|for|while|loop|in|break|continue|return|try|import|as|pub|inout|true|false|test|assert|uses|effect|spawn|scope|supervise|resource|opaque|interface|conform)\\b"
     },
     "future-keywords": {
       "name": "keyword.other.future-reserved.wzi",

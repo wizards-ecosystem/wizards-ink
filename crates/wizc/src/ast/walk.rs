@@ -157,6 +157,7 @@ impl Module {
         Ok(sink.values)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per expression kind")]
     fn children<S: Sink>(&self, expr: ExprId, sink: &mut S) -> Result<(), S::Error> {
         sink.inspect()?;
         match &self.expr(expr).kind {
@@ -167,6 +168,11 @@ impl Module {
             | ExprKind::Try(base)
             | ExprKind::Spawn(base)
             | ExprKind::Return(Some(base)) => sink.push(*base)?,
+            ExprKind::Supervise { policy, thunk } => {
+                for &child in policy.iter().chain([thunk]) {
+                    sink.push(child)?;
+                }
+            }
             ExprKind::MethodCall { base, args, .. }
             | ExprKind::Call {
                 callee: base, args, ..

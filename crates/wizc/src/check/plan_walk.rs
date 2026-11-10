@@ -268,6 +268,12 @@ fn push_expr_children<'ast>(
         | ExprKind::Try(base)
         | ExprKind::Spawn(base)
         | ExprKind::Scope { body: base, .. } => push(budget, pending, Node::Expr(*base))?,
+        ExprKind::Supervise { policy, thunk } => {
+            push(budget, pending, Node::Expr(*thunk))?;
+            if let Some(policy) = policy {
+                push(budget, pending, Node::Expr(*policy))?;
+            }
+        }
         ExprKind::MethodCall { base, args, .. }
         | ExprKind::Call {
             callee: base, args, ..

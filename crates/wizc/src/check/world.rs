@@ -99,11 +99,13 @@ pub struct World {
     pub range: StructId,
     pub caps: StructId,
     pub utf8_error: StructId,
+    pub fault_chain: StructId,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
     pub fs_error: EnumId,
     pub desc: EnumId,
+    pub fault_kind: EnumId,
     resource_shapes: ResourceShapes,
     trait_tables: traits::TableCache,
     storage: WorldStorage,
@@ -301,6 +303,7 @@ impl World {
             "Range" => Some(self.range),
             "Caps" => Some(self.caps),
             "Utf8Error" => Some(self.utf8_error),
+            "FaultChain" => Some(self.fault_chain),
             _ => None,
         }
     }
@@ -528,11 +531,13 @@ impl fmt::Debug for World {
             .field("range", &self.range)
             .field("caps", &self.caps)
             .field("utf8_error", &self.utf8_error)
+            .field("fault_chain", &self.fault_chain)
             .field("option", &self.option)
             .field("result", &self.result)
             .field("parse_error", &self.parse_error)
             .field("fs_error", &self.fs_error)
             .field("desc", &self.desc)
+            .field("fault_kind", &self.fault_kind)
             .field("resource_shapes", &self.resource_shapes)
             .finish_non_exhaustive()
     }

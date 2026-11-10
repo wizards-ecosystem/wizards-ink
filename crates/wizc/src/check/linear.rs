@@ -115,6 +115,7 @@ struct Walk<'budget> {
     read_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
+    in_restart: bool,
     observe: Option<(u32, Span)>,
     observed: Option<Vec<ObservedBinding>>,
     /// The spawned closure whose body is being walked, and its slot count before linear patches.
@@ -171,6 +172,7 @@ impl<'budget> Walk<'budget> {
             read_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
+            in_restart: false,
             observe: None,
             observed: None,
             spawned: None,

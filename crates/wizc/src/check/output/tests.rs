@@ -9,7 +9,7 @@ use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
 };
 
-const WORLD_PREPARATION_WORK: u64 = 5_132 + 98;
+const WORLD_PREPARATION_WORK: u64 = 5_132 + 133;
 const WORLD_PREPARATION_STORAGE: u64 = 928;
 const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 29, 1 + 29, 0);
 const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
@@ -639,7 +639,7 @@ fn temporary_checked_retirement_matches_every_owned_field() {
     assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
     assert_eq!(FIELD_RETIREMENT_WORK, 54);
     assert_eq!(FIELD_FORMULA_WORK, 54);
-    assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_230 + 2 + 108 + 2);
+    assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 5_265 + 2 + 108 + 2);
     assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 928);
 
     let cleanup = CompilerControl::new(CompilerProfile::default());

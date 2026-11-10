@@ -156,9 +156,11 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
     | closure(f, env, S) | builtin(b)
-    | task(i) | channel(i)
+    | task(i) | channel(i) | chain(r)
 ```
 
+`chain(r)` is the retained failure a `Fault` carries (`[R-DOMAIN-FAIL]`); it is immutable,
+and its only operation is `raise_fault`, which `propagate` calls.
 `fixed(k, n)` holds an exact integer `n` inside the domain of `k`. `raw(w, bits)` holds the
 bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
 canonicalizes a NaN. `bytes(o*)` holds a finite sequence of octets `0 <= o <= 255`; it is a
@@ -197,7 +199,7 @@ e ::= v | read(p) | move(p) | mark(tau, e*)
     | primitive(b, value-args*; read-args*; place-args*)
     | return(e) | break | continue
     | loop(lk, e)
-    | spawn(e) | scope(e)
+    | spawn(e) | scope(e) | supervise(e?, e)
 
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
@@ -423,6 +425,16 @@ the scope's depth or deeper must not be the scope's value, be written to a place
 outside the scope (assignment, `&` argument, mutating receiver), or leave the function by
 `return` or `try` (`task-escapes-scope`). A handle passed to a function value is not
 followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
+
+`[S-SUPERVISE]` `supervise(p?, e)` checks `e` as `[S-SPAWN]` checks a spawned expression,
+except that no enclosing `scope` is needed (`depth` may be zero), and requires its result
+type `tau` to satisfy `Transfer`. It has type `Result(tau, Fault)`, where `Fault` is the
+prelude's opaque `Data` type. A policy `p`, when written, has type `Restart`, and then
+every capture satisfies `Copy`: a linear capture is rejected with
+`restart-needs-copy-captures`, because a moved capture does not survive the first
+incarnation. The summary of `e` joins the enclosing function's, and the enclosing
+function gains the `suspend` facet because the domain waits for the body. `supervise` adds
+no authority and no effect; a panic is no more tracked than elsewhere.
 
 `[S-MARK]` `mark(tau, children)` checks its retained children in written order without
 imposing the rejected operator's operand or result constraints. It has the expected type,
@@ -1000,8 +1012,9 @@ its scope's owner.
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
-After every child retires, the owner unwinds with the stored failure. A child returning
-`Err` is an ordinary value and does not trigger this rule.
+After every child retires, the owner unwinds with the stored failure, unless the scope is a
+domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is an
+ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
 It begins `[R-UNWIND]`. A cancelled task that reaches its last return before a checkpoint
@@ -1010,6 +1023,39 @@ checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup; cancellation is delivered again after the shield falls until the
 task retires. Cancellation alone is swallowed by the scope that requested it; its
 non-cancellation suppressed cleanup failures are attached to the scope's primary failure.
+
+`[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
+policy; `restart(limit: n)` panics for `n < 0`). It then allocates the least scope id and
+pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
+scope's one child with incarnation `0` under `[R-SPAWN]`: the captures are copied or moved
+as `spawn` does, the child has a fresh guest-call count, and a refused root admission is
+the spawning expression's own resource-limit failure. The owner then waits for the scope to
+retire its child, as `[R-SCOPE]` does for a body that completes, and the domain is left
+under `[R-DOMAIN-FAIL]` or `[R-SCOPE]`. A child that returns `v` gives the value `Ok(v)` and
+the scope is left under `[R-SCOPE]`.
+
+`[R-DOMAIN-FAIL]` The failure `[R-CHILD-FAIL]` stores in a domain scope is not raised at
+the owner. Once the child has retired, with the shielded unwind of `[R-UNWIND]` complete
+and every scope the child opened retired, the owner inspects the stored primary. A panic
+or a resource-limit applies `[R-RESTART]`; when no restart remains, the owner leaves the
+domain under `[R-SCOPE]` and the expression has the value `Err(fault)`. The fault holds the
+primary's kind (`Panic` or `ResourceLimit`), message, site and rendered report, the
+incarnation and restart count, the failures suppressed on the primary as faults, and the
+retained primary as `chain`; `propagate` raises that primary again with the `supervise`
+site pushed on its stack. The failed stack is never resumed and no value of the failed
+incarnation survives except the fault. A primary that is cancellation, termination or
+deadlock is not a fault and is raised at the owner as `[R-CHILD-FAIL]` raises it. A
+cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, the domain
+retires under `[R-UNWIND]`, and the expression has no value.
+
+`[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
+increments the count, starts the thunk again as a fresh child of the same domain scope
+with the incarnation number advanced and its captures replaced by fresh copies of the ones
+the first incarnation received (`[S-SUPERVISE]` guarantees they are not linear), and waits
+again. The scope is quiescent when the next child starts, so incarnations never overlap,
+and nothing the previous incarnation performed is replayed. With the count equal to `n`,
+`[R-DOMAIN-FAIL]` returns the last incarnation's fault. There is no clock, window or
+backoff.
 
 ### 6.3 Channels
 

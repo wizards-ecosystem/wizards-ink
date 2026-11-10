@@ -601,6 +601,12 @@ impl BodyVerifier<'_> {
             | Op::IterAdvance(dst, src)
             | Op::Spawn(dst, src)
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
+            Op::Supervise(dst, closure, policy) => {
+                self.regs(&[dst, closure])?;
+                if let Some(policy) = policy {
+                    self.reg(policy)?;
+                }
+            }
             binary!(dst, left, right)
             | Op::IterElem(dst, local_operand!(left, Mode::Copy | Mode::Move), right) => {
                 self.regs(&[dst, left, right])?;

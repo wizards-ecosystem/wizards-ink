@@ -19,6 +19,8 @@ regenerated and reviewed.
 | `prelude` | `Desc` | `fn Desc<resource T>(T) -> Desc<T>` | variant | none | none |
 | `prelude` | `Desc` | `type Desc<T>` | type | none | none |
 | `prelude` | `Err` | `fn Err<resource T, resource U>(U) -> Result<T, U>` | variant | none | none |
+| `prelude` | `FaultChain` | `pub opaque type FaultChain` | type | none | none |
+| `prelude` | `FaultKind` | `type FaultKind` | type | none | none |
 | `prelude` | `Float` | `fn Float(Float32) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Float64) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Int) -> Float` | primitive | none | none |
@@ -401,6 +403,7 @@ regenerated and reviewed.
 | `prelude` | `front` | `fn front<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `get` | `fn get<T>(List<T>, Int) -> Option<T>` | primitive | none | none |
+| `prelude` | `incarnation` | `fn incarnation(Fault) -> Int` | Wizzy | none | none |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none |
 | `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
@@ -417,6 +420,7 @@ regenerated and reviewed.
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none |
 | `prelude` | `join` | `fn join<resource T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T |
 | `prelude` | `keys` | `fn keys<T: Hash, resource U>(read Map<T, U>) -> List<T>` | primitive | none | none |
+| `prelude` | `kind` | `fn kind(Fault) -> FaultKind` | Wizzy | none | none |
 | `prelude` | `last` | `fn last<T>(List<T>) -> Option<T>` | Wizzy | none | none |
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none |
@@ -440,6 +444,7 @@ regenerated and reviewed.
 | `prelude` | `max` | `fn max(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `prelude` | `max` | `fn max(Uint8, Uint8) -> Uint8` | primitive | none | none |
 | `prelude` | `max` | `fn max<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `message` | `fn message(Fault) -> String` | Wizzy | none | none |
 | `prelude` | `min` | `fn min(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int128, Int128) -> Int128` | primitive | none | none |
@@ -463,18 +468,24 @@ regenerated and reviewed.
 | `prelude` | `pop_front` | `fn pop_front<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop_front_while` | `fn pop_front_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state |
+| `prelude` | `propagate` | `fn propagate(Fault) -> Never` | Wizzy | none | none |
 | `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<resource T>(inout List<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push_back` | `fn push_back<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push_front` | `fn push_front<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `raise_fault` | `fn raise_fault(FaultChain) -> Never` | primitive | none | none |
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
+| `prelude` | `report` | `fn report(Fault) -> String` | Wizzy | none | none |
+| `prelude` | `restart` | `fn restart(Int) -> Restart` | Wizzy | none | none |
+| `prelude` | `restarts` | `fn restarts(Fault) -> Int` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
+| `prelude` | `site` | `fn site(Fault) -> String` | Wizzy | none | none |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | none | none |
 | `prelude` | `sort_by_key` | `fn sort_by_key<T, K: Ord>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | none | forwards callback |
@@ -483,6 +494,8 @@ regenerated and reviewed.
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | none | none |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `sum` | `fn sum(List<Int>) -> Int` | Wizzy | none | none |
+| `prelude` | `summary` | `fn summary(Fault) -> String` | Wizzy | none | none |
+| `prelude` | `suppressed` | `fn suppressed(Fault) -> List<Fault>` | Wizzy | none | none |
 | `prelude` | `swap` | `fn swap<resource T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |

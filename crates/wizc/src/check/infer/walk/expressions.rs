@@ -94,6 +94,9 @@ impl<'input> Walk<'input> {
             ExprKind::Block(block) => self.block(checker, block, expected, span)?,
             ExprKind::Closure { .. } => self.closure(expr, expected, true)?,
             ExprKind::Spawn(thunk) => self.spawn(checker, thunk, span)?,
+            ExprKind::Supervise { policy, thunk } => {
+                self.supervise(checker, policy, thunk, span)?;
+            }
             ExprKind::Scope { body, .. } => self.scope(checker, body, expected)?,
             ExprKind::Try(operand) => {
                 self.next(move |checker, walk| walk.try_result(checker, expr, operand, span))?;
@@ -516,6 +519,66 @@ impl<'input> Walk<'input> {
             walk.result(result)
         })?;
         self.closure(thunk, None, true)
+    }
+
+    fn supervise(
+        &mut self,
+        checker: &mut Checker<'input>,
+        policy: Option<ExprId>,
+        thunk: ExprId,
+        span: Span,
+    ) -> CheckResult<()> {
+        let (Some(restart), Some(_)) = (
+            checker.prelude_struct_type("Restart")?,
+            checker.prelude_struct_type("Fault")?,
+        ) else {
+            checker.error(
+                "supervise-needs-prelude",
+                span,
+                "`supervise` returns the prelude's `Fault`, and this check has no prelude",
+            )?;
+            self.result(materialize::error_type(checker.budget)?)?;
+            return Ok(());
+        };
+        let finish = move |checker: &mut Checker<'input>, walk: &mut Self| {
+            let ty = walk.take()?;
+            let result = match &mut checker.shallow(&ty)? {
+                Ty::Fn(_, return_type, _) => {
+                    checker.require(
+                        return_type,
+                        Trait::Transfer,
+                        span,
+                        "a supervised body hands its value to the code that drew the domain",
+                    )?;
+                    let fault = checker
+                        .prelude_struct_type("Fault")?
+                        .expect("the prelude declared `Fault` above");
+                    checker.result_of(return_type.take(), fault)?
+                }
+                _ => materialize::error_type(checker.budget)?,
+            };
+            walk.result(result)
+        };
+        match policy {
+            None => {
+                self.next(finish)?;
+                self.closure(thunk, None, true)
+            }
+            Some(policy) => {
+                self.next(move |checker, walk| {
+                    let found = walk.take()?;
+                    checker.unify_at(
+                        &found,
+                        &restart,
+                        checker.ast.expr(policy).span,
+                        "a `supervise` policy",
+                    )?;
+                    walk.next(finish)?;
+                    walk.closure(thunk, None, true)
+                })?;
+                self.infer(policy, None)
+            }
+        }
     }
 
     fn scope(

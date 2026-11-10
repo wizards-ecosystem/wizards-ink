@@ -967,3 +967,160 @@ fn failed_dependency_plus_cleanup_or_rejection_output_is_a_named_two_fault_contr
         }
     });
 }
+
+const SUPERVISED: &str = "backend supervised";
+const SUPERVISED_REQUESTS: [(&str, &str, &str); 3] = [
+    ("alpha", "alpha-v1", "artifact alpha-v1\nbase=2\nutil=3\n"),
+    (
+        "beta",
+        "beta-v1",
+        "artifact beta-v1 framed\n8:shared=5\n7:other=7\n",
+    ),
+    (
+        "gamma",
+        "gamma-v1",
+        "artifact gamma-v1 framed\n6:base=2\n6:util=3\n",
+    ),
+];
+
+fn supervised_violations(facts: &CaseFacts) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (id, key, body) in SUPERVISED_REQUESTS {
+        let release = facts.files.contains_key(&format!("releases/{id}"));
+        let artifact = facts.files.get(&format!("artifacts/{key}"));
+        if release && artifact.map(String::as_str) != Some(body) {
+            violations.push(format!("{id} released without its verified artifact"));
+        }
+        if release && facts.stdout.contains(&format!("result {id} faulted")) {
+            violations.push(format!("{id} faulted and still released"));
+        }
+    }
+    violations
+}
+
+fn supervised_domain(text: &str) -> Option<&'static str> {
+    let owner = [
+        "request begin ",
+        "lease enter ",
+        "lease retire ",
+        "lease close ",
+        "upload open ",
+    ]
+    .iter()
+    .find_map(|marker| text.strip_prefix(marker))?;
+    SUPERVISED_REQUESTS
+        .iter()
+        .map(|(id, _, _)| *id)
+        .find(|id| owner.trim_end().split('/').next() == Some(id))
+}
+
+#[test]
+fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
+    with_program(APPLICATION, |program, checked, units| {
+        let world = Scenario::Cold.world();
+        let test = checked
+            .world()
+            .tests
+            .iter()
+            .position(|test| test.name == SUPERVISED)
+            .unwrap();
+        let outcome = fault_matrix::run(
+            program,
+            checked,
+            units,
+            MatrixRequest {
+                test,
+                seed: SEED,
+                profile: ExecutionProfile::default(),
+                world: &world,
+                options: MatrixOptions {
+                    max_report_bytes: MatrixOptions::MAX_SUPPORTED_REPORT_BYTES,
+                    ..MatrixOptions::default()
+                },
+                assess_publication: Some(supervised_violations),
+            },
+        )
+        .unwrap();
+        retain(SUPERVISED, &outcome);
+        assert!(outcome.refusal.is_none(), "{:?}", outcome.refusal);
+        assert!(outcome.interrupted.is_none());
+        let report = outcome.report.unwrap();
+        assert!(report.complete && report.execution_replay_complete);
+        let baseline = &report.baseline.facts;
+        assert!(baseline.failure.is_none());
+        for (id, key, body) in SUPERVISED_REQUESTS {
+            assert_eq!(
+                baseline
+                    .stdout
+                    .matches(&format!("result {id} published\n"))
+                    .count(),
+                1
+            );
+            assert_eq!(baseline.files[&format!("artifacts/{key}")], body);
+        }
+        assert_eq!(report.cases.len(), baseline.host_occurrences.len());
+
+        let mut contained = 0;
+        for (target, case) in baseline.host_occurrences.iter().zip(&report.cases) {
+            let facts = &case.facts;
+            assert_eq!(facts, &case.replay);
+            assert!(case.execution_replay_complete && case.complete);
+            assert!(case.publication_assessment.assessed);
+            assert!(
+                case.publication_assessment.violations.is_empty(),
+                "{target:?}: {:?}",
+                case.publication_assessment.violations
+            );
+            assert!(
+                facts
+                    .coverage
+                    .cleanups
+                    .iter()
+                    .all(|cleanup| !cleanup.entered
+                        || cleanup.completed
+                        || cleanup.failed.is_some()),
+                "{target:?}"
+            );
+            let faulted = facts.stdout.matches("faulted: ").count();
+            match &target.request {
+                HostRequest::Stdout { text } if supervised_domain(text).is_some() => {
+                    let id = supervised_domain(text).unwrap();
+                    assert!(facts.failure.is_none(), "{target:?}: {:?}", facts.failure);
+                    assert_eq!(faulted, 1, "{target:?}");
+                    assert!(
+                        facts
+                            .stdout
+                            .contains(&format!("result {id} faulted: stdout failed"))
+                    );
+                    assert!(!facts.files.contains_key(&format!("releases/{id}")));
+                    for (other, key, _) in SUPERVISED_REQUESTS
+                        .iter()
+                        .filter(|(other, _, _)| *other != id)
+                    {
+                        assert!(
+                            facts
+                                .stdout
+                                .contains(&format!("result {other} published\n")),
+                            "{target:?}: {other} completes"
+                        );
+                        assert!(facts.files.contains_key(&format!("artifacts/{key}")));
+                    }
+                    contained += 1;
+                }
+                HostRequest::Stdout { .. } => {
+                    let failure = facts.failure.as_ref().unwrap();
+                    assert!(failure.message.starts_with("stdout failed:"), "{target:?}");
+                    assert_eq!(faulted, 0, "{target:?}");
+                }
+                _ => {
+                    assert!(facts.failure.is_none(), "{target:?}: {:?}", facts.failure);
+                    assert_eq!(faulted, 0, "{target:?}");
+                }
+            }
+        }
+        assert!(
+            contained >= SUPERVISED_REQUESTS.len(),
+            "every request has a stdout boundary inside its domain"
+        );
+    });
+}

@@ -179,6 +179,14 @@ fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define(dst);
         }
 
+        Op::Supervise(dst, closure, policy) => {
+            flow.read(closure);
+            if let Some(policy) = policy {
+                flow.read(policy);
+            }
+            flow.define(dst);
+        }
+
         // The cursor is read and written in place.
         Op::IterAdvance(dst, src) => {
             flow.read(src);

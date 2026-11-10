@@ -1,0 +1,35 @@
+resource Handle {
+    name: String
+}
+
+fn close(value: Handle) {
+    match value {
+        Handle(name: name) => panic("close failed {name}")
+    }
+}
+
+fn work() -> Int {
+    let handle = Handle(name: "h")
+    let list = [1, 2]
+    list[7]
+}
+
+fn main() uses io {
+    match supervise {
+        work()
+    } {
+        Ok(value) => print("{value}")
+        Err(fault) => {
+            print("kind panic: {fault.kind() == FaultKind.Panic}")
+            print("message: {fault.message()}")
+            print("summary: {fault.summary()}")
+            print("site: {fault.site().contains("main.wzi")}")
+            print("report: {fault.report().contains("in work")}")
+            print("incarnation {fault.incarnation()}, restarts {fault.restarts()}")
+            print("suppressed {fault.suppressed().len()}")
+            for failure in fault.suppressed() {
+                print("  {failure.message()}")
+            }
+        }
+    }
+}

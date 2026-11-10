@@ -9,7 +9,7 @@ pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "
 pub const STD_MODULES: usize = 8;
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 5;
+pub const PRELUDE_ENUMS: usize = 6;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
@@ -40,10 +40,12 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "ParseError",
     "Utf8Error",
     "Desc",
+    "FaultKind",
     "Task",
     "Channel",
     "Range",
     "Caps",
+    "FaultChain",
     "Never",
 ];
 
@@ -77,9 +79,11 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "ParseError",
     "Utf8Error",
     "Desc",
+    "FaultKind",
     "Task",
     "Channel",
     "Caps",
+    "FaultChain",
 ];
 
 /// Interpreter dispatch tag: one per builtin implementation.
@@ -217,6 +221,7 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
+    FaultRaise,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -297,6 +302,7 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::DequeNew
         | B::Print
         | B::Panic
+        | B::FaultRaise
         | B::Sqrt
         | B::AbsInt
         | B::AbsFloat
@@ -563,6 +569,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ListNew
         | B::DequeNew
         | B::Panic
+        | B::FaultRaise
         | B::Sqrt
         | B::AbsInt
         | B::AbsFloat
