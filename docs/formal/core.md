@@ -363,7 +363,7 @@ names `x` as an owner; while `x` is live, `[R-UNWIND]` cleans its fields instead
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
 body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
-`Deque`, `Set`, `Map`, or `Range`; a linear iterable is consumed and each element is moved
+`Deque`, `Set`, `Map`, `Range`, or `Stride`; a linear iterable is consumed and each element is moved
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
 entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
@@ -529,6 +529,9 @@ and these family definitions:
 - structural display/equality/order/hash recurse left-to-right over the type declaration;
   `Desc(x)` reverses only ordering; sorting is stable and key order is fixed by
   [spec/10](../spec/10-traits.md);
+- `reversed(range)` is the opaque `stride(start, end, inclusive)` of the range's fields,
+  and `pow(b, n)` is the product of `n` copies of `b` by the trapping `Int` multiplication
+  (`1` for `n = 0`), panicking when `n < 0`;
 - collection primitives operate on the insertion-ordered sequences in `[G-VALUE]` with
   the bounds, return types, ownership transfer, and out-of-range behavior in
   [spec/03](../spec/03-types.md);
@@ -787,7 +790,10 @@ bind, before the code after them runs. `return`, `break`, and `continue` become 
 binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
 unit, checks cancellation, and advances. `break` returns `()`;
 `return`/panic/resource-limit/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
-yielding it without incrementing.
+yielding it without incrementing. `stride(s, e, inclusive)` yields `e` and then each
+value down to `s` when `e` is not below `s` and `inclusive` holds, the same values from
+`e - 1` when `e` is above `s` and `inclusive` does not, and nothing otherwise; its last
+value `s` ends it without decrementing, so it terminates at `Int.MIN`.
 
 `loop(pretest(c), body)` evaluates `c` before the first pass. `false` returns `()`;
 `true` evaluates the body. A body value or `continue` consumes one loop-back-edge fuel

@@ -449,12 +449,14 @@ impl Checker<'_> {
                 self.tuple_type(elements)?
             }
             Ty::Bytes => materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?,
-            Ty::Struct(id, _) if *id == self.world.range => materialize::int_type(self.budget)?,
+            Ty::Struct(id, _) if *id == self.world.range || Some(*id) == self.world.stride() => {
+                materialize::int_type(self.budget)?
+            }
             other => self.reject_resolved("not-iterable", span, other, |budget, shown| {
                 format_text(
                     budget,
                     format_args!(
-                        "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
+                        "`for` iterates a List, Map, Set, Deque, Bytes, Range, or Stride, not {shown}"
                     ),
                 )
             })?,

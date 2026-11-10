@@ -13,8 +13,9 @@ use crate::check::world::{
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
-    admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, next_len,
-    push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
+    admit_collection_growth, copy_prepaid_text, finish_owned, format_prepaid_text, format_text,
+    next_len, push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text,
+    u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
@@ -261,6 +262,7 @@ fn collect_entries(
     push_builtin_entries(budget, world, &builtin_scopes.values, rows)?;
     push_variant_entries(budget, world, rows)?;
     push_function_entries(budget, checked, rows)?;
+    push_declared_type_entries(budget, world, rows)?;
     push_interface_entries(budget, world, rows)
 }
 
@@ -424,6 +426,31 @@ fn push_function_entries(
             let entry = function_entry(budget, checked, *id)?;
             rows.push(budget, entry)?;
         }
+    }
+    Ok(())
+}
+
+fn push_declared_type_entries(
+    budget: &dyn Budget,
+    world: &world::World,
+    rows: &mut CollectedEntries<'_>,
+) -> Result<(), CompilerError> {
+    for info in &world.structs {
+        budget.work(1)?;
+        if !world.is_prelude(info.module) || !info.public {
+            continue;
+        }
+        let signature = format_text(
+            budget,
+            format_args!(
+                "pub {}type {}",
+                if info.opaque { "opaque " } else { "" },
+                info.name
+            ),
+        )?;
+        let entry =
+            effect_free_entry(budget, "prelude", &info.name, Cow::Owned(signature), "type")?;
+        rows.push(budget, entry)?;
     }
     Ok(())
 }

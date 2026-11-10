@@ -110,6 +110,7 @@ regenerated and reviewed.
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
+| `prelude` | `Stride` | `pub opaque type Stride` | type | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
 | `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none |
 | `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none |
@@ -428,6 +429,7 @@ regenerated and reviewed.
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none |
 | `prelude` | `map` | `fn map<T, resource U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `map` | `fn map<resource T, resource U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
+| `prelude` | `map` | `fn map<resource U>(Range, fn(Int) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int128, Int128) -> Int128` | primitive | none | none |
@@ -462,6 +464,7 @@ regenerated and reviewed.
 | `prelude` | `pop_back_while` | `fn pop_back_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `pop_front` | `fn pop_front<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop_front_while` | `fn pop_front_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
+| `prelude` | `pow` | `fn pow(Int, Int) -> Int` | Wizzy | none | none |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state |
 | `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | none | none |
@@ -471,8 +474,10 @@ regenerated and reviewed.
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `remove` | `fn remove<T>(inout List<T>, Int) -> T` | Wizzy | none | none |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
+| `prelude` | `reversed` | `fn reversed(Range) -> Stride` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
@@ -486,6 +491,7 @@ regenerated and reviewed.
 | `prelude` | `swap` | `fn swap<resource T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |
+| `prelude` | `to_list` | `fn to_list<T: Hash>(Set<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none |
 | `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none |

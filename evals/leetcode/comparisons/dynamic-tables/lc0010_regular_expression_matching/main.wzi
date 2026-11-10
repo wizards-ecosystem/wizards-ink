@@ -6,10 +6,8 @@ fn is_match(s: String, p: String) -> Bool {
     let pattern = p.chars()
     var matches = filled(text.len() + 1, filled(pattern.len() + 1, false))
     matches[text.len()][pattern.len()] = true
-    for back_i in 0..=text.len() {
-        let i = text.len() - back_i
-        for back_j in 0..pattern.len() {
-            let j = pattern.len() - 1 - back_j
+    for i in (0..=text.len()).reversed() {
+        for j in (0..pattern.len()).reversed() {
             let first = i < text.len() && (pattern[j] == text[i] || pattern[j] == ".")
             matches[i][j] = if j + 1 < pattern.len() && pattern[j + 1] == "*" {
                 matches[i][j + 2] || first && matches[i + 1][j]

@@ -113,7 +113,7 @@ Condition-form and bare `for` are outside the grammar. They are not aliases,
 compatibility forms, or special migration cases in the parser.
 
 `for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
-value), `Bytes` (binding each `Byte` in order), a range, or a `Map<K, V>` (binding
+value), `Bytes` (binding each `Byte` in order), a range or a reversed range ([Ranges](#ranges)), or a `Map<K, V>` (binding
 `(key, value)` in insertion order; see tuple note below). Set iteration is insertion order; deque iteration is front to back. Loops
 are statements and evaluate to `()`.
 
@@ -253,8 +253,11 @@ serves list assignment and inout paths. Strings take the same value through the 
 `byte_slice(selected)` functions ([chapter 8](08-strings.md)).
 
 Iteration stays lazy. A literal loop such as `for i in 0..1_000_000` does not allocate a
-Range value merely to take it apart again. `to_list()` is the one way to materialize one:
-`(1..=3).to_list()` is `[1, 2, 3]`, and an empty range gives `[]`.
+Range value merely to take it apart again. `to_list()` materializes one:
+`(1..=3).to_list()` is `[1, 2, 3]`, and an empty range gives `[]`. `map(f)` calls `f` on
+each value in order and collects the results: `(1..4).map(fn(i) { i * i })` is `[1, 4, 9]`,
+an empty range gives `[]`, and a callback that panics stops the walk with its panic
+([ADR-0178](../decisions/0178-standard-library-gaps-are-decided-per-gap.md)).
 
 In pattern position, `1..=5` is always an integer range pattern in the scrutinee's integer
 type, never a literal Range to compare. Match a Range value with a binding or structural
@@ -267,6 +270,17 @@ be; a language that made it a panic would make every such loop wrong. Ranges nev
 down: `for` over `b..a` with `b > a` is empty, not reversed.
 
 An inclusive range reaching `Int`'s largest value terminates and does not overflow.
+
+`(a..b).reversed()` and `(a..=b).reversed()` count down instead. They return a `Stride`,
+a prelude type that is an opaque plain value: it visits the values the range holds from the
+last to the first, `(1..4).reversed()` giving 3, 2, 1 and `(1..=4).reversed()` giving 4, 3,
+2, 1. `for` accepts a `Stride` as it accepts a `Range`, allocating nothing, and an empty range
+reversed runs zero times. A reversed inclusive range that starts at `Int`'s smallest value or
+ends at its largest terminates. A `Stride` is not a window: `xs[(0..2).reversed()]` is a
+type error, because a slice takes the ascending `Range` and nothing else. It has no
+constructor, fields or pattern outside the prelude, and no `step_by` exists. `for` still
+iterates only the closed set above; it does not consume an iterator
+([ADR-0178](../decisions/0178-standard-library-gaps-are-decided-per-gap.md)).
 
 **Slicing is the exception, deliberately.** `xs[2..2]` is `[]`, but `xs[3..1]` panics. In a
 loop the bounds are usually a count that came out zero; in a slice they are two positions

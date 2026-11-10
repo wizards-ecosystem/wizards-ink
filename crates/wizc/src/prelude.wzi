@@ -79,6 +79,60 @@ pub fn reversed<T>(xs: List<T>) -> List<T> {
     out
 }
 
+pub opaque struct Stride {
+    window: Range
+}
+
+pub fn reversed(window: Range) -> Stride {
+    Stride(window: window)
+}
+
+pub fn map<resource U>(window: Range, f: fn(Int) -> U) -> List<U> {
+    var out: List<U> = []
+    for i in window {
+        out.push(f(i))
+    }
+    out
+}
+
+pub fn pow(base: Int, exponent: Int) -> Int {
+    if exponent < 0 {
+        panic("pow exponent {exponent} is negative")
+    }
+    var result = 1
+    var factor = base
+    var left = exponent
+    while left > 0 {
+        if left % 2 == 1 {
+            result = result * factor
+        }
+        left = left / 2
+        if left > 0 {
+            factor = factor * factor
+        }
+    }
+    result
+}
+
+pub fn remove<T>(items: inout List<T>, at: Int) -> T {
+    let removed = items[at]
+    var next = at + 1
+    while next < items.len() {
+        items.swap(next - 1, next)
+        next += 1
+    }
+    let _ = items.pop()
+    removed
+}
+
+pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {
+    var out = List<T>()
+    for item in items {
+        out.push(item)
+    }
+    out
+}
+
 pub fn to_set<T: Hash>(xs: List<T>) -> Set<T> {
     var out = Set<T>()
     for x in xs {

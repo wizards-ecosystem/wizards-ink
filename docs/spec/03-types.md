@@ -166,6 +166,10 @@ bound. Those two families are in `std.num` and are called `num.wrapping_add(a, b
 | `x.sqrt()` | `x.checked_sqrt()` | | |
 | `Uint8(x)` and the other conversions | `x.checked_uint8()` and the others | | |
 
+`pow(base, exponent)` is `base` multiplied by itself `exponent` times on `Int`, so `pow(b, 0)`
+is `1`. It panics where the multiplications overflow, as `*` does, and on a negative
+exponent.
+
 The integer forms exist at every integer type, `Int` included. `wrapping_div`,
 `saturating_div`, and the negation and absolute-value forms exist on signed types only,
 because an unsigned quotient cannot overflow and an unsigned value has no negation; `%`
@@ -452,7 +456,9 @@ operator works on `Result`; failure handling belongs to `try`
   `swap(i, j)`, `sort()` (on `List<T: Ord>`), `sort_by_key(f)`, `sorted()` (the same order
   as a value), `concat(ys)`, `index_of(v)` (→ `Int?`), `insertion_point(v)`, `min()` and
   `max()` (→ `T?`), `last()` (→ `T?`), `reversed()` (the elements back to front, as a
-  value), `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
+  value), `remove(i)` (takes the element at `i` out of the `var` list, moves every later
+  element down one place and answers the element; an `i` outside the list panics as
+  indexing does), `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
   accepts every element, stopping at the first it refuses, and `true` for an empty list),
   `any(f)` (whether `f` accepts an element, stopping at the first it accepts, and `false`
   for an empty list),
@@ -509,7 +515,8 @@ operator works on `Result`; failure handling belongs to `try`
   empty as `Set<T>()`.
   `add(value)` mutates and returns `()`; `remove(value)` returns whether an element was
   removed; `contains`, `len`, `union`, `intersect`, and `difference` are pure queries.
-  Iteration follows insertion order. `union` keeps the left set's order and appends unseen
+  Iteration follows insertion order, and `to_list()` is the members as a list in that order.
+  `union` keeps the left set's order and appends unseen
   right elements; `intersect` and `difference` retain the left set's order. Adding an
   existing element does not move it; removing and reinserting moves it to the end.
   `add`, `remove` and `contains` are amortized O(1)

@@ -476,6 +476,13 @@ impl World {
         row
     }
 
+    pub fn stride(&self) -> Option<StructId> {
+        match self.declared_type(self.prelude_module?, "Stride") {
+            Some(TypeDef::Struct(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn is_prelude(&self, module: ModuleId) -> bool {
         self.prelude_module == Some(module)
     }

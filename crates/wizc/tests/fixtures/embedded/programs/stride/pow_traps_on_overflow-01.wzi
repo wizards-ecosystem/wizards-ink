@@ -1,0 +1,4 @@
+fn main() uses io {
+    print("{pow(2, 62)}")
+    print("{pow(2, 63)}")
+}

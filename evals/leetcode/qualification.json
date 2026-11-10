@@ -3326,7 +3326,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0010_regular_expression_matching.wzi",
-        "sha256": "a9880e41aa742449e62cdcdc276c3d96b6dd2b13c4fdab16e6e6f5b40231e8ab",
+        "sha256": "36ecf353da6140f6e8c621a89a99744f57a0765e7d9f9548b86564c3cff31a34",
         "solver": "is_match",
         "regions": [
           {
@@ -3338,7 +3338,7 @@
       "drivers": {
         "wzi": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.wzi",
-          "sha256": "f1540c5dd7f939ba67424d669e097e76b6f983004914e41470a0ef8f72b39f44"
+          "sha256": "8482e3422be2970e59076104315c3d7429bb002eccc94ade615d91d3bb509918"
         },
         "py": {
           "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.py",
@@ -21793,7 +21793,7 @@
       },
       "source": {
         "path": "evals/leetcode/problems/lc0238_product_of_array_except_self.wzi",
-        "sha256": "b85063eec876482795d1ab8484fbb046ee0eda0242bda9d87c123f5e7a5b8087",
+        "sha256": "14d42e45369731d5d4b18de8e2c26c505822910cbae951175698d6e585061595",
         "solver": "product_except_self",
         "regions": [
           {
@@ -21805,7 +21805,7 @@
       "drivers": {
         "wzi": {
           "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.wzi",
-          "sha256": "4af3587bc26c474691e4ebacf8ba7213a895e624ea569c4bc3f50f5e15483f0c"
+          "sha256": "726cb68441c1988b6bd2f14e1e260adcaedb9796b0fcb36968059b261e9a8f5c"
         },
         "py": {
           "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.py",

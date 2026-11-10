@@ -86,7 +86,7 @@ neither a general proof nor final M1 qualification.
 | `S-VALUE` | value typing and moves | `crates/wizc/tests/check.rs`, `crates/wizc/tests/resources.rs` |
 | `S-BIND` | bindings/assignment | `crates/wizc/tests/check.rs`, `crates/wizc/tests/in_place.rs` |
 | `S-CLOSE` | own-close argument retirement | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-13.wzi`, `crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi` |
-| `S-CONTROL` | branches and loops | `crates/wizc/tests/check.rs`, `crates/wizc/tests/range.rs` |
+| `S-CONTROL` | branches and loops | `crates/wizc/tests/check.rs`, `crates/wizc/tests/range.rs`, `crates/wizc/tests/stride.rs` |
 | `S-CLOSURE` | capture and escape | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/rows_are_ordered_by_inclusion-01.wzi` |
 | `S-CALL` | calls and exclusivity | `crates/wizc/tests/check.rs`, `crates/wizc/tests/overloads.rs`, `crates/wizc/tests/fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-01.wzi` |
 | `S-PRIMITIVE` | primitive typing | `crates/wizc/tests/prelude.rs`, `crates/wizc/tests/traits.rs` |
@@ -100,7 +100,7 @@ neither a general proof nor final M1 qualification.
 | `S-READS` | exclusivity reads | `crates/wizc/tests/check.rs` |
 | `S-OVERLAP` | place overlap | `crates/wizc/tests/check.rs` |
 | `S-CLEANUP-PLAN` | structural cleanup plans | `crates/wizc/tests/resources.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-14.wzi` |
-| `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int_on_every_backend-01.wzi` |
+| `P-PURE` | pure primitives | `crates/wizc/tests/float.rs`, `crates/wizc/tests/traits.rs`, `crates/wizc/tests/differential.rs`, `crates/wizc/tests/scalar_oracle.rs`, `crates/wizc/tests/stride.rs`, `crates/wizc/tests/fixtures/embedded/programs/scalar_oracle/fixed_width_values_move_like_int_on_every_backend-01.wzi` |
 | `P-BYTES` | byte primitives and value semantics | `crates/wizc/tests/bytes.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/bytes_mean_the_same_on_every_backend-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-02.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/large_slices_are_windows_that_report_what_they_retain-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/out_of_range_bytes_trap_alike-02.wzi` |
 | `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-02.wzi` |
 | `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-01.wzi` |
@@ -188,7 +188,7 @@ must name at least one rule of
 | `stmt.loop` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs` |
 | `stmt.assert` | `E-STMT`, `E-SUGAR` | `crates/wizc/tests/run.rs` |
 | `stmt.rejected_function` | `E-STMT`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
-| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/core_oracle.rs` |
+| `loop.iter` | `E-STMT`, `R-CONTROL` | `crates/wizc/tests/range.rs`, `crates/wizc/tests/stride.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `loop.while` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/core_oracle.rs` |
 | `loop.infinite` | `E-STMT`, `S-CONTROL`, `R-CONTROL` | `crates/wizc/tests/vm.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_while_let_drain_cleans_up_and_cancels_like_a_loop-01.wzi` |
 | `pat.missing` | `E-PATTERN`, `S-MARK` | `crates/wizc/tests/resilience.rs` |

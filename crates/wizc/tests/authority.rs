@@ -182,7 +182,7 @@ fn every_public_prelude_function_keeps_its_internal_location_without_editor_jump
         assert_eq!(row.name, &source[start..end]);
         assert_location(&row.declared_at, source, start, end);
     }
-    assert_eq!(rows.iter().filter(|row| row.name == "map").count(), 2);
+    assert_eq!(rows.iter().filter(|row| row.name == "map").count(), 3);
     let definition_source = include_str!(
         "fixtures/embedded/programs/prelude/a_definition_in_the_prelude_is_not_a_place_to_jump_to-01.wzi"
     );

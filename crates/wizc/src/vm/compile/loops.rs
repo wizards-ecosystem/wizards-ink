@@ -39,6 +39,10 @@ impl Compiler<'_> {
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Struct(id, _)) if *id == self.checked.world.range
         );
+        let stride = matches!(
+            self.tables(module).expr_tys.get(&iterable),
+            Some(Ty::Struct(id, _)) if Some(*id) == self.checked.world.stride()
+        );
         // Only tombstoned containers have positions the cursor steps past ([ADR-0095], [ADR-0097]).
         let tombstoned = matches!(
             self.tables(module).expr_tys.get(&iterable),
@@ -56,16 +60,18 @@ impl Compiler<'_> {
             limit,
             item,
             collection,
-            range,
+            range: range || stride,
             tombstoned,
             linear,
             span,
         };
-        if !range {
+        if stride {
+            self.for_stride_value(iterable, for_loop);
+        } else if !range {
             self.after_expr(iterable, collection, move |this| {
                 this.emit(Op::Int(index, 0), span);
                 this.emit(Op::IterLen(limit, collection), span);
-                this.enter_for_body(for_loop, LoopLimit::Exclusive);
+                this.enter_for_body(for_loop, LoopLimit::Exclusive, Vec::new());
             });
         } else if literal_range {
             self.for_literal_range(iterable, for_loop);
@@ -104,7 +110,7 @@ impl Compiler<'_> {
         });
     }
 
-    fn enter_for_body(&mut self, for_loop: ForLoop, limit_kind: LoopLimit) {
+    fn enter_for_body(&mut self, for_loop: ForLoop, limit_kind: LoopLimit, mut exits: Vec<usize>) {
         let ForLoop {
             pat,
             body,
@@ -120,7 +126,6 @@ impl Compiler<'_> {
         let module = self.module();
         let top = self.here();
         let test = self.temp();
-        let mut exits = Vec::new();
         // Stepping past a trailing tombstone is what ends the loop, so the cursor moves first.
         if tombstoned {
             self.emit(Op::IterAdvance(index, collection), span);
@@ -140,6 +145,7 @@ impl Compiler<'_> {
                 let enter = self.here();
                 self.patch(before_limit, enter);
             }
+            LoopLimit::Descending => {}
         }
         let ty = &self.tables(module).pat_tys[&pat];
         self.declare_value(item, module, ty);
@@ -194,7 +200,7 @@ impl Compiler<'_> {
                     Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
                     span,
                 );
-                this.enter_for_body(for_loop, limit_kind);
+                this.enter_for_body(for_loop, limit_kind, Vec::new());
             });
         });
     }
@@ -215,7 +221,48 @@ impl Compiler<'_> {
             this.emit_field(index, collection, OperandMode::Copy, 0, span);
             this.emit_field(limit, collection, OperandMode::Copy, 1, span);
             this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
-            this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive));
+            this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive), Vec::new());
+        });
+    }
+
+    fn for_stride_value(&mut self, iterable: ExprId, for_loop: ForLoop) {
+        let ForLoop {
+            index,
+            limit,
+            collection,
+            span,
+            ..
+        } = for_loop;
+        let window = self.temp();
+        let end = self.temp();
+        let inclusive = self.temp();
+        self.after_expr(iterable, collection, move |this| {
+            for bound in [window, index, limit, end, inclusive] {
+                this.note_ownership(bound, OwnershipClass::Counted);
+            }
+            this.emit_field(window, collection, OperandMode::Copy, 0, span);
+            this.emit_field(limit, window, OperandMode::Copy, 0, span);
+            this.emit_field(end, window, OperandMode::Copy, 1, span);
+            this.emit_field(inclusive, window, OperandMode::Copy, 2, span);
+            // A walk is empty when `end` is below `start`, or equal to it and exclusive.
+            let test = this.temp();
+            let mut exits = Vec::new();
+            this.emit(Op::Lt(test, end, limit), span);
+            exits.push(this.emit(Op::JumpIfTrue(test, 0), span));
+            this.emit(Op::Eq(test, end, limit), span);
+            let ordered = this.emit(Op::JumpIfFalse(test, 0), span);
+            exits.push(this.emit(Op::JumpIfFalse(inclusive, 0), span));
+            let first = this.here();
+            this.patch(ordered, first);
+            let closed = this.emit(Op::JumpIfTrue(inclusive, 0), span);
+            this.emit(Op::SubIntImm(index, end, 1), span);
+            let begin = this.emit(Op::Jump(0), span);
+            let at_end = this.here();
+            this.patch(closed, at_end);
+            this.emit(Op::AddIntImm(index, end, 0), span);
+            let top = this.here();
+            this.patch(begin, top);
+            this.enter_for_body(for_loop, LoopLimit::Descending, exits);
         });
     }
 
@@ -262,7 +309,7 @@ impl Compiler<'_> {
         // The step past an inclusive range's end at `Int.MAX` would overflow, so the loop leaves first.
         let done = match limit_kind {
             LoopLimit::Exclusive => None,
-            LoopLimit::Inclusive => {
+            LoopLimit::Inclusive | LoopLimit::Descending => {
                 let reached = self.temp();
                 self.emit(Op::Eq(reached, index, limit), span);
                 Some(self.emit(Op::JumpIfTrue(reached, 0), span))
@@ -280,6 +327,10 @@ impl Compiler<'_> {
         match limit_kind {
             LoopLimit::Exclusive => {
                 self.emit(Op::IncrementInt(index, top), span);
+            }
+            LoopLimit::Descending => {
+                self.emit(Op::SubIntImm(index, index, 1), span);
+                self.emit(Op::Jump(top), span);
             }
             LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
                 let one = self.temp();

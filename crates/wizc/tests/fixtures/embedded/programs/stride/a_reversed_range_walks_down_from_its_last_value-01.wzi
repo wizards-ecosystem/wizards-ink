@@ -1,0 +1,59 @@
+fn walk(window: Stride) -> String {
+    var seen = ""
+    for i in window {
+        seen = "{seen}{i} "
+    }
+    seen
+}
+
+fn count(window: Stride) -> Int {
+    var total = 0
+    for _ in window {
+        total += 1
+    }
+    total
+}
+
+fn main() uses io {
+    let maximum = 9223372036854775807
+    let minimum = -maximum - 1
+    print("[{walk((1..5).reversed())}]")
+    print("[{walk((1..=5).reversed())}]")
+    print("[{walk((3..3).reversed())}]")
+    print("[{walk((3..=3).reversed())}]")
+    print("[{walk((5..2).reversed())}]")
+    print("[{walk((5..=2).reversed())}]")
+    print("[{walk(((maximum - 2)..=maximum).reversed())}]")
+    print("[{walk((minimum..(minimum + 3)).reversed())}]")
+    print("[{walk((minimum..=(minimum + 1)).reversed())}]")
+    print("[{walk((minimum..minimum).reversed())}]")
+    print("[{walk((minimum..=minimum).reversed())}]")
+
+    print(
+        "{count(((maximum - 2)..=maximum).reversed())} {count((minimum..=(minimum + 1)).reversed())} {count((minimum..minimum).reversed())} {count((maximum..=maximum).reversed())}",
+    )
+
+    let stored = (0..4).reversed()
+    var twice = 0
+    for i in stored {
+        if i == 2 {
+            continue
+        }
+        if i == 0 {
+            break
+        }
+        twice += i
+    }
+    for i in stored {
+        twice += i
+    }
+    print("{twice}")
+
+    var total = 0
+    for i in (0..=3).reversed() {
+        for j in (0..i).reversed() {
+            total = total * 10 + j
+        }
+    }
+    print("{total}")
+}

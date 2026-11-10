@@ -40,6 +40,7 @@ enum LoopLimit {
     Exclusive,
     Inclusive,
     Dynamic(Reg),
+    Descending,
 }
 
 /// The code being built for one body.
