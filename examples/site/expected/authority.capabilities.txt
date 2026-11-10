@@ -159,6 +159,7 @@ calling its public API can:
       Declared authority: not declared
       Reserved headroom: none
       Behavior: none
+      Evidence: proved
       Forwards: none
       Cleanup forwards: none
 
