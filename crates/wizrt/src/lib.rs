@@ -6,12 +6,14 @@
 extern crate alloc;
 
 mod codec;
+mod driver;
 mod execute;
 mod image;
 
 pub use codec::{DecodeError, EncodeError, decode, encode};
+pub use driver::{Completion, FailureKind, Fault, Handle, Request, RingOp, TargetDriver, Ticket};
 pub use execute::{
-    CallSite, ExecutionError, ExecutionLimits, Outcome, Platform, ResourceLimit, Trap, execute,
+    CallSite, ExecutionError, ExecutionLimits, Outcome, ResourceLimit, Trap, execute,
     execute_with_limits, run, run_with_limits,
 };
 pub use image::{

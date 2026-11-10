@@ -21,6 +21,7 @@ from os_handoff_gate import (
     EXPECTED_OUTPUT,
     FIXTURE,
     GateFailure,
+    TARGET_DRIVER_ITEMS,
     WITNESS_TEST_NAME,
     _drain,
     _require_completed,
@@ -184,6 +185,11 @@ class Fixture:
             [workspace]
             resolver = "3"
             members = ["crates/wizrt", "crates/wizrun", "crates/wizrt-target-witness"]
+
+            [workspace.dependencies]
+            serde = "1"
+            libc = "0.2"
+            clap = "4"
             """,
         )
         write(self.seed / "Cargo.lock", "version = 4\n")
@@ -212,15 +218,25 @@ class Fixture:
             self.seed / "crates/wizrt/src/lib.rs",
             """
             #![no_std]
+            #![forbid(unsafe_code)]
 
             extern crate alloc;
 
+            mod driver;
             mod execute;
+
+            pub use driver::{
+                Completion, FailureKind, Fault, Handle, Request, RingOp, TargetDriver, Ticket,
+            };
 
             pub const ARTIFACT_ABI: &str = "wizzy.bytecode-v1";
             pub const RUNTIME_ABI: &str = "wizzy.runtime-v1";
             pub const EFFECTS_ABI: &str = "wizzy.effects-v1";
             """,
+        )
+        write(
+            self.seed / "crates/wizrt/src/driver.rs",
+            "\n\n".join(TARGET_DRIVER_ITEMS) + "\n",
         )
         write(
             self.seed / "crates/wizrt/src/execute.rs",
@@ -269,7 +285,7 @@ class Fixture:
 
             pub struct BufferPlatform;
 
-            impl wizrt::Platform for BufferPlatform {}
+            impl wizrt::TargetDriver for BufferPlatform {}
             """,
         )
         write(
@@ -283,6 +299,25 @@ class Fixture:
             name = "wizc"
             version = "0.0.1"
             edition = "2024"
+
+            [dependencies]
+            serde.workspace = true
+
+            [target.'cfg(unix)'.dependencies]
+            libc.workspace = true
+            """,
+        )
+        write(
+            self.seed / "crates/wzi/Cargo.toml",
+            """
+            [package]
+            name = "wzi"
+            version = "0.0.1"
+            edition = "2024"
+
+            [dependencies]
+            wizc = { path = "../wizc" }
+            clap.workspace = true
             """,
         )
         write(
@@ -620,6 +655,7 @@ class ValidationTests(unittest.TestCase):
                 "spawn_error": None,
                 "timed_out": False,
                 "forced_process_tree_cleanup": False,
+                "live_processes": [],
                 "process_tree_cleanup_required": False,
                 "stdout": {"stream_error": state["stream_error"], "truncated": False},
                 "stderr": {"stream_error": None, "truncated": False},
@@ -1172,6 +1208,128 @@ class HandoffGateTests(unittest.TestCase):
             with self.assertRaisesRegex(GateFailure, "unexpected wizrun dependency graph"):
                 verify_runtime_seam(fixture.seed, metadata)
 
+    def test_shipped_runtime_cannot_depend_on_a_host_tooling_crate(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            metadata = resolved_metadata(fixture.seed)
+            identifiers = {package["name"]: package["id"] for package in metadata["packages"]}
+            metadata["packages"].append(
+                {
+                    "id": "local#wasmtime",
+                    "manifest_path": str(fixture.seed / "wasmtime/Cargo.toml"),
+                    "name": "wasmtime",
+                    "targets": [],
+                }
+            )
+            nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+            nodes[identifiers["wizrt"]]["deps"].append(
+                {
+                    "name": "wasmtime",
+                    "pkg": "local#wasmtime",
+                    "dep_kinds": [{"kind": None, "target": None}],
+                }
+            )
+            metadata["resolve"]["nodes"].append({"id": "local#wasmtime", "deps": []})
+            with self.assertRaisesRegex(GateFailure, "unexpected wizrt dependency graph"):
+                verify_runtime_seam(fixture.seed, metadata)
+
+    def test_shipped_runtime_must_forbid_unsafe_code(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            library = fixture.seed / "crates/wizrt/src/lib.rs"
+            library.write_text(
+                library.read_text(encoding="utf-8").replace("#![forbid(unsafe_code)]\n", ""),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "does not forbid unsafe code"):
+                verify_runtime_seam(fixture.seed)
+            library.write_text(
+                library.read_text(encoding="utf-8") + "mod nested {\n#![forbid(unsafe_code)]\n}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "does not forbid unsafe code"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_shipped_runtime_source_cannot_contain_unsafe_code(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            execute = fixture.seed / "crates/wizrt/src/execute.rs"
+            execute.write_text(
+                execute.read_text(encoding="utf-8") + "pub unsafe fn raw() {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "contains unsafe code"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_target_driver_contract_is_closed_in_names_and_data(self):
+        edits = {
+            "request": ("fn spawn(&mut self, image: &[u8])", "fn var(&mut self, name: &str) -> Result<(), Fault>;\n    fn spawn(&mut self, image: &[u8])"),
+            "parameter": ("fn monotonic(&mut self) -> Result<u64, Fault>;", "fn monotonic(&mut self, wall: bool) -> Result<u64, Fault>;"),
+            "default body": ("fn bootstrap(&mut self) -> Result<Handle, Fault>;", "fn bootstrap(&mut self) -> Result<Handle, Fault> { Err(Fault::BadImage) }"),
+            "ring op": ("Write { handle: Handle, data: Vec<u8> },", "Write { handle: Handle, data: Vec<u8> },\n    Open { path: Vec<u8> },"),
+            "completion": ("Cancelled { ticket: Ticket },", "Cancelled { ticket: Ticket },\n    Env { name: Vec<u8> },"),
+        }
+        for label, (old, new) in edits.items():
+            with self.subTest(label), temporary_directory() as directory:
+                fixture = self.fixture(directory)
+                driver = fixture.seed / "crates/wizrt/src/driver.rs"
+                source = driver.read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                driver.write_text(source.replace(old, new), encoding="utf-8")
+                with self.assertRaisesRegex(GateFailure, "closed contract item"):
+                    verify_runtime_seam(fixture.seed)
+
+    def test_target_driver_contract_must_be_reexported_from_the_crate_root(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            library = fixture.seed / "crates/wizrt/src/lib.rs"
+            library.write_text(
+                library.read_text(encoding="utf-8").replace("TargetDriver, Ticket", "Ticket"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "re-export exactly"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_runtime_sources_cannot_redirect_module_sources(self):
+        for label, line in (
+            ("path", '#[path = "../elsewhere.rs"]\nmod hidden;\n'),
+            ("include", 'include!("elsewhere.rs");\n'),
+        ):
+            with self.subTest(label), temporary_directory() as directory:
+                fixture = self.fixture(directory)
+                execute = fixture.seed / "crates/wizrt/src/execute.rs"
+                execute.write_text(
+                    execute.read_text(encoding="utf-8") + line, encoding="utf-8"
+                )
+                with self.assertRaisesRegex(GateFailure, "redirects module sources"):
+                    verify_runtime_seam(fixture.seed)
+
+    def test_host_tooling_budget_admits_wasmtime_and_refuses_anything_else(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            workspace = fixture.seed / "Cargo.toml"
+            original = workspace.read_text(encoding="utf-8")
+            workspace.write_text(original.replace('serde = "1"', 'serde = { package = "wasmtime", version = "48" }'), encoding="utf-8")
+            verify_runtime_seam(fixture.seed)
+            for alias in ("serde", "libc", "clap"):
+                workspace.write_text(
+                    original.replace(
+                        f'{alias} = ', f'{alias} = {{ package = "tokio", version = "1" }}\n#', 1
+                    ),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(GateFailure, "depends on tokio"):
+                    verify_runtime_seam(fixture.seed)
+            workspace.write_text(original, encoding="utf-8")
+            manifest = fixture.seed / "crates/wizc/Cargo.toml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + '\n[target."cfg(windows)".dependencies]\ntokio = "1"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "wizc .*depends on tokio"):
+                verify_runtime_seam(fixture.seed)
+
     def test_commented_abi_token_cannot_hide_a_wrong_declaration(self):
         with temporary_directory() as directory:
             fixture = self.fixture(directory)
@@ -1519,6 +1677,41 @@ class ControlledProcessTests(unittest.TestCase):
             with self.assertRaisesRegex(GateFailure, "required cleanup"):
                 _require_completed(result, "graceful-descendant")
             self.assert_heartbeat_stopped(heartbeat)
+
+    def test_a_descendant_that_outlives_its_command_briefly_is_still_reported(self):
+        with temporary_directory() as directory:
+            root = Path(directory)
+            parent = root / "parent.py"
+            write(
+                parent,
+                """
+                import subprocess
+                import sys
+                subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(1.5)"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                """,
+            )
+            result = run_controlled(
+                [sys.executable, str(parent)],
+                root,
+                os.environ,
+                root / "stdout.log",
+                root / "stderr.log",
+                5,
+            )
+            self.assertEqual(result["exit_code"], 0)
+            self.assertTrue(result["process_tree_cleanup_required"])
+            if os.name == "nt":
+                self.assertEqual(
+                    [process["image"].lower() for process in result["live_processes"]],
+                    [Path(sys.executable).name.lower()],
+                )
+            with self.assertRaisesRegex(GateFailure, "required cleanup"):
+                _require_completed(result, "brief-descendant")
 
     def test_descendant_survives_an_exited_intermediate_but_is_still_rejected(self):
         with temporary_directory() as directory:

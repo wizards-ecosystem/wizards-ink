@@ -1,7 +1,7 @@
 # wizrt
 
 `wizrt` validates and executes versioned Wizzy bytecode. It uses `core` and `alloc`, has
-no compiler or host-I/O dependency, and reaches a platform only through its `Platform`
+no compiler or host-I/O dependency, and reaches a platform only through its `TargetDriver`
 trait.
 
 Hosts select instruction, frame, live-register, and cumulative-output limits through

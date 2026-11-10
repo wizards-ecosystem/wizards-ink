@@ -603,6 +603,23 @@ divergence. The immutable declared limit `L` is part of simulation/replay input 
 a replay configured with a different limit is refused before execution, never retried or
 silently reconfigured.
 
+The shipped runtime's target driver is not a mode of that relation: it has no simulation,
+no trace and no replay, and Core gives it no reply type. Core claims only its request
+vocabulary, which is closed and reads neither the environment, a filesystem root nor the
+wall clock
+([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)):
+
+```text
+stdout(text) | stderr(text)
+close(handle) | submit(ring-op) | complete | cancel(ticket)
+monotonic | spawn(image) | bootstrap
+```
+
+and three rules over it. `complete` reports at most one completion per call. `cancel` of a
+pending ticket removes it and reports it once as cancelled. A handle with a pending
+operation is not closed. Every implementer states which families it serves; a family it
+does not serve is refused by name, never answered with a default.
+
 `[P-HOST]` Guest mapping is exact:
 
 - stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
