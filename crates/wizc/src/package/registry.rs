@@ -13,7 +13,8 @@ use super::fields::{Fields, REGISTRY_CODES};
 use super::file::{Doc, Entry, Pos, Section, Value, emit};
 use super::schema::{PackageFile, Version, confusable_key, parse_package_file, valid_name};
 use super::store::{
-    Files, Project, cannot_write, digest_of, place_tree, read_tree, unique, unreadable,
+    Files, Project, cannot_write, digest_of, place_tree, read_manifest, read_tree, unique,
+    unreadable,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
 
@@ -21,14 +22,40 @@ const PROTOCOL: &str = "wizzy.registry-v1";
 const REGISTRY_FILE: &str = "registry.toml";
 const LOCK_ATTEMPTS: u32 = 100;
 const LOCK_WAIT: Duration = Duration::from_millis(10);
-struct IndexLock {
+const LOCK_NAME: &str = "registry.lock";
+const DENIED_AS_PENDING: u32 = 10;
+
+struct RegistryLock {
     dir: Dir,
-    name: String,
+    held: bool,
 }
 
-impl Drop for IndexLock {
+impl RegistryLock {
+    fn release(&mut self) -> std::io::Result<()> {
+        if !self.held {
+            return Ok(());
+        }
+        let mut last = Ok(());
+        for _ in 0..10 {
+            match self.dir.remove_file(LOCK_NAME) {
+                Ok(()) => last = Ok(()),
+                Err(error) if error.kind() == ErrorKind::NotFound => last = Ok(()),
+                Err(error) => {
+                    last = Err(error);
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            }
+            break;
+        }
+        self.held = last.is_err();
+        last
+    }
+}
+
+impl Drop for RegistryLock {
     fn drop(&mut self) {
-        let _ = self.dir.remove_file(&self.name);
+        let _ = self.release();
     }
 }
 
@@ -140,42 +167,63 @@ impl Registry {
         })
     }
 
-    /// Exclusive right to rewrite one package's index until the guard drops.
-    fn lock_index(
-        &self,
-        request: &CompilerRequest,
-        package: &str,
-    ) -> Result<IndexLock, CompilerError> {
-        Self::check_name(package)?;
-        let name = format!("index/{package}/versions.toml.lock");
+    /// Exclusive right to change the registry until the guard is released or dropped.
+    fn lock(&self, request: &CompilerRequest) -> Result<RegistryLock, CompilerError> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
+        let mut denied = 0;
         for _ in 0..LOCK_ATTEMPTS {
             request.poll()?;
-            match self.dir.open_with(&name, &options) {
-                Ok(_) => {
+            match self.dir.open_with(LOCK_NAME, &options) {
+                Ok(mut file) => {
+                    let started = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |elapsed| elapsed.as_secs());
                     let dir = self
                         .dir
                         .try_clone()
                         .map_err(|error| cannot_write(&self.label, &error))?;
-                    return Ok(IndexLock { dir, name });
+                    let mut held = RegistryLock { dir, held: true };
+                    let written = std::io::Write::write_all(
+                        &mut file,
+                        format!(
+                            "pid {} started {started}
+",
+                            std::process::id()
+                        )
+                        .as_bytes(),
+                    );
+                    drop(file);
+                    written.map_err(|error| cannot_write(&self.label, &error))?;
+                    held.held = true;
+                    return Ok(held);
                 }
-                // Windows reports a lock being removed as access denied, not as existing.
-                Err(error)
-                    if error.kind() == ErrorKind::AlreadyExists
-                        || (cfg!(windows) && error.kind() == ErrorKind::PermissionDenied) =>
-                {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    denied = 0;
+                    std::thread::sleep(LOCK_WAIT);
+                }
+                // Windows reports a lock being removed as access denied; a denial that outlasts the
+                // removal while no lock is listed is the directory's own.
+                Err(error) if cfg!(windows) && error.kind() == ErrorKind::PermissionDenied => {
+                    denied += 1;
+                    if denied >= DENIED_AS_PENDING && !self.dir.exists(LOCK_NAME) {
+                        return Err(cannot_write(&self.label, &error));
+                    }
                     std::thread::sleep(LOCK_WAIT);
                 }
                 Err(error) => return Err(cannot_write(&self.label, &error)),
             }
         }
+        let holder = self.dir.read_to_string(LOCK_NAME).map_or_else(
+            |_| "an unknown writer".to_string(),
+            |text| text.trim().to_string(),
+        );
         Err(refuse(
             "registry-busy",
             &self.label,
             None,
             format_args!(
-                "`{name}` is held by another publish or yank: remove it if none is running"
+                "`{LOCK_NAME}` is held by another publish or yank ({holder}): remove it if none is running"
             ),
         ))
     }
@@ -254,7 +302,7 @@ impl Registry {
 
     fn write_rows(
         &self,
-        _held: &IndexLock,
+        _held: &RegistryLock,
         package: &str,
         rows: &[Row],
     ) -> Result<(), CompilerError> {
@@ -275,15 +323,31 @@ impl Registry {
                 .collect(),
         };
         let relative = Self::index_path(package);
+        let directory = format!("index/{package}");
+        let created = !self.dir.is_dir(&directory);
         let partial = unique(&format!("{relative}.partial"));
         let written = self
             .dir
-            .write(&partial, emit(&doc))
+            .create_dir_all(&directory)
+            .and_then(|()| self.dir.write(&partial, emit(&doc)))
             .and_then(|()| self.dir.rename(&partial, &self.dir, &relative));
         if written.is_err() {
             let _ = self.dir.remove_file(&partial);
+            if created {
+                let _ = self.dir.remove_dir(&directory);
+            }
         }
         written.map_err(|error| cannot_write(&self.label, &error))
+    }
+
+    /// Only the package file of artifact `tree`, unverified: enough to read the requirements of a version the build will not hold.
+    pub(super) fn manifest(&self, tree: &str) -> Result<Files, CompilerError> {
+        let path = format!("{}/artifacts/{tree}", self.label);
+        let dir = self
+            .dir
+            .open_dir(format!("artifacts/{tree}"))
+            .map_err(|error| unreadable(Path::new(&path), &error))?;
+        read_manifest(&dir, &path)
     }
 
     /// The files of artifact `tree`, re-hashed: a registry that serves other bytes is `artifact-mismatch`.
@@ -332,7 +396,7 @@ pub(super) struct Published {
     pub(super) already: bool,
 }
 
-/// Artifacts first, index last: a publish that stops before the index leaves nothing a resolver reads.
+/// Every refusal comes before the first write; the artifact is placed before the index names it.
 pub(super) fn publish(
     request: &CompilerRequest,
     package_dir: &Path,
@@ -349,6 +413,7 @@ pub(super) fn publish(
     let tree = digest_of(&files);
     let name = &file.name;
     let key = confusable_key(name);
+    let mut held = registry.lock(request)?;
     for other in registry.names(request)? {
         if other != *name && confusable_key(&other) == key {
             return Err(refuse(
@@ -359,21 +424,6 @@ pub(super) fn publish(
             ));
         }
     }
-    registry
-        .dir
-        .create_dir_all("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    let artifacts = registry
-        .dir
-        .open_dir("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    place_tree(request, &artifacts, &tree, &registry.label, &files)?;
-    request.poll()?;
-    registry
-        .dir
-        .create_dir_all(format!("index/{name}"))
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    let held = registry.lock_index(request, name)?;
     let mut rows = registry.rows(request, name)?;
     if let Some(row) = rows.iter().find(|row| row.version == file.version) {
         if row.tree == tree {
@@ -393,6 +443,16 @@ pub(super) fn publish(
             ),
         ));
     }
+    registry
+        .dir
+        .create_dir_all("artifacts")
+        .map_err(|error| cannot_write(&registry.label, &error))?;
+    let artifacts = registry
+        .dir
+        .open_dir("artifacts")
+        .map_err(|error| cannot_write(&registry.label, &error))?;
+    place_tree(request, &artifacts, &tree, &registry.label, &files)?;
+    request.poll()?;
     rows.push(Row {
         version: file.version,
         tree: tree.clone(),
@@ -400,6 +460,8 @@ pub(super) fn publish(
     });
     rows.sort_by_key(|row| row.version);
     registry.write_rows(&held, name, &rows)?;
+    held.release()
+        .map_err(|error| cannot_write(&registry.label, &error))?;
     Ok(Published {
         file,
         tree,
@@ -415,15 +477,7 @@ pub(super) fn yank(
     yanked: bool,
 ) -> Result<bool, CompilerError> {
     Registry::check_name(name)?;
-    if !registry.dir.is_dir(format!("index/{name}")) {
-        return Err(refuse(
-            "unknown-version",
-            &registry.label,
-            None,
-            format_args!("the registry has no {name} {version}"),
-        ));
-    }
-    let held = registry.lock_index(request, name)?;
+    let mut held = registry.lock(request)?;
     let mut rows = registry.rows(request, name)?;
     let Some(row) = rows.iter_mut().find(|row| row.version == version) else {
         return Err(refuse(
@@ -438,5 +492,7 @@ pub(super) fn yank(
     if changed {
         registry.write_rows(&held, name, &rows)?;
     }
+    held.release()
+        .map_err(|error| cannot_write(&registry.label, &error))?;
     Ok(changed)
 }

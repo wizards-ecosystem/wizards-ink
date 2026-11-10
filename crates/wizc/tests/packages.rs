@@ -1370,6 +1370,17 @@ fn a_superseded_version_is_read_for_its_requirements_but_never_judged_or_cached(
         false,
     )
     .expect("yank");
+    let index = std::fs::read_to_string(registry.join("index/b/versions.toml")).expect("index");
+    let first = index
+        .lines()
+        .find_map(|line| line.strip_prefix("tree = "))
+        .expect("row")
+        .trim_matches('"');
+    std::fs::write(
+        registry.join("artifacts").join(first).join("src/one.wzi"),
+        "not even a module",
+    )
+    .expect("tamper with a version nothing will build");
     let root = project_with(
         &scratch,
         &registry,
@@ -1490,11 +1501,8 @@ fn concurrent_round(scratch: &Scratch, registry: &Path, round: u32) {
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(
-        leftovers,
-        ["versions.toml"],
-        "no lock or partial file survives"
-    );
+    assert_eq!(leftovers, ["versions.toml"], "no partial file survives");
+    assert!(!registry.join("registry.lock").exists());
 }
 
 #[test]
@@ -1504,7 +1512,7 @@ fn a_held_index_lock_stops_a_writer_and_every_exit_releases_it() {
     let dir = scratch.path("pkg");
     write_package(&dir, "mathx", "1.0.0", &[], &[("arith", ONE)]);
     package::publish(&request(), &dir, &registry).expect("published");
-    let lock = registry.join("index/mathx/versions.toml.lock");
+    let lock = registry.join("registry.lock");
     let one_oh = Version::parse("1.0.0").unwrap();
     std::fs::write(&lock, "").expect("held elsewhere");
     let cancelled = request();
@@ -1586,27 +1594,28 @@ fn a_yank_names_a_package_and_nothing_that_walks_out_of_the_index() {
 
 #[test]
 fn names_that_read_alike_include_i_and_l_and_zero_and_o() {
-    for (left, right) in [
-        ("ink", "lnk"),
-        ("Ink", "lnk"),
-        ("l0g", "log"),
-        ("a_b", "AB"),
-        ("x1", "xl"),
-        ("xi", "x1"),
-    ] {
+    for (left, right) in [("Ink", "lnk"), ("l0g", "log"), ("a_b", "AB"), ("x1", "xl")] {
         assert_eq!(
             package::confusable_key(left),
             package::confusable_key(right),
             "{left} {right}"
         );
     }
-    assert_ne!(
-        package::confusable_key("mathx"),
-        package::confusable_key("mathy")
-    );
+    for (left, right) in [
+        ("mathx", "mathy"),
+        ("mail", "mall"),
+        ("io", "lo"),
+        ("ink", "lnk"),
+    ] {
+        assert_ne!(
+            package::confusable_key(left),
+            package::confusable_key(right),
+            "{left} {right}"
+        );
+    }
     let (code, _) = refusal(
         &format!(
-            "{MINIMAL}\n[dependencies]\ninbox = {{ version = \"1.0.0\" }}\nlnbox = {{ version = \"1.0.0\" }}\n"
+            "{MINIMAL}\n[dependencies]\nInbox = {{ version = \"1.0.0\" }}\nlnbox = {{ version = \"1.0.0\" }}\n"
         ),
         true,
     );
@@ -1750,4 +1759,136 @@ fn two_majors_of_one_package_coexist_under_their_importers() {
         ]
     );
     assert_eq!(import_diagnostics(&modules), []);
+    let session = wizc::api::Session::open_project(&root).expect("opens");
+    let (modules, entry) = session
+        .into_modules_with_request(&request())
+        .expect("modules");
+    let rebuilt = wizc::api::Session::from_modules_with_request(&request(), modules, entry)
+        .expect("rebuilds");
+    let codes: Vec<_> = rebuilt
+        .checked
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .collect();
+    assert!(
+        codes.is_empty(),
+        "a rebuilt session keeps its packages: {codes:?}"
+    );
+}
+
+fn artifact_count(registry: &Path) -> usize {
+    std::fs::read_dir(registry.join("artifacts")).map_or(0, |entries| entries.count())
+}
+
+#[test]
+fn a_refused_publish_writes_nothing() {
+    let scratch = Scratch::new("refused");
+    let registry = scratch.path("registry");
+    let dir = scratch.path("pkg");
+    write_package(&dir, "mathx", "1.0.0", &[], &[("arith", ONE)]);
+    package::publish(&request(), &dir, &registry).expect("published");
+    let before = artifact_count(&registry);
+    std::fs::write(dir.join("src/arith.wzi"), ONE_CHANGED).expect("edit");
+    assert_eq!(
+        code(&package::publish(&request(), &dir, &registry).expect_err("changed")),
+        "version-exists"
+    );
+    let other = scratch.path("other");
+    write_package(&other, "MathX", "1.0.0", &[], &[("arith", ONE_CHANGED)]);
+    assert_eq!(
+        code(&package::publish(&request(), &other, &registry).expect_err("confusable")),
+        "confusable-name"
+    );
+    assert_eq!(
+        artifact_count(&registry),
+        before,
+        "a refusal places no artifact"
+    );
+    assert_eq!(
+        std::fs::read_dir(registry.join("index")).unwrap().count(),
+        1
+    );
+    assert!(!registry.join("registry.lock").exists());
+}
+
+#[test]
+fn names_that_read_alike_cannot_both_land_concurrently() {
+    let scratch = Scratch::new("alike");
+    for round in 0..6 {
+        let registry = scratch.path(&format!("registry-{round}"));
+        let outcomes: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = ["l0g", "log"]
+                .into_iter()
+                .map(|name| {
+                    let dir = scratch.path(&format!("alike-{round}-{name}"));
+                    write_package(&dir, name, "1.0.0", &[], &[("arith", ONE)]);
+                    let registry = &registry;
+                    scope.spawn(move || package::publish(&request(), &dir, registry))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+        let refused = outcomes
+            .into_iter()
+            .find_map(Result::err)
+            .expect("one refused");
+        assert_eq!(code(&refused), "confusable-name");
+    }
+}
+
+#[test]
+fn a_busy_registry_names_its_holder() {
+    let scratch = Scratch::new("holder");
+    let registry = scratch.path("registry");
+    let dir = scratch.path("pkg");
+    write_package(&dir, "mathx", "1.0.0", &[], &[("arith", ONE)]);
+    package::publish(&request(), &dir, &registry).expect("published");
+    std::fs::write(registry.join("registry.lock"), "pid 4242 started 99\n").expect("held");
+    let one_oh = Version::parse("1.0.0").unwrap();
+    let error = package::yank(&request(), &registry, "mathx", one_oh, false).expect_err("busy");
+    assert_eq!(code(&error), "registry-busy");
+    assert!(error.to_string().contains("pid 4242 started 99"), "{error}");
+}
+
+#[test]
+fn a_lock_copied_from_another_package_is_stale() {
+    let world = world("other-root");
+    package::prepare(&request(), &Project::ambient(&world.app).expect("project")).expect("cache");
+    let lock = std::fs::read_to_string(world.app.join("wzi.lock")).expect("lock");
+    assert!(lock.contains("name = \"inventory\""));
+    std::fs::write(
+        world.app.join("wzi.lock"),
+        lock.replace("name = \"inventory\"", "name = \"elsewhere\""),
+    )
+    .expect("write");
+    let error = load(&world.app).expect_err("another package's lock");
+    assert_eq!(code(&error), "lockfile-stale");
+}
+
+#[test]
+fn a_pin_the_registry_index_contradicts_is_refused_when_the_index_is_there() {
+    let world = world("index-row");
+    let project = Project::ambient(&world.app).expect("project");
+    package::prepare(&request(), &project).expect("cache");
+    let index = world.registry.join("index/mathx/versions.toml");
+    let text = std::fs::read_to_string(&index).expect("index");
+    let forged = "e".repeat(64);
+    std::fs::write(
+        &index,
+        text.replace(
+            "01572f94e301405ddd760ae2fdb1b00b695b56fe485fba137292a7eb7df50b1e",
+            &forged,
+        ),
+    )
+    .expect("forge");
+    let error = package::prepare(&request(), &project).expect_err("contradicted");
+    assert_eq!(code(&error), "artifact-mismatch");
+    std::fs::remove_dir_all(&world.registry).expect("registry gone");
+    package::prepare(&request(), &project)
+        .expect("with no index the lock's digest is the identity");
 }

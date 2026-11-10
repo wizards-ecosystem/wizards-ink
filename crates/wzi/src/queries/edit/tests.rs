@@ -748,3 +748,55 @@ pub fn other() -> Int {{ 7 }}
         assert_fresh(&workspace.service);
     }
 }
+
+#[test]
+fn saving_the_package_file_reloads_the_packages_a_session_holds() {
+    let workspace = Workspace::new();
+    let local = workspace.root.join("local");
+    std::fs::create_dir_all(local.join("src")).expect("dependency");
+    std::fs::write(
+        local.join("wzi.toml"),
+        "[package]\nname = \"local\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("dependency file");
+    std::fs::write(local.join("src/util.wzi"), "pub fn one() -> Int { 1 }\n").expect("module");
+    let app = workspace.root.join("app");
+    std::fs::create_dir_all(app.join("src")).expect("app");
+    let with = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocal = { path = \"../local\" }\n";
+    let without = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    std::fs::write(app.join("wzi.toml"), with).expect("package file");
+    std::fs::write(
+        app.join("src/main.wzi"),
+        "import local.util\nfn main() { let _: Int = util.one() }\n",
+    )
+    .expect("main");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    wizc::package::update(&request, &app, false).expect("lock");
+    let target = ProgramTarget::Project(app.clone());
+    let session = target
+        .load_confined(&request, &[], None)
+        .expect("target opens");
+    let mut service = Service::new();
+    service.programs.push(OpenProgram { target, session });
+    service.current = Some(0);
+    let diagnostics = |service: &Service| -> Vec<&'static str> {
+        service.programs[0]
+            .session
+            .checked
+            .module_tables()
+            .iter()
+            .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
+            .collect()
+    };
+    assert!(diagnostics(&service).is_empty());
+    std::fs::write(app.join("wzi.toml"), without).expect("dependency dropped");
+    wizc::package::update(&request, &app, false).expect("lock");
+    let file = app.join("wzi.toml").to_string_lossy().into_owned();
+    service
+        .change_buffer(BufferChange::Edit {
+            file: &file,
+            source: without,
+        })
+        .expect("package file edit");
+    assert_eq!(diagnostics(&service), ["unknown-module"]);
+}

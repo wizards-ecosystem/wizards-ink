@@ -191,6 +191,18 @@ pub(super) fn read_tree(
     Ok(files)
 }
 
+/// Just `wzi.toml` of the package under `dir`, for reading a version's requirements without its tree.
+pub(super) fn read_manifest(dir: &Dir, label: &str) -> Result<Files, CompilerError> {
+    let content = match read_bounded(dir, PACKAGE_FILE, 0, 0, label) {
+        Ok(content) => content,
+        Err(error) if matches!(&error, CompilerError::Load(load) if load.code == "cannot-read") => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(vec![(PACKAGE_FILE.to_string(), content)])
+}
+
 fn too_large(label: &str) -> CompilerError {
     refuse(
         "program-limit",

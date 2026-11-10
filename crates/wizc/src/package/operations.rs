@@ -273,14 +273,12 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
     let Some((lock, _)) = read_lock(request, project)? else {
         return Ok(());
     };
+    let mut opened: Vec<(String, Option<Registry>)> = Vec::new();
     for package in &lock.packages {
         request.poll()?;
         let LockSource::Registry(name) = &package.source else {
             continue;
         };
-        if store::is_cached(project, &package.tree) {
-            continue;
-        }
         let Some(definition) = root.registries.iter().find(|held| held.name == *name) else {
             return Err(refuse(
                 "unknown-registry",
@@ -289,6 +287,34 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
                 format_args!("no registry is named `{name}`: add it under `[registries]`"),
             ));
         };
+        if !opened.iter().any(|(held, _)| held == name) {
+            let registry = match Registry::open_named(request, project, &definition.path) {
+                Ok(registry) => Some(registry),
+                Err(CompilerError::Load(load)) if load.code == "cannot-read" => None,
+                Err(error) => return Err(error),
+            };
+            opened.push((name.clone(), registry));
+        }
+        if let Some((_, Some(registry))) = opened.iter().find(|(held, _)| held == name)
+            && let Some(row) = registry
+                .rows(request, &package.name)?
+                .iter()
+                .find(|row| row.version == package.version)
+            && row.tree != package.tree
+        {
+            return Err(refuse(
+                "artifact-mismatch",
+                LOCK_FILE,
+                None,
+                format_args!(
+                    "{} {} is pinned to {} but registry `{name}` indexes it as {}: run `wzi update` after checking the registry",
+                    package.name, package.version, package.tree, row.tree
+                ),
+            ));
+        }
+        if store::is_cached(project, &package.tree) {
+            continue;
+        }
         let not_cached = |why: &str| {
             refuse(
                 "not-cached",

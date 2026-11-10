@@ -129,14 +129,14 @@ pub fn valid_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Names that read alike share a key: case and `_` are ignored, and `0` reads as `o` and `1` and `i` as `l`.
+/// Names that read alike share a key: case and `_` are ignored, `0` reads as `o`, and `1` and a capital `I` as `l`.
 pub fn confusable_key(name: &str) -> String {
     name.chars()
         .filter(|letter| *letter != '_')
-        .map(|letter| match letter.to_ascii_lowercase() {
+        .map(|letter| match letter {
+            'I' | '1' => 'l',
             '0' => 'o',
-            '1' | 'i' => 'l',
-            other => other,
+            other => other.to_ascii_lowercase(),
         })
         .collect()
 }

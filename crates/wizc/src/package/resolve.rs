@@ -64,7 +64,6 @@ pub fn select(
         }
         request.nodes(1)?;
         raise(&mut best, need.clone());
-        request.control().check_modules(best.len() as u64)?;
         let needs = requirements(&need.0, need.1)?;
         reached.insert(need);
         for next in needs {

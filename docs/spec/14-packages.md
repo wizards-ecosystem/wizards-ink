@@ -62,8 +62,9 @@ main = { path = "../registry" }
   `[registries]` (default `main`), and `targets` is a subset of `windows`, `linux` and `macos`.
   `{ path = "..." }` names a directory and holds no other key. A dependency naming its own package
   is `self-dependency`. Two dependency keys that read alike are `confusable-name`. Names read alike
-  when they are equal after dropping `_`, lowercasing ASCII letters, and reading `0` as `o` and `1` and `i`
-  as `l`; the rule is closed and applies to dependency keys, to the packages of one build, and to the names
+  when they are equal after dropping `_`, lowercasing ASCII letters, and reading `0` as `o` and `1` and a
+  capital `I` as `l` (so `mail` and `mall`, or `io` and `lo`, are different names, and `Ink` and `lnk` are
+  not); the rule is closed and applies to dependency keys, to the packages of one build, and to the names
   of one registry. The same key twice is `duplicate-package-field`, and
   `two-majors-in-one-importer` when its versions differ in major.
 - `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package.
@@ -93,9 +94,9 @@ root through the chosen versions' own requirements. A package held only by a sup
 requirement is not fetched, judged or locked.
 
 Only the build list is fetched, judged and cached. A superseded version is read for its requirements
-alone, is never cached, and is not refused for being yanked; a reached version the registry does not
+alone (it is read as its `wzi.toml` only, not its tree), is never cached, and is not refused for being yanked; a reached version the registry does not
 hold contributes no requirements, and is `unknown-version` only if it is chosen. A selection that
-holds more packages than the `modules` program limit allows, or that costs more than the request's
+holds more packages in its build list than the `modules` program limit allows, or that costs more than the request's
 budget, is a typed stop under [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md).
 
 | Refusal | When |
@@ -138,7 +139,7 @@ The lock lists every package of the graph, whatever the host, so the graph does 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
 and every locked package's requirements are all met by the lock and every locked package is reachable
-from the root through them. A mismatch is `error[lockfile-stale]`, naming the disagreement and the
+from the root through them, and the lock names this package as its root. A mismatch is `error[lockfile-stale]`, naming the disagreement and the
 fix, `wzi update`. The check does not replay the resolution, so it reads no version the lock does not
 pin, and it does not require a pin to equal the greatest requirement on it: a superseded version's
 requirement can raise a pin, and no superseded version is locked. A cached file that does not hash to its name is `artifact-mismatch`. A package with no dependencies
@@ -168,11 +169,16 @@ the same contents again changes nothing. Different contents for a published vers
 `wzi yank` sets or clears a row's `yanked` flag, after checking the name as a package name. A yank
 stops new resolutions from choosing the version and does not remove its artifact.
 
-Publish and yank each hold an exclusive lock on the package's index entry while they read and rewrite
-it: a file `index/<name>/versions.toml.lock` created with `create_new` and removed when the writer
-finishes or stops. A writer that finds it waits for one second and then stops with `registry-busy`, naming
-the file. Each writer stages the index in a file of its own, so concurrent publishes of different
-versions keep every row.
+Publish and yank each hold one exclusive lock on the whole registry while they read and rewrite it:
+a file `registry.lock` created with `create_new` and removed when the writer finishes or stops, holding
+the holder's process id and start time. A writer that finds it waits for one second and then stops with
+`registry-busy`, naming the file and the holder. A denial that outlasts the removal of a lock on Windows,
+with no lock listed, is `cannot-write`. Each writer stages the index in a file of its own, so concurrent
+publishes keep every row, and two names that read alike cannot both land.
+
+A publish makes every refusal (`version-exists`, `confusable-name`, an invalid package) before it writes
+anything: it then places the artifact, and only then writes the index, creating the entry's directory with
+it. A refused publish leaves the registry as it was.
 
 ## Tree digests and the cache
 
@@ -198,6 +204,11 @@ tree it uses. Without `--offline` a command first copies the locked artifacts th
 their registries, verifying each; with `--offline` a miss is `error[not-cached]` and no registry is
 read, and that includes `wzi add` and `wzi update`, which read the index. A build from an empty cache with
 its registry present, and a build from a full cache with the registry gone, give the same program.
+
+A lock's tree digest is the identity of what it pins. Loading never reads a registry, so it trusts the
+digest. Before a command runs, the fetch step reads each registry that is reachable and refuses with
+`artifact-mismatch` when its index names a different tree for a pinned version; a registry or an index row
+that is absent leaves the digest as the identity.
 
 ## The package graph
 

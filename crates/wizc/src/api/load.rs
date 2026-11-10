@@ -15,6 +15,18 @@ use crate::project::{self, ModuleData, ModuleOrigin};
 
 use super::{ProgramView, Session, positions, publish_default};
 
+fn packages_of(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<Option<Arc<Packages>>, CompilerError> {
+    let mut scopes = Vec::new();
+    for module in modules {
+        request.control().charge_work(1)?;
+        scopes.extend(module.package.iter().cloned());
+    }
+    Ok((!scopes.is_empty()).then(|| Arc::new(Packages::of(scopes))))
+}
+
 struct DatabaseModules {
     db: RootDatabase,
     role: AnalysisRole,
@@ -319,12 +331,7 @@ impl Session {
         complete_project: bool,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
-        let mut scopes = Vec::new();
-        for module in &modules {
-            request.control().charge_work(1)?;
-            scopes.extend(module.package.iter().cloned());
-        }
-        inputs.packages = (!scopes.is_empty()).then(|| Arc::new(Packages::of(scopes)));
+        inputs.packages = packages_of(request, &modules)?;
         project::charge_module_data_collection_retirement_walk(request, &modules)?;
         drop(modules);
         Self::assemble_database(request, inputs, entry, complete_project)
@@ -367,6 +374,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let mut inputs = DatabaseModules::new(request, role);
+        inputs.packages = packages_of(request, &modules)?;
         let analyzed = {
             let mut analyze = |name: &str, path: &str, source: &str, origin| {
                 inputs.analyze(request, name, path, source, origin)

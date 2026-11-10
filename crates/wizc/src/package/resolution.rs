@@ -274,7 +274,18 @@ impl<'run> Online<'run> {
         let Some(row) = self.row(request, identity, version)? else {
             return Ok(None);
         };
-        let files = self.artifact(request, identity, &row)?;
+        let files = if store::is_cached(self.project, &row.tree) {
+            let path = Project::cache_path(&row.tree);
+            let dir = self
+                .project
+                .dir
+                .open_dir(&path)
+                .map_err(|error| store::unreadable(Path::new(&path), &error))?;
+            store::read_manifest(&dir, &path)?
+        } else {
+            let index = self.registry(request, &identity.registry)?;
+            self.registries[index].1.manifest(&row.tree)?
+        };
         let label = Project::cache_path(&row.tree);
         read_member(request, &files, &label, &identity.name, Some(version)).map(Some)
     }
@@ -393,6 +404,7 @@ pub(super) fn resolve(
     let kept = reachable(request, &start, &selected, &|need| {
         needs_of.get(need).cloned().unwrap_or_default()
     })?;
+    request.control().check_modules(kept.len() as u64)?;
     let mut members = Vec::with_capacity(kept.len());
     for (identity, version) in kept {
         request.poll()?;
@@ -413,6 +425,12 @@ pub(super) fn from_lock(
     root: &PackageFile,
     lock: &Lock,
 ) -> Result<Resolution, CompilerError> {
+    if lock.root != root.name {
+        return Err(stale(format_args!(
+            "it locks `{}` and the package is `{}`",
+            lock.root, root.name
+        )));
+    }
     let mut members = Vec::with_capacity(lock.packages.len());
     for row in &lock.packages {
         request.poll()?;
