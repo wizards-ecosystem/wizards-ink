@@ -2,6 +2,8 @@
 
 - Status: accepted; public flow compatibility includes inferred summaries under
   [ADR-0084](0084-information-flow-is-not-authority.md)
+- Amended by: [ADR-0193](0193-interface-queries-carry-every-public-clause.md) (`fip` is inferred and displayed in
+  M2)
 - Date: 2026-08-24
 - Extends: [ADR-0032](0032-shared-acyclic.md), [ADR-0034](0034-effect-versioning.md)
 
@@ -103,3 +105,8 @@ An analysis improvement invalidates asserted `fip` clauses often enough that par
 "toolchain regression" framing stops matching what people experience. That would be
 evidence the property is too fragile to assert at all, and the answer is a superseding ADR
 that removes the assertion form — not one that loosens the check.
+
+**Amended 2026-11-09.** [ADR-0193](0193-interface-queries-carry-every-public-clause.md) makes `fip` an
+inferred, displayed per-function clause, computed in checking before any backend is chosen, and shown by
+`interface_diff` and `wzi effects`. The assertion spelling stays reserved, so no `pub` item can assert `fip`
+in M2 and an inferred change never sets the compatibility verdict. The table and parts 1 to 3 stand.

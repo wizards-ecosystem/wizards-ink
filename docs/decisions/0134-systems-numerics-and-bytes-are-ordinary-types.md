@@ -1,4 +1,5 @@
 # ADR-0134: Systems numerics and bytes are ordinary types
+- Amended by: [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) (a component receives canonical values and linear handles; "copied resources" is withdrawn)
 
 - Status: accepted
 - Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) for delivery timing and [ADR-0157](0157-numeric-domains-preserve-their-values.md) for literal domains, precedence and raw NaN behavior. M1 qualifies current execution paths; actual native and component ABI qualification remains G-077/G-078. The fixed-width integers, bit operators, raw floats and `Bytes` are implemented as G-048, G-049 and G-050 ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)).
@@ -160,3 +161,5 @@ separate makes conversion the visible trust boundary.
 - O(1) `Bytes` slicing creates unacceptable retained-backing behavior in a representative
   service even with tooling visibility. Revisit the slice representation, not the text/binary
   distinction.
+
+**Amended 2026-11-09.** The interactions bullet for native and component boundaries (lines 114-116) says components receive "canonical values or copied resources". A resource is linear and has no copy. Resolving C14, a component receives canonical values by copy, and a resource as a linear `own` handle that is closed exactly once, with a call-bounded `borrow` read as a `read` parameter ([ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)). The native half of the bullet stands: byte views are bounded to the call ([ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md)).

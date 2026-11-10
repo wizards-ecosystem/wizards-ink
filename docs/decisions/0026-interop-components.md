@@ -1,4 +1,5 @@
 # ADR-0026: The Foreign Boundary Is a Capability Boundary
+- Amended by: [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) (a component's authority is reported `component-enforced`, not asserted `proved`) and [ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) (the class is a set every surface renders)
 
 - Status: accepted; information-flow behavior at opaque components amended by
   [ADR-0084](0084-information-flow-is-not-authority.md)
@@ -106,3 +107,5 @@ Component-model overhead proves fatal for a use case that genuinely matters and 
 be restructured — at which point the question is whether a linked escape hatch is worth
 reintroducing the hole, and the answer is written down with the measurement that forced
 it, not assumed.
+
+**Amended 2026-11-09.** "The manifest stays proved" (Decision, second bullet) is read as follows, resolving C13. The compiler proves what the callables handed to a component can do, because they are Wizzy. It does not prove what the guest cannot do; the boundary enforces that by handing it nothing else. A component's authority is therefore reported `component-enforced`, not `proved`, on every surface ([ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md)), and the component is instantiated with Wizzy callables as [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) decides. The simulation sentence stands: those callables are replaced by construction.

@@ -1,6 +1,7 @@
 # ADR-0123: A Root Grant Is What Was Checked and Permitted
 
 - Status: accepted
+- Amended by: [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (bounds are stored per root entry; test blocks may receive a root), [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) (the scoped-grant grammar)
 - Date: 2026-09-03
 - Extends: [ADR-0009](0009-layered-authority.md),
   [ADR-0081](0081-opaque-types-seal-construction.md)
@@ -120,3 +121,5 @@ the root can subtract from it.
   block takes no arguments and nothing in the language constructs a `Caps`, so narrowing
   there stays a preflight over ambient authority. A surface that needs the value rather than
   only the check is what would reopen this.
+
+**Amended 2026-11-09.** [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) stores a scoped bound as text on the root entry, which is the representation change the second Revisit bullet anticipates, and lets a test block receive a root minted from that block's ground effects, which is the third bullet's trigger. [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) gives the scoped grants their grammar. What the root stands for is unchanged.

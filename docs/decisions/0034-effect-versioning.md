@@ -2,6 +2,8 @@
 
 - Status: accepted; declared ceilings and inferred captures kept distinct by
   [ADR-0080](0080-uses-projects-nominal-captures.md)
+- Amended by: [ADR-0193](0193-interface-queries-carry-every-public-clause.md) (the four queries, one
+  verdict type, and the publish-time refusal are specified there)
 - Date: 2026-08-24
 - Extends: [ADR-0008](0008-effects-dial-3.md), [ADR-0009](0009-layered-authority.md)
 
@@ -96,3 +98,9 @@ Headroom clauses become the norm rather than the exception — every `pub` funct
 declaring `uses io, fs, net` to avoid ever bumping major. That would make the rule
 worthless and is evidence that the version consequence is mispriced, not that the clause
 should be tightened.
+
+**Amended 2026-11-09.** [ADR-0193](0193-interface-queries-carry-every-public-clause.md) specifies the
+queries this record decided. `interface_diff` returns `additive | compatible | clause-breaking{effect|fip} |
+breaking` in place of `additive | breaking | effect-breaking`, and `wzi authority-transition` uses the same
+verdict type. `wzi publish` runs the diff and refuses a mislabelled bump. `def_hash` carries
+`scheme = "fmt-1"`. The versioning rule, the promise-not-measurement rule and the certificate sentence stand.

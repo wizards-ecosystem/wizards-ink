@@ -1,6 +1,7 @@
 # ADR-0129: A conventional host runs open and a build runs sealed
 
 - Status: accepted
+- Amended by: [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) (a restricted launch that grants `process` warns before `main`), [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) (restricted mode is any launch naming grants)
 - Date: 2026-09-04
 - Extends: [ADR-0009](0009-layered-authority.md),
   [ADR-0039](0039-ambient-boundary.md),
@@ -276,3 +277,5 @@ is neither a conventional OS nor capability-native, where the process's OS permi
 are so wide that the checked need is itself the hazard and no report arrives in time to
 matter. The answer there is a host profile that has no open mode, the way the Wizard's OS
 has none, recorded as its own decision; it is not a prompt on `wzi run`.
+
+**Amended 2026-11-09.** [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) reads "restricted" as any launch that names `--allow` or `--deny-all`, whole-effect or scoped, so the third mode "mints only the grants the flags name", and defines `--audit <path>` and its report. [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) adds `warning[unconfined-child]` before `main` when a restricted launch grants `process`.

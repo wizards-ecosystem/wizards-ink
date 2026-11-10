@@ -3,6 +3,7 @@
 - Status: accepted in its fixed lattice and declassification direction; capture-set
   labels, the heuristic warning, and component claim superseded by
   [ADR-0084](0084-information-flow-is-not-authority.md)
+- Amended by: [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) (`--deny <effect>` never existed)
 - Date: 2026-08-24
 - Extends: [ADR-0023](0023-theory-first.md) §2, [ADR-0009](0009-layered-authority.md)
 
@@ -107,3 +108,5 @@ needs.
 The inferred labels prove noisy in honest code in a way the coarse-implicit-flow rule
 does not fix. That is evidence about the lattice's granularity, and the answer is a
 superseding ADR — not a suppression flag.
+
+**Amended 2026-11-09.** [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) records that `--deny <effect>` never existed and is not added. The launch has `--allow` and `--deny-all`, which select between refusal and one canonical grant, so "deniable with `--deny declassify`" above reads as "not covered by the grant".

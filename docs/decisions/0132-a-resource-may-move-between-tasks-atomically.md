@@ -3,6 +3,7 @@
 - Status: accepted
 - Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the amendment of ADR-0088's owners has no form left to apply to)
 - Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md): current tasks, channels and resources qualify at M1; capability delegation, foreign resources, supervision and actors extend the same ownership model in their delivery stages.
+- Amended by: [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (the delegation primitive is `delegate`, `Delegated<C>` and `receive`)
 - Date: 2026-09-04
 - Supersedes: [ADR-0071](0071-identity-payloads-require-data.md) Decision bullets
   (lines 42 to 62) for `Transfer`-eligible linear resources and exclusive capabilities;
@@ -234,3 +235,5 @@ record only says that a value in flight is owned by the store, so the fold finds
 - The M1 corpus finds a cancellation interleaving in which the store's fold and the
   sender's unwind both reach the value. The answer is a repair of the protocol under
   ADR-0083, and a superseding record only if the repair changes what a program observes.
+
+**Amended 2026-11-09.** [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) names the delegation this record leaves to "its capability contract": `delegate(cap)` makes a `Delegated<C>`, a linear `Transfer` value, and `receive(d)` unwraps it. A capability still crosses a task boundary only that way.

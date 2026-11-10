@@ -21,6 +21,11 @@ The **integrator**, the only contributor who updates `main`
 owner, or the contributor the owner names here for a round. Naming a contributor here
 delegates that role.
 
+For the M2 round the owner named the session overseeing M2, working under the owner's account,
+integrator: it merges the lanes' reviewed work to `main` once the merge tier passes. It is not a release
+delegate; the owner declares M2 rows. A lane owns only the few tracked paths above, so the paths a task
+writes beyond them are granted by the owner in that task's contract.
+
 For the M1 completion round the owner named one contributor integrator, working under the
 owner's account, and that contributor was the release delegate
 [ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
@@ -53,8 +58,12 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| capability-model | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs | G-072 | none | G-072 is held |
+| capability-runtime | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs crates/wizc/tests/capability_threats.rs | G-070, G-071, G-134 | none | G-070, G-071 and G-134 are held |
+| packages | crates/wzi/src/scaffold.rs crates/wzi/src/scaffold/ | G-073, G-074, G-075, G-076 | none | G-073 to G-076 are held |
+| foreign | crates/wizc/src/native/ | G-077, G-078, G-079, G-081, G-082, G-083, G-098 | none | Those seven rows are held |
+| supervision | evals/backend-artifact-store/ | G-090 | none | G-090 is held |
 
+The capability-model lane retired on 2026-11-09 when G-072 held ([declaration](declarations/m2.md)).
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](declarations/m1.md)); `fuzz/`, its runner and its
 record returned to the owner. The oracles, spine, runtime-tcb, audit, surface and coverage
@@ -97,11 +106,9 @@ left unaccounted for.
 
 | Rows | Why parked |
 | --- | --- |
-| G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
 | G-029, G-092, G-110 | Standing rows whose M1 stages are declared; each later stage arrives with the row the [later-stages table](../ROADMAP.md#later-stages-of-m1-obligations) names, and none has a lane before one of those starts |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
-| G-083 | The prelude and spec paths it writes returned to the owner when the surface lane retired; it takes a lane when the owner orders it among the M2 rows |
 | G-136 | The six-reader study needs six independent experienced readers, whom the owner recruits; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 

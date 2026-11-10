@@ -1,6 +1,7 @@
 # ADR-0009: One-Job-Per-Layer Authority Model
 
 - Status: accepted (amended by ADR-0018)
+- Amended by: [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (attenuation is a module function, not a method)
 - Date: 2026-08-23
 
 ## Problem
@@ -28,3 +29,5 @@ makes plugin/AI-code sandboxing structural rather than policed.
 v0.3 implementation shows capability-threading ergonomics hurt ordinary programs — the
 tuning knob is implicit-parameter sugar for cap arguments, not reintroducing ambient
 authority.
+
+**Amended 2026-11-09.** [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) fixes the spelling this record left open: a capability is a value its minting module narrows with a function overloaded on its first parameter (`fs.read_only(caps, path)`), so "attenuated by ordinary methods" reads as ordinary functions, and `caps.with` leaves the design. The one job per layer and the root capability stand.

@@ -1,4 +1,5 @@
 # ADR-0056: The Reserved Ledger — Words and Characters
+- Amended by: [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) (`binding` is spent in item-head position; `borrow` reads `read`) and [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) (`supervise` is spent)
 
 - Status: accepted
 - Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (`deterministic` leaves the claimed list and is an ordinary name again)
@@ -113,3 +114,5 @@ the correct cost.
 A feature is designed that genuinely needs new punctuation and cannot be spelled with a word
 or a function. The superseding ADR names the character, moves it from the shut row, and
 explains what its error no longer teaches.
+
+**Amended 2026-11-09.** [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) spends `binding` in the position that begins an item, as `raw` is spent before a string, so `binding` stays an ordinary identifier elsewhere. [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) spends `supervise` as a word. The `borrow` that [ADR-0128](0128-there-are-two-foreign-boundaries.md)'s sketch writes before a parameter type reads `read`, the language's own mode. Two entries in the tables above were already out of date and stay as written, since this record carries later spendings in its `Amended by` lines and not in its tables: `opaque` was spent by [ADR-0081](0081-opaque-types-seal-construction.md), and `~`, `^`, `<<` and `>>` are operators under [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md).

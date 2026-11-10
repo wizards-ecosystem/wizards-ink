@@ -5,6 +5,7 @@
 - Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (typed guest-depth outcome and immutable replay configuration; the driver and termination precedence stand)
 - Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (a secret-bytes
   request joins the driver when `std.secrets` lands)
+- Amended by: [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) (the driver gains `submit` and `complete`), [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) (`proc.spawn` becomes the top-level effect `process`)
 - Date: 2026-08-27
 - Amends: [ADR-0030](0030-deterministic-simulation.md),
   [ADR-0031](0031-liveness.md) §4, and
@@ -155,3 +156,5 @@ extend both driver modes; no production-only escape is compatible.
 one request to the driver when `std.secrets` lands: secret bytes, answered by the host's
 secure generator in production and by a seeded independent stream in simulation. The
 existing `entropy` request keeps its meaning, the replayable stream behind `std.random`.
+
+**Amended 2026-11-09.** [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) adds two operations to the driver, `submit` and `complete`, so a host wait parks a task instead of blocking the thread. [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) replaces `proc.spawn` above with the top-level effect `process`; bare `proc` keeps meaning termination only.

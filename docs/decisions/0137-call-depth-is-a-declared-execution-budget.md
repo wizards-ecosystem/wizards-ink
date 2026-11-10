@@ -1,4 +1,5 @@
 # ADR-0137: Call depth is a declared execution budget
+- Amended by: [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) (a child's resource limit reaches its owner under FD-03, where a supervisor may apply policy)
 
 - Status: accepted
 - Date: 2026-09-05
@@ -341,3 +342,5 @@ Revisit only with a concrete accepted program or portable-host constraint showin
 this declared profile or ownership rule cannot be supported, with retained observations
 and a superseding owner decision. A representation limit or an unmeasured performance
 guess does not silently change the guest contract.
+
+**Amended 2026-11-09.** "No `supervise` implementation is part of this slice" described that slice and is not a limit on the construct. Under [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md), a child's resource limit reaches its owner under FD-03, where a supervisor may apply policy, and the FD-08 text that forbids catching, resuming a failed frame and automatic replay is unchanged: a supervisor does none of the three. At the root, the host may still choose another declared budget for a fresh run.

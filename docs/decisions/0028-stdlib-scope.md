@@ -4,6 +4,7 @@
   [ADR-0052](0052-imports-name-their-binding.md)
 - Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (`std.secrets`
   joins the minting core)
+- Amended by: [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (`fs.File` names the file resource), [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) (`std.process` owns the `process` effect)
 - Date: 2026-08-24
 
 ## Problem
@@ -96,3 +97,5 @@ privileges.
 come from the host and cannot be written in ordinary Wizzy. `std.crypto` stays in the ring
 exactly as listed above; the only pieces a machine must promise, fixed-time comparison and
 zeroing, live in `std.secrets`.
+
+**Amended 2026-11-09.** [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) names the file resource `fs.File`; `FileHandle` above illustrated why first-parameter overloading is required and is not the type's name. [ADR-0186](0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md) makes `std.process` the module that owns the top-level effect `process`.

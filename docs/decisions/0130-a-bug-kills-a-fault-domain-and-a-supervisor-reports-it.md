@@ -1,4 +1,5 @@
 # ADR-0130: A bug kills a fault domain and a supervisor reports it
+- Amended by: [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) (the construct is built: `supervise [policy] { body }` returns `Result<T, Fault>`)
 
 - Status: accepted
 - Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-depth FD-08 and child propagation; no supervision implementation)
@@ -243,3 +244,5 @@ write.
 - A native-boundary design under [ADR-0128](0128-there-are-two-foreign-boundaries.md)
   gives trusted native code a domain smaller than the process. The table's native-crash
   row would then change by record, and this record's supervisor would cover it unchanged.
+
+**Amended 2026-11-09.** [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) implements this record. The outcome is `Result<T, Fault>` with a `Fault` that carries the chain, which answers the second rejected alternative; the one policy is `supervise restart(limit: n) { ... }`; one-for-one and one-for-all are composition, so the ROADMAP decision point "Restart strategies" closes as "neither". The FD-08 cell "Catch, convert, or restart" in the failure-domain table is amended there, so a child's resource limit is supervisable (C11). The actor fixture in the acceptance list joins at M6, as the ROADMAP row says; the other fixtures land at M2.

@@ -180,3 +180,5 @@ holds open on purpose: interpolation, traces and derived equality.
 - Wizard's OS answers its randomness question with a design the language side must mirror.
 - A consumer needs secret draws inside a deterministic scope, which would reopen decision
   4 rather than weaken it.
+
+**Amended 2026-11-09.** By the owner's decision of 2026-11-09 (M2 plan), five details of the surface above are fixed. `Secret` is `Copy` and `Transfer` and is neither `Data` nor `Json`, so a service's handler closure can capture it and it cannot serialize. `token` is base64url without padding (RFC 4648 section 5). `wrap_bytes(Bytes)`, `bytes(count)` and `expose_bytes` land with `Bytes`, and `expose(secret)` returns `Result<String, Utf8Error>` because a `bytes` secret may not be UTF-8. "Readable by its owner only" on Windows is an owner-only DACL with no inheritance, or an `Unsupported` outcome and never a quiet fallback.

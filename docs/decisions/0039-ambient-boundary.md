@@ -2,6 +2,8 @@
 
 - Status: accepted; capability representation completed by
   [ADR-0081](0081-opaque-types-seal-construction.md)
+- Amended by: [ADR-0194](0194-ambient-is-checked-where-a-package-boundary-is.md) (the rule is implemented on the
+  package boundary of G-073)
 - Date: 2026-08-24
 - Extends: [ADR-0009](0009-layered-authority.md), [ADR-0018](0018-research-pass-refinements.md)'s `ambient` effect
 
@@ -98,3 +100,9 @@ capability-passing because it has to be.
 Real packages routinely declare `uses ambient` rather than thread capabilities. That is
 evidence the capability surface is too painful to use — a problem in the attenuation API,
 not in the default — and the answer is a superseding ADR naming the API that hurt.
+
+**Amended 2026-11-09.** [ADR-0194](0194-ambient-is-checked-where-a-package-boundary-is.md) implements this
+record on the package graph of [ADR-0189](0189-a-package-is-a-directory-resolved-by-minimal-version-selection.md):
+`ambient` is a provenance in inferred summaries and a marker effect a `pub` item may declare as its ceiling.
+The `--deny <effect>` flag mentioned above never existed; `--allow` and `--deny-all` select the grant, per
+ADR-0187. The fix-it's `FsRead` parameter spelling is now `fs.Dir`, per ADR-0184.
