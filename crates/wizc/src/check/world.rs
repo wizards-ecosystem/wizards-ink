@@ -96,6 +96,8 @@ pub struct World {
     pub prelude_module: Option<ModuleId>,
     /// `std.json`, when the program imports it.
     pub json_module: Option<ModuleId>,
+    /// The packages the program's modules belong to; `None` for modules that carry no package graph.
+    pub packages: Option<std::sync::Arc<crate::package::Packages>>,
     pub range: StructId,
     pub caps: StructId,
     pub utf8_error: StructId,

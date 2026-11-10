@@ -3,16 +3,44 @@ use std::sync::Arc;
 use super::schema::{PackageFile, Version};
 
 /// What one package's modules may import: their own package's modules and the packages they declare.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct PackageScope {
     /// The prefix of this package's module names; empty for the root package.
     pub label: String,
-    pub dependencies: Vec<String>,
+    /// Each declared dependency's key and the prefix of its modules' names, sorted by key.
+    pub dependencies: Vec<(String, String)>,
 }
 
 impl PackageScope {
     pub fn qualify(&self, module: &str) -> String {
         qualify(&self.label, module)
+    }
+
+    pub fn dependency(&self, key: &str) -> Option<&str> {
+        self.dependencies
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, label)| label.as_str())
+    }
+}
+
+/// The scopes of the packages one program holds, by label.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Packages(Vec<Arc<PackageScope>>);
+
+impl Packages {
+    pub fn of(scopes: impl IntoIterator<Item = Arc<PackageScope>>) -> Self {
+        let mut scopes: Vec<_> = scopes.into_iter().collect();
+        scopes.sort_by(|left, right| left.label.cmp(&right.label));
+        scopes.dedup_by(|left, right| left.label == right.label);
+        Self(scopes)
+    }
+
+    pub fn scope(&self, label: &str) -> Option<&Arc<PackageScope>> {
+        self.0
+            .binary_search_by(|scope| scope.label.as_str().cmp(label))
+            .ok()
+            .map(|index| &self.0[index])
     }
 }
 
@@ -38,6 +66,8 @@ pub struct Member {
     pub scope: Arc<PackageScope>,
     /// The directory holding this package's `src/`, relative to the project root.
     pub directory: String,
+    /// The `.wzi` files of this package's `src/` as they were hashed: file name and text.
+    pub sources: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug)]

@@ -338,6 +338,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
         json_module: None,
+        packages: None,
         range: RANGE,
         caps: CAPS,
         utf8_error: UTF8_ERROR,

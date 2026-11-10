@@ -230,6 +230,18 @@ fn check_in_use(
     db.with_database(|db| check_admitted(request, db, role, modules, entry))
 }
 
+fn loaded_packages(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+) -> Result<Option<std::sync::Arc<crate::package::Packages>>, CompilerError> {
+    let mut scopes = Vec::new();
+    for module in modules {
+        budget.work(1)?;
+        scopes.extend(module.package.iter().cloned());
+    }
+    Ok((!scopes.is_empty()).then(|| std::sync::Arc::new(crate::package::Packages::of(scopes))))
+}
+
 fn check_loaded_with(
     budget: &dyn Budget,
     modules: &[ModuleData],
@@ -255,9 +267,11 @@ fn check_loaded_with(
         refs.push(budget, PRELUDE, prelude.ast())?;
         (prelude_index, Some(prelude))
     };
+    let packages = loaded_packages(budget, modules)?;
     let standard = check::StandardModules {
         prelude,
         json: standard_position(budget, modules, crate::standard::JSON.name)?,
+        packages: packages.as_ref(),
     };
     let result = match inference {
         Some(inference) => check::check_loaded_program_recording(

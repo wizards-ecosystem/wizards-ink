@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::file::{Entry, Pos, Value};
@@ -51,8 +53,9 @@ impl<'doc> Fields<'doc> {
         entries: &'doc [Entry],
         allowed: &[&str],
     ) -> Result<Self, CompilerError> {
-        for (index, entry) in entries.iter().enumerate() {
-            request.work(1)?;
+        let mut seen = HashSet::with_capacity(entries.len());
+        for entry in entries {
+            request.work(1 + entry.key.len() as u64 / 16)?;
             if !allowed.contains(&entry.key.as_str()) {
                 return Err(refuse(
                     codes.unknown,
@@ -65,7 +68,7 @@ impl<'doc> Fields<'doc> {
                     ),
                 ));
             }
-            if entries[..index].iter().any(|known| known.key == entry.key) {
+            if !seen.insert(entry.key.as_str()) {
                 return Err(refuse(
                     codes.duplicate,
                     path,

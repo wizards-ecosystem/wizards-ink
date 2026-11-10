@@ -28,7 +28,8 @@ published mathx 0.1.0 (eac512528010cedb546277d828dddef170e531c8c3f3c1987a9eefe31
 ```
 
 A registry is a directory, and publishing to a directory that is absent or empty makes it one.
-The hexadecimal name is the package's **tree digest**, a SHA-256 over every file in it, so the
+The hexadecimal name is the package's **tree digest**, a SHA-256 over its `wzi.toml` and every file of
+its `src/` (a `.git/`, `target/`, `tests/` or `.env` beside them is neither hashed nor published), so the
 registry holds `artifacts/eac51252.../` and an index row naming that digest. Publishing the
 same contents again prints `already published`; different contents under a published version
 are refused with `version-exists`.
@@ -121,8 +122,9 @@ compares the identities.
 
 ## When the lock and the package file disagree
 
-Every command that loads a project, including `run`, `test`, `build` and `check`, re-resolves
-`wzi.toml` from the locked artifacts and refuses unless the answer is exactly `wzi.lock`:
+Every command that loads a project, including `run`, `test`, `build` and `check`, checks `wzi.lock`
+against `wzi.toml` using only the locked artifacts, and refuses unless the lock meets every requirement
+and pins nothing that nothing reaches:
 
 ```text
 error: lockfile-stale: wzi.lock: mathx 1.2.0 is required but 0.1.0 is locked: run `wzi update` to rewrite it
@@ -157,9 +159,11 @@ in the registry. `--undo` allows the version again.
 | `unknown-version`, `yanked-version` | A requirement names a version the registry lacks, or one that was yanked |
 | `dependency-cycle`, `self-dependency` | Packages depend on each other or on themselves |
 | `dependency-shadows-module` | A package has a module named like one of its dependencies |
-| `two-majors-in-one-build` | The build would hold two major versions of one package |
+| `two-majors-in-one-importer` | One package names a dependency at two major versions |
+| `invalid-package-path` | A file of a package has a name some host cannot hold, or two names that differ only in case |
+| `registry-busy` | Another publish or yank holds the package's index entry |
 | `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's |
-| `unknown-module` | An import names a package this package does not depend on |
+| `unknown-module` | An import names a package this package does not depend on, reported by the checker on that import |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the
 [CLI reference](../../reference/cli/) lists the commands.

@@ -263,6 +263,22 @@ fn add_update_publish_and_yank_drive_the_registry_and_the_lock() {
         &["yank", "mathx", "1.4.0", "--registry", &registry, "--undo"],
     );
     assert!(text(&undone).contains("unyanked"), "{}", text(&undone));
+
+    let offline = wzi(&world.app, &["--offline", "update"]);
+    assert!(!offline.status.success());
+    assert!(text(&offline).contains("not-cached"), "{}", text(&offline));
+    let offline = wzi(&world.app, &["--offline", "add", "mathx"]);
+    assert!(text(&offline).contains("not-cached"), "{}", text(&offline));
+    let walks = wzi(
+        &world.app,
+        &["yank", "../x", "1.0.0", "--registry", &registry],
+    );
+    assert!(!walks.status.success());
+    assert!(
+        text(&walks).contains("invalid-package-field"),
+        "{}",
+        text(&walks)
+    );
 }
 
 #[test]
@@ -296,4 +312,43 @@ fn a_dependency_that_shadows_a_module_or_a_name_that_is_reserved_is_refused() {
     let unknown = wzi(&world.app, &["check", "--json"]);
     let report: serde_json::Value = serde_json::from_slice(&unknown.stdout).expect("JSON");
     assert_eq!(report["error"]["code"], "reserved-package-name");
+}
+
+#[test]
+fn two_majors_of_one_package_build_and_run_under_their_importers() {
+    let world = world("majors");
+    let registry = world.registry.to_string_lossy().to_string();
+    for (name, arith, call) in [("old", "double", "1.0.0"), ("fresh", "twice", "2.0.0")] {
+        let dir = world.parent.join(name);
+        std::fs::create_dir_all(dir.join("src")).expect("src");
+        std::fs::write(
+            dir.join("wzi.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[dependencies]\nmathx = {{ version = \"{call}\" }}\n"
+            ),
+        )
+        .expect("file");
+        std::fs::write(
+            dir.join("src/run.wzi"),
+            format!("import mathx.arith\n\npub fn go() -> Int {{\n    arith.{arith}(21)\n}}\n"),
+        )
+        .expect("module");
+        let published = wzi(&dir, &["publish", "--registry", &registry]);
+        assert!(published.status.success(), "{}", text(&published));
+    }
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        "[package]\nname = \"inventory\"\nversion = \"0.3.0\"\n\n[registries]\nmain = { path = \"../registry\" }\n\n[dependencies]\nold = { version = \"1.0.0\" }\nfresh = { version = \"1.0.0\" }\n",
+    )
+    .expect("file");
+    std::fs::write(
+        world.app.join("src/main.wzi"),
+        "import old.run as before\nimport fresh.run as after\n\nfn main() uses io {\n    print(\"{before.go() + after.go()}\")\n}\n",
+    )
+    .expect("main");
+    let updated = wzi(&world.app, &["update"]);
+    assert!(updated.status.success(), "{}", text(&updated));
+    let run = wzi(&world.app, &["run"]);
+    assert!(run.status.success(), "{}", text(&run));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "84");
 }

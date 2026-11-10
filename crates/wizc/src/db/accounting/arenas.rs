@@ -8,6 +8,7 @@ use crate::compiler_control::materialize::{next_len, reserve_map, reserve_vec};
 use crate::db::arena::{Arena, Handle, Reserved};
 use crate::db::intern::{BucketSlot, Buckets, Interner, TextHandle};
 use crate::db::root::{Owned, RootHandle, RootSet};
+use crate::package::Packages;
 
 use super::{
     AnalysisPurpose, AnalysisRole, ArenaCounts, CompletedPhase, MAP_KEY_BYTES, ModuleCells,
@@ -208,6 +209,7 @@ impl<S: BuildHasher> Programs<S> {
         modules: &[ModuleHandle],
         entry: usize,
         implicit_prelude: Option<ModuleHandle>,
+        packages: Option<&Arc<Packages>>,
     ) -> Result<u64, CompilerError> {
         let mut state = self.hasher.build_hasher();
         budget.work(1)?;
@@ -219,6 +221,7 @@ impl<S: BuildHasher> Programs<S> {
         budget.work(1)?;
         entry.hash(&mut state);
         implicit_prelude.hash(&mut state);
+        packages.hash(&mut state);
         Ok(state.finish())
     }
 
@@ -229,11 +232,12 @@ impl<S: BuildHasher> Programs<S> {
         modules: &[ModuleHandle],
         entry: usize,
         implicit_prelude: Option<ModuleHandle>,
+        packages: Option<&Arc<Packages>>,
     ) -> Result<Option<ProgramHandle>, CompilerError> {
         for &candidate in self.buckets.candidates(budget, fingerprint)? {
             budget.work(1)?;
             let record = self.arena.resolve(budget, candidate)?;
-            if same_program(budget, record, modules, entry, implicit_prelude)? {
+            if same_program(budget, record, modules, entry, implicit_prelude, packages)? {
                 return Ok(Some(candidate));
             }
         }
@@ -361,14 +365,19 @@ impl Arenas {
         modules: &[ModuleHandle],
         entry: usize,
         implicit_prelude: Option<ModuleHandle>,
+        packages: Option<&Arc<Packages>>,
     ) -> Result<ProgramHandle, CompilerError> {
-        let fingerprint = self
-            .programs
-            .fingerprint(budget, modules, entry, implicit_prelude)?;
-        if let Some(program) =
+        let fingerprint =
             self.programs
-                .find(budget, fingerprint, modules, entry, implicit_prelude)?
-        {
+                .fingerprint(budget, modules, entry, implicit_prelude, packages)?;
+        if let Some(program) = self.programs.find(
+            budget,
+            fingerprint,
+            modules,
+            entry,
+            implicit_prelude,
+            packages,
+        )? {
             self.programs.arena.retain(budget, program)?;
             return Ok(program);
         }
@@ -392,6 +401,7 @@ impl Arenas {
                 modules: owned,
                 entry,
                 implicit_prelude,
+                packages: packages.cloned(),
                 fingerprint,
                 position: 0,
                 check: None,
@@ -600,9 +610,10 @@ fn same_program(
     modules: &[ModuleHandle],
     entry: usize,
     implicit_prelude: Option<ModuleHandle>,
+    packages: Option<&Arc<Packages>>,
 ) -> Result<bool, CompilerError> {
     budget.work(1)?;
-    if record.entry != entry {
+    if record.entry != entry || record.packages.as_ref() != packages {
         return Ok(false);
     }
     budget.work(1)?;

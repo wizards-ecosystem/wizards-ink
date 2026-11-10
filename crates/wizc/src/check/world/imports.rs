@@ -20,6 +20,7 @@ use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 struct Modules<'names> {
     owner: &'names str,
     by_name: &'names HashMap<String, ModuleId>,
+    packages: Option<&'names crate::package::Packages>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,6 +140,7 @@ impl World {
     ) -> Result<(), M::Error> {
         let mut declared = Declared::new(meter)?;
         let owner = crate::package::owner_of(&self.modules[module_id.0 as usize].name).to_string();
+        let packages = self.packages.clone();
         for item in module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
@@ -180,6 +182,7 @@ impl World {
             let modules = Modules {
                 owner: &owner,
                 by_name: user_modules,
+                packages: packages.as_deref(),
             };
             let target = self.import_target_with(meter, import, &modules, diagnostics, bank)?;
             meter.work(1)?;
@@ -364,7 +367,27 @@ impl World {
             [package, name] => {
                 let (package, name) = (&package.text, &name.text);
                 meter.work(meter.add(1, package.len() + name.len())?)?;
-                let Some(id) = modules.by_name.get(&crate::package::qualify(package, name)) else {
+                let label = match modules.packages {
+                    None => package.as_str(),
+                    Some(packages) => {
+                        let declared = packages
+                            .scope(modules.owner)
+                            .and_then(|scope| scope.dependency(package));
+                        let Some(label) = declared else {
+                            report(format_args!(
+                                "`{package}` is not a dependency of {}: name it under `[dependencies]` in `wzi.toml`",
+                                if modules.owner.is_empty() {
+                                    "this package"
+                                } else {
+                                    modules.owner
+                                }
+                            ))?;
+                            return Ok(None);
+                        };
+                        label
+                    }
+                };
+                let Some(id) = modules.by_name.get(&crate::package::qualify(label, name)) else {
                     report(format_args!(
                         "cannot find module `{name}` in the dependency `{package}`: a dependency's modules are the files of its `src/`"
                     ))?;

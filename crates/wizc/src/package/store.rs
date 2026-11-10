@@ -1,5 +1,7 @@
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -7,12 +9,14 @@ use cap_std::fs::Dir;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::digest::tree_digest;
-use super::refuse;
+use super::{PACKAGE_FILE, refuse};
 
 const MAX_TREE_FILES: usize = 4096;
 const MAX_TREE_BYTES: usize = 64 << 20;
-pub(super) const LOCAL_DIR: &str = ".wzi";
+const SOURCE_DIR: &str = "src";
 const CACHE_DIR: &str = ".wzi/cache";
+
+static WRITERS: AtomicU64 = AtomicU64::new(0);
 
 pub(super) type Files = Vec<(String, Vec<u8>)>;
 
@@ -69,6 +73,15 @@ impl Project {
     }
 }
 
+/// `stem` made unique to this writer, so concurrent writers never share a partial file.
+pub(super) fn unique(stem: &str) -> String {
+    format!(
+        "{stem}-{}-{}",
+        std::process::id(),
+        WRITERS.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 pub(super) fn unreadable(path: &Path, error: &io::Error) -> CompilerError {
     refuse(
         "cannot-read",
@@ -87,12 +100,11 @@ pub(super) fn cannot_write(path: &str, error: &io::Error) -> CompilerError {
     )
 }
 
-/// Every file under `dir` by relative path, sorted; the project's own `.wzi/` and `wzi.lock` are not part of a package.
+/// The package tree under `dir`: `wzi.toml` and every file of `src/`, by relative path, sorted; nothing else is read.
 pub(super) fn read_tree(
     request: &CompilerRequest,
     dir: &Dir,
     label: &str,
-    project_level: bool,
 ) -> Result<Files, CompilerError> {
     let mut files = Vec::new();
     let mut bytes = 0usize;
@@ -114,22 +126,10 @@ pub(super) fn read_tree(
                     format_args!("a file name in `{prefix}` is not valid Unicode"),
                 )
             })?;
-            let path = format!("{prefix}{name}");
-            if project_level && prefix.is_empty() && (name == LOCAL_DIR || name == super::LOCK_FILE)
-            {
+            if prefix.is_empty() && name != PACKAGE_FILE && name != SOURCE_DIR {
                 continue;
             }
-            if name.chars().any(char::is_control) {
-                return Err(refuse(
-                    "invalid-package-path",
-                    label,
-                    None,
-                    format_args!(
-                        "`{}` has a control character in its name",
-                        path.escape_debug()
-                    ),
-                ));
-            }
+            let path = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(|error| io_at(label, &error))?;
             if kind.is_symlink() {
                 return Err(refuse(
@@ -141,25 +141,28 @@ pub(super) fn read_tree(
                     ),
                 ));
             }
+            if prefix.is_empty() && kind.is_dir() == (name == PACKAGE_FILE) {
+                return Err(refuse(
+                    "invalid-package-path",
+                    label,
+                    None,
+                    format_args!(
+                        "`{path}` must be a {}",
+                        if name == PACKAGE_FILE {
+                            "file"
+                        } else {
+                            "directory"
+                        }
+                    ),
+                ));
+            }
             if kind.is_dir() {
                 let child = entry.open_dir().map_err(|error| io_at(label, &error))?;
                 pending.push((format!("{path}/"), child));
             } else if kind.is_file() {
-                let content = directory
-                    .read(&name)
-                    .map_err(|error| io_at(label, &error))?;
-                bytes = bytes.saturating_add(content.len());
+                let content = read_bounded(&directory, &name, files.len(), bytes, label)?;
+                bytes += content.len();
                 request.work(content.len() as u64 / 64 + 1)?;
-                if files.len() >= MAX_TREE_FILES || bytes > MAX_TREE_BYTES {
-                    return Err(refuse(
-                        "program-limit",
-                        label,
-                        None,
-                        format_args!(
-                            "a package holds at most {MAX_TREE_FILES} files and {MAX_TREE_BYTES} bytes"
-                        ),
-                    ));
-                }
                 request.nodes(1)?;
                 files.push((path, content));
             } else {
@@ -173,7 +176,105 @@ pub(super) fn read_tree(
         }
     }
     files.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    request.work(files.len() as u64)?;
+    check_names(&files).map_err(|(path, why)| {
+        refuse(
+            "invalid-package-path",
+            label,
+            None,
+            format_args!(
+                "`{}` is not a portable file name: {why}",
+                path.escape_debug()
+            ),
+        )
+    })?;
     Ok(files)
+}
+
+fn too_large(label: &str) -> CompilerError {
+    refuse(
+        "program-limit",
+        label,
+        None,
+        format_args!("a package holds at most {MAX_TREE_FILES} files and {MAX_TREE_BYTES} bytes"),
+    )
+}
+
+fn read_bounded(
+    directory: &Dir,
+    name: &str,
+    held_files: usize,
+    held_bytes: usize,
+    label: &str,
+) -> Result<Vec<u8>, CompilerError> {
+    let room = MAX_TREE_BYTES - held_bytes;
+    let mut file = directory.open(name).map_err(|error| io_at(label, &error))?;
+    let length = file.metadata().map_err(|error| io_at(label, &error))?.len();
+    if held_files >= MAX_TREE_FILES || length > room as u64 {
+        return Err(too_large(label));
+    }
+    let mut content = Vec::with_capacity(length as usize);
+    (&mut file)
+        .take(room as u64 + 1)
+        .read_to_end(&mut content)
+        .map_err(|error| io_at(label, &error))?;
+    if content.len() > room {
+        return Err(too_large(label));
+    }
+    Ok(content)
+}
+
+const DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// The first path of `files` with a component some supported host cannot hold, or that another path only differs from in case.
+fn check_names(files: &Files) -> Result<(), (String, String)> {
+    let mut seen: HashMap<String, &str> = HashMap::new();
+    for (path, _) in files {
+        let mut end = 0;
+        for component in path.split('/') {
+            end += component.len();
+            let prefix = &path[..end];
+            end += 1;
+            match seen.insert(prefix.to_lowercase(), prefix) {
+                Some(earlier) if earlier == prefix => continue,
+                Some(earlier) => {
+                    return Err((
+                        path.clone(),
+                        format!("it differs from `{earlier}` only in case"),
+                    ));
+                }
+                None => {}
+            }
+            if let Err(why) = portable(component) {
+                return Err((path.clone(), why));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Why `name` is not a file name every supported host accepts.
+pub(super) fn portable(name: &str) -> Result<(), String> {
+    if let Some(bad) = name
+        .chars()
+        .find(|c| c.is_control() || r#"\:<>"|?*"#.contains(*c))
+    {
+        return Err(format!("it contains {}", bad.escape_debug()));
+    }
+    if name.ends_with(['.', ' ']) {
+        return Err("it ends in a dot or a space".to_string());
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    if DEVICE_NAMES
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+    {
+        return Err(format!("`{stem}` is a reserved device name on Windows"));
+    }
+    Ok(())
 }
 
 fn io_at(label: &str, error: &io::Error) -> CompilerError {
@@ -211,8 +312,7 @@ pub(super) fn place_tree(
     label: &str,
     files: &Files,
 ) -> Result<(), CompilerError> {
-    let partial = format!(".partial-{name}");
-    let _ = parent.remove_dir_all(&partial);
+    let partial = unique(&format!(".partial-{name}"));
     let placed = (|| {
         parent
             .create_dir(&partial)
@@ -261,7 +361,7 @@ pub(super) fn cached(
             ),
         ));
     };
-    let files = read_tree(request, &dir, &path, false)?;
+    let files = read_tree(request, &dir, &path)?;
     if digest_of(&files) != tree {
         return Err(refuse(
             "artifact-mismatch",
@@ -277,4 +377,51 @@ pub(super) fn cached(
 
 pub(super) fn is_cached(project: &Project, tree: &str) -> bool {
     project.dir.is_dir(Project::cache_path(tree))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_names, portable};
+
+    fn files(paths: &[&str]) -> super::Files {
+        paths
+            .iter()
+            .map(|path| ((*path).to_string(), Vec::new()))
+            .collect()
+    }
+
+    #[test]
+    fn a_portable_name_is_closed_over_what_windows_and_unix_both_hold() {
+        for name in [
+            "wzi.toml",
+            "arith.wzi",
+            "a b",
+            "COM10",
+            "console",
+            ".hidden",
+            "é",
+        ] {
+            assert!(portable(name).is_ok(), "{name}");
+        }
+        for name in [
+            r"a\b", "a:b", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b", "a\tb", "a\u{7f}b", "a.",
+            "a ", "con", "PRN.txt", "Aux.wzi", "nul", "com1", "LPT9.x", "com9 .y",
+        ] {
+            assert!(portable(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn two_paths_that_differ_only_in_case_are_one_name_on_some_hosts() {
+        assert!(check_names(&files(&["src/a.wzi", "src/b.wzi", "wzi.toml"])).is_ok());
+        let (path, why) =
+            check_names(&files(&["src/Util.wzi", "src/util.wzi"])).expect_err("clash");
+        assert_eq!(path, "src/util.wzi");
+        assert!(why.contains("only in case"), "{why}");
+        let (_, why) =
+            check_names(&files(&["Src/a.wzi", "src/b.wzi"])).expect_err("directory clash");
+        assert!(why.contains("only in case"), "{why}");
+        let (path, _) = check_names(&files(&["src/ok.wzi", "src/aux/x.wzi"])).expect_err("device");
+        assert_eq!(path, "src/aux/x.wzi");
+    }
 }

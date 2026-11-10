@@ -251,6 +251,8 @@ pub struct ModuleData {
     execution_identity: Arc<AnalysisIdentity>,
     /// The embedded source this module came from instead of a file.
     standard: Option<&'static crate::standard::StandardSource>,
+    /// The package scope the loader read this module under; `None` outside a package project.
+    pub package: Option<Arc<crate::package::PackageScope>>,
 }
 
 impl ModuleData {

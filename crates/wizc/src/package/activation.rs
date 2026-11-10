@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::graph::PackageScope;
@@ -65,16 +66,31 @@ pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
                 .filter_map(|dependency| member_of(resolution, dependency)),
         );
     }
-    let scope = |label: String, file: &super::schema::PackageFile| {
-        let mut dependencies: Vec<String> = file
+    let mut held: HashMap<&str, u32> = HashMap::new();
+    for index in (0..members.len()).filter(|index| reached[*index]) {
+        *held.entry(&members[index].identity.name).or_default() += 1;
+    }
+    let label = |index: usize| {
+        let identity = &members[index].identity;
+        if held[identity.name.as_str()] == 1 {
+            identity.name.clone()
+        } else {
+            format!("{}@{}", identity.name, identity.major)
+        }
+    };
+    let scope = |own: String, file: &super::schema::PackageFile| {
+        let mut dependencies: Vec<(String, String)> = file
             .dependencies
             .iter()
             .filter(|dependency| is_active(dependency, host))
-            .map(|dependency| dependency.key.clone())
+            .filter_map(|dependency| {
+                let target = member_of(resolution, dependency)?;
+                Some((dependency.key.clone(), label(target)))
+            })
             .collect();
         dependencies.sort();
         Arc::new(PackageScope {
-            label,
+            label: own,
             dependencies,
         })
     };
@@ -83,7 +99,7 @@ pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
         .filter(|index| reached[*index])
         .map(|index| Active {
             member: index,
-            scope: scope(members[index].identity.name.clone(), &members[index].file),
+            scope: scope(label(index), &members[index].file),
         })
         .collect();
     Graph { root, active }

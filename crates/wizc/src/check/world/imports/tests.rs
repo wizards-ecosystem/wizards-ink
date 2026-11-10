@@ -399,6 +399,7 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
                 &Modules {
                     owner: "",
                     by_name: &users,
+                    packages: None,
                 },
                 &mut diagnostics,
                 &TableStorage::default(),

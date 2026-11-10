@@ -6,9 +6,9 @@ use std::io::Read;
 use wizc::api::ProgramView;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
-use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::diagnostics::Diagnostic;
 use wizc::interp::{self, ModuleUnit};
+use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
@@ -142,7 +142,11 @@ pub fn check_package_file(data: &[u8]) {
     let _ = Lock::parse(&request, "wzi.lock", &text);
     let usage = request.usage();
     let bound = 64 * 8 * (text.len() as u64 + 1);
-    assert!(usage.storage <= bound, "storage {} over {bound}", usage.storage);
+    assert!(
+        usage.storage <= bound,
+        "storage {} over {bound}",
+        usage.storage
+    );
 }
 
 fn version(minor: u32) -> Version {
@@ -158,8 +162,32 @@ fn identity(name: &str) -> Identity {
 }
 
 type Needs = Vec<(Identity, Version)>;
+type Table = std::collections::BTreeMap<(Identity, Version), Needs>;
 
-/// Selection is a function of the requirements alone, it satisfies them, and no selected version can be lowered.
+/// Every version reachable from `root`, found by closing a set rather than by walking, and the greatest of each identity.
+fn oracle(root: &[(Identity, Version)], table: &Table) -> Needs {
+    let mut reached: std::collections::BTreeSet<(Identity, Version)> =
+        root.iter().cloned().collect();
+    loop {
+        let more: Vec<_> = reached
+            .iter()
+            .flat_map(|node| table[node].iter().cloned())
+            .filter(|node| !reached.contains(node))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        reached.extend(more);
+    }
+    let mut best: std::collections::BTreeMap<Identity, Version> = Default::default();
+    for (id, v) in reached {
+        let held = best.entry(id).or_insert(v);
+        *held = (*held).max(v);
+    }
+    best.into_iter().collect()
+}
+
+/// Selection is the greatest minimum over everything reachable, whatever the order and however the requirements loop, and the lock it yields holds up offline.
 pub fn check_package_resolution(data: &[u8]) {
     if data.is_empty() {
         return;
@@ -171,15 +199,13 @@ pub fn check_package_resolution(data: &[u8]) {
         u32::from(byte) % bound
     };
     let names = ["a", "b", "c", "d", "e"];
-    let mut table: std::collections::BTreeMap<(Identity, Version), Needs> = Default::default();
-    for (index, name) in names.iter().enumerate() {
-        let mut floor = [0u32; 5];
+    let mut table: Table = Default::default();
+    for name in names {
         for minor in 0..3 {
             let mut needs = Vec::new();
-            for (offset, dependency) in names.iter().enumerate().skip(index + 1) {
-                if below(3) == 0 {
-                    floor[offset] = floor[offset].max(below(3));
-                    needs.push((identity(dependency), version(floor[offset])));
+            for dependency in names {
+                if dependency != name && below(4) == 0 {
+                    needs.push((identity(dependency), version(below(3))));
                 }
             }
             table.insert((identity(name), version(minor)), needs);
@@ -191,8 +217,7 @@ pub fn check_package_resolution(data: &[u8]) {
             root.push((identity(name), version(below(3))));
         }
     }
-    let select = |root: &[(Identity, Version)],
-                  table: &std::collections::BTreeMap<(Identity, Version), Needs>| {
+    let select = |root: &[(Identity, Version)], table: &Table| {
         let request = CompilerRequest::new(CompilerProfile::default());
         let chosen = package::select(&request, root, &mut |identity, version| {
             Ok(table[&(identity.clone(), version)].clone())
@@ -201,14 +226,26 @@ pub fn check_package_resolution(data: &[u8]) {
         (chosen, request.usage())
     };
     let (chosen, usage) = select(&root, &table);
-    assert!(chosen.is_empty() || usage.work > 0, "selection charged nothing");
+    assert!(
+        chosen.is_empty() || usage.work > 0,
+        "selection charged nothing"
+    );
+    assert_eq!(
+        chosen,
+        oracle(&root, &table),
+        "not the greatest reachable minimum"
+    );
     let mut reversed = root.clone();
     reversed.reverse();
     let mut reordered = table.clone();
     for needs in reordered.values_mut() {
         needs.reverse();
     }
-    assert_eq!(select(&reversed, &reordered).0, chosen, "order changed the result");
+    assert_eq!(
+        select(&reversed, &reordered).0,
+        chosen,
+        "order changed the result"
+    );
     let held: std::collections::BTreeMap<_, _> = chosen.iter().cloned().collect();
     for (id, minimum) in &root {
         assert!(held.get(id).is_some_and(|chosen| chosen >= minimum));
@@ -217,21 +254,20 @@ pub fn check_package_resolution(data: &[u8]) {
         for (needed, minimum) in &table[&(id.clone(), *chosen_version)] {
             assert!(held[needed] >= *minimum, "an unsatisfied requirement");
         }
-        if chosen_version.minor > 0 {
-            let mut trial = held.clone();
-            trial.insert(id.clone(), version(chosen_version.minor - 1));
-            let satisfies = root
-                .iter()
-                .all(|(id, minimum)| trial.get(id).is_some_and(|held| held >= minimum))
-                && trial.iter().all(|(id, held)| {
-                    table[&(id.clone(), *held)]
-                        .iter()
-                        .all(|(needed, minimum)| trial.get(needed).is_some_and(|held| held >= minimum))
-                });
-            assert!(!satisfies, "a selected version could be lower");
-        }
     }
-    let rows = chosen
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let kept = package::reachable(&request, &root, &chosen, &|need| table[need].clone())
+        .expect("reachability resolves");
+    let members: Vec<_> = kept
+        .iter()
+        .map(|need| (need.clone(), table[need].clone()))
+        .collect();
+    assert_eq!(
+        package::verify(&request, &root, &members).expect("verifies"),
+        None,
+        "a lock the resolver writes does not hold up offline"
+    );
+    let rows = kept
         .iter()
         .map(|(id, chosen_version)| LockedPackage {
             name: id.name.clone(),

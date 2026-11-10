@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -92,6 +93,7 @@ pub(super) fn parse(request: &CompilerRequest, text: &str) -> Result<Doc, Failur
     }
     request.work(text.len() as u64 / 64 + 1)?;
     let mut doc = Doc::default();
+    let mut tables: HashMap<String, bool> = HashMap::new();
     for (index, raw) in text.split('\n').enumerate() {
         request.work(1)?;
         if index % 256 == 255 {
@@ -106,16 +108,17 @@ pub(super) fn parse(request: &CompilerRequest, text: &str) -> Result<Doc, Failur
         }
         if cursor.peek() == Some('[') {
             let section = cursor.header()?;
-            if doc
-                .sections
-                .iter()
-                .any(|known| known.name == section.name && (!section.array || !known.array))
+            request.work(section.name.len() as u64 / 16)?;
+            if tables
+                .get(&section.name)
+                .is_some_and(|array| !section.array || !array)
             {
                 return Err(syntax(
                     section.pos,
                     format_args!("`{}` is already a table", section.name),
                 ));
             }
+            tables.insert(section.name.clone(), section.array);
             request.nodes(1)?;
             doc.sections.push(section);
             cursor.end_of_line()?;

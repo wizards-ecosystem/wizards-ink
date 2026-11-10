@@ -391,10 +391,11 @@ fn direct_assembly_into_nonempty(
     }
 }
 
-fn prelude_only(prelude: usize) -> crate::check::StandardModules {
+fn prelude_only(prelude: usize) -> crate::check::StandardModules<'static> {
     crate::check::StandardModules {
         prelude,
         json: None,
+        packages: None,
     }
 }
 

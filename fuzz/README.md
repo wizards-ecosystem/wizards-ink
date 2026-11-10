@@ -14,7 +14,7 @@ case in a fresh forkserver child.
 | `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
 | `compiler_budgets` | Every compiler phase returns the same typed outcome, detail, and construction, retirement, answer, and publication accounting under the same boundary profile |
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
-| `package_resolver` | Version selection is the same under every ordering of requirements, satisfies each requirement, lowers no selected version, is charged to the request, and emits a lock that parses back to itself |
+| `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
 
 The compiler-budget target keeps each phase result alive through observation and then
 retires it through its canonical request boundary. Lex, parse, and lower retire their

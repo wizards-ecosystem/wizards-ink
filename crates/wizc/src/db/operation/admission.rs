@@ -8,6 +8,7 @@ use crate::compiler_control::budget::Budget;
 use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
 use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};
+use crate::package::Packages;
 use crate::project::{self, ModuleData};
 
 use super::{Request, RequestLease};
@@ -18,6 +19,7 @@ pub(in crate::db) struct ProgramInputs {
     pub(in crate::db) modules: Vec<(ModuleFile, SourceFile)>,
     pub(in crate::db) program_len: usize,
     pub(in crate::db) entry: usize,
+    pub(in crate::db) packages: Option<Arc<Packages>>,
 }
 
 impl Request {
@@ -60,6 +62,7 @@ impl Request {
             modules,
             program_len: parts.modules.len(),
             entry: parts.entry,
+            packages: parts.packages,
         })
     }
 
@@ -112,6 +115,7 @@ impl Request {
         db: &dyn Db,
         files: &[ModuleFile],
         entry: usize,
+        packages: Option<&Arc<Packages>>,
     ) -> Result<ProgramHandle, CompilerError> {
         self.poll()?;
         let meter = self.control();
@@ -131,7 +135,14 @@ impl Request {
         } else {
             Some(ModuleFile::prelude(self, db)?.0)
         };
-        store.retain_program(meter, bound.root(), &modules, entry, implicit_prelude)
+        store.retain_program(
+            meter,
+            bound.root(),
+            &modules,
+            entry,
+            implicit_prelude,
+            packages,
+        )
     }
 
     pub(crate) fn admit_modules(
@@ -164,6 +175,7 @@ impl Request {
                     self,
                     module.ast(),
                     crate::package::owner_of(&module.name),
+                    module.package.as_deref(),
                     module.ast().import_edges,
                     module.is_standard(),
                 )

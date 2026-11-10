@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -8,8 +9,7 @@ use super::digest::{sha256_hex, tree_digest};
 use super::graph::{Loaded, Member};
 use super::lock::{Lock, LockSource};
 use super::registry::{self, Registry};
-use super::resolution::{Fetched, Provider, Resolution, resolve};
-use super::resolve::Identity;
+use super::resolution::{Online, Resolution, from_lock, resolve, stale};
 use super::schema::{
     DEFAULT_REGISTRY, PackageFile, Requirement, Target, Version, parse_package_file,
 };
@@ -17,15 +17,6 @@ use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, parse_doc, refuse};
 
 const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");
-
-fn stale(why: std::fmt::Arguments<'_>) -> CompilerError {
-    refuse(
-        "lockfile-stale",
-        LOCK_FILE,
-        None,
-        format_args!("{why}: run `wzi update` to rewrite it"),
-    )
-}
 
 fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerError> {
     match project.dir.read_to_string(name) {
@@ -55,257 +46,20 @@ fn read_lock(
     Lock::parse(request, LOCK_FILE, &text).map(|lock| Some((lock, text)))
 }
 
-fn read_member(
-    request: &CompilerRequest,
-    files: &Files,
-    label: &str,
-    identity_name: &str,
-    version: Option<Version>,
-) -> Result<PackageFile, CompilerError> {
-    let Some((_, content)) = files.iter().find(|(path, _)| path == PACKAGE_FILE) else {
-        return Err(refuse(
-            "package-identity-mismatch",
-            label,
-            None,
-            format_args!("the artifact has no `wzi.toml`"),
-        ));
-    };
-    let path = format!("{label}/{PACKAGE_FILE}");
-    let text = String::from_utf8_lossy(content);
-    let file = parse_package_file(request, &path, &text, false)?;
-    if file.name != identity_name || version.is_some_and(|wanted| file.version != wanted) {
-        return Err(refuse(
-            "package-identity-mismatch",
-            &path,
-            None,
-            format_args!(
-                "the file says {} {}, but the dependency asked for {identity_name}{}",
-                file.name,
-                file.version,
-                version.map_or_else(String::new, |version| format!(" {version}"))
-            ),
-        ));
-    }
-    Ok(file)
-}
-
-fn path_member(
-    request: &CompilerRequest,
-    project: &Project,
-    root: &PackageFile,
-    name: &str,
-) -> Result<(Fetched, String), CompilerError> {
-    let relative = root
-        .dependencies
-        .iter()
-        .find_map(|dependency| match &dependency.requirement {
-            Requirement::Path(path) if dependency.key == name => Some(path.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let dir = project
-        .open_path(&relative)
-        .map_err(|error| store::unreadable(Path::new(&relative), &error))?;
-    let files = store::read_tree(request, &dir, &relative, true)?;
-    let file = read_member(request, &files, &relative, name, None)?;
-    Ok((
-        Fetched {
-            file,
-            tree: store::digest_of(&files),
-        },
-        relative,
-    ))
-}
-
-struct Online<'run> {
-    project: &'run Project,
-    root: &'run PackageFile,
-    previous: Option<&'run Lock>,
-    registries: Vec<(String, Registry)>,
-    paths: Vec<(String, String)>,
-}
-
-impl Online<'_> {
-    fn registry(&mut self, request: &CompilerRequest, name: &str) -> Result<usize, CompilerError> {
-        if let Some(index) = self.registries.iter().position(|(held, _)| held == name) {
-            return Ok(index);
-        }
-        let Some(definition) = self.root.registries.iter().find(|held| held.name == name) else {
-            return Err(refuse(
-                "unknown-registry",
-                PACKAGE_FILE,
-                None,
-                format_args!("no registry is named `{name}`: add it under `[registries]`"),
-            ));
-        };
-        let opened = Registry::open_named(request, self.project, &definition.path)?;
-        self.registries.push((name.to_string(), opened));
-        Ok(self.registries.len() - 1)
-    }
-}
-
-impl Provider for Online<'_> {
-    fn fetch(
-        &mut self,
-        request: &CompilerRequest,
-        identity: &Identity,
-        version: Version,
-    ) -> Result<Fetched, CompilerError> {
-        if identity.is_path() {
-            let (fetched, relative) =
-                path_member(request, self.project, self.root, &identity.name)?;
-            if !self.paths.iter().any(|(name, _)| *name == identity.name) {
-                self.paths.push((identity.name.clone(), relative));
-            }
-            return Ok(fetched);
-        }
-        let index = self.registry(request, &identity.registry)?;
-        let registry = &self.registries[index].1;
-        let rows = registry.rows(request, &identity.name)?;
-        let Some(row) = rows.iter().find(|row| row.version == version) else {
-            let available: Vec<String> = rows.iter().map(|row| row.version.to_string()).collect();
-            return Err(refuse(
-                "unknown-version",
-                PACKAGE_FILE,
-                None,
-                format_args!(
-                    "registry `{}` has no {} {version}{}",
-                    identity.registry,
-                    identity.name,
-                    if available.is_empty() {
-                        " (it has no versions)".to_string()
-                    } else {
-                        format!(" (it has {})", available.join(", "))
-                    }
-                ),
-            ));
-        };
-        let locked = self.previous.is_some_and(|lock| {
-            lock.packages.iter().any(|package| {
-                package.name == identity.name
-                    && package.version == version
-                    && package.source == LockSource::Registry(identity.registry.clone())
-            })
-        });
-        if row.yanked && !locked {
-            return Err(refuse(
-                "yanked-version",
-                PACKAGE_FILE,
-                None,
-                format_args!(
-                    "{} {version} was yanked from `{}`: require a later version, or keep the one already locked",
-                    identity.name, identity.registry
-                ),
-            ));
-        }
-        let files = if store::is_cached(self.project, &row.tree) {
-            store::cached(request, self.project, &row.tree)?.1
-        } else {
-            let files = registry.artifact(request, &row.tree)?;
-            let cache = store::cache_dir(self.project)?;
-            store::place_tree(request, &cache, &row.tree, ".wzi/cache", &files)?;
-            files
-        };
-        let label = Project::cache_path(&row.tree);
-        let file = read_member(request, &files, &label, &identity.name, Some(version))?;
-        Ok(Fetched {
-            file,
-            tree: row.tree.clone(),
-        })
-    }
-
-    fn path_source(&self, name: &str) -> Option<String> {
-        self.paths
-            .iter()
-            .find(|(held, _)| held == name)
-            .map(|(_, path)| path.clone())
-    }
-}
-
-struct Locked<'run> {
-    project: &'run Project,
-    root: &'run PackageFile,
-    lock: &'run Lock,
-    paths: Vec<(String, String)>,
-}
-
-impl Provider for Locked<'_> {
-    fn fetch(
-        &mut self,
-        request: &CompilerRequest,
-        identity: &Identity,
-        version: Version,
-    ) -> Result<Fetched, CompilerError> {
-        let row = self.lock.packages.iter().find(|package| {
-            package.name == identity.name
-                && package.version.major == identity.major
-                && match &package.source {
-                    LockSource::Registry(registry) => *registry == identity.registry,
-                    LockSource::Path(_) => identity.is_path(),
-                }
-        });
-        if identity.is_path() {
-            let (fetched, relative) =
-                path_member(request, self.project, self.root, &identity.name)?;
-            let unchanged = row.is_some_and(|row| {
-                row.tree == fetched.tree && row.source == LockSource::Path(relative.clone())
-            });
-            if !unchanged {
-                return Err(stale(format_args!(
-                    "the path dependency `{}` changed since it was locked",
-                    identity.name
-                )));
-            }
-            if !self.paths.iter().any(|(name, _)| *name == identity.name) {
-                self.paths.push((identity.name.clone(), relative));
-            }
-            return Ok(fetched);
-        }
-        let Some(row) = row else {
-            return Err(stale(format_args!(
-                "{} {version} is required but not locked",
-                identity.name
-            )));
-        };
-        if row.version != version {
-            return Err(stale(format_args!(
-                "{} {version} is required but {} is locked",
-                identity.name, row.version
-            )));
-        }
-        let (_, files) = store::cached(request, self.project, &row.tree)?;
-        let label = Project::cache_path(&row.tree);
-        let file = read_member(request, &files, &label, &identity.name, Some(version))?;
-        Ok(Fetched {
-            file,
-            tree: row.tree.clone(),
-        })
-    }
-
-    fn path_source(&self, name: &str) -> Option<String> {
-        self.paths
-            .iter()
-            .find(|(held, _)| held == name)
-            .map(|(_, path)| path.clone())
-    }
-}
-
-fn module_stems(files: &Files, directory: &str) -> Vec<String> {
-    files
-        .iter()
-        .filter_map(|(path, _)| {
-            let rest = path.strip_prefix(directory)?.strip_prefix('/')?;
-            rest.strip_suffix(".wzi").filter(|stem| !stem.contains('/'))
-        })
-        .map(str::to_string)
-        .collect()
+/// The `.wzi` files directly under a package's `src/`, by file name.
+fn source_files(files: &Files) -> impl Iterator<Item = (&str, &[u8])> {
+    files.iter().filter_map(|(path, content)| {
+        let name = path.strip_prefix("src/")?;
+        (name.strip_suffix(".wzi").is_some() && !name.contains('/'))
+            .then_some((name, content.as_slice()))
+    })
 }
 
 fn check_shadows(
     request: &CompilerRequest,
     package: &str,
     file: &PackageFile,
-    stems: &[String],
+    stems: &HashSet<String>,
 ) -> Result<(), CompilerError> {
     for dependency in &file.dependencies {
         request.work(1)?;
@@ -324,8 +78,11 @@ fn check_shadows(
     Ok(())
 }
 
-fn root_stems(request: &CompilerRequest, project: &Project) -> Result<Vec<String>, CompilerError> {
-    let mut stems = Vec::new();
+fn root_stems(
+    request: &CompilerRequest,
+    project: &Project,
+) -> Result<HashSet<String>, CompilerError> {
+    let mut stems = HashSet::new();
     for directory in ["src", "tests"] {
         let Ok(entries) = project.dir.read_dir(directory) else {
             continue;
@@ -336,7 +93,7 @@ fn root_stems(request: &CompilerRequest, project: &Project) -> Result<Vec<String
             if let Ok(name) = entry.file_name().into_string()
                 && let Some(stem) = name.strip_suffix(".wzi")
             {
-                stems.push(stem.to_string());
+                stems.insert(stem.to_string());
             }
         }
     }
@@ -347,7 +104,6 @@ fn check_graph_shadows(
     request: &CompilerRequest,
     project: &Project,
     resolution: &Resolution,
-    trees: &[Files],
 ) -> Result<(), CompilerError> {
     check_shadows(
         request,
@@ -355,67 +111,14 @@ fn check_graph_shadows(
         &resolution.root,
         &root_stems(request, project)?,
     )?;
-    for (member, files) in resolution.members.iter().zip(trees) {
-        check_shadows(
-            request,
-            &member.identity.name,
-            &member.file,
-            &module_stems(files, "src"),
-        )?;
+    for member in &resolution.members {
+        let stems = source_files(&member.files)
+            .filter_map(|(name, _)| name.strip_suffix(".wzi"))
+            .map(str::to_string)
+            .collect();
+        check_shadows(request, &member.identity.name, &member.file, &stems)?;
     }
     Ok(())
-}
-
-fn member_trees(
-    request: &CompilerRequest,
-    project: &Project,
-    resolution: &Resolution,
-) -> Result<Vec<Files>, CompilerError> {
-    resolution
-        .members
-        .iter()
-        .map(|member| match &member.path {
-            Some(path) => {
-                let dir = project
-                    .open_path(path)
-                    .map_err(|error| store::unreadable(Path::new(path), &error))?;
-                store::read_tree(request, &dir, path, true)
-            }
-            None => store::cached(request, project, &member.tree).map(|(_, files)| files),
-        })
-        .collect()
-}
-
-fn describe_difference(derived: &Lock, held: &Lock) -> String {
-    if derived.toolchain != held.toolchain {
-        return format!(
-            "it was written by toolchain {} and this is {}",
-            held.toolchain, derived.toolchain
-        );
-    }
-    if derived.root != held.root {
-        return format!(
-            "it locks `{}` and the package is `{}`",
-            held.root, derived.root
-        );
-    }
-    for package in &held.packages {
-        if !derived.packages.contains(package) {
-            return format!(
-                "it pins {} {} which nothing requires",
-                package.name, package.version
-            );
-        }
-    }
-    for package in &derived.packages {
-        if !held.packages.contains(package) {
-            return format!(
-                "{} {} is required but not locked",
-                package.name, package.version
-            );
-        }
-    }
-    "its rows disagree with the requirements".to_string()
 }
 
 /// The package project at `project`, re-resolved offline from its lock; `None` when it has no package file.
@@ -427,7 +130,6 @@ pub fn load_graph(
         return Ok(None);
     };
     let held = read_lock(request, project)?;
-    let derived_toolchain = TOOLCHAIN;
     let resolution = match &held {
         None if root.dependencies.is_empty() => Resolution {
             root: root.clone(),
@@ -438,66 +140,61 @@ pub fn load_graph(
                 "the package has dependencies and no `{LOCK_FILE}`"
             )));
         }
-        Some((lock, _)) => {
-            let mut provider = Locked {
-                project,
-                root: &root,
-                lock,
-                paths: Vec::new(),
-            };
-            let resolution = resolve(request, &root, &mut provider)?;
-            let derived = resolution.lock(derived_toolchain);
-            if derived != *lock {
-                return Err(stale(format_args!(
-                    "{}",
-                    describe_difference(&derived, lock)
-                )));
-            }
-            resolution
-        }
+        Some((lock, _)) => from_lock(request, project, &root, lock)?,
     };
-    let trees = member_trees(request, project, &resolution)?;
-    check_graph_shadows(request, project, &resolution, &trees)?;
+    check_graph_shadows(request, project, &resolution)?;
     let graph = activation::build(&resolution, Target::host());
-    Ok(Some(finish(
-        project,
+    finish(
         &resolution,
         &graph,
         held.map(|(_, text)| sha256_hex(text.as_bytes())),
-    )))
+    )
+    .map(Some)
 }
 
 fn finish(
-    _project: &Project,
     resolution: &Resolution,
     graph: &Graph,
     lock_digest: Option<String>,
-) -> Loaded {
-    let members = graph
-        .active
-        .iter()
-        .map(|active| {
-            let member = &resolution.members[active.member];
-            let directory = member
-                .path
-                .clone()
-                .unwrap_or_else(|| Project::cache_path(&member.tree));
-            Member {
-                name: member.identity.name.clone(),
-                version: member.version,
-                tree: member.tree.clone(),
-                source: member.source().text(),
-                scope: Arc::clone(&active.scope),
-                directory,
-            }
-        })
-        .collect();
-    Loaded {
+) -> Result<Loaded, CompilerError> {
+    let mut members = Vec::with_capacity(graph.active.len());
+    for active in &graph.active {
+        let member = &resolution.members[active.member];
+        let directory = member
+            .path
+            .clone()
+            .unwrap_or_else(|| Project::cache_path(&member.tree));
+        let mut sources = Vec::new();
+        for (name, content) in source_files(&member.files) {
+            let text = std::str::from_utf8(content).map_err(|error| {
+                refuse(
+                    "cannot-read",
+                    &format!("{directory}/src/{name}"),
+                    None,
+                    format_args!(
+                        "the file is not UTF-8 (invalid byte {})",
+                        error.valid_up_to()
+                    ),
+                )
+            })?;
+            sources.push((name.to_string(), text.to_string()));
+        }
+        members.push(Member {
+            name: member.identity.name.clone(),
+            version: member.version,
+            tree: member.tree.clone(),
+            source: member.source().text(),
+            scope: Arc::clone(&active.scope),
+            directory,
+            sources,
+        });
+    }
+    Ok(Loaded {
         root: Arc::clone(&graph.root),
         root_file: resolution.root.clone(),
         members,
         lock_digest,
-    }
+    })
 }
 
 /// `sha256` over the toolchain, the root's tree, the lock, and the active members' trees.
@@ -506,12 +203,7 @@ pub fn program_identity(
     project: &Project,
     loaded: &Loaded,
 ) -> Result<String, CompilerError> {
-    let root = store::read_tree(
-        request,
-        &project.dir,
-        &project.root.display().to_string(),
-        true,
-    )?;
+    let root = store::read_tree(request, &project.dir, &project.root.display().to_string())?;
     let mut text = format!(
         "wizzy.identity-v1\ntoolchain {TOOLCHAIN}\nroot {}\nlock {}\n",
         tree_digest(&root),
@@ -722,12 +414,15 @@ pub struct Locks {
 }
 
 fn write_atomic(project: &Project, name: &str, text: &str) -> Result<(), CompilerError> {
-    let partial = format!("{name}.partial");
-    project
+    let partial = store::unique(&format!("{name}.partial"));
+    let written = project
         .dir
         .write(&partial, text)
-        .and_then(|()| project.dir.rename(&partial, &project.dir, name))
-        .map_err(|error| store::cannot_write(name, &error))
+        .and_then(|()| project.dir.rename(&partial, &project.dir, name));
+    if written.is_err() {
+        let _ = project.dir.remove_file(&partial);
+    }
+    written.map_err(|error| store::cannot_write(name, &error))
 }
 
 fn lock_project(
@@ -736,18 +431,17 @@ fn lock_project(
     text: &str,
     root: &PackageFile,
     rewrite: bool,
+    offline: bool,
 ) -> Result<Locks, CompilerError> {
     let previous = read_lock(request, project)?;
-    let mut provider = Online {
+    let mut online = Online::new(
         project,
         root,
-        previous: previous.as_ref().map(|(lock, _)| lock),
-        registries: Vec::new(),
-        paths: Vec::new(),
-    };
-    let resolution = resolve(request, root, &mut provider)?;
-    let trees = member_trees(request, project, &resolution)?;
-    check_graph_shadows(request, project, &resolution, &trees)?;
+        previous.as_ref().map(|(lock, _)| lock),
+        offline,
+    );
+    let resolution = resolve(request, &mut online)?;
+    check_graph_shadows(request, project, &resolution)?;
     let lock = resolution.lock(TOOLCHAIN);
     request.poll()?;
     let mut changed = rewrite;
@@ -786,10 +480,14 @@ fn root_text(
 }
 
 /// Resolve the package's requirements against its registries and pin them in `wzi.lock`.
-pub fn update(request: &CompilerRequest, root: &Path) -> Result<Locks, CompilerError> {
+pub fn update(
+    request: &CompilerRequest,
+    root: &Path,
+    offline: bool,
+) -> Result<Locks, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
-    lock_project(request, &project, &text, &file, false)
+    lock_project(request, &project, &text, &file, false, offline)
 }
 
 /// Require `key` at `version` (or the latest the registry has), then lock.
@@ -799,6 +497,7 @@ pub fn add(
     key: &str,
     version: Option<Version>,
     registry: Option<&str>,
+    offline: bool,
 ) -> Result<Locks, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
@@ -814,6 +513,18 @@ pub fn add(
         .dependencies
         .iter()
         .find(|dependency| dependency.key == key);
+    if let Some(dependency) = existing
+        && let Requirement::Path(path) = &dependency.requirement
+    {
+        return Err(refuse(
+            "dependency-form-conflict",
+            PACKAGE_FILE,
+            Some(dependency.pos),
+            format_args!(
+                "`{key}` is already a path dependency (`{{ path = \"{path}\" }}`): adding it as a registry dependency (`{{ version = ... }}`) would replace it, so remove the path form first"
+            ),
+        ));
+    }
     let registry_name = registry
         .map(str::to_string)
         .or_else(
@@ -829,11 +540,19 @@ pub fn add(
     };
     let version = match version {
         Some(version) => version,
-        None => latest(request, &project, &file, &registry_name, key, major)?,
+        None => latest(
+            request,
+            &project,
+            &file,
+            &registry_name,
+            key,
+            major,
+            offline,
+        )?,
     };
     let edited = with_dependency(request, &text, &file, key, version, Some(&registry_name))?;
     let edited_file = parse_package_file(request, PACKAGE_FILE, &edited, true)?;
-    lock_project(request, &project, &edited, &edited_file, true)
+    lock_project(request, &project, &edited, &edited_file, true, offline)
 }
 
 fn latest(
@@ -843,6 +562,7 @@ fn latest(
     registry: &str,
     key: &str,
     major: Option<u32>,
+    offline: bool,
 ) -> Result<Version, CompilerError> {
     let Some(definition) = file.registries.iter().find(|held| held.name == registry) else {
         return Err(refuse(
@@ -852,6 +572,14 @@ fn latest(
             format_args!("no registry is named `{registry}`: add it under `[registries]`"),
         ));
     };
+    if offline {
+        return Err(refuse(
+            "not-cached",
+            PACKAGE_FILE,
+            None,
+            format_args!("registry `{registry}` is not read under `--offline`"),
+        ));
+    }
     let opened = Registry::open_named(request, project, &definition.path)?;
     opened
         .rows(request, key)?
@@ -874,6 +602,7 @@ pub fn raise(
     root: &Path,
     key: &str,
     version: Option<Version>,
+    offline: bool,
 ) -> Result<Locks, CompilerError> {
     let project = Project::ambient(root)?;
     let (_, file) = root_text(request, &project)?;
@@ -898,7 +627,7 @@ pub fn raise(
         ));
     };
     let registry = registry.clone();
-    add(request, root, key, version, Some(&registry))
+    add(request, root, key, version, Some(&registry), offline)
 }
 
 #[derive(Debug)]

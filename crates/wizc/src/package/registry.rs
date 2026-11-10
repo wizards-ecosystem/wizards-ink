@@ -1,19 +1,36 @@
+use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::Path;
+use std::time::Duration;
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs::{Dir, OpenOptions};
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::digest::is_digest;
 use super::fields::{Fields, REGISTRY_CODES};
 use super::file::{Doc, Entry, Pos, Section, Value, emit};
-use super::schema::{PackageFile, Version, confusable_key, parse_package_file};
-use super::store::{Files, Project, cannot_write, digest_of, place_tree, read_tree, unreadable};
+use super::schema::{PackageFile, Version, confusable_key, parse_package_file, valid_name};
+use super::store::{
+    Files, Project, cannot_write, digest_of, place_tree, read_tree, unique, unreadable,
+};
 use super::{PACKAGE_FILE, parse_doc, refuse};
 
 const PROTOCOL: &str = "wizzy.registry-v1";
 const REGISTRY_FILE: &str = "registry.toml";
+const LOCK_ATTEMPTS: u32 = 100;
+const LOCK_WAIT: Duration = Duration::from_millis(10);
+struct IndexLock {
+    dir: Dir,
+    name: String,
+}
+
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        let _ = self.dir.remove_file(&self.name);
+    }
+}
 
 pub(super) struct Registry {
     pub(super) dir: Dir,
@@ -112,11 +129,63 @@ impl Registry {
         format!("index/{package}/versions.toml")
     }
 
+    fn check_name(package: &str) -> Result<(), CompilerError> {
+        valid_name(package).map_err(|reason| {
+            refuse(
+                "invalid-package-field",
+                REGISTRY_FILE,
+                None,
+                format_args!("`{package}` is not a package name: {reason}"),
+            )
+        })
+    }
+
+    /// Exclusive right to rewrite one package's index until the guard drops.
+    fn lock_index(
+        &self,
+        request: &CompilerRequest,
+        package: &str,
+    ) -> Result<IndexLock, CompilerError> {
+        Self::check_name(package)?;
+        let name = format!("index/{package}/versions.toml.lock");
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        for _ in 0..LOCK_ATTEMPTS {
+            request.poll()?;
+            match self.dir.open_with(&name, &options) {
+                Ok(_) => {
+                    let dir = self
+                        .dir
+                        .try_clone()
+                        .map_err(|error| cannot_write(&self.label, &error))?;
+                    return Ok(IndexLock { dir, name });
+                }
+                // Windows reports a lock being removed as access denied, not as existing.
+                Err(error)
+                    if error.kind() == ErrorKind::AlreadyExists
+                        || (cfg!(windows) && error.kind() == ErrorKind::PermissionDenied) =>
+                {
+                    std::thread::sleep(LOCK_WAIT);
+                }
+                Err(error) => return Err(cannot_write(&self.label, &error)),
+            }
+        }
+        Err(refuse(
+            "registry-busy",
+            &self.label,
+            None,
+            format_args!(
+                "`{name}` is held by another publish or yank: remove it if none is running"
+            ),
+        ))
+    }
+
     pub(super) fn rows(
         &self,
         request: &CompilerRequest,
         package: &str,
     ) -> Result<Vec<Row>, CompilerError> {
+        Self::check_name(package)?;
         let relative = Self::index_path(package);
         let path = format!("{}/{relative}", self.label);
         let text = match self.dir.read_to_string(&relative) {
@@ -135,6 +204,7 @@ impl Registry {
             &[],
         )?;
         let mut rows: Vec<Row> = Vec::with_capacity(doc.sections.len());
+        let mut listed = HashSet::new();
         for section in &doc.sections {
             request.work(1)?;
             request.nodes(1)?;
@@ -166,7 +236,7 @@ impl Registry {
                 return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
             }
             let yanked = row.bool("yanked")?.unwrap_or(false);
-            if rows.iter().any(|known| known.version == version) {
+            if !listed.insert(version) {
                 return Err(row.invalid(
                     section.pos,
                     format_args!("version {version} is listed twice"),
@@ -182,7 +252,12 @@ impl Registry {
         Ok(rows)
     }
 
-    fn write_rows(&self, package: &str, rows: &[Row]) -> Result<(), CompilerError> {
+    fn write_rows(
+        &self,
+        _held: &IndexLock,
+        package: &str,
+        rows: &[Row],
+    ) -> Result<(), CompilerError> {
         let doc = Doc {
             root: Vec::new(),
             sections: rows
@@ -200,12 +275,15 @@ impl Registry {
                 .collect(),
         };
         let relative = Self::index_path(package);
-        let partial = format!("{relative}.partial");
-        self.dir
-            .create_dir_all(format!("index/{package}"))
-            .and_then(|()| self.dir.write(&partial, emit(&doc)))
-            .and_then(|()| self.dir.rename(&partial, &self.dir, &relative))
-            .map_err(|error| cannot_write(&self.label, &error))
+        let partial = unique(&format!("{relative}.partial"));
+        let written = self
+            .dir
+            .write(&partial, emit(&doc))
+            .and_then(|()| self.dir.rename(&partial, &self.dir, &relative));
+        if written.is_err() {
+            let _ = self.dir.remove_file(&partial);
+        }
+        written.map_err(|error| cannot_write(&self.label, &error))
     }
 
     /// The files of artifact `tree`, re-hashed: a registry that serves other bytes is `artifact-mismatch`.
@@ -220,7 +298,7 @@ impl Registry {
             .dir
             .open_dir(&relative)
             .map_err(|error| unreadable(Path::new(&path), &error))?;
-        let files = read_tree(request, &dir, &path, false)?;
+        let files = read_tree(request, &dir, &path)?;
         if digest_of(&files) != tree {
             return Err(refuse(
                 "artifact-mismatch",
@@ -267,16 +345,12 @@ pub(super) fn publish(
         .read_to_string(PACKAGE_FILE)
         .map_err(|error| unreadable(Path::new(&label), &error))?;
     let file = parse_package_file(request, &label, &text, false)?;
-    let files = read_tree(
-        request,
-        &project.dir,
-        &package_dir.display().to_string(),
-        true,
-    )?;
+    let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
     let tree = digest_of(&files);
     let name = &file.name;
+    let key = confusable_key(name);
     for other in registry.names(request)? {
-        if other != *name && confusable_key(&other) == confusable_key(name) {
+        if other != *name && confusable_key(&other) == key {
             return Err(refuse(
                 "confusable-name",
                 &label,
@@ -285,6 +359,21 @@ pub(super) fn publish(
             ));
         }
     }
+    registry
+        .dir
+        .create_dir_all("artifacts")
+        .map_err(|error| cannot_write(&registry.label, &error))?;
+    let artifacts = registry
+        .dir
+        .open_dir("artifacts")
+        .map_err(|error| cannot_write(&registry.label, &error))?;
+    place_tree(request, &artifacts, &tree, &registry.label, &files)?;
+    request.poll()?;
+    registry
+        .dir
+        .create_dir_all(format!("index/{name}"))
+        .map_err(|error| cannot_write(&registry.label, &error))?;
+    let held = registry.lock_index(request, name)?;
     let mut rows = registry.rows(request, name)?;
     if let Some(row) = rows.iter().find(|row| row.version == file.version) {
         if row.tree == tree {
@@ -304,23 +393,13 @@ pub(super) fn publish(
             ),
         ));
     }
-    registry
-        .dir
-        .create_dir_all("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    let artifacts = registry
-        .dir
-        .open_dir("artifacts")
-        .map_err(|error| cannot_write(&registry.label, &error))?;
-    place_tree(request, &artifacts, &tree, &registry.label, &files)?;
-    request.poll()?;
     rows.push(Row {
         version: file.version,
         tree: tree.clone(),
         yanked: false,
     });
     rows.sort_by_key(|row| row.version);
-    registry.write_rows(name, &rows)?;
+    registry.write_rows(&held, name, &rows)?;
     Ok(Published {
         file,
         tree,
@@ -335,6 +414,16 @@ pub(super) fn yank(
     version: Version,
     yanked: bool,
 ) -> Result<bool, CompilerError> {
+    Registry::check_name(name)?;
+    if !registry.dir.is_dir(format!("index/{name}")) {
+        return Err(refuse(
+            "unknown-version",
+            &registry.label,
+            None,
+            format_args!("the registry has no {name} {version}"),
+        ));
+    }
+    let held = registry.lock_index(request, name)?;
     let mut rows = registry.rows(request, name)?;
     let Some(row) = rows.iter_mut().find(|row| row.version == version) else {
         return Err(refuse(
@@ -347,7 +436,7 @@ pub(super) fn yank(
     let changed = row.yanked != yanked;
     row.yanked = yanked;
     if changed {
-        registry.write_rows(name, &rows)?;
+        registry.write_rows(&held, name, &rows)?;
     }
     Ok(changed)
 }

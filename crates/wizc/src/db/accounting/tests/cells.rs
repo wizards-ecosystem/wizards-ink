@@ -43,9 +43,11 @@ fn find_program<S: BuildHasher>(
     budget: &dyn Budget,
     modules: &[ModuleHandle],
 ) -> Option<ProgramHandle> {
-    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    let fingerprint = programs
+        .fingerprint(budget, modules, 0, None, None)
+        .unwrap();
     programs
-        .find(budget, fingerprint, modules, 0, None)
+        .find(budget, fingerprint, modules, 0, None, None)
         .unwrap()
 }
 
@@ -54,9 +56,11 @@ fn insert_program<S: BuildHasher>(
     budget: &dyn Budget,
     modules: &[ModuleHandle],
 ) -> ProgramHandle {
-    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    let fingerprint = programs
+        .fingerprint(budget, modules, 0, None, None)
+        .unwrap();
     let found = programs
-        .find(budget, fingerprint, modules, 0, None)
+        .find(budget, fingerprint, modules, 0, None, None)
         .unwrap();
     assert_eq!(found, None);
     let prepared = programs.reserve(budget, fingerprint).unwrap();
@@ -66,6 +70,7 @@ fn insert_program<S: BuildHasher>(
             modules: modules.to_vec(),
             entry: 0,
             implicit_prelude: None,
+            packages: None,
             fingerprint,
             position: 0,
             check: None,
@@ -514,4 +519,31 @@ fn a_release_returns_the_lease_before_dropping_what_a_freed_record_held() {
         ),
         (0, 0, 0, 0)
     );
+}
+
+#[test]
+fn programs_over_the_same_modules_are_told_apart_by_their_packages() {
+    use crate::package::{PackageScope, Packages};
+    let budget = generous_control();
+    let (mut arenas, a, _) = two_modules();
+    let scope = |label: &str| {
+        Arc::new(PackageScope {
+            label: label.to_string(),
+            dependencies: Vec::new(),
+        })
+    };
+    let one = Arc::new(Packages::of([scope("")]));
+    let two = Arc::new(Packages::of([scope(""), scope("lib")]));
+    let mut intern = |packages: Option<&Arc<Packages>>| {
+        arenas
+            .intern_program(&budget, &[a], 0, None, packages)
+            .unwrap()
+    };
+    let plain = intern(None);
+    let first = intern(Some(&one));
+    let second = intern(Some(&two));
+    assert_ne!(plain, first);
+    assert_ne!(first, second);
+    assert_eq!(first, intern(Some(&one)));
+    assert_eq!(plain, intern(None));
 }

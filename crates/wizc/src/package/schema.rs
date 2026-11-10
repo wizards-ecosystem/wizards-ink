@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
@@ -128,13 +129,13 @@ pub fn valid_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Names that read alike share a key: case, `_`, and `0`/`1` for `o`/`l` are not told apart.
+/// Names that read alike share a key: case and `_` are ignored, and `0` reads as `o` and `1` and `i` as `l`.
 pub fn confusable_key(name: &str) -> String {
     name.chars()
         .filter(|letter| *letter != '_')
         .map(|letter| match letter.to_ascii_lowercase() {
             '0' => 'o',
-            '1' => 'l',
+            '1' | 'i' => 'l',
             other => other,
         })
         .collect()
@@ -270,8 +271,10 @@ fn read_dependencies(
         ));
     }
     let mut dependencies: Vec<Dependency> = Vec::with_capacity(entries.len());
+    let mut by_key: HashMap<&str, usize> = HashMap::with_capacity(entries.len());
+    let mut by_reading: HashMap<String, usize> = HashMap::with_capacity(entries.len());
     for entry in entries {
-        request.work(1)?;
+        request.work(1 + entry.key.len() as u64 / 16)?;
         request.nodes(1)?;
         check_name(path, &entry.key, entry.pos, "dependency name")?;
         let Value::Inline(fields) = &entry.value else {
@@ -288,7 +291,8 @@ fn read_dependencies(
             ));
         };
         let requirement = read_requirement(request, path, root, entry, fields)?;
-        if let Some(earlier) = dependencies.iter().find(|known| known.key == entry.key) {
+        if let Some(&earlier) = by_key.get(entry.key.as_str()) {
+            let earlier = &dependencies[earlier];
             let message = match (&earlier.requirement, &requirement) {
                 (
                     Requirement::Registry { version: first, .. },
@@ -322,20 +326,20 @@ fn read_dependencies(
                 format_args!("`{package}` depends on itself"),
             ));
         }
-        if let Some(other) = dependencies
-            .iter()
-            .find(|known| confusable_key(&known.key) == confusable_key(&entry.key))
-        {
+        let reading = confusable_key(&entry.key);
+        if let Some(&other) = by_reading.get(&reading) {
             return Err(refuse(
                 "confusable-name",
                 path,
                 Some(entry.pos),
                 format_args!(
                     "`{}` reads like `{}`: one of them needs another name",
-                    entry.key, other.key
+                    entry.key, dependencies[other].key
                 ),
             ));
         }
+        by_key.insert(&entry.key, dependencies.len());
+        by_reading.insert(reading, dependencies.len());
         dependencies.push(Dependency {
             key: entry.key.clone(),
             pos: entry.pos,

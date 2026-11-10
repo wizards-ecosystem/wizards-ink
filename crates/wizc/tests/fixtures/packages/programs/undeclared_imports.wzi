@@ -1,0 +1,7 @@
+import mathx.arith
+import textutil.banner
+import shapes.area
+
+fn main() uses io {
+    print("{area.square(2)}")
+}

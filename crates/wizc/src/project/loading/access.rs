@@ -148,6 +148,37 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
     }
 }
 
+/// A package's sources held in memory: nothing is listed or read from the disk.
+pub(super) struct HashedSources;
+
+impl SourceAccess for HashedSources {
+    fn visit_source_paths(
+        &self,
+        request: &CompilerRequest,
+        _directory: &Path,
+        _failure: LoadFailureMode,
+        _invalid: InvalidSource,
+        _visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        request.control().poll()?;
+        Ok(false)
+    }
+
+    fn read_source(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailureMode,
+    ) -> Result<String, CompilerError> {
+        Err(entry_error(
+            request,
+            failure,
+            path,
+            &std::io::ErrorKind::NotFound.into(),
+        ))
+    }
+}
+
 pub(super) struct AmbientSourceAccess;
 
 impl SourceAccess for AmbientSourceAccess {

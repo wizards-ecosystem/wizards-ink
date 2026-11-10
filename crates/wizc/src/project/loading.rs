@@ -92,7 +92,11 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
-        (self.analyze)(name, path, source, origin)
+        let mut module = (self.analyze)(name, path, source, origin)?;
+        if matches!(origin, ModuleOrigin::Program) {
+            module.package.clone_from(&self.scope);
+        }
+        Ok(module)
     }
 
     /// The name a module of the package being loaded goes by: bare for the root, `package.module` below it.
@@ -525,60 +529,38 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         project: &mut LoadedModules<'_, '_>,
     ) -> Result<(), CompilerError> {
         let request = self.request;
-        self.check_package_imports(project, 0, &graph.root)?;
         for member in &graph.members {
-            let first = project.modules.len();
             project.scope = Some(Arc::clone(&member.scope));
             let directory = join_path_with_request(request, root, Path::new(&member.directory))?;
-            self.load_project_directory(&directory, "src", project)?;
+            self.load_hashed_sources(&directory, member, project)?;
             charge_path_retirement_walk(request)?;
-            self.check_package_imports(project, first, &member.scope)?;
         }
         project.scope = Some(Arc::clone(&graph.root));
         Ok(())
     }
 
-    /// A package imports its dependencies by their declared names and no others ([ADR-0189]).
-    fn check_package_imports(
+    /// A dependency's `src/` from the bytes its tree digest covered, never from the disk again.
+    fn load_hashed_sources(
         &self,
-        project: &LoadedModules<'_, '_>,
-        first: usize,
-        scope: &PackageScope,
+        directory: &Path,
+        member: &package::Member,
+        project: &mut LoadedModules<'_, '_>,
     ) -> Result<(), CompilerError> {
-        let meter = self.request.control();
-        for module in &project.modules[first..] {
-            meter.charge_work(1)?;
-            for item in &module.ast().items {
-                meter.charge_work(1)?;
-                let ast::Item::Import(import) = item else {
-                    continue;
-                };
-                let Some(ImportTarget::Package { package, .. }) =
-                    import_target(meter, &import.path)?
-                else {
-                    continue;
-                };
-                if scope.dependencies.iter().any(|key| key == package) {
-                    continue;
-                }
-                let (line, col) = line_column(&module.source, import.span.start as usize);
-                let load = package::refuse_load(
-                    "unknown-module",
-                    &module.path,
-                    Some(package::Pos { line, col }),
-                    format_args!(
-                        "`{package}` is not a dependency of {}: name it under `[dependencies]` in `wzi.toml`",
-                        if scope.label.is_empty() {
-                            "this package"
-                        } else {
-                            &scope.label
-                        }
-                    ),
-                );
-                return Err(self.failure.resolve(meter, Ok(load)));
-            }
+        let request = self.request;
+        let source_directory = join_path_with_request(request, directory, Path::new("src"))?;
+        let mut sources = Vec::with_capacity(member.sources.len());
+        for (name, text) in &member.sources {
+            request.control().charge_work(1)?;
+            let file = join_path_with_request(request, &source_directory, Path::new(name))?;
+            sources.push((path_text_with_request(request, &file)?, text.clone()));
         }
-        Ok(())
+        let hashed = SourceLookup {
+            request,
+            sources: &sources,
+            access: &access::HashedSources,
+            failure: self.failure,
+        };
+        hashed.load_project_directory(directory, "src", project)
     }
 
     fn has_buffered_child(&self, directory: &Path) -> Result<bool, CompilerError> {
@@ -773,13 +755,14 @@ impl ModuleImports {
         request: &CompilerRequest,
         module: &ast::Module,
         owner: &str,
+        scope: Option<&PackageScope>,
         edges: u64,
         standard: bool,
     ) -> Result<Self, CompilerError> {
         let local = if standard {
             Vec::new()
         } else {
-            qualified_imports(request, module, owner)?
+            qualified_imports(request, module, owner, scope)?
         };
         Ok(Self {
             edges,
@@ -1019,6 +1002,7 @@ pub(crate) fn qualified_imports(
     request: &CompilerRequest,
     module: &ast::Module,
     owner: &str,
+    scope: Option<&PackageScope>,
 ) -> Result<Vec<String>, CompilerError> {
     let meter = request.control();
     meter.work(1)?;
@@ -1031,7 +1015,12 @@ pub(crate) fn qualified_imports(
         };
         let name = match import_target(meter, &import.path)? {
             Some(ImportTarget::Module(name)) => package::qualify(owner, name),
-            Some(ImportTarget::Package { package, module }) => package::qualify(package, module),
+            Some(ImportTarget::Package { package, module }) => {
+                let label = scope
+                    .and_then(|scope| scope.dependency(package))
+                    .unwrap_or(package);
+                package::qualify(label, module)
+            }
             None => continue,
         };
         meter.charge_storage(LOGICAL_NODE_BYTES)?;
@@ -1169,20 +1158,6 @@ fn project_root(request: &CompilerRequest, entry: &Path) -> Result<PathBuf, Comp
         } else {
             root
         },
-    )
-}
-
-fn line_column(source: &str, offset: usize) -> (u32, u32) {
-    let before = &source[..offset.min(source.len())];
-    let line = before.matches('\n').count() + 1;
-    let column = before
-        .rsplit('\n')
-        .next()
-        .map_or(0, |last| last.chars().count())
-        + 1;
-    (
-        u32::try_from(line).unwrap_or(u32::MAX),
-        u32::try_from(column).unwrap_or(u32::MAX),
     )
 }
 

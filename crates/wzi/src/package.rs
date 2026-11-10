@@ -68,6 +68,10 @@ impl Package {
 
 static OFFLINE: AtomicBool = AtomicBool::new(false);
 
+fn offline() -> bool {
+    OFFLINE.load(Ordering::Relaxed)
+}
+
 pub(super) fn set_offline(offline: bool) {
     OFFLINE.store(offline, Ordering::Relaxed);
 }
@@ -96,7 +100,7 @@ fn package_root(file: Option<&Path>) -> PathBuf {
 
 /// Puts the locked artifacts in the cache before a command loads the program, unless `--offline`.
 pub(super) fn prepare(request: &CompilerRequest, file: Option<&Path>) -> Result<(), CompilerError> {
-    if OFFLINE.load(Ordering::Relaxed) {
+    if offline() {
         return Ok(());
     }
     let Ok(project) = Project::ambient(&package_root(file)) else {
@@ -168,6 +172,7 @@ fn add(name: &str, requested: Option<&str>, registry: Option<&str>) -> ExitCode 
                 name,
                 requested,
                 registry,
+                offline(),
             )?)
         },
         |outcome| locked(&outcome),
@@ -179,8 +184,8 @@ fn update(name: Option<&str>, requested: Option<&str>) -> ExitCode {
         |request| {
             let requested = requested.map(version).transpose()?;
             Ok(match name {
-                Some(name) => package::raise(request, Path::new("."), name, requested)?,
-                None => package::update(request, Path::new("."))?,
+                Some(name) => package::raise(request, Path::new("."), name, requested, offline())?,
+                None => package::update(request, Path::new("."), offline())?,
             })
         },
         |outcome| locked(&outcome),

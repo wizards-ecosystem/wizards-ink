@@ -61,8 +61,10 @@ main = { path = "../registry" }
   namespace its modules are imported under. `version` is a minimum, `registry` names a key of
   `[registries]` (default `main`), and `targets` is a subset of `windows`, `linux` and `macos`.
   `{ path = "..." }` names a directory and holds no other key. A dependency naming its own package
-  is `self-dependency`. Two dependency keys that read alike (case, `_`, and `0`/`1` for `o`/`l` are
-  ignored) are `confusable-name`. The same key twice is `duplicate-package-field`, and
+  is `self-dependency`. Two dependency keys that read alike are `confusable-name`. Names read alike
+  when they are equal after dropping `_`, lowercasing ASCII letters, and reading `0` as `o` and `1` and `i`
+  as `l`; the rule is closed and applies to dependency keys, to the packages of one build, and to the names
+  of one registry. The same key twice is `duplicate-package-field`, and
   `two-majors-in-one-importer` when its versions differ in major.
 - `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package.
 
@@ -73,21 +75,32 @@ Registry names are those of the root package's table for the whole build.
 ## Resolution
 
 A dependency's identity is `(registry, name, major)`. The resolver takes, for each identity, the
-greatest minimum reachable from the root package, to the fixpoint:
+greatest minimum reachable from the root package ([Cox's minimal version selection][cox]):
 
 1. Start with the root package's requirements.
-2. Add the requirements of each selected version, read from that version's own `wzi.toml`.
-3. Repeat until the selection stops changing.
+2. Reach every version any requirement names, superseded ones included, and add the requirements
+   of each, read from that version's own `wzi.toml`.
+3. Stop when no new version is reached, and keep the greatest version reached for each identity.
 
-Versions are totally ordered within a major, a requirement names a version that must exist, and
-each round is a function of the previous selection alone, so the result is the same under every
-order of requirements and of the index. The resolver never chooses a version no requirement names.
-There are no features and no solver. A selection that has not settled within 258 rounds, or that holds
-more packages than the `modules` program limit allows, is a typed stop under [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md).
+Reaching only grows, so the result is the least fixpoint and does not depend on the order of requirements
+or of the index. A requirement is read from a reached version even when a greater one is chosen: with
+`root` requiring `a 1.0` and `d 1.0`, `a 1.0` requiring `b 1.0`, `b 1.0` requiring `d 1.1`, and `d 1.1`
+requiring `a 1.1`, the selection is `a 1.1`, `b 1.0`, `d 1.1`. Versions are totally ordered within a
+major, and the resolver never chooses a version no requirement names. There are no features and no solver.
+
+The build list is the selection restricted to the packages the program can name: those reachable from the
+root through the chosen versions' own requirements. A package held only by a superseded version's
+requirement is not fetched, judged or locked.
+
+Only the build list is fetched, judged and cached. A superseded version is read for its requirements
+alone, is never cached, and is not refused for being yanked; a reached version the registry does not
+hold contributes no requirements, and is `unknown-version` only if it is chosen. A selection that
+holds more packages than the `modules` program limit allows, or that costs more than the request's
+budget, is a typed stop under [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md).
 
 | Refusal | When |
 | --- | --- |
-| `unknown-version` | A requirement names a version the registry does not hold |
+| `unknown-version` | A chosen requirement names a version the registry does not hold |
 | `yanked-version` | The selection would introduce a yanked version. A version already in `wzi.lock` still builds |
 | `unknown-registry` | A dependency names a registry the root's `[registries]` lacks |
 | `dependency-cycle` | Packages depend on each other, named in order |
@@ -95,10 +108,12 @@ more packages than the `modules` program limit allows, is a typed stop under [AD
 | `dependency-shadows-module` | A package has a module with the name of one of its dependencies |
 | `package-identity-mismatch` | An artifact's `wzi.toml` is not the name and version that asked for it |
 | `confusable-name` | Two packages of one build read alike |
-| `two-majors-in-one-build` | A build would hold two majors of one package |
 | `compiler-program-limit` | The build list exceeds the program limits of [chapter 9](09-modules.md) |
 
-A build holds one major of a package until a package scope reaches every phase of the checker.
+Two majors of one package are two packages and coexist in a build, each under the packages that depend on
+it: a package that names a dependency twice at different majors is `two-majors-in-one-importer`.
+
+[cox]: https://research.swtch.com/vgo-mvs
 
 ## The lockfile
 
@@ -120,11 +135,20 @@ tree = "01572f94e301405ddd760ae2fdb1b00b695b56fe485fba137292a7eb7df50b1e"
 Rows are ordered by name, major and source. A `source` is `registry:<name>` or `path:<directory>`.
 The lock lists every package of the graph, whatever the host, so the graph does not depend on it.
 
-Every command that loads a project re-resolves from `wzi.toml` using only the locked artifacts and
-refuses unless the result is exactly the lock. A mismatch is `error[lockfile-stale]`, naming the
-disagreement and the fix, `wzi update`. A cached file that does not hash to its name is
-`artifact-mismatch`. A package with no dependencies needs no lock. A lock that exists must match.
-`wzi add` and `wzi update` are the only commands that write it.
+Every command that loads a project checks the lock against `wzi.toml` using only the locked
+artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
+and every locked package's requirements are all met by the lock and every locked package is reachable
+from the root through them. A mismatch is `error[lockfile-stale]`, naming the disagreement and the
+fix, `wzi update`. The check does not replay the resolution, so it reads no version the lock does not
+pin, and it does not require a pin to equal the greatest requirement on it: a superseded version's
+requirement can raise a pin, and no superseded version is locked. A cached file that does not hash to its name is `artifact-mismatch`. A package with no dependencies
+needs no lock. A lock that exists must hold up. `wzi add` and `wzi update` are the only commands that
+write it. `wzi add` of a name that is already a path dependency is `dependency-form-conflict`, naming
+both forms, and edits nothing.
+
+The lock records the toolchain that wrote it, and the program identity includes the running toolchain.
+Neither makes a lock stale: an upgraded toolchain builds from a full cache without the registry. The
+toolchain string is the `wizc` crate version, which names a release and not a build.
 
 ## The directory registry
 
@@ -141,33 +165,55 @@ artifacts/<tree-digest>/            the package directory itself
 last. A publish that stops earlier leaves no row an index consumer could read, and publishing
 the same contents again changes nothing. Different contents for a published version are
 `version-exists`, and a name that reads like one the registry holds is `confusable-name`.
-`wzi yank` sets or clears a row's `yanked` flag. A yank stops new resolutions from choosing the version
-and does not remove its artifact.
+`wzi yank` sets or clears a row's `yanked` flag, after checking the name as a package name. A yank
+stops new resolutions from choosing the version and does not remove its artifact.
+
+Publish and yank each hold an exclusive lock on the package's index entry while they read and rewrite
+it: a file `index/<name>/versions.toml.lock` created with `create_new` and removed when the writer
+finishes or stops. A writer that finds it waits for one second and then stops with `registry-busy`, naming
+the file. Each writer stages the index in a file of its own, so concurrent publishes of different
+versions keep every row.
 
 ## Tree digests and the cache
 
+A package's **tree** is its `wzi.toml` and every file under its `src/`, and nothing else: not `.git/`,
+`target/`, `tests/`, `.env`, `.wzi/` or `wzi.lock`, whatever else the directory holds. One tree is what a
+tree digest covers, what `wzi publish` writes, what a path dependency is read as, what the cache holds,
+and what the program identity hashes of the root package.
+
 An artifact's identity is its **tree digest**: the SHA-256 of the listing, sorted by path, of
-`path\0sha256(content)\n` for every file, with `/` separators and the digests in lowercase
-hexadecimal. A project's `.wzi/` directory and `wzi.lock` are not part of its tree. A symlink
-anywhere is `symlink-in-package`, and a tree of more than 4,096 files or 64 MiB is `program-limit`.
+`path\0sha256(content)\n` for every file of the tree, with `/` separators and the digests in lowercase
+hexadecimal. A symlink anywhere in the tree is `symlink-in-package`. A tree of more than 4,096 files or
+64 MiB is `program-limit`, and a file is checked against that limit before it is read.
+
+A path of a tree is portable on every supported host or the tree is `invalid-package-path`, at
+publish and whenever an artifact is read. The rule is closed. A name has no control character and none of
+`\ : < > " | ? *`, does not end in `.` or a space, and its part before the first `.` is not `CON`, `PRN`,
+`AUX`, `NUL`, `COM1` to `COM9` or `LPT1` to `LPT9` in any case. Two paths of a tree never differ only in
+case.
 
 The cache is `<project>/.wzi/cache/<tree-digest>/`. An entry is written beside its final name and
 moved into place whole, so a stopped request leaves no entry. Loading a project re-hashes each cached
 tree it uses. Without `--offline` a command first copies the locked artifacts the cache lacks from
 their registries, verifying each; with `--offline` a miss is `error[not-cached]` and no registry is
-read. A build from an empty cache with its registry present, and a build from a full cache with the
-registry gone, give the same program.
+read, and that includes `wzi add` and `wzi update`, which read the index. A build from an empty cache with
+its registry present, and a build from a full cache with the registry gone, give the same program.
 
 ## The package graph
 
 A module of the root package is named by its file. A module of a dependency is named
-`<package>.<file>`, and only the dependency's `src/` is loaded. An import resolves in this order:
+`<package>.<file>`, where `<package>` is the package's name, or `<name>@<major>` when the build holds
+more than one major of it, and only the dependency's `src/`, as its tree digest covered it, is loaded: the
+loader reads the bytes that were hashed and never the disk again. The scope of a package is its own
+label and the label of each dependency it declares. An import resolves in this order:
 
 1. `import std.<module>` names the standard library.
 2. `import <module>` names a module of this package.
-3. `import <dependency>.<module>` names a module of a dependency this package's file declares.
-4. Anything else is `unknown-module`. A dependency this package does not declare is refused at
-   load, naming the import's line and column, even when another package declared it.
+3. `import <dependency>.<module>` names a module of a dependency this package's file declares, at the
+   version this package requires.
+4. Anything else is `unknown-module`, a diagnostic of the checker on that import. A dependency this
+   package does not declare is reported there, naming the package, even when another package declared
+   it, and every such import is reported, in a project the editor holds as in one it builds.
 
 `duplicate-module` is checked within each package. A conformance belongs to the package that
 declares its type or its interface ([chapter 10](10-traits.md#interfaces)): a package that declares

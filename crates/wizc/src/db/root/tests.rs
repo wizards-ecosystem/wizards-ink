@@ -204,7 +204,7 @@ fn chain(
         source,
         true,
     )?;
-    let program = store.retain_program(budget, root, &[module], 0, Some(prelude))?;
+    let program = store.retain_program(budget, root, &[module], 0, Some(prelude), None)?;
     store.retain_role(
         budget,
         root,

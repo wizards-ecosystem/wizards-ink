@@ -69,7 +69,7 @@ fn admit(
             let owner = modules
                 .get(index)
                 .map_or("", |(name, _)| crate::package::owner_of(name));
-            ModuleImports::of(request, module, owner, edges, index >= modules.len())
+            ModuleImports::of(request, module, owner, None, edges, index >= modules.len())
         },
     )?;
     control.poll()

@@ -62,6 +62,7 @@ impl ModuleData {
             lowered: Arc::clone(&identity.lowered),
             execution_identity: Arc::new(identity),
             standard,
+            package: None,
         }
     }
 

@@ -118,7 +118,11 @@ fn package_seeds_hold_the_parser_and_resolver_invariants() {
         super::check_package_file(seed);
         let text = String::from_utf8_lossy(seed);
         let doc = wizc::package::parse_doc(&request, name, &text);
-        assert!(doc.is_ok(), "package seed {name} is a document: {:?}", doc.err());
+        assert!(
+            doc.is_ok(),
+            "package seed {name} is a document: {:?}",
+            doc.err()
+        );
     }
     let refused = wizc::package::parse_package_file(
         &request,
