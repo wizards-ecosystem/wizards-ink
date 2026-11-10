@@ -440,6 +440,7 @@ fn authority_projection_names_inference_and_ceiling_at_exact_boundaries() {
             "forwards": [],
             "cleanup_forwards": [],
             "evidence": [],
+            "fip": true,
         }]),
     );
 }

@@ -1,0 +1,875 @@
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
+
+use crate::RootDatabase;
+use crate::ast;
+use crate::check::effects::EffectId;
+use crate::check::traits::TraitSet;
+use crate::check::types::{ConformanceId, ModuleId, Row, Ty, TypeNames, display};
+use crate::check::world::{BoundWitness, Head, STD_MODULES, World};
+use crate::compiler_control::budget::Budget;
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::Severity;
+use crate::docgen::{self, Entry, Origin, Visibility};
+use crate::fmt::FormatError;
+use crate::project::ModuleData;
+use crate::sha256::sha256_hex;
+use crate::span::Span;
+
+use super::super::authority_transition::nominal_authorities;
+use super::{
+    DefHash, InterfaceError, NominalAuthority, ProgramView, RetireWithRequest, SCHEME, Session,
+};
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) struct Nominal {
+    module: String,
+    name: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Calls {
+    Forwarded,
+    Open,
+    Uses(Vec<Nominal>),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Shape {
+    Atom(Ty),
+    Of(&'static str, Vec<Self>),
+    Fn(Vec<Self>, Box<Self>, Calls),
+    Named(Nominal, Vec<Self>),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Param {
+    label: Option<String>,
+    inout: bool,
+    read: bool,
+    ty: Shape,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Requirement {
+    name: String,
+    params: Vec<Param>,
+    returned: Shape,
+    ceiling: Vec<Nominal>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Variant {
+    name: String,
+    labels: Vec<String>,
+    payload: Vec<Shape>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Body {
+    Hidden,
+    Fn { params: Vec<Param>, returned: Shape },
+    Fields(Vec<(String, Shape)>),
+    Variants(Vec<Variant>),
+    Requirements(Vec<Requirement>),
+    Value(Shape),
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(super) struct Bound {
+    traits: Vec<&'static str>,
+    interfaces: Vec<(Nominal, Vec<Shape>)>,
+}
+
+impl Bound {
+    pub(super) fn within(&self, other: &Self) -> bool {
+        self.traits.iter().all(|name| other.traits.contains(name))
+            && self
+                .interfaces
+                .iter()
+                .all(|interface| other.interfaces.contains(interface))
+    }
+}
+
+pub(super) struct Declared {
+    pub module: String,
+    pub kind: &'static str,
+    pub name: String,
+    identity: String,
+    pub public: bool,
+    pub signature: String,
+    pub body: Body,
+    pub bounds: Vec<Bound>,
+    pub defaults: Vec<Option<String>>,
+    pub uses: Option<Vec<String>>,
+    pub ceiling: Option<Vec<NominalAuthority>>,
+    pub fip: Option<bool>,
+    pub inferred: Vec<String>,
+    pub ground: Vec<NominalAuthority>,
+    pub unknown: bool,
+    pub forwards: bool,
+    pub resolved: Vec<Nominal>,
+    pub hash: DefHash,
+}
+
+pub(super) type Key<'declared> = (&'declared str, &'static str, &'declared str);
+
+impl Declared {
+    pub(super) fn key(&self) -> Key<'_> {
+        (&self.module, self.kind, &self.identity)
+    }
+
+    pub(super) fn retire(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        self.ceiling.retire_with_request(request)?;
+        self.ground.retire_with_request(request)?;
+        Ok(())
+    }
+}
+
+pub(super) fn retire_all(
+    request: &CompilerRequest,
+    declared: Vec<Declared>,
+) -> Result<(), CompilerError> {
+    for declaration in declared {
+        declaration.retire(request)?;
+    }
+    Ok(())
+}
+
+pub(super) fn body_text(body: &Body) -> String {
+    let mut out = String::new();
+    body.encode(&mut out);
+    out
+}
+
+impl Body {
+    fn encode(&self, out: &mut String) {
+        let params = |out: &mut String, params: &[Param]| {
+            out.push('(');
+            for (index, param) in params.iter().enumerate() {
+                if index != 0 {
+                    out.push_str(", ");
+                }
+                if let Some(label) = &param.label {
+                    let _ = write!(out, "{label}: ");
+                }
+                if param.inout {
+                    out.push_str("inout ");
+                }
+                if param.read {
+                    out.push_str("read ");
+                }
+                param.ty.encode(&[], out);
+            }
+            out.push(')');
+        };
+        match self {
+            Self::Hidden => {}
+            Self::Fn {
+                params: list,
+                returned,
+            } => {
+                params(out, list);
+                out.push_str(" -> ");
+                returned.encode(&[], out);
+            }
+            Self::Fields(fields) => {
+                for (name, ty) in fields {
+                    let _ = write!(out, "{name}: ");
+                    ty.encode(&[], out);
+                    out.push_str("; ");
+                }
+            }
+            Self::Variants(variants) => {
+                for variant in variants {
+                    let _ = write!(out, "{}", variant.name);
+                    if !variant.payload.is_empty() {
+                        out.push('(');
+                        for (index, ty) in variant.payload.iter().enumerate() {
+                            if let Some(label) = variant.labels.get(index) {
+                                let _ = write!(out, "{label}: ");
+                            }
+                            ty.encode(&[], out);
+                            out.push_str(", ");
+                        }
+                        out.push(')');
+                    }
+                    out.push_str("; ");
+                }
+            }
+            Self::Requirements(requirements) => {
+                for requirement in requirements {
+                    let _ = write!(out, "fn {}", requirement.name);
+                    params(out, &requirement.params);
+                    out.push_str(" -> ");
+                    requirement.returned.encode(&[], out);
+                    for effect in &requirement.ceiling {
+                        let _ = write!(out, " uses {}.{}", effect.module, effect.name);
+                    }
+                    out.push_str("; ");
+                }
+            }
+            Self::Value(ty) => ty.encode(&[], out),
+        }
+    }
+}
+
+struct Unnamed;
+
+#[expect(
+    clippy::unnecessary_literal_bound,
+    reason = "the trait lends a name from its owner, and a leaf type has none"
+)]
+impl TypeNames for Unnamed {
+    fn struct_name(&self, _: crate::check::types::StructId) -> &str {
+        ""
+    }
+
+    fn enum_name(&self, _: crate::check::types::EnumId) -> &str {
+        ""
+    }
+
+    fn effect_path(&self, _: EffectId) -> &str {
+        ""
+    }
+}
+
+impl Shape {
+    fn encode(&self, names: &[String], out: &mut String) {
+        let list = |out: &mut String, items: &[Self]| {
+            for (index, item) in items.iter().enumerate() {
+                if index != 0 {
+                    out.push_str(", ");
+                }
+                item.encode(names, out);
+            }
+        };
+        match self {
+            Self::Atom(Ty::Param(index)) => match names.get(*index as usize) {
+                Some(name) => out.push_str(name),
+                None => {
+                    let _ = write!(out, "_{index}");
+                }
+            },
+            Self::Atom(ty) => out.push_str(&display(ty, &Unnamed)),
+            Self::Of("tuple", items) => {
+                out.push('(');
+                list(out, items);
+                out.push(')');
+            }
+            Self::Of(tag, items) => {
+                let _ = write!(out, "{tag}<");
+                list(out, items);
+                out.push('>');
+            }
+            Self::Fn(params, returned, calls) => {
+                out.push_str("fn(");
+                list(out, params);
+                out.push_str(") -> ");
+                returned.encode(names, out);
+                match calls {
+                    Calls::Forwarded => out.push_str(" uses *"),
+                    Calls::Open => out.push_str(" uses ?"),
+                    Calls::Uses(effects) => {
+                        for effect in effects {
+                            let _ = write!(out, " uses {}.{}", effect.module, effect.name);
+                        }
+                    }
+                }
+            }
+            Self::Named(nominal, args) => {
+                let _ = write!(out, "{}.{}", nominal.module, nominal.name);
+                if !args.is_empty() {
+                    out.push('<');
+                    list(out, args);
+                    out.push('>');
+                }
+            }
+        }
+    }
+}
+
+struct Shaped {
+    public: bool,
+    signature: Option<String>,
+    body: Body,
+    bounds: Vec<Bound>,
+    defaults: Vec<Option<String>>,
+}
+
+struct Reader<'session> {
+    session: &'session Session,
+    request: &'session CompilerRequest,
+    world: &'session World,
+    view: ProgramView<'session>,
+    database: RootDatabase,
+}
+
+pub(super) fn read(
+    session: &Session,
+    request: &CompilerRequest,
+    side: &'static str,
+) -> Result<Vec<Declared>, InterfaceError> {
+    let found = session.diagnostics_with_request(request)?;
+    let errors = found
+        .iter()
+        .filter(|entry| entry.diagnostic.severity == Severity::Error)
+        .count();
+    found.retire_with_request(request)?;
+    if errors != 0 {
+        return Err(InterfaceError::Invalid { side, errors });
+    }
+    let world = &session.checked.world;
+    let meter = request.control();
+    meter.work(
+        (world.structs.len()
+            + world.enums.len()
+            + world.interfaces.len()
+            + world.fns.len()
+            + world.consts.len()
+            + world.conformances.len()) as u64
+            + 1,
+    )?;
+    request.poll()?;
+    let reader = Reader {
+        session,
+        request,
+        world,
+        view: ProgramView::new(&session.modules, &session.checked),
+        database: RootDatabase::default(),
+    };
+    let mut documented: HashMap<String, Vec<Entry>> =
+        docgen::collect(session, Visibility::IncludingPrivate)
+            .into_iter()
+            .map(|module| (module.name, module.items))
+            .collect();
+    request.poll()?;
+    let mut conformances: HashMap<usize, Vec<ConformanceId>> = HashMap::new();
+    for (position, info) in world.conformances.iter().enumerate() {
+        let Some(index) = (info.module.0 as usize).checked_sub(STD_MODULES) else {
+            continue;
+        };
+        conformances
+            .entry(index)
+            .or_default()
+            .push(ConformanceId(position as u32));
+    }
+    let mut declared = Vec::new();
+    for (index, data) in session.modules.iter().enumerate() {
+        request.poll()?;
+        let id = ModuleId((index + STD_MODULES) as u32);
+        if world.is_standard_module(id) {
+            continue;
+        }
+        let resolved = reader.resolved_by_function(id);
+        for entry in documented.remove(&data.name).unwrap_or_default() {
+            let resolved = match entry.origin {
+                Origin::Fn(function) => resolved.get(&function.0).cloned().unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            declared.push(reader.entry(data, entry, resolved)?);
+        }
+        for item in data.ast().written_items() {
+            if let ast::Item::Effect(effect) = item {
+                declared.push(reader.effect(data, effect)?);
+            }
+        }
+        for &conformance in conformances.get(&index).into_iter().flatten() {
+            declared.extend(reader.conformance(data, conformance)?);
+        }
+    }
+    Ok(declared)
+}
+
+impl Reader<'_> {
+    fn nominal(&self, module: ModuleId, name: &str) -> Nominal {
+        Nominal {
+            module: self.world.module(module).name.clone(),
+            name: name.to_string(),
+        }
+    }
+
+    fn effect_identity(&self, id: EffectId) -> Nominal {
+        let effects = &self.world.effects;
+        let module = effects
+            .declaration_owner(id)
+            .map_or("std", |(module, _)| self.world.module(module).name.as_str());
+        Nominal {
+            module: module.to_string(),
+            name: effects.path(id).to_string(),
+        }
+    }
+
+    fn shape(&self, ty: &Ty) -> Shape {
+        let all = |items: &[Ty]| items.iter().map(|item| self.shape(item)).collect();
+        let one = |tag, item: &Ty| Shape::Of(tag, vec![self.shape(item)]);
+        match ty {
+            Ty::Tuple(items) => Shape::Of("tuple", all(items)),
+            Ty::List(item) => one("List", item),
+            Ty::Set(item) => one("Set", item),
+            Ty::Deque(item) => one("Deque", item),
+            Ty::Heap(item) => one("Heap", item),
+            Ty::Task(item) => one("Task", item),
+            Ty::Chan(item) => one("Chan", item),
+            Ty::Map(key, value) => Shape::Of("Map", vec![self.shape(key), self.shape(value)]),
+            Ty::Fn(params, returned, row) => Shape::Fn(
+                all(params),
+                Box::new(self.shape(returned)),
+                match row {
+                    Row::Forwarded => Calls::Forwarded,
+                    Row::Var(_) => Calls::Open,
+                    Row::Uses(row) => {
+                        let mut effects: Vec<Nominal> = row
+                            .effects()
+                            .iter()
+                            .map(|&id| self.effect_identity(id))
+                            .collect();
+                        effects.sort_unstable();
+                        Calls::Uses(effects)
+                    }
+                },
+            ),
+            Ty::Struct(id, args) => {
+                let info = self.world.struct_info(*id);
+                Shape::Named(self.nominal(info.module, &info.name), all(args))
+            }
+            Ty::Enum(id, args) => {
+                let info = self.world.enum_info(*id);
+                Shape::Named(self.nominal(info.module, &info.name), all(args))
+            }
+            leaf => Shape::Atom(leaf.clone()),
+        }
+    }
+
+    fn params(&self, params: &[crate::check::world::ParamSig]) -> Vec<Param> {
+        params
+            .iter()
+            .map(|param| Param {
+                label: param.label.clone(),
+                inout: param.inout,
+                read: param.read,
+                ty: self.shape(&param.ty),
+            })
+            .collect()
+    }
+
+    fn ceiling(&self, set: &crate::check::effects::EffectSet) -> Vec<Nominal> {
+        let mut effects: Vec<Nominal> = self
+            .world
+            .effects
+            .canonical(set)
+            .iter()
+            .map(|id| self.effect_identity(id))
+            .collect();
+        effects.sort_unstable();
+        effects
+    }
+
+    fn bounds(&self, count: u32, bounds: &[TraitSet], witnesses: &[BoundWitness]) -> Vec<Bound> {
+        (0..count as usize)
+            .map(|index| Bound {
+                traits: bounds
+                    .get(index)
+                    .into_iter()
+                    .flatten()
+                    .map(|bound| bound.name())
+                    .collect(),
+                interfaces: witnesses
+                    .iter()
+                    .filter(|witness| witness.param as usize == index)
+                    .map(|witness| {
+                        let interface = self.world.interface_info(witness.interface);
+                        (
+                            self.nominal(interface.module, &interface.name),
+                            witness.args.iter().map(|arg| self.shape(arg)).collect(),
+                        )
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn canonical(
+        &self,
+        data: &ModuleData,
+        name: &str,
+        text: &str,
+    ) -> Result<String, InterfaceError> {
+        let formatted = match crate::fmt::format_file_with_request(
+            self.request,
+            &self.database,
+            &data.path,
+            text,
+        ) {
+            Ok(formatted) => formatted,
+            Err(FormatError::Compiler(error)) => return Err(error.into()),
+            Err(FormatError::Diagnostics(_)) => {
+                return Err(InterfaceError::Unformattable {
+                    module: data.name.clone(),
+                    name: name.to_string(),
+                });
+            }
+        };
+        self.request
+            .control()
+            .work(formatted.len() as u64 / 64 + 1)?;
+        Ok(formatted)
+    }
+
+    fn hash(&self, data: &ModuleData, name: &str, span: Span) -> Result<DefHash, InterfaceError> {
+        let formatted = self.canonical(data, name, span.text(&data.source))?;
+        Ok(DefHash {
+            scheme: SCHEME,
+            sha256: sha256_hex(formatted.as_bytes()),
+        })
+    }
+
+    fn shaped(&self, data: &ModuleData, origin: Origin) -> Result<Shaped, InterfaceError> {
+        let world = self.world;
+        let plain = |public, body, bounds| Shaped {
+            public,
+            signature: None,
+            body,
+            bounds,
+            defaults: Vec::new(),
+        };
+        Ok(match origin {
+            Origin::Struct(id) => {
+                let info = world.struct_info(id);
+                let bounds = self.bounds(info.generics, &info.bounds, &[]);
+                if info.opaque {
+                    Shaped {
+                        signature: Some(self.generics_text(&info.generic_names, &info.bounds)),
+                        ..plain(info.public, Body::Hidden, bounds)
+                    }
+                } else {
+                    let fields = info
+                        .fields
+                        .iter()
+                        .map(|(name, ty)| (name.clone(), self.shape(ty)))
+                        .collect();
+                    plain(info.public, Body::Fields(fields), bounds)
+                }
+            }
+            Origin::Enum(id) => {
+                let info = world.enum_info(id);
+                let bounds = self.bounds(info.generics, &info.bounds, &[]);
+                if info.opaque {
+                    Shaped {
+                        signature: Some(self.generics_text(&info.generic_names, &info.bounds)),
+                        ..plain(info.public, Body::Hidden, bounds)
+                    }
+                } else {
+                    let variants = info
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (name, payload))| Variant {
+                            name: name.clone(),
+                            labels: info.variant_labels(index as u32).to_vec(),
+                            payload: payload.iter().map(|ty| self.shape(ty)).collect(),
+                        })
+                        .collect();
+                    plain(info.public, Body::Variants(variants), bounds)
+                }
+            }
+            Origin::Interface(id) => {
+                let info = world.interface_info(id);
+                let requirements = info
+                    .requirements
+                    .iter()
+                    .map(|requirement| Requirement {
+                        name: requirement.name.clone(),
+                        params: self.params(&requirement.params),
+                        returned: self.shape(&requirement.return_type),
+                        ceiling: self.ceiling(&requirement.declared_effects),
+                    })
+                    .collect();
+                let bounds = self.bounds(info.generics, &info.bounds, &[]);
+                plain(info.public, Body::Requirements(requirements), bounds)
+            }
+            Origin::Fn(id) => {
+                let info = world.fn_info(id);
+                let mut defaults = Vec::new();
+                for param in &info.params {
+                    defaults.push(match param.default {
+                        Some(default) => {
+                            let text = data.ast().expr(default).span.text(&data.source);
+                            Some(self.canonical(
+                                data,
+                                &format!("{}(default)", info.name),
+                                &format!("let default = {text}\n"),
+                            )?)
+                        }
+                        None => None,
+                    });
+                }
+                let body = Body::Fn {
+                    params: self.params(&info.params),
+                    returned: self.shape(&info.return_type),
+                };
+                let bounds = self.bounds(info.generics, &info.bounds, &info.witnesses);
+                Shaped {
+                    defaults,
+                    ..plain(info.public, body, bounds)
+                }
+            }
+            Origin::Const(id) => {
+                let ty = &self.session.checked.const_tys[id.0 as usize];
+                plain(
+                    world.const_info(id).public,
+                    Body::Value(self.shape(ty)),
+                    Vec::new(),
+                )
+            }
+        })
+    }
+
+    fn generics_text(&self, names: &[String], bounds: &[TraitSet]) -> String {
+        docgen::generics_prefix(self.world, names, bounds, &[], false)
+    }
+
+    fn entry(
+        &self,
+        data: &ModuleData,
+        entry: Entry,
+        resolved: Vec<Nominal>,
+    ) -> Result<Declared, InterfaceError> {
+        let Shaped {
+            public,
+            signature,
+            body,
+            bounds,
+            defaults,
+        } = self.shaped(data, entry.origin)?;
+        let world = self.world;
+        let (ceiling, ground, forwards) = match entry.origin {
+            Origin::Fn(id) => {
+                let summary = &self.session.checked.effects.fns[id.0 as usize];
+                (
+                    Some(nominal_authorities(
+                        self.request,
+                        self.view,
+                        &world.fn_info(id).declared_effects,
+                    )?),
+                    nominal_authorities(self.request, self.view, &summary.ground)?,
+                    !summary.params.is_empty(),
+                )
+            }
+            _ => (None, Vec::new(), false),
+        };
+        let hash = self.hash(data, &entry.name, entry.span)?;
+        Ok(Declared {
+            module: data.name.clone(),
+            kind: entry.kind,
+            identity: entry.name.clone(),
+            name: entry.name,
+            public,
+            signature: signature.unwrap_or(entry.signature),
+            body,
+            bounds,
+            defaults,
+            uses: matches!(entry.origin, Origin::Fn(_)).then(|| entry.declared.unwrap_or_default()),
+            ceiling,
+            fip: entry.fip,
+            inferred: entry.inferred,
+            ground,
+            unknown: entry.unknown,
+            forwards,
+            resolved,
+            hash,
+        })
+    }
+
+    fn effect(
+        &self,
+        data: &ModuleData,
+        effect: &ast::EffectDef,
+    ) -> Result<Declared, InterfaceError> {
+        let name = effect
+            .path
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect::<Vec<_>>()
+            .join(".");
+        let hash = self.hash(data, &name, effect.span)?;
+        Ok(Declared {
+            module: data.name.clone(),
+            kind: "effect",
+            identity: name.clone(),
+            name,
+            public: effect.public,
+            signature: String::new(),
+            body: Body::Hidden,
+            bounds: Vec::new(),
+            defaults: Vec::new(),
+            uses: None,
+            ceiling: None,
+            fip: None,
+            inferred: Vec::new(),
+            ground: Vec::new(),
+            unknown: false,
+            forwards: false,
+            resolved: Vec::new(),
+            hash,
+        })
+    }
+
+    fn conformance(
+        &self,
+        data: &ModuleData,
+        conformance: ConformanceId,
+    ) -> Result<Option<Declared>, InterfaceError> {
+        let world = self.world;
+        let info = world.conformance_info(conformance);
+        let (Some(interface_id), Some(conforming)) = (info.interface, info.conforming_type())
+        else {
+            return Ok(None);
+        };
+        let interface = world.interface_info(interface_id);
+        let head = self.shape(&conforming);
+        let args: Vec<Shape> = info.args.iter().map(|arg| self.shape(arg)).collect();
+        let named = Shape::Named(self.nominal(interface.module, &interface.name), args);
+        let encode = |names: &[String]| {
+            let mut text = String::new();
+            head.encode(names, &mut text);
+            text.push_str(" to ");
+            named.encode(names, &mut text);
+            text
+        };
+        let public = interface.public
+            && match info.head {
+                Some(Head::Struct(id)) => world.struct_info(id).public,
+                Some(Head::Enum(id)) => world.enum_info(id).public,
+                _ => true,
+            };
+        let span = if info.derived {
+            info.span
+        } else {
+            match &data.ast().items[info.item as usize] {
+                ast::Item::Conform(item) => item.span,
+                _ => info.span,
+            }
+        };
+        let name = encode(&info.generic_names);
+        let hash = self.hash(data, &name, span)?;
+        Ok(Some(Declared {
+            module: data.name.clone(),
+            kind: "conform",
+            identity: format!("{}#{}", info.generics, encode(&[])),
+            name,
+            public,
+            signature: docgen::generics_prefix(
+                world,
+                &info.generic_names,
+                &info.bounds,
+                &info.witnesses,
+                false,
+            ),
+            body: Body::Hidden,
+            bounds: self.bounds(info.generics, &info.bounds, &info.witnesses),
+            defaults: Vec::new(),
+            uses: None,
+            ceiling: None,
+            fip: None,
+            inferred: Vec::new(),
+            ground: Vec::new(),
+            unknown: false,
+            forwards: false,
+            resolved: Vec::new(),
+            hash,
+        }))
+    }
+
+    fn resolved_by_function(&self, module: ModuleId) -> HashMap<u32, Vec<Nominal>> {
+        let world = self.world;
+        let data = &self.session.modules[module.0 as usize - STD_MODULES];
+        let mut spans: Vec<(Span, u32)> = world
+            .fns
+            .iter()
+            .enumerate()
+            .filter(|(_, info)| info.module == module)
+            .map(|(position, info)| (info.span, position as u32))
+            .collect();
+        spans.sort_unstable_by_key(|(span, _)| span.start);
+        let owner = |expr: ast::ExprId| {
+            let at = data.ast().expr(expr).span;
+            let after = spans.partition_point(|(span, _)| span.start <= at.start);
+            spans[..after]
+                .last()
+                .filter(|(span, _)| at.end <= span.end)
+                .map(|(_, position)| *position)
+        };
+        let tables = self.session.checked.tables(module);
+        let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
+        let mut note = |expr: ast::ExprId, target: Option<Nominal>| {
+            if let (Some(position), Some(target)) = (owner(expr), target) {
+                found.entry(position).or_default().insert(target);
+            }
+        };
+        for (&expr, resolution) in &tables.call_resolutions {
+            note(expr, self.call_target(resolution.target));
+        }
+        for (&expr, resolution) in &tables.name_resolutions {
+            note(expr, self.name_target(*resolution));
+        }
+        found
+            .into_iter()
+            .map(|(position, targets)| (position, targets.into_iter().collect()))
+            .collect()
+    }
+
+    fn call_target(&self, target: crate::check::CallTarget) -> Option<Nominal> {
+        use crate::check::CallTarget as T;
+        let world = self.world;
+        match target {
+            T::Fn(id) => {
+                let info = world.fn_info(id);
+                Some(self.nominal(info.module, &info.name))
+            }
+            T::StructCtor(id) | T::StructUpdate(id) => {
+                let info = world.struct_info(id);
+                Some(self.nominal(info.module, &info.name))
+            }
+            T::Variant(id, variant) => {
+                let info = world.enum_info(id);
+                Some(self.nominal(
+                    info.module,
+                    &format!("{}.{}", info.name, info.variants[variant as usize].0),
+                ))
+            }
+            T::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                let info = world.interface_info(interface);
+                Some(self.nominal(
+                    info.module,
+                    &format!(
+                        "{}.{}",
+                        info.name, info.requirements[requirement as usize].name
+                    ),
+                ))
+            }
+            T::Builtin(_) | T::Value => None,
+        }
+    }
+
+    fn name_target(&self, resolution: crate::check::NameRes) -> Option<Nominal> {
+        use crate::check::NameRes as N;
+        let world = self.world;
+        match resolution {
+            N::Fn(id) => self.call_target(crate::check::CallTarget::Fn(id)),
+            N::Const(id) => {
+                let info = world.const_info(id);
+                Some(self.nominal(info.module, &info.name))
+            }
+            N::StructCtor(id) => self.call_target(crate::check::CallTarget::StructCtor(id)),
+            N::Variant(id, variant) => {
+                self.call_target(crate::check::CallTarget::Variant(id, variant))
+            }
+            N::Local(_) | N::Capture(_) | N::Builtin(_) => None,
+        }
+    }
+}

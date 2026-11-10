@@ -62,7 +62,8 @@ including through recursion, and holds a non-public clause to exactly it.
 The same analysis retains facts that do not belong in source syntax: nominal origin and
 whether authority was ambient, captured, or supplied through a parameter; higher-order
 capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
-facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`, `wzi
+facets; an internal allocation facet whose complement is the displayed `fip` clause; and an unknown/top bit for
+unresolved marks and calls. Hover, `wzi effects`, `wzi
 capabilities`, function-value checking, query eligibility, and
 narrowing at launch with `--allow` and `--deny-all` consume that summary, and package
 manifests are designed to ([design/authority.md](../design/authority.md)).
@@ -259,8 +260,9 @@ pass, and widening it still admits them but widens the function's own authority 
 it calls the callback, which [ADR-0034](../decisions/0034-effect-versioning.md) makes a
 major change. A row in a `pub` struct field or an interface requirement is read by
 one side and supplied by the other, so any change to it breaks one of them. The compiler
-does not yet classify such a change between two versions: its authority-transition query
-reports a changed signature as unassessed.
+separates the directions only for a function's own `uses` ceiling: the interface queries report any other
+changed signature, rows included, as `breaking`, and the authority-transition query reports it as unassessed
+([tooling](../design/tooling.md#interface-queries)).
 
 ## What is not an authority effect
 

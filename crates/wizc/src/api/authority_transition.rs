@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::{FnId, Ty};
@@ -10,6 +12,7 @@ use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
 };
 
+use super::interface::Verdict;
 use super::{
     At, CallableFacts, CaptureOrigin, FileDiagnostic, Location, PreparedSessionEdit, ProgramView,
     Session, SourcePositions, projection,
@@ -43,13 +46,27 @@ pub struct CeilingDelta {
     pub removed: Vec<NominalAuthority>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PublicCompatibility {
-    Compatible,
-    EffectBreaking,
+    Assessed(Verdict),
     Unassessed,
     NotApplicable,
+}
+
+impl fmt::Display for PublicCompatibility {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Assessed(verdict) => verdict.fmt(formatter),
+            Self::Unassessed => formatter.write_str("unassessed"),
+            Self::NotApplicable => formatter.write_str("not-applicable"),
+        }
+    }
+}
+
+impl serde::Serialize for PublicCompatibility {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -674,10 +691,8 @@ fn public_compatibility_of(
         PublicCompatibility::NotApplicable
     } else if !complete {
         PublicCompatibility::Unassessed
-    } else if !ceiling.added.is_empty() {
-        PublicCompatibility::EffectBreaking
     } else {
-        PublicCompatibility::Compatible
+        PublicCompatibility::Assessed(Verdict::of_ceiling(!ceiling.added.is_empty()))
     }
 }
 
@@ -727,7 +742,7 @@ fn transition_overall(
     }
 }
 
-fn nominal_authorities(
+pub(super) fn nominal_authorities(
     request: &CompilerRequest,
     view: ProgramView<'_>,
     set: &EffectSet,

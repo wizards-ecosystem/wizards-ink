@@ -1,0 +1,3 @@
+pub fn apply(action: fn() -> Int) -> Int {
+    action()
+}

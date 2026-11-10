@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::check::effects::FnEffects;
+use crate::check::effects::{BehaviorFacet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{BuiltinId, FnId, TypeNames, WithParams, with_display_in};
 use crate::check::world::{
@@ -983,7 +983,11 @@ fn function_behavior(
     generic_names: &[String],
 ) -> Result<String, CompilerError> {
     let mut facts = OwnedVec::default();
-    for facet in &effects.facets {
+    for facet in effects
+        .facets
+        .iter()
+        .filter(|facet| **facet != BehaviorFacet::Allocate)
+    {
         budget.work(1)?;
         let fact = copy_prepaid_text(budget, facet.name())?;
         facts.push(budget, fact)?;

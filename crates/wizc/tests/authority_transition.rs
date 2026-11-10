@@ -1,6 +1,6 @@
 use wizc::api::{
-    AuthorityChange, AuthorityTransition, CeilingChange, PublicCompatibility, RetireWithRequest,
-    Session, TransitionOverall,
+    AuthorityChange, AuthorityTransition, CeilingChange, Clause, PublicCompatibility,
+    RetireWithRequest, Session, TransitionOverall, Verdict,
 };
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
@@ -55,7 +55,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             unchanged.as_str(),
             AuthorityChange::Unchanged,
             CeilingChange::Unchanged,
-            PublicCompatibility::Compatible,
+            PublicCompatibility::Assessed(Verdict::Compatible),
             TransitionOverall::NoChange,
         ),
         (
@@ -63,7 +63,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             GROWTH,
             AuthorityChange::Increased,
             CeilingChange::Unchanged,
-            PublicCompatibility::Compatible,
+            PublicCompatibility::Assessed(Verdict::Compatible),
             TransitionOverall::Audit,
         ),
         (
@@ -71,7 +71,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             BEFORE,
             AuthorityChange::Decreased,
             CeilingChange::Unchanged,
-            PublicCompatibility::Compatible,
+            PublicCompatibility::Assessed(Verdict::Compatible),
             TransitionOverall::Changed,
         ),
         (
@@ -79,7 +79,7 @@ fn actual_transitions_preserve_the_published_session_and_match_batch_facts() {
             CEILING,
             AuthorityChange::Unchanged,
             CeilingChange::Widened,
-            PublicCompatibility::EffectBreaking,
+            PublicCompatibility::Assessed(Verdict::ClauseBreaking(Clause::Effect)),
             TransitionOverall::Changed,
         ),
     ] {
@@ -195,7 +195,7 @@ fn public_implicit_bounds_and_private_exactness_stay_distinct() {
     assert!(result.assessed);
     assert_eq!(
         result.public_compatibility,
-        PublicCompatibility::EffectBreaking
+        PublicCompatibility::Assessed(Verdict::ClauseBreaking(Clause::Effect))
     );
     let private = BEFORE.replace("pub fn", "fn");
     let mut current = session(&private);
@@ -236,7 +236,7 @@ fn sealed_namespace_members_are_compared_even_with_unchanged_display() {
     assert_eq!(result.ceiling.added[0].effect, "cache.write");
     assert_eq!(
         result.public_compatibility,
-        PublicCompatibility::EffectBreaking
+        PublicCompatibility::Assessed(Verdict::ClauseBreaking(Clause::Effect))
     );
 }
 
@@ -280,7 +280,7 @@ fn equal_effect_text_from_distinct_retained_modules_stays_nominal() {
     assert_ne!(result.ceiling.added[0].file, result.ceiling.removed[0].file);
     assert_eq!(
         result.public_compatibility,
-        PublicCompatibility::EffectBreaking
+        PublicCompatibility::Assessed(Verdict::ClauseBreaking(Clause::Effect))
     );
 }
 

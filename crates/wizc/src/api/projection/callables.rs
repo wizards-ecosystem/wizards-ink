@@ -1,6 +1,7 @@
 use crate::api::retirement::retire_text_collection;
 use crate::api::{CallableFacts, CaptureOrigin, EvidenceFact, module_id};
 use crate::ast;
+use crate::check::effects::BehaviorFacet;
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
@@ -217,7 +218,14 @@ impl Projection<'_, '_> {
             Some(info) => self.render_effects(&info.declared_effects)?,
             None => Vec::new(),
         };
-        let behavior = copy_sorted_texts(meter, found.facets.iter().map(|facet| facet.name()))?;
+        let behavior = copy_sorted_texts(
+            meter,
+            found
+                .facets
+                .iter()
+                .filter(|facet| **facet != BehaviorFacet::Allocate)
+                .map(|facet| facet.name()),
+        )?;
         let mut origins = Vec::new();
         let mut origins_capacity = 0;
         let mut origin_key_bytes = 0u64;

@@ -9,6 +9,7 @@ mod edit;
 mod explain;
 mod fix;
 mod fmt;
+mod interface;
 mod lsp;
 mod mcp;
 mod merge;
@@ -39,6 +40,7 @@ use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
 use fix::fix;
 use fmt::fmt;
+use interface::{def_hash, diff_certificate, interface, interface_diff};
 use merge::merge;
 use repl::repl;
 use run::{RunSettings, allow_flags, allowance_error, build, run};
@@ -305,6 +307,41 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash
+    Interface {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two programs' public interfaces: one verdict and which clause moved
+    #[command(name = "interface-diff")]
+    InterfaceDiff {
+        /// Entry file of the earlier program
+        base: PathBuf,
+        /// Entry file of the later program
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bound what a change between two programs can do
+    #[command(name = "diff-certificate")]
+    DiffCertificate {
+        /// Entry file of the earlier program
+        base: PathBuf,
+        /// Entry file of the later program
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the content hash of every declaration
+    #[command(name = "def-hash")]
+    DefHash {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Render `///` documentation to one self-contained HTML page
     Doc {
         /// Entry file, or a whole project when omitted
@@ -468,6 +505,10 @@ fn main() -> ExitCode {
             zero_based_at(after_line, after_column),
             json,
         ),
+        Command::Interface { file, json } => interface(file.as_deref(), json),
+        Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json),
+        Command::DiffCertificate { base, file, json } => diff_certificate(&base, &file, json),
+        Command::DefHash { file, json } => def_hash(file.as_deref(), json),
         Command::Doc {
             file,
             out,

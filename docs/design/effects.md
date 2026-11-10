@@ -129,7 +129,8 @@ It distinguishes changed exercise from a changed effective bound and keeps forwa
 generic cleanup, nonescaping callable parameters, behavior and capture provenance as
 separate changes. Nominal effect owners and namespace members determine the comparison;
 equal printed clauses alone do not establish equal authority. Incomplete inference
-retains known facts without certifying a decrease or compatibility.
+retains known facts without certifying a decrease or compatibility. Its `public_compatibility` is the verdict of the
+shared [interface queries](tooling.md#interface-queries).
 
 Hover, scope symbols, member candidates and typed-hole fits carry the same compiler-owned
 `callable` facts. A checked call describes its selected function, including the selected

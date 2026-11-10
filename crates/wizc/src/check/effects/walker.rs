@@ -119,11 +119,29 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn enter_fn(&mut self, id: FnId) -> Result<(), CompilerError> {
         self.push_scope(None, &[], Some(id))?;
-        for param in &self.world.fn_info(id).params {
+        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
             self.budget.work(1)?;
             self.abandon(self.ast.pat(param.pattern).span)?;
+            if let Some(default) = param.default
+                && self.default_builds(default)?
+            {
+                self.effects.default_builds |= 1 << index.min(63);
+            }
         }
         Ok(())
+    }
+
+    /// Whether the default's expression, or anything inside it, builds a heap value each time it is evaluated.
+    fn default_builds(&self, default: ExprId) -> Result<bool, CompilerError> {
+        let mut pending = vec![default];
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            if self.builds_heap_value(expr, &self.ast.expr(expr).kind)? {
+                return Ok(true);
+            }
+            pending.extend(self.ast.expression_children_in(self.budget, expr)?);
+        }
+        Ok(false)
     }
 
     pub(super) fn enter_test(&mut self) -> Result<(), CompilerError> {
@@ -406,6 +424,11 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
+        if world::builtin_allocates(kind) {
+            found
+                .facets
+                .insert_in(self.budget, BehaviorFacet::Allocate)?;
+        }
         for &param in world::builtin_cleanup_params(kind) {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
@@ -615,6 +638,7 @@ impl<'budget> Walk<'budget> {
             BehaviorFacet::Nondeterministic,
             BehaviorFacet::Terminate,
             BehaviorFacet::Nonportable,
+            BehaviorFacet::Allocate,
         ] {
             self.budget.work(1)?;
             found.facets.insert_in(self.budget, facet)?;

@@ -216,12 +216,12 @@ This is an authority comparison, not a complete API-compatibility certificate.
 | `cleanup` | Changes to type-parameter positions whose structural cleanup can run |
 | `nonescaping` | Changes to actual `fn` parameter positions inferred to keep their captures within the call |
 | `behavior` and `provenance` | Changed behavior facets and capture origins |
-| `public_compatibility` | Compatibility of a public function's effective ground-authority bound, or `notApplicable` for private functions |
+| `public_compatibility` | The interface verdict (below) of a public function's effective ground-authority bound, `unassessed`, or `not-applicable` for private functions |
 
 Nominal authority records its owning module and source, so equally spelled effects
 from different owners remain distinct. Adding an effect namespace member can widen a
 bound even when its printed `uses` clause stays the same. Newly exercising existing
-public headroom changes inference; widening the public bound is effect-breaking.
+public headroom changes inference; widening the public bound is `clause-breaking{effect}`.
 Forwarding and cleanup changes are reported separately; this classification does not
 certify compatibility of full callable rows.
 For a valid, complete admitted pair, the overall result is `noChange` only when every
@@ -235,6 +235,70 @@ then does not prove an authority decrease. Invalid clauses cannot authorize a
 headroom claim. Budget, cancellation, allocation and stale-revision failures remain
 typed operation outcomes. Every exit discards the candidate; no incomplete comparison
 is published after an operation refusal.
+
+## Interface queries
+
+Five catalogue queries, served identically by `wzi serve` and `wzi mcp`, and by the matching
+`--json` commands for the first four, read the public contract of a checked program
+([ADR-0193](../decisions/0193-interface-queries-carry-every-public-clause.md),
+extending [ADR-0034](../decisions/0034-effect-versioning.md) and
+[ADR-0040](../decisions/0040-fip-compatibility.md)). A program with error diagnostics has no
+interface: the query answers a structured error naming the side.
+
+| Query | Command | Answers |
+| --- | --- | --- |
+| `publicInterface` | `wzi interface` | Each `pub` item with the signature `wzi doc --json` renders (generic bounds and parameter defaults included), a function's declared `uses` ceiling and inferred `fip` clause, each `pub effect` as an item of kind `effect`, each public conformance as an item of kind `conform`, and every item's `def_hash`. |
+| `interfaceDiff` | `wzi interface-diff BASE FILE` | One verdict and, per changed item, the clause that moved (`item`, `signature`, `bounds`, `default`, `uses`, `fip`) and its direction. |
+| `diffCertificate` | `wzi diff-certificate BASE FILE` | A bound, never a proof: *this diff cannot perform effects outside {...}, and no public signature changed* (or how many did). The set is the inferred authority of every function that is new or changed: its `def_hash`, the declarations its calls resolve to, or its inferred authority differs, so rebinding an import changes the functions that call through it. A hole or unresolved call in one of them, or a parameter it forwards a call through, leaves the diff without a bound, and the sentence says which. |
+| `versionCheck` | none yet | `base`, `file`, the `previous` version and the `proposed` one: the diff when the bump is large enough, else the `error[mislabelled-version]` refusal with the changed items, the version required and the certificate sentence. |
+| `defHash` | `wzi def-hash` | The `sha256` of every declaration's canonical formatted text, private ones included, tagged `scheme = "fmt-1"`. |
+
+`def_hash` formats the declaration alone with the one canonical style, so reformatting
+never changes it and any edit to the declaration (a comment inside it included) does. A change of
+canonical form is a new scheme, never a silent change of hash. It serves caching and memoization and is not the
+storage model. A compiler-derived conformance has no text of its own, so its hash is that of the type
+declaration it is derived from.
+
+Items are compared as a resolved model, never as the text they print: a type is a module-qualified
+name with its arguments, an effect a declaring module and a path, a generic parameter its position and bounds,
+a parameter its label, mode, type and default. Two types spelled alike in different modules differ, and the
+printed signature is only how a change is shown. An item is identified by module, kind and name, so a
+module renamed between two releases reads as every item removed and added. A conformance is a
+public item when both its type and its interface are `pub`, whether written or derived (`import std.json`
+derives `Json` for each `pub` type of the importing module), and is identified by its conforming type,
+interface and arguments, so removing the import is a removal.
+
+The verdict is one type, shared with `public_compatibility` above:
+
+| Verdict | A `pub` change | Version it needs |
+| --- | --- | --- |
+| `additive` | A new `pub` item, effect or conformance, or an item made `pub` | minor |
+| `compatible` | A narrowed `uses` ceiling, a dropped bound, a default added, or a change that leaves every clause alone | patch |
+| `clause-breaking{effect}` | A widened `uses` ceiling | major |
+| `breaking` | A changed signature, a bound added, a default removed or changed, a removed item, effect or conformance, or an item made private | major |
+
+A ceiling is widened when, with its undeclared namespaces expanded to the effects declared below them, it
+names an effect the earlier ceiling does not: the rule `wzi authority-transition` applies, and
+`public_compatibility` is `interfaceDiff`'s verdict for that one function, so a new `pub effect cache.write` widens
+`uses cache`. Moving a function between `pub` and private changes its header, so `authority-transition`
+leaves it `unassessed` and only `interfaceDiff` judges it. `clause-breaking{fip}` is the slot for the day `fip`
+can be asserted. The assertion spelling stays reserved, so in M2 an inferred `fip` change appears in
+`interfaceDiff` as a displayed delta with no verdict of its own and never sets the verdict. Flow labels and
+refinement clauses join the interface when the language gains them.
+
+`fip` is inferred in checking before any backend is chosen: a function is `fip` when it and
+everything it calls build no heap value and it has no unresolved call, so it is the
+allocation-free subset of what ADR-0032 describes. The checker has no earlier memory analysis to ask: the
+memory engine of [memory.md](memory.md) decides copies and reuse in the emitted code of a backend. The effects
+walker therefore counts a constructor, a closure, a range, an interpolation, a map index, a `for` over a map (a
+tuple per entry), a default argument that builds a value (at each call that omits it), and any builtin that builds a
+value or grows storage, which is every builtin but the exhaustive list of those that read or compute in place
+(`builtin_allocates`, beside the builtin table). `tests/effects.rs` runs one probe of each builtin and form on the
+VM and holds the list and the walker to the machine's allocation counters. `wzi effects` and `wzi doc` show the
+clause beside the `uses` clause.
+
+`wzi publish` is built on another branch and will call `versionCheck` on the registry's previous release; until
+it lands nothing refuses a mislabelled bump but the query. The check is `wizc::api::check_version_bump_with_request`.
 
 ## Prefix typability
 
@@ -522,7 +586,7 @@ stay on the ordinary test path.
 | Command | Does |
 | --- | --- |
 | `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. |
-| `wzi effects [path]` | Effect tree of a module/function. |
+| `wzi effects [path]` | Effect tree of a module/function, with each function's inferred `fip` clause. |
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. |
 | `wzi serve` | The query service over stdio: one JSON object per line. |
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
@@ -561,6 +625,7 @@ value to that declaration.
 | `wzi build --wasm` | Core WebAssembly module whose imports are exactly the `TargetDriver` requests ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Format decided, not built: there is no code generator before G-109 and no Bedrock revision is bound (2026-11-09). |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
+| `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
 | `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, and how each channel send and spawned capture crosses to another task. |

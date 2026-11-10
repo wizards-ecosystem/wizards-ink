@@ -1,0 +1,6 @@
+import a
+import b
+
+pub fn size(point: a.Point) -> Int {
+    point.x
+}
