@@ -141,7 +141,9 @@ calling the function does not exercise it. The source `uses` projection is canon
 `[G-EVIDENCE]` `E` is the evidence set of ADR-0197. A foreign function or component export
 contributes one entry naming its class and itself; a call, an interface-bound call, a stored
 callable and a generic instantiation join the callee's `E` into the caller's by union, so no
-operation removes an entry. `proved` is `E = {}`, the headline class of a summary is the
+operation removes an entry. A function that creates a function value, and places it in a field,
+a result or an argument, holds the value's `E`; a call that meets a bound with a conformance joins the `E` of that
+conformance's implementations. `proved` is `E = {}`, the headline class of a summary is the
 greatest class in `E` under `proved < component-enforced < trusted-native < opaque-native`, and
 `E` grants nothing: it is not in `A`, and `top(S)` ignores it.
 
@@ -495,7 +497,10 @@ implementation it reaches is chosen by the caller's type argument.
 nullable-handle}, `blocking` in {none, bounded, unbounded}, `callbacks`, `reentrancy none`
 and `cleanup`, and its signature agrees with `returns`. The C arguments of `f` number at most
 eight, at most two of them floating: a scalar and a `read String` or resource are one, a
-`read Bytes` or `inout Bytes` is two, a callback is two. A refusal is `unsupported-boundary`
+`read Bytes` or `inout Bytes` is two, a callback is two, its thunk and then its context. `inout`
+appears only on `Bytes`. A function parameter is a callback only when `callbacks p via n abort
+a` names it, once, and then `n` is the index of its context; its own parameters and result are
+scalars or nothing. Every `uses` row names declared effects. A refusal is `unsupported-boundary`
 with the reason `shape`, `aggregate-by-value` or `callback-context`, or a named clause
 error. `b` introduces no value, type or effect.
 
@@ -1043,7 +1048,8 @@ under `t`'s guest-call count, with no scheduling decision, no `cancel` delivered
 checkpoint, and no suspension. If `g` ends with `value(v)` the entry yields `v`. If it ends
 with a panic or a resource limit `r`, the entry yields `r` to the foreign call, which returns
 its declared abort value to foreign code and raises `r` at its own call site on return; no
-unwind crosses the foreign frame. A cancellation requested before or during the entry is
+unwind crosses the foreign frame. A deadlock or an outer scope's failure is not delivered
+inside the entry, and a `g` that tries to park ends the entry with a panic. A cancellation requested before or during the entry is
 still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
 ### 6.3 Channels

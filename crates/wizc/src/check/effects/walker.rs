@@ -3,7 +3,7 @@ use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, Row, Ty};
-use crate::check::world::{self, World};
+use crate::check::world::{self, Evidence, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -347,6 +347,31 @@ impl<'budget> Walk<'budget> {
         Ok(found)
     }
 
+    /// A call that meets a bound with a conformance reaches that conformance's implementations, so their evidence is the caller's.
+    pub(super) fn absorb_conformance_evidence(
+        &mut self,
+        call: ExprId,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        let Some(steps) = self.tables.dictionaries.get(&call) else {
+            return Ok(());
+        };
+        let (world, analysis) = (self.world, self.analysis);
+        for step in steps {
+            self.budget.work(1)?;
+            let Evidence::Conformance(id) = step else {
+                continue;
+            };
+            for implementation in world.conformance_info(*id).implementations.iter().flatten() {
+                self.budget.work(1)?;
+                self.calls.insert_in(self.budget, *implementation)?;
+                self.effects
+                    .absorb_evidence_in(self.budget, &analysis.fns[implementation.0 as usize])?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn primitive_summary(
         &self,
         kind: world::Builtin,
@@ -614,6 +639,12 @@ impl<'budget> Walk<'budget> {
         position: Position,
         found: &FnEffects,
     ) -> Result<(), CompilerError> {
+        if !matches!(
+            position,
+            Position::PolyArg | Position::Callee | Position::Bind(..) | Position::BindFlow(..)
+        ) {
+            self.effects.absorb_evidence_in(self.budget, found)?;
+        }
         let row = self.flow_row(expr, position)?;
         let stored = match &row {
             Some(Row::Uses(allowed)) => {

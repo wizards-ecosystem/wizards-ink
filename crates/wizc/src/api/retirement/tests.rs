@@ -126,6 +126,7 @@ fn retire_representative_outputs(request: &CompilerRequest) -> Result<(), Compil
         reserved: vec!["time".to_string()],
         forwards: vec!["callback".to_string()],
         cleanup_forwards: vec!["T".to_string()],
+        evidence: Vec::new(),
     }
     .retire_with_request(request)?;
     FileDiagnostic {

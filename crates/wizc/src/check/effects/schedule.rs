@@ -394,6 +394,7 @@ impl<'budget> Walk<'budget> {
                 self.calls.insert_in(self.budget, id)?;
                 self.budget.work(1)?;
                 self.apply_call_summary(expr, &self.analysis.fns[id.0 as usize])?;
+                self.absorb_conformance_evidence(expr)?;
             }
             Some(CallTarget::Builtin(id)) => {
                 self.budget.work(1)?;

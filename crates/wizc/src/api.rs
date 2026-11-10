@@ -763,6 +763,8 @@ pub struct FnEffects {
     pub forwards: Vec<String>,
     /// Type parameters whose structural cleanup this function may run.
     pub cleanup_forwards: Vec<String>,
+    /// The foreign reaches of the function ([ADR-0197]); empty means `proved`.
+    pub evidence: Vec<EvidenceFact>,
 }
 
 /// Checked callable facts; incomplete inference is a known lower bound.

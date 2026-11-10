@@ -58,7 +58,7 @@ impl Vm<'_> {
         site: Site,
         admission: CallAdmission,
     ) -> Trap<()> {
-        let failure_site = if ret.caller_base == usize::MAX {
+        let failure_site = if ret.caller_base == usize::MAX && !self.entering_dirty() {
             FailureSite::HostEntry
         } else {
             site.into()

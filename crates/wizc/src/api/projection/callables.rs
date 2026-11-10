@@ -317,6 +317,13 @@ impl Projection<'_, '_> {
             let Some(member) = def.members.get(via.member as usize) else {
                 return Err(meter.stop_error(CompilerError::Invalidated));
             };
+            let method = match via.method {
+                Some(index) => match member.methods.get(index as usize) {
+                    Some(method) => Some(method),
+                    None => return Err(meter.stop_error(CompilerError::Invalidated)),
+                },
+                None => None,
+            };
             let kind = match def.kind {
                 ast::ForeignKind::Binding => "binding",
                 ast::ForeignKind::Component => "component",
@@ -324,10 +331,19 @@ impl Projection<'_, '_> {
             admit_aggregate_owner(meter)?;
             let fact = EvidenceFact {
                 class: copy_prepaid_text(meter, entry.class.name())?,
-                via: format_prepaid_text(
-                    meter,
-                    format_args!("{kind} {}.{}", def.name.text, member.name.text),
-                )?,
+                via: match method {
+                    Some(method) => format_prepaid_text(
+                        meter,
+                        format_args!(
+                            "{kind} {}.{}.{}",
+                            def.name.text, member.name.text, method.name.text
+                        ),
+                    )?,
+                    None => format_prepaid_text(
+                        meter,
+                        format_args!("{kind} {}.{}", def.name.text, member.name.text),
+                    )?,
+                },
             };
             push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
         }

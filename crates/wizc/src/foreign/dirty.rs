@@ -14,7 +14,7 @@ pub struct ParkingCall {
     pub path: Vec<String>,
 }
 
-/// `[R-DIRTY]` runs a callable with no scheduler turn, so one with a `suspend` fact is refused.
+/// `[R-DIRTY]` runs a callable with no scheduler turn, so a named function with a `suspend` fact is refused here; a closure, which has no summary of its own, is refused when it parks.
 pub fn admit(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -74,17 +74,22 @@ fn find(
     let info = world.fn_info(id);
     let ast = units.get(info.module.0 as usize - STD_MODULES)?.ast;
     let tables = &checked.module_tables()[info.module.0 as usize - STD_MODULES];
-    for (index, expr) in ast.exprs.iter().enumerate() {
-        if expr.span.start < info.span.start || expr.span.end > info.span.end {
-            continue;
+    let mut own = vec![info.body];
+    let mut next = 0;
+    while next < own.len() {
+        let at = own[next];
+        next += 1;
+        if !matches!(ast.expr(at).kind, ExprKind::Closure { .. }) {
+            own.extend(ast.expression_children(at));
         }
+    }
+    own.sort_unstable_by_key(|id| id.0);
+    for at in own {
+        let expr = ast.expr(at);
         let path = match &expr.kind {
             ExprKind::Spawn(_) => vec!["spawn".to_string()],
             ExprKind::Call { .. } | ExprKind::MethodCall { .. } => {
-                let Some(call) = tables
-                    .call_resolutions
-                    .get(&crate::ast::ExprId(index as u32))
-                else {
+                let Some(call) = tables.call_resolutions.get(&at) else {
                     continue;
                 };
                 match call.target {

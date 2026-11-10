@@ -1,0 +1,36 @@
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+fn pick(x: Int) -> Int {
+    let xs = [1, 2]
+    xs[x]
+}
+
+fn deep(n: Int) -> Int {
+    if n == 0 { 0 } else { deep(n - 1) + 1 }
+}
+
+fn waits(task: Task<Int>) -> Int {
+    task.join()
+}
+
+fn relays(task: Task<Int>) -> Int {
+    waits(task) + 1
+}
+
+fn forks() -> Int {
+    var total = 0
+    scope {
+        let task = spawn 5
+        total = 1
+    }
+    total
+}
+
+fn mixed(first: Task<Int>, second: Task<Int>) -> Int {
+    let later = fn() { first.join() }
+    second.join()
+}
+
+fn main() {}

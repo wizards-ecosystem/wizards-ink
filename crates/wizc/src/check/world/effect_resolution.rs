@@ -82,6 +82,25 @@ impl World {
         Ok(set)
     }
 
+    /// The `uses` rows of a foreign declaration's members: each names a declared, visible effect.
+    pub(super) fn check_foreign_uses(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        members: &[ast::ForeignMember],
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        for member in members {
+            meter.work(1)?;
+            let uses =
+                self.resolve_uses_with(meter, module_id, member.uses.as_ref(), diagnostics)?;
+            uses.prepare_drop(meter)?;
+            drop(uses);
+            self.check_foreign_uses(meter, module_id, &member.methods, diagnostics)?;
+        }
+        meter.poll()
+    }
+
     pub fn resolve_effect(
         &self,
         module: ModuleId,

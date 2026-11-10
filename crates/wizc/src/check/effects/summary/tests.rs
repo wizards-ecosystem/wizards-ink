@@ -414,6 +414,7 @@ fn evidence_joins_by_union_through_every_copy_and_calls_leave_authority_alone() 
             module: 1,
             item: 0,
             member,
+            method: None,
         },
     };
     let native = entry(EvidenceClass::TrustedNative, 0);

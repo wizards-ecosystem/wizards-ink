@@ -27,12 +27,13 @@ impl EvidenceClass {
     }
 }
 
-/// A binding function or a component export, named by where its declaration is written.
+/// A binding function, a component export or a method of a component resource, named by where its declaration is written.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ForeignId {
     pub module: u32,
     pub item: u32,
     pub member: u32,
+    pub method: Option<u32>,
 }
 
 /// One foreign reach of a callable. `Proved` is the empty set, so no entry holds it.
@@ -150,6 +151,7 @@ mod tests {
             module: 1,
             item: 0,
             member,
+            method: None,
         };
         assert_eq!(headline(&[]), EvidenceClass::Proved);
         let mixed = [

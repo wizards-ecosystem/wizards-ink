@@ -9,6 +9,8 @@ use crate::vm::code::{BodyId, Callee, Op};
 use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
 use super::{DEFERRED_DROP_BUDGET, FUEL, Ret, Site, Trap, Vm};
 
+const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
+
 impl Vm<'_> {
     pub(super) fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
         let info = self.program.body(body);
@@ -286,10 +288,9 @@ impl Vm<'_> {
     }
 
     pub(super) fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
-        assert!(
-            self.dirty.is_empty(),
-            "a dirty entry runs only callables with no suspend fact, so none parks"
-        );
+        if !self.dirty.is_empty() {
+            return Err(self.raise_boxed(site.module, site.span, CALLBACK_PARKED.to_string()));
+        }
         // A non-root task leaves the deadlock to the root's wake in `schedule`.
         if reason.is_some() && self.current == 0 && self.nothing_can_run(None) {
             return Err(self.deadlock(site));

@@ -138,6 +138,15 @@ impl FnEffects {
         self.absorb_with(&Controlled(budget), other, true)
     }
 
+    pub(super) fn absorb_evidence_in(
+        &mut self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        self.evidence
+            .extend_with(&Controlled(budget), &other.evidence)
+    }
+
     pub(super) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         self.copy_with_origins(&Controlled(budget), true)
     }

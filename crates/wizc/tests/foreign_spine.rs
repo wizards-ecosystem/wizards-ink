@@ -11,42 +11,8 @@ use wizc::project::{self, ModuleData};
 use wizc::runtime::SimulationDriver;
 use wizc::vm::{self, Program, Vm};
 
-const SOURCE: &str = "fn double(x: Int) -> Int {
-    x * 2
-}
-
-fn pick(x: Int) -> Int {
-    let xs = [1, 2]
-    xs[x]
-}
-
-fn deep(n: Int) -> Int {
-    if n == 0 {
-        0
-    } else {
-        deep(n - 1) + 1
-    }
-}
-
-fn waits(task: Task<Int>) -> Int {
-    task.join()
-}
-
-fn relays(task: Task<Int>) -> Int {
-    waits(task) + 1
-}
-
-fn forks() -> Int {
-    var total = 0
-    scope {
-        let task = spawn 5
-        total = 1
-    }
-    total
-}
-
-fn main() {}
-";
+const SOURCE: &str =
+    include_str!("fixtures/embedded/programs/foreign_spine/dirty_entry_callables-01.wzi");
 
 struct Built {
     modules: Vec<ModuleData>,
@@ -173,6 +139,13 @@ fn a_callable_that_parks_is_refused_at_check_naming_the_parking_call() {
         relayed.message
     );
 
+    let (_, nested) = dirty::admit(&built.checked, &units, function(&built, "mixed")).unwrap_err();
+    assert_eq!(
+        nested.span.text(SOURCE),
+        "second.join()",
+        "a closure that is never called is not where the function parks"
+    );
+
     let (_, forked) = dirty::admit(&built.checked, &units, function(&built, "forks")).unwrap_err();
     assert!(forked.message.contains("`spawn`"), "{}", forked.message);
 }
@@ -213,11 +186,7 @@ const SQLITE: &str = "pub binding sqlite from \"libsqlite3\" {
         cleanup none
         uses fs.read
 
-    fn exec(
-        db: read Db,
-        sql: read String,
-        row: fn(String) -> Int,
-    ) -> Result<(), SqliteError>
+    fn exec(db: read Db, sql: read String, row: fn(Int) -> Int) -> Result<(), SqliteError>
         symbol \"sqlite3_exec\"
         returns status
         blocking unbounded
@@ -286,15 +255,9 @@ fn the_decided_declarations_parse_check_and_format_canonically() {
 
 #[test]
 fn binding_remains_an_ordinary_name_outside_the_item_head() {
-    let source = "fn bump(binding: Int) -> Int {
-    binding + 1
-}
-
-fn main() {
-    let binding = bump(2)
-    assert(binding == 3)
-}
-";
+    let source = include_str!(
+        "fixtures/embedded/programs/foreign_spine/binding_remains_an_ordinary_name-01.wzi"
+    );
     assert_eq!(diagnostics(source), []);
 }
 
@@ -377,8 +340,23 @@ fn a_shape_outside_the_table_is_an_unsupported_boundary_with_its_reason() {
     assert_eq!(reason(&pair), Reason::AggregateByValue);
     let context = SQLITE.replace("via 3", "via 4");
     assert_eq!(reason(&context), Reason::CallbackContext);
+    let thunk = SQLITE.replace("via 3", "via 2");
+    assert_eq!(reason(&thunk), Reason::CallbackContext);
+    let uncovered = SQLITE.replace("callbacks row via 3 abort -1", "callbacks none");
+    assert_eq!(reason(&uncovered), Reason::CallbackContext);
     let absent = SQLITE.replace("callbacks row", "callbacks sql");
-    assert_eq!(reason(&absent), Reason::CallbackContext);
+    assert_eq!(codes(&absent), ["unsupported-boundary"; 2]);
+    let second = SQLITE.replace(
+        "row: fn(Int) -> Int)",
+        "row: fn(Int) -> Int, other: fn(Int) -> Int)",
+    );
+    assert_eq!(reason(&second), Reason::CallbackContext);
+    let text = SQLITE.replace("row: fn(Int) -> Int", "row: fn(String) -> Int");
+    assert_eq!(reason(&text), Reason::Shape);
+    let aggregate_result = SQLITE.replace("row: fn(Int) -> Int", "row: fn(Int) -> List<Int>");
+    assert_eq!(reason(&aggregate_result), Reason::AggregateByValue);
+    let scalar_inout = ZSTD.replace("level: Int32", "level: inout Int32");
+    assert_eq!(reason(&scalar_inout), Reason::Shape);
     let component = FORMATTER.replace("width: Int32", "width: Dictionary<Int, Int>");
     assert_eq!(reason(&component), Reason::Shape);
     let callback = FORMATTER.replace("width: Int32", "width: fn(Int) -> Int");
@@ -397,11 +375,25 @@ fn contract_clauses_must_agree_with_the_signature() {
     assert_eq!(codes(&world), ["component-world-form"]);
     let no_world = FORMATTER.replace("    world \"wizzy:plugin/formatter\"\n", "");
     assert_eq!(codes(&no_world), ["foreign-missing-clause"]);
-    let twice = FORMATTER.replace(
-        "    import log",
-        "    import log(line: String)\n    import log",
+    let import = "    import log(line: String)";
+    let twice = FORMATTER.replace(import, &[import, import].join("\n"));
+    assert_eq!(codes(&twice), ["duplicate-foreign-name"]);
+}
+
+#[test]
+fn the_header_is_whole_its_resources_are_distinct_and_its_effect_rows_resolve() {
+    let silent = ZSTD.replace("    error ZstdError\n", "");
+    assert!(codes(&silent).contains(&"foreign-missing-clause"));
+    let resource = "    resource Db cleanup \"sqlite3_close_v2\" transfer yes\n";
+    let twice = SQLITE.replace(
+        resource,
+        &format!("{resource}    resource Db cleanup \"other\"\n"),
     );
     assert_eq!(codes(&twice), ["duplicate-foreign-name"]);
+    let typo = SQLITE.replace("uses fs.read", "uses fs.reed");
+    assert_eq!(codes(&typo), ["unknown-effect"]);
+    let import = FORMATTER.replace("uses io", "uses oi");
+    assert_eq!(codes(&import), ["unknown-effect"]);
 }
 
 #[test]

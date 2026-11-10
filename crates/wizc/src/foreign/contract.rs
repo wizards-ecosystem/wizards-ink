@@ -151,7 +151,7 @@ fn binding(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
             _ => resource_clause(clause, &mut resources, found),
         }
     }
-    for key in ["abi", "trust", "affinity", "twin"] {
+    for key in ["abi", "trust", "affinity", "twin", "error"] {
         if !seen.contains(key) {
             found.push(Finding::new(
                 "foreign-missing-clause",
@@ -214,6 +214,14 @@ fn resource_clause<'def>(
             "after its cleanup symbol a resource clause takes only `transfer yes`".to_string(),
         )),
     }
+    if resources.contains(&words[0].text.as_str()) {
+        found.push(Finding::new(
+            "duplicate-foreign-name",
+            words[0].span,
+            format!("`{}` is already a resource of this binding", words[0].text),
+        ));
+        return;
+    }
     resources.push(&words[0].text);
 }
 
@@ -221,6 +229,8 @@ struct Signature {
     names: Vec<String>,
     arguments: usize,
     floats: usize,
+    /// The C argument holding the callback's thunk; its context is the next.
+    callback_at: Option<usize>,
 }
 
 fn native_fn(
@@ -303,7 +313,8 @@ fn native_fn(
             )),
         }
     }
-    let signature = native_params(member, module, resources, found);
+    let callback = clause("callbacks").and_then(callback_param);
+    let signature = native_params(member, module, resources, callback, found);
     if let Some(callbacks) = clause("callbacks") {
         native_callbacks(callbacks, &signature, member, module, found);
     }
@@ -324,12 +335,14 @@ fn native_params(
     member: &ForeignMember,
     module: &Module,
     resources: &[&str],
+    callback: Option<&str>,
     found: &mut Vec<Finding>,
 ) -> Signature {
     let mut signature = Signature {
         names: Vec::new(),
         arguments: 0,
         floats: 0,
+        callback_at: None,
     };
     for param in &member.params {
         let name = param_name(module, param);
@@ -338,6 +351,16 @@ fn native_params(
             .push(name.map_or_else(String::new, |name| name.text.clone()));
         let ty = module.ty(param.ty);
         let (shape, text) = classify(module, param.ty);
+        if param.inout && !matches!(shape, Shape::View) {
+            found.push(Finding::unsupported(
+                Reason::Shape,
+                ty.span,
+                &format!("`inout {text}` has no place in the shape table: only `inout Bytes` crosses, as a writable region"),
+            ));
+            continue;
+        }
+        let covered = signature.callback_at.is_none()
+            && name.is_some_and(|name| Some(name.text.as_str()) == callback);
         let width = match shape {
             Shape::Integer => 1,
             Shape::Float => {
@@ -346,7 +369,19 @@ fn native_params(
             }
             Shape::Text if param.read => 1,
             Shape::View if param.read || param.inout => 2,
-            Shape::Function => 2,
+            Shape::Function if covered => {
+                signature.callback_at = Some(signature.arguments);
+                callback_shape(module, param.ty, found);
+                2
+            }
+            Shape::Function => {
+                found.push(Finding::unsupported(
+                    Reason::CallbackContext,
+                    ty.span,
+                    "a function parameter crosses only as the callback a `callbacks <parameter> via <n> abort <integer>` clause names, once per function",
+                ));
+                0
+            }
             Shape::Path if resources.contains(&text.as_str()) => 1,
             Shape::Optional(handle) if resources.contains(&handle.as_str()) => 1,
             Shape::Aggregate => {
@@ -371,6 +406,66 @@ fn native_params(
         signature.arguments += width;
     }
     signature
+}
+
+fn callback_param(clause: &ForeignClause) -> Option<&str> {
+    match clause.words.as_slice() {
+        [callback, via, _, abort, _] if via.text == "via" && abort.text == "abort" => {
+            Some(callback.text.as_str())
+        }
+        _ => None,
+    }
+}
+
+fn callback_shape(module: &Module, ty: TypeId, found: &mut Vec<Finding>) {
+    let TypeRefKind::Fn {
+        params,
+        return_type,
+        ..
+    } = &module.ty(ty).kind
+    else {
+        return;
+    };
+    let mut floats = 0;
+    for &param in params {
+        let (shape, text) = classify(module, param);
+        match shape {
+            Shape::Integer => {}
+            Shape::Float => floats += 1,
+            Shape::Aggregate => found.push(Finding::unsupported(
+                Reason::AggregateByValue,
+                module.ty(param).span,
+                &format!("a callback parameter of type `{text}` would cross by value"),
+            )),
+            _ => found.push(Finding::unsupported(
+                Reason::Shape,
+                module.ty(param).span,
+                &format!("a callback parameter of type `{text}` has no place in the shape table: it takes a scalar"),
+            )),
+        }
+    }
+    if params.len() >= MAX_ARGUMENTS || floats > MAX_FLOATS {
+        found.push(Finding::unsupported(
+            Reason::Shape,
+            module.ty(ty).span,
+            &format!("a callback takes at most {} parameters, {MAX_FLOATS} of them floating, beside its context", MAX_ARGUMENTS - 1),
+        ));
+    }
+    if let Some(ret) = *return_type {
+        let unit = matches!(&module.ty(ret).kind, TypeRefKind::Tuple(items) if items.is_empty());
+        let (shape, text) = classify(module, ret);
+        if !unit && !matches!(shape, Shape::Integer | Shape::Float) {
+            found.push(Finding::unsupported(
+                if matches!(shape, Shape::Aggregate) {
+                    Reason::AggregateByValue
+                } else {
+                    Reason::Shape
+                },
+                module.ty(ret).span,
+                &format!("a callback result of type `{text}` has no place in the shape table: it returns nothing or a scalar"),
+            ));
+        }
+    }
 }
 
 fn native_callbacks(
@@ -411,16 +506,20 @@ fn native_callbacks(
             &format!("`{}` names no function-typed parameter of `{}`, so no callback reaches foreign code", callback.text, member.name.text),
         ));
     }
-    match position.text.parse::<usize>() {
-        Ok(at) if at < signature.arguments => {}
-        _ => found.push(Finding::unsupported(
-            Reason::CallbackContext,
-            position.span,
-            &format!(
-                "`via {}` names no C argument: the call has {}, numbered from 0, and the callback context is one of them",
-                position.text, signature.arguments
-            ),
-        )),
+    if let Some(thunk) = signature.callback_at {
+        match position.text.parse::<usize>() {
+            Ok(at) if at == thunk + 1 => {}
+            _ => found.push(Finding::unsupported(
+                Reason::CallbackContext,
+                position.span,
+                &format!(
+                    "`via {}` is not the context of `{}`: a callback crosses as its thunk at C argument {thunk} and its context at {}, the next",
+                    position.text,
+                    callback.text,
+                    thunk + 1
+                ),
+            )),
+        }
     }
     if value.string || value.text.parse::<i64>().is_err() {
         found.push(Finding::new(

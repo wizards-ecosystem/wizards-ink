@@ -4,7 +4,7 @@ use crate::execution::CallAdmission;
 use crate::interp::StackEntry;
 use crate::interp::value::Value;
 
-use super::{Ret, Site, Trap, Vm};
+use super::{Panic, Ret, Site, Trap, Vm};
 
 impl Vm<'_> {
     /// [R-DIRTY]: runs a function or closure to completion on the current task with no scheduler turn, no cancellation delivery and no park.
@@ -16,6 +16,29 @@ impl Vm<'_> {
         self.dirty.pop();
         self.unwind = outer_unwind;
         result
+    }
+
+    /// Raises the carrier a dirty entry returned at the foreign call that made the entry.
+    pub fn reraise(&mut self, mut carrier: Box<Panic>) {
+        if let Some(site) = self.call_site() {
+            carrier.unwind_module = site.module;
+            carrier.unwind_span = site.span;
+        }
+        self.begin_unwind(carrier);
+    }
+
+    pub(super) fn call_site(&self) -> Option<Site> {
+        let frame = self.frames.last()?;
+        let caller = self.program.body(frame.body);
+        let pc = frame.pc.saturating_sub(1);
+        Some(Site {
+            module: caller.module,
+            span: caller.spans.get(pc).copied().unwrap_or(caller.span),
+        })
+    }
+
+    pub(super) fn entering_dirty(&self) -> bool {
+        !self.frames.is_empty() && self.dirty.last() == Some(&self.frames.len())
     }
 
     pub(super) fn dirty_floor(&self) -> usize {
@@ -41,17 +64,7 @@ impl Vm<'_> {
             module: info.module,
             span: info.span,
         };
-        let site = match self.frames.last() {
-            Some(frame) => {
-                let caller = self.program.body(frame.body);
-                let pc = frame.pc.saturating_sub(1);
-                Site {
-                    module: caller.module,
-                    span: caller.spans.get(pc).copied().unwrap_or(caller.span),
-                }
-            }
-            None => fallback,
-        };
+        let site = self.call_site().unwrap_or(fallback);
         Rc::make_mut(&mut self.stack).push(StackEntry {
             name,
             module: site.module,

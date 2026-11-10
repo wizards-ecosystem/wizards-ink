@@ -633,3 +633,131 @@ fn capture_chains_borrow_original_frames_and_stop_without_consuming_them() {
     assert_eq!(walker.scopes[1].captures.as_ptr(), locals.as_ptr());
     assert_eq!(walker.scopes[2].captures.as_ptr(), captures.as_ptr());
 }
+
+const NATIVE: &str = "fn native() -> Int {
+    1
+}
+
+interface Run {
+    fn go(value: Self) -> Int
+}
+
+struct Wrapped {
+    n: Int
+}
+
+conform Wrapped to Run {
+    fn go(value: Wrapped) -> Int {
+        native()
+    }
+}
+
+struct Holder {
+    run: fn() -> Int
+}
+
+fn direct() -> Int {
+    native()
+}
+
+fn make() -> fn() -> Int {
+    fn() { native() }
+}
+
+fn hold() -> Holder {
+    Holder(run: fn() { native() })
+}
+
+fn bound() -> Int {
+    let run = fn() { native() }
+    run()
+}
+
+fn drive<T: Run>(value: T) -> Int {
+    value.go()
+}
+
+fn instantiate(wrapped: Wrapped) -> Int {
+    drive(wrapped)
+}
+
+fn plain() -> Int {
+    1 + 2
+}
+
+fn main() {}
+";
+
+#[test]
+fn evidence_travels_with_the_callable_wherever_it_is_created_stored_called_or_bound() {
+    use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId};
+
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", NATIVE.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let id = |name: &str| {
+        FnId(
+            checked
+                .world()
+                .fns
+                .iter()
+                .position(|info| info.name == name)
+                .unwrap() as u32,
+        )
+    };
+    let entry = EvidenceEntry {
+        class: EvidenceClass::TrustedNative,
+        via: ForeignId {
+            module: 1,
+            item: 0,
+            member: 0,
+            method: None,
+        },
+    };
+    let mut analysis = EffectAnalysis {
+        fns: checked.effects().fns.clone(),
+        tests: Vec::new(),
+    };
+    for reached in ["native", "go"] {
+        analysis.fns[id(reached).0 as usize]
+            .evidence
+            .insert_in(&budget, entry)
+            .unwrap();
+    }
+    let reach = |name: &str| {
+        let function = id(name);
+        let info = checked.world().fn_info(function);
+        let tables = checked.module_tables();
+        let mut walker = Walk::new(
+            WalkInputs {
+                budget: &budget,
+                world: checked.world(),
+                ast: modules[info.module.0 as usize - world::STD_MODULES]
+                    .unit()
+                    .ast,
+                analysis: &analysis,
+                tables: tables_of(tables, info.module),
+                program: tables,
+            },
+            false,
+            SlotEffects::new_in(&budget).unwrap(),
+        )
+        .unwrap();
+        walker.enter_fn(function).unwrap();
+        walker.expr(info.body, Position::Value).unwrap();
+        let outcome = walker.finish().unwrap();
+        outcome.effects.evidence.iter().copied().collect::<Vec<_>>()
+    };
+    for name in ["direct", "make", "hold", "bound", "instantiate"] {
+        assert_eq!(reach(name), [entry], "{name}");
+    }
+    assert_eq!(
+        reach("plain"),
+        [],
+        "a function with no foreign reach is proved"
+    );
+}

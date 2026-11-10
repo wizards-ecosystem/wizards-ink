@@ -576,6 +576,12 @@ fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), Com
     retire_text_collection(budget, &effects.reserved)?;
     retire_text_collection(budget, &effects.forwards)?;
     retire_text_collection(budget, &effects.cleanup_forwards)?;
+    retire_collection(
+        budget,
+        effects.evidence.iter(),
+        !effects.evidence.is_empty(),
+        retire_evidence,
+    )?;
     budget.poll()
 }
 

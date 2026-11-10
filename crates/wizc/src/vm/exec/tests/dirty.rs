@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::execution::ExecutionOptions;
+use crate::execution::{ExecutionOptions, FailureSite};
 use crate::interp::value::FnValue;
 
 const SOURCE: &str = "fn double(x: Int) -> Int {
@@ -32,6 +32,35 @@ fn outer(n: Int) -> Int {
     let a = n + 1
     let b = a * 3
     a + b
+}
+
+fn scoped() -> Int {
+    scope {
+        let x = 1
+    }
+    1
+}
+
+fn opens() -> Int {
+    let ch: Channel<Int> = channel(1)
+    ch.close()
+    1
+}
+
+fn parks() -> Int {
+    let ch: Channel<Int> = channel(0)
+    match ch.receive() {
+        Some(v) => v
+        None => 0
+    }
+}
+
+fn churn() -> Int {
+    var rows: List<List<Int>> = []
+    for i in 0..3000 {
+        rows.push([i])
+    }
+    rows.len()
 }
 
 fn main() {
@@ -165,9 +194,15 @@ fn a_panic_inside_is_the_callers_to_reraise_with_the_chain_intact() {
         .collect();
     assert_eq!(names, ["outer", "boom"]);
 
-    vm.begin_unwind(failure);
+    let site = vm.call_site().expect("the live frame beneath the entry");
+    vm.reraise(failure);
     let reraised = finish(&mut vm).expect_err("the outer call site re-raises");
     assert!(reraised.message.contains("out of bounds"));
+    assert_eq!(
+        (reraised.unwind_module, reraised.unwind_span),
+        (site.module, site.span),
+        "raised again at the foreign call, not where it first failed"
+    );
     assert!(vm.frames.is_empty());
 }
 
@@ -191,7 +226,7 @@ fn a_resource_limit_inside_is_the_callers_to_reraise() {
     );
     assert_eq!(vm.frames.len(), depth);
 
-    vm.begin_unwind(failure);
+    vm.reraise(failure);
     let reraised = finish(&mut vm).expect_err("the outer call site re-raises");
     assert!(matches!(reraised.cause, FailureCause::ResourceLimit(_)));
     assert!(reraised.stack.iter().any(|entry| entry.name == "deep"));
@@ -241,4 +276,117 @@ fn a_dirty_entry_within_a_dirty_entry_unwinds_to_its_own_floor() {
         Ok(Value::Int(10))
     ));
     assert_eq!(vm.dirty, [0]);
+}
+
+#[test]
+fn a_depth_refusal_at_entry_names_the_foreign_call_not_the_host() {
+    let fixture = fixture();
+    let profile = ExecutionOptions { max_call_depth: 1 }.validate().unwrap();
+    let mut driver = crate::runtime::SimulationDriver::with_profile(1, profile);
+    let mut vm =
+        Vm::new_with_profile(&fixture.program, &fixture.checked, &mut driver, profile).unwrap();
+    open_outer(&mut vm, &fixture, 4);
+    vm.step().unwrap();
+    let site = vm.call_site().expect("the live frame beneath the entry");
+    let (_, double) = function(&fixture, "double");
+    let failure = vm
+        .enter_dirty(double, vec![Value::Int(1)])
+        .expect_err("the outer frame holds the only allowance");
+    let FailureCause::ResourceLimit(limit) = &failure.cause else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(
+        limit.site,
+        FailureSite::Source {
+            module: site.module,
+            span: site.span
+        }
+    );
+}
+
+#[test]
+fn a_dirty_entry_holds_a_deadlock_and_an_outer_scope_failure_for_the_next_checkpoint() {
+    let fixture = fixture();
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let mut vm = vm(&fixture, &mut driver);
+    open_outer(&mut vm, &fixture, 4);
+    vm.step().unwrap();
+    let (_, boom) = function(&fixture, "boom");
+    let (_, scoped) = function(&fixture, "scoped");
+    let (_, opens) = function(&fixture, "opens");
+
+    vm.task_mut(0).deadlocked = true;
+    for callable in [scoped.clone(), opens.clone()] {
+        assert!(matches!(
+            vm.enter_dirty(callable, Vec::new()),
+            Ok(Value::Int(1))
+        ));
+        assert!(vm.task(0).deadlocked, "no scheduling checkpoint inside");
+    }
+    vm.task_mut(0).deadlocked = false;
+
+    vm.open_scope();
+    let outer = *vm.task(0).open.last().unwrap();
+    let failure = vm.enter_dirty(boom, vec![Value::Int(9)]).unwrap_err();
+    vm.scope_mut(outer).failure = Some(failure);
+    for callable in [scoped, opens] {
+        assert!(matches!(
+            vm.enter_dirty(callable, Vec::new()),
+            Ok(Value::Int(1))
+        ));
+        assert!(vm.scope(outer).failure.is_some());
+        assert_eq!(vm.task(0).open, [outer]);
+    }
+}
+
+#[test]
+fn a_failing_dirty_entry_leaves_the_outer_tasks_detached_scopes_alone() {
+    let fixture = fixture();
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let mut vm = vm(&fixture, &mut driver);
+    open_outer(&mut vm, &fixture, 4);
+    vm.step().unwrap();
+    vm.open_scope();
+    let detached = *vm.task(0).open.last().unwrap();
+    vm.scope_mut(detached).frame = None;
+    let (_, boom) = function(&fixture, "boom");
+    vm.enter_dirty(boom, vec![Value::Int(9)]).unwrap_err();
+    assert_eq!(vm.task(0).open, [detached]);
+}
+
+#[test]
+fn a_callable_that_parks_is_refused_where_it_parks() {
+    let fixture = fixture();
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let mut vm = vm(&fixture, &mut driver);
+    open_outer(&mut vm, &fixture, 4);
+    vm.step().unwrap();
+    let depth = vm.frames.len();
+    let (_, parks) = function(&fixture, "parks");
+    let failure = vm
+        .enter_dirty(parks, Vec::new())
+        .expect_err("a foreign call enters Wizzy without a scheduler turn");
+    assert!(
+        failure.message.starts_with("callback-suspends"),
+        "{failure:?}"
+    );
+    assert_eq!((vm.frames.len(), vm.dirty.len()), (depth, 0));
+}
+
+#[test]
+fn a_callback_returning_is_not_the_program_exiting() {
+    let fixture = fixture();
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let mut vm = vm(&fixture, &mut driver);
+    open_outer(&mut vm, &fixture, 4);
+    vm.step().unwrap();
+    let (_, churn) = function(&fixture, "churn");
+    assert!(matches!(
+        vm.enter_dirty(churn, Vec::new()),
+        Ok(Value::Int(3000))
+    ));
+    assert!(
+        crate::interp::heap::deferred_pending(),
+        "the drops a callback leaves wait for the machine's own turns"
+    );
 }
