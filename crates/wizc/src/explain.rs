@@ -2207,7 +2207,7 @@ A declaration or a type import used a built-in type's name.
 `Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
 `Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
 `Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `FaultKind`,
-`Fault`, `Task`, `Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
+`Task`, `Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do. Give the
 import its own name with `as`.
 

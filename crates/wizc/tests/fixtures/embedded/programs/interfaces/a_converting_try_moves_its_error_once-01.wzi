@@ -9,7 +9,7 @@ fn close(entry: Entry) {
     }
 }
 
-enum Failure {
+enum Fault {
     Lost(Entry)
 }
 
@@ -17,17 +17,17 @@ enum AppError {
     Held(Entry)
 }
 
-conform Failure to ConvertsTo<AppError> {
-    fn convert(error: Failure) -> AppError {
+conform Fault to ConvertsTo<AppError> {
+    fn convert(error: Fault) -> AppError {
         match error {
-            Failure.Lost(entry) => AppError.Held(entry)
+            Fault.Lost(entry) => AppError.Held(entry)
         }
     }
 }
 
-fn open(name: String, log: Channel<String>, fail: Bool) -> Result<Int, Failure> {
+fn open(name: String, log: Channel<String>, fail: Bool) -> Result<Int, Fault> {
     if fail {
-        return Err(Failure.Lost(Entry(name: name, log: log)))
+        return Err(Fault.Lost(Entry(name: name, log: log)))
     }
     Ok(1)
 }

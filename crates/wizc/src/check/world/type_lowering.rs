@@ -693,7 +693,7 @@ impl World {
             return materialize::leaf(meter, || ty);
         }
         match name {
-            "Range" | "Caps" | "Utf8Error" | "Fault" => {
+            "Range" | "Caps" | "Utf8Error" => {
                 self.lower_standard_struct(meter, name, args, span, output)
             }
             "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
@@ -1050,6 +1050,9 @@ impl World {
                 },
                 output,
             );
+        }
+        if name == "Fault" {
+            return self.lower_standard_struct(meter, name, args, span, output);
         }
         meter.work(meter.add(1, name.len())?)?;
         let interface = self.module(module_id).interfaces.contains_key(name)

@@ -45,7 +45,6 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Channel",
     "Range",
     "Caps",
-    "Fault",
     "Never",
 ];
 

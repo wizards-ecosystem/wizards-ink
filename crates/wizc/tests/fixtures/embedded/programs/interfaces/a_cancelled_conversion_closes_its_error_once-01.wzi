@@ -30,7 +30,7 @@ fn close(guard: Guard) uses io {
     }
 }
 
-enum Failure {
+enum Fault {
     Waiting(Entry, Channel<Int>, Channel<Int>)
 }
 
@@ -39,10 +39,10 @@ enum AppError {
 }
 
 // The conversion waits, so a sibling's failure cancels it there.
-conform Failure to ConvertsTo<AppError> {
-    fn convert(error: Failure) -> AppError {
+conform Fault to ConvertsTo<AppError> {
+    fn convert(error: Fault) -> AppError {
         match error {
-            Failure.Waiting(entry, ready, blocked) => {
+            Fault.Waiting(entry, ready, blocked) => {
                 ready.send(1)
                 AppError.Held(entry, blocked.receive().unwrap())
             }
@@ -54,8 +54,8 @@ fn open(
     log: Channel<String>,
     ready: Channel<Int>,
     blocked: Channel<Int>,
-) -> Result<Int, Failure> {
-    Err(Failure.Waiting(Entry(name: "waiting", log: log), ready, blocked))
+) -> Result<Int, Fault> {
+    Err(Fault.Waiting(Entry(name: "waiting", log: log), ready, blocked))
 }
 
 fn step(

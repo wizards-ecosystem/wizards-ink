@@ -105,6 +105,10 @@ const LEAVES: &str = include_str!(
     "fixtures/embedded/programs/supervise/return_and_try_leave_the_supervised_body-01.wzi"
 );
 
+const SHADOWED: &str = include_str!(
+    "fixtures/embedded/programs/supervise/a_users_fault_and_accessor_names_shadow_the_builtins-01.wzi"
+);
+
 const LINEAR: [&str; 2] = [
     include_str!(
         "fixtures/embedded/programs/supervise/a_restarted_body_cannot_take_a_linear_value-01.wzi"
@@ -511,6 +515,16 @@ fn return_and_try_leave_the_supervised_body_and_not_the_function() {
             "after the body",
             "Err(\"not positive\")",
         ])
+    );
+}
+
+#[test]
+fn a_users_fault_type_and_accessor_names_shadow_the_compilers() {
+    let run = run(SHADOWED, None);
+    assert_eq!(run.outcome.code, 0, "{:?}", run.outcome.failure);
+    assert_eq!(
+        run.stdout,
+        lines(&["11 message 10 summary 10 report 10 site 10", "12 13 14 15",])
     );
 }
 
