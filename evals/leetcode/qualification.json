@@ -229,16 +229,16 @@
   },
   "counts": {
     "catalog": 150,
-    "qualified": 128,
+    "qualified": 130,
     "previouslyQualified": 130,
     "present": 131,
     "families": {
-      "arrays": 7,
+      "arrays": 8,
       "lists-and-tries": 12,
       "text-algorithms": 17,
       "matrix-numeric-algorithms": 17,
       "intervals-bits-matrices": 11,
-      "dynamic-tables": 8,
+      "dynamic-tables": 9,
       "numeric-sequences": 17,
       "structured-algorithms": 17,
       "trees": 11,
@@ -255,7 +255,7 @@
         "catalog": 11,
         "present": 11,
         "qualifiedBefore": 11,
-        "qualifiedAfter": 10
+        "qualifiedAfter": 11
       },
       "Advanced Graphs": {
         "catalog": 6,
@@ -267,7 +267,7 @@
         "catalog": 9,
         "present": 9,
         "qualifiedBefore": 8,
-        "qualifiedAfter": 7
+        "qualifiedAfter": 8
       },
       "Backtracking": {
         "catalog": 9,
@@ -426,10 +426,9 @@
       "file": "lc0010_regular_expression_matching.wzi",
       "present": true,
       "currentVerification": "pass",
-      "qualified": false,
+      "qualified": true,
       "previouslyQualified": true,
-      "family": "dynamic-tables",
-      "reason": "The source changed after its comparison run, so no measurement describes it; requalify it with harness/qualify.py"
+      "family": "dynamic-tables"
     },
     {
       "id": 11,
@@ -1282,10 +1281,9 @@
       "file": "lc0238_product_of_array_except_self.wzi",
       "present": true,
       "currentVerification": "pass",
-      "qualified": false,
+      "qualified": true,
       "previouslyQualified": true,
-      "family": "arrays",
-      "reason": "The source changed after its comparison run, so no measurement describes it; requalify it with harness/qualify.py"
+      "family": "arrays"
     },
     {
       "id": 239,
@@ -3311,6 +3309,242 @@
         "case": "lc7-native-primary-example",
         "input": "0 123",
         "output": "R 321"
+      },
+      "previouslyQualified": true
+    },
+    {
+      "id": 10,
+      "title": "Regular Expression Matching",
+      "category": "2-D DP",
+      "family": "dynamic-tables",
+      "statement": "https://leetcode.com/problems/regular-expression-matching/description/",
+      "originalDomain": "s holds 1 to 20 lowercase letters; p holds 1 to 20 lowercase letters, \".\" and \"*\", where every \"*\" follows a letter or \".\"; answer whether p matches all of s, with \".\" matching any one letter and \"x*\" matching zero or more of x.",
+      "cost": {
+        "time": "a bottom-up table matches[i][j] (does the suffix s[i..] match the suffix p[j..]) filled from the ends, O(|s| * |p|) time and space. Strings are read as code-point lists through chars(). match_by_states is the independent reference: it simulates the pattern as a set of automaton positions, one letter at a time.",
+        "storage": "a bottom-up table matches[i][j] (does the suffix s[i..] match the suffix p[j..]) filled from the ends, O(|s| * |p|) time and space. Strings are read as code-point lists through chars(). match_by_states is the independent reference: it simulates the pattern as a set of automaton positions, one letter at a time.",
+        "class": "argued from source; finite outputs and allocations below are tested"
+      },
+      "source": {
+        "path": "evals/leetcode/problems/lc0010_regular_expression_matching.wzi",
+        "sha256": "a9880e41aa742449e62cdcdc276c3d96b6dd2b13c4fdab16e6e6f5b40231e8ab",
+        "solver": "is_match",
+        "regions": [
+          {
+            "kind": "fn",
+            "name": "is_match"
+          }
+        ]
+      },
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.wzi",
+          "sha256": "f1540c5dd7f939ba67424d669e097e76b6f983004914e41470a0ef8f72b39f44"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.py",
+          "sha256": "61e41cd35cfb111d5e190df31ef49468890f04d947f9c8723d6f9d59515e7aed"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.go",
+          "sha256": "936d22bbe4e573ab467b6a64aad981ef6fa456a0954a37256b0f98c51d9a91a5"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.rs",
+          "sha256": "59f7cf3495adda24bdf1216448ca1347c764bfa7f59a4129ee2fb419d94f7daa"
+        }
+      },
+      "size": {
+        "wzi": {
+          "solver_source_lines": 19,
+          "other_source_lines": 33
+        },
+        "py": {
+          "solver_source_lines": 11,
+          "other_source_lines": 37
+        },
+        "go": {
+          "solver_source_lines": 18,
+          "other_source_lines": 87
+        },
+        "rs": {
+          "solver_source_lines": 16,
+          "other_source_lines": 70
+        }
+      },
+      "readability": {
+        "wzi": {
+          "score": 3,
+          "locality": "The recurrence is local and well named, but the back_i / back_j re-indexing needed because ranges do not count down adds two derived indices to a dense loop.",
+          "context": "The reader must know the suffix-DP formulation of star matching and that chars() gives single-letter strings.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 19,
+            "other_source_lines": 33
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "py": {
+          "score": 4,
+          "locality": "Direct reverse ranges and the p[j] in (s[i], '.') test keep the recurrence on four lines.",
+          "context": "Same suffix-DP knowledge; no language subtleties.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 11,
+            "other_source_lines": 37
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "go": {
+          "score": 4,
+          "locality": "Plain descending loops and an explicit if/else make each table cell easy to trace.",
+          "context": "Reader must know byte indexing is safe for ASCII input.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 18,
+            "other_source_lines": 87
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "rs": {
+          "score": 4,
+          "locality": "Reverse ranges and an if-expression mirror the recurrence cleanly.",
+          "context": "as_bytes() conversion and the ASCII contract.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 16,
+            "other_source_lines": 70
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        }
+      },
+      "correctness": {
+        "cases": 674,
+        "original": 674,
+        "output_integers": 674,
+        "routes": [
+          "wizzy",
+          "python",
+          "go",
+          "rust"
+        ],
+        "relation": "complete outputs checked by the family oracle on every route"
+      },
+      "processSeconds": {
+        "wizzy": 0.104833,
+        "python": 0.02557,
+        "go": 0.001825,
+        "rust": 0.001599
+      },
+      "allocations": {
+        "python": {
+          "peak_tracked_bytes": {
+            "value": 3848,
+            "case": 666
+          }
+        },
+        "go": {
+          "total_alloc_bytes": {
+            "value": 1016,
+            "case": 666
+          },
+          "mallocs": {
+            "value": 22,
+            "case": 666
+          }
+        },
+        "rust": {
+          "requested_bytes": {
+            "value": 945,
+            "case": 666
+          },
+          "allocations": {
+            "value": 22,
+            "case": 666
+          }
+        },
+        "wizzy-vm": {
+          "fresh-process": {
+            "allocations": 27649,
+            "cow_clones": 1862,
+            "retains": 76839,
+            "peak_live": 721,
+            "live": 0
+          },
+          "after-one-prior-wrapper": {
+            "allocations": 27649,
+            "cow_clones": 1862,
+            "retains": 76839,
+            "peak_live": 721,
+            "live": 0
+          }
+        },
+        "boundary": "Largest per-case value over the whole population, case index into the family's ordered population. Python traced bytes, Go runtime counters and Rust allocator events are different populations; the Wizzy rows cover the whole guest wrapper."
+      },
+      "diagnostics": {
+        "routes": [
+          {
+            "route": "wizzy",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "python",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "go",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "rust",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "authoringFriction": [
+          {
+            "problem": 10,
+            "family": "dynamic-tables",
+            "where": "solver",
+            "attemptedForm": "a descending loop over the text",
+            "diagnostic": "none; spec/04: \"Ranges never count down\"",
+            "lawChecked": "spec/04 ranges.",
+            "classification": "gap",
+            "correction": "for back_i in 0..=text.len() { let i = text.len() - back_i } (also LC115)",
+            "findingId": "WZA-015"
+          }
+        ],
+        "frictionSource": "author-batch14-2026-10-22.json"
+      },
+      "review": {
+        "verdict": "accepted in the previous qualification",
+        "record": {
+          "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+          "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+        }
+      },
+      "pin": {
+        "case": "lc10-native-primary-example",
+        "input": "0 2 97 97 2 97 42",
+        "output": "R 1"
       },
       "previouslyQualified": true
     },
@@ -21532,6 +21766,269 @@
         "case": "lc235-native-primary-example",
         "input": "0 11 1 6 1 2 1 8 1 0 1 4 1 7 1 9 0 0 1 3 1 5 2 8",
         "output": "R 6"
+      },
+      "previouslyQualified": true
+    },
+    {
+      "id": 238,
+      "title": "Product of Array Except Self",
+      "category": "Arrays & Hashing",
+      "family": "arrays",
+      "statement": "https://leetcode.com/problems/product-of-array-except-self/",
+      "originalDomain": {
+        "n": [
+          2,
+          100000
+        ],
+        "values": [
+          -30,
+          30
+        ],
+        "requirements": "Prefix, suffix and answer products within signed32; O(n) without division, constant extra storage excluding returned array."
+      },
+      "cost": {
+        "time": "O(n)",
+        "storage": "O(n) output, O(1) additional scan state",
+        "class": "argued from source; finite outputs and allocations below are tested"
+      },
+      "source": {
+        "path": "evals/leetcode/problems/lc0238_product_of_array_except_self.wzi",
+        "sha256": "b85063eec876482795d1ab8484fbb046ee0eda0242bda9d87c123f5e7a5b8087",
+        "solver": "product_except_self",
+        "regions": [
+          {
+            "kind": "fn",
+            "name": "product_except_self"
+          }
+        ]
+      },
+      "drivers": {
+        "wzi": {
+          "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.wzi",
+          "sha256": "4af3587bc26c474691e4ebacf8ba7213a895e624ea569c4bc3f50f5e15483f0c"
+        },
+        "py": {
+          "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.py",
+          "sha256": "87cf6f06efbe6abe3fd9b6a5a5a9a0be39c4ed223c7ef66a157d5e05a84cf1de"
+        },
+        "go": {
+          "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.go",
+          "sha256": "4eafdb5484bd77bd1f6ce7c88468336d66cec048b91e7305825199a3788fef34"
+        },
+        "rs": {
+          "path": "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.rs",
+          "sha256": "773994bf1ee3ed799c12b5db565ceb118d321a5a9134e7114cae8a7ead17f2db"
+        }
+      },
+      "size": {
+        "wzi": {
+          "solver_source_lines": 16,
+          "other_source_lines": 27
+        },
+        "py": {
+          "solver_source_lines": 11,
+          "other_source_lines": 31
+        },
+        "go": {
+          "solver_source_lines": 14,
+          "other_source_lines": 76
+        },
+        "rs": {
+          "solver_source_lines": 14,
+          "other_source_lines": 52
+        }
+      },
+      "readability": {
+        "wzi": {
+          "score": 4,
+          "locality": "prefix/suffix are strong names and update order is visible; Wizzy explicit reverse-index expression adds one step of context, Rust/Python reverse ranges are idiomatic.",
+          "context": "Wizzy Int and value List/Map/Set semantics, optional lookup and in-place projection updates are required context; let/var distinguishes binding mutability. Solver body is separate from env/fs/input/output wrapper.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 16,
+            "other_source_lines": 27
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "py": {
+          "score": 4,
+          "locality": "prefix/suffix are strong names and update order is visible; Wizzy explicit reverse-index expression adds one step of context, Rust/Python reverse ranges are idiomatic.",
+          "context": "Python iteration/range, dict insertion order and immutable integer values are required context. Control is local; untyped signatures require statement context for input/result types.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 11,
+            "other_source_lines": 31
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "go": {
+          "score": 4,
+          "locality": "prefix/suffix are strong names and update order is visible; Wizzy explicit reverse-index expression adds one step of context, Rust/Python reverse ranges are idiomatic.",
+          "context": "Explicit slice/map types and comma-ok membership expose representation; nil means no pair. Primitive slice elements are values; input copy is explicit where sorting occurs.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 14,
+            "other_source_lines": 76
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        },
+        "rs": {
+          "score": 4,
+          "locality": "prefix/suffix are strong names and update order is visible; Wizzy explicit reverse-index expression adds one step of context, Rust/Python reverse ranges are idiomatic.",
+          "context": "Borrowed slice and pattern references expose input ownership; HashMap/HashSet and Option APIs require Rust context. Local Vec output owns values; no input mutation.",
+          "source": "previous qualification of the unchanged driver",
+          "previous_size": {
+            "solver_source_lines": 14,
+            "other_source_lines": 52
+          },
+          "record": {
+            "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+            "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+          }
+        }
+      },
+      "correctness": {
+        "cases": 123,
+        "original": 122,
+        "output_integers": 100443,
+        "routes": [
+          "wizzy",
+          "python",
+          "go",
+          "rust"
+        ],
+        "relation": "complete outputs checked by the family oracle on every route"
+      },
+      "processSeconds": {
+        "wizzy": 0.449805,
+        "python": 0.049654,
+        "go": 0.006755,
+        "rust": 0.008306
+      },
+      "allocations": {
+        "python": {
+          "peak_tracked_bytes": {
+            "value": 800180,
+            "case": 4
+          }
+        },
+        "go": {
+          "total_alloc_bytes": {
+            "value": 821760,
+            "case": 4
+          },
+          "mallocs": {
+            "value": 39,
+            "case": 4
+          }
+        },
+        "rust": {
+          "requested_bytes": {
+            "value": 800000,
+            "case": 4
+          },
+          "allocations": {
+            "value": 1,
+            "case": 0
+          }
+        },
+        "wizzy-vm": {
+          "fresh-process": {
+            "allocations": 201667,
+            "cow_clones": 0,
+            "retains": 151581,
+            "peak_live": 100129,
+            "live": 0
+          },
+          "after-one-prior-wrapper": {
+            "allocations": 201667,
+            "cow_clones": 0,
+            "retains": 151581,
+            "peak_live": 100129,
+            "live": 0
+          }
+        },
+        "wizzy-native": {
+          "fresh-process": {
+            "allocations": 201790,
+            "cow_clones": 123,
+            "retains": 51015,
+            "peak_live": 100129,
+            "live": 0
+          },
+          "after-one-prior-wrapper": {
+            "allocations": 201790,
+            "cow_clones": 123,
+            "retains": 51015,
+            "peak_live": 100129,
+            "live": 0
+          }
+        },
+        "boundary": "Largest per-case value over the whole population, case index into the family's ordered population. Python traced bytes, Go runtime counters and Rust allocator events are different populations; the Wizzy rows cover the whole guest wrapper."
+      },
+      "diagnostics": {
+        "routes": [
+          {
+            "route": "wizzy",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "python",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "go",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "route": "rust",
+            "exit": 0,
+            "stderr_bytes": 0,
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "authoringFriction": [
+          {
+            "origin": "/problems/91/authoring/records/1/result/friction/0",
+            "attemptedForm": "for k in 0..n {\n    let i = n - 1 - k\n    answer[i] *= suffix\n    suffix *= numbers[i]\n}",
+            "diagnostic": "No diagnostic: the workaround was written up front from the verified gotcha table, so it cost no verify cycle. It is recorded because AUTHORING.md asks that every missed prelude surface be noted.",
+            "lawChecked": "docs/spec/04-expressions-and-control-flow.md: \"Ranges never count down: for over b..a with b > a is empty, not reversed.\" AUTHORING.md lists reversed ranges under \"Prelude surface not present\".",
+            "classification": "limitation",
+            "reportedCorrection": "for k in 0..n { let i = n - 1 - k ... }",
+            "findingId": null,
+            "summary": "Reached for a descending range to run the suffix pass from n-1 down to 0; Wizzy ranges never count down and there is no rev() or reversed range, so the index is derived from an ascending counter.",
+            "repairIterations": null,
+            "repairIterationsStatus": "unreported separately from whole author cycle count"
+          }
+        ],
+        "frictionSource": "previous qualification"
+      },
+      "review": {
+        "verdict": "accepted in the previous qualification",
+        "record": {
+          "path": "evals/leetcode/results/qualification-130-2026-10-29.json",
+          "sha256": "e796c3ddc699300c900a4406fc183770031fcbd7a31b0daf1ee0d85e21810518"
+        }
+      },
+      "pin": {
+        "case": "products-example",
+        "input": "0 1 2 3 4",
+        "output": "R 24 12 8 6"
       },
       "previouslyQualified": true
     },

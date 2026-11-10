@@ -273,3 +273,101 @@ fn a_local_interface_shadows_a_prelude_type() {
         "{shadowed:?}"
     );
 }
+
+#[derive(Clone, Copy)]
+enum Engine {
+    Tree,
+    Vm,
+    Native,
+}
+
+fn driver_output(source: &str, input: &str, engine: Engine) -> String {
+    let source = source.to_owned();
+    let input = input.to_owned();
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let modules = project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source).unwrap(),
+            ])
+            .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
+            for table in checked.module_tables() {
+                assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+            }
+            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let launch = Launch::unflagged(&checked);
+            let scratch = std::env::temp_dir().join(format!(
+                "wizzy-stride-{}-{:?}.txt",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            std::fs::write(&scratch, format!("{input}\n")).unwrap();
+            let args = vec!["main.wzi".to_string(), scratch.display().to_string()];
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut production =
+                wizc::runtime::ProductionDriver::new(args, 0, &mut stdout, &mut stderr);
+            let outcome = match engine {
+                Engine::Tree => {
+                    interp::run_main_with_driver(&checked, &units, &launch, &mut production)
+                }
+                Engine::Vm => vm::run_main_with_driver(&checked, &units, &launch, &mut production),
+                Engine::Native => {
+                    let program = vm::compile(&checked, &units).unwrap();
+                    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+                    vm::run_main_on(
+                        &checked,
+                        &units,
+                        &launch,
+                        &mut production,
+                        ExecutionProfile::default(),
+                        Some(vm::NativeTier {
+                            program: &program,
+                            native: &native,
+                        }),
+                    )
+                }
+            };
+            drop(production);
+            let _ = std::fs::remove_file(&scratch);
+            assert!(
+                outcome.code == 0 && outcome.failure.is_none(),
+                "{outcome:?}"
+            );
+            String::from_utf8(stdout).unwrap()
+        })
+        .unwrap()
+        .join()
+        .expect("the runtime does not panic the host")
+}
+
+fn drops_its_subtraction(rewritten: &str, original: &str, input: &str, expected: &str) {
+    let original = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(original),
+    )
+    .unwrap();
+    let oracle = driver_output(&original, input, Engine::Vm);
+    assert_eq!(oracle, expected, "the corpus program");
+    for engine in [Engine::Tree, Engine::Vm, Engine::Native] {
+        assert_eq!(driver_output(rewritten, input, engine), oracle);
+    }
+}
+
+#[test]
+fn lc10_and_lc238_drop_their_subtraction_on_every_backend() {
+    drops_its_subtraction(
+        include_str!("fixtures/embedded/programs/stride/lc0010_without_subtraction-01.wzi"),
+        "evals/leetcode/comparisons/dynamic-tables/lc0010_regular_expression_matching/main.wzi",
+        "0 2 97 97 2 97 42",
+        "R 1\n",
+    );
+    drops_its_subtraction(
+        include_str!("fixtures/embedded/programs/stride/lc0238_without_subtraction-01.wzi"),
+        "evals/leetcode/comparisons/arrays/lc0238_product_of_array_except_self/main.wzi",
+        "0 1 2 3 4",
+        "R 24 12 8 6\n",
+    );
+}

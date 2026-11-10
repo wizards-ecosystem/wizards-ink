@@ -14,7 +14,8 @@ fn product_except_self(numbers: List<Int>) -> List<Int> {
         prefix *= numbers[i]
     }
     var suffix = 1
-    for i in (0..n).reversed() {
+    for k in 0..n {
+        let i = n - 1 - k
         answer[i] *= suffix
         suffix *= numbers[i]
     }
