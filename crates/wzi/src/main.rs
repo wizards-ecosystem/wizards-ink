@@ -14,6 +14,7 @@ mod mcp;
 mod merge;
 mod observations;
 mod output;
+mod package;
 mod queries;
 mod repl;
 mod run;
@@ -48,6 +49,9 @@ use testing::{TestRun, test};
 #[derive(Parser)]
 #[command(name = "wzi", version, about = "The Wizzy language toolchain")]
 struct Cli {
+    /// Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`
+    #[arg(long, global = true)]
+    offline: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -264,6 +268,8 @@ enum Command {
     },
     /// Scaffold a new Wizzy project
     New { name: String },
+    #[command(flatten)]
+    Package(package::Package),
     /// Apply the compiler's machine-applicable fixes: above all, `uses` clauses
     Fix {
         #[command(flatten)]
@@ -396,7 +402,9 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    package::set_offline(cli.offline);
+    match cli.command {
         Command::Check {
             compiler,
             file,
@@ -433,6 +441,7 @@ fn main() -> ExitCode {
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test { run } => test(&run),
         Command::New { name } => new_project(&name),
+        Command::Package(command) => command.run(),
         Command::Fmt {
             compiler,
             paths,
@@ -597,6 +606,7 @@ fn open_session_classified_with_request(
     request: &CompilerRequest,
     file: Option<&Path>,
 ) -> Result<(Session, bool), CompilerError> {
+    package::prepare(request, file)?;
     match file {
         Some(path) if project::path_is_directory_with_request(request, path)? => {
             Session::open_project_with_request(request, path).map(|session| (session, true))

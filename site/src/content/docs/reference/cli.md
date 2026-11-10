@@ -20,7 +20,11 @@ rest take the whole project.
 | `run`                  | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--observations <dir>` writes runtime observations.           |
 | `build`                | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.                           |
 | `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
-| `new`                  | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                                            |
+| `new`                  | Scaffold a project: `wzi.toml`, `src/`, `tests/`, and the agent instruction files.                                                                                    |
+| `add`                  | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock`. `--version` sets the minimum, `--registry` names where it is published.                  |
+| `update`               | Resolve `wzi.toml` again and rewrite `wzi.lock`; `update <name>` raises that dependency to `--version`, or to the latest its registry has in the same major.          |
+| `publish`              | Publish this package to a directory registry (`--registry <dir>`): its files first, the index entry last.                                                             |
+| `yank`                 | Stop new resolutions from choosing a published version (`--registry <dir>`); a version already locked still builds. `--undo` allows it again.                         |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                               |
 | `effects`              | Print the effect tree: what every function can do.                                                                                                                    |
 | `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                               |
@@ -34,7 +38,7 @@ rest take the whole project.
 | `mcp`                  | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                               |
 | `fmt`                  | Write, or with `--check` report, the one canonical source style. There are no style options.                                                                          |
 
-There is no `add`, `audit`, package-install, native-output, component-output, or
+There is no `audit`, package-install, native-output, component-output, or
 Wasm-output command. CI type-checks the compiler itself for a Wasm target and generates no code; that
 is not a Wasm backend for Wizzy programs.
 
@@ -46,6 +50,11 @@ command results.
 simultaneous guest calls per task (default 65,536); reaching it stops the task with a
 typed resource-limit outcome described under
 [Declared execution profile](../tooling/#declared-execution-profile).
+
+Every command takes `--offline`: it never reaches a registry, so a locked dependency that is
+not in `.wzi/cache` is `not-cached`. Without it, a command that loads a project first puts
+the locked dependencies it is missing in the cache from their registries. See
+[Packages](../../guides/packages/).
 
 `check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` also accept `--compiler-limits JSON`.
 Pass an object such as `'{"work":1000000}'` to select a lower compiler work budget;

@@ -1,0 +1,11 @@
+import lib.kit
+
+conform kit.Point to kit.Describe {
+    fn describe(value: kit.Point) -> String {
+        "point"
+    }
+}
+
+fn main() uses io {
+    print("x")
+}

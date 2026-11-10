@@ -59,7 +59,7 @@ fn published_capabilities(
     json: bool,
 ) -> Result<(String, String, bool), CompilerError> {
     let session = open_session_with_request(request, Some(path))?;
-    let (output, incomplete) = prepare_capabilities(request, &session, json)?;
+    let (output, incomplete) = prepare_capabilities(request, &session, json, None)?;
     request.try_publish()?;
     let (stdout, stderr) = output.into_parts();
     Ok((stdout, stderr, incomplete))
@@ -215,7 +215,8 @@ fn capabilities_loading_aggregation_retirement_and_output_share_exact_limits() {
         assert_eq!(cancelled.usage(), CompilerUsage::default());
         let interrupted = CompilerRequest::new(CompilerProfile::default());
         let session = open_session_with_request(&interrupted, Some(&path)).unwrap();
-        let (output, incomplete) = prepare_capabilities(&interrupted, &session, json).unwrap();
+        let (output, incomplete) =
+            prepare_capabilities(&interrupted, &session, json, None).unwrap();
         assert!(!incomplete);
         let before = interrupted.usage();
         assert!(interrupted.cancel_handle().cancel());

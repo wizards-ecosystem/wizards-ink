@@ -27,6 +27,8 @@ TARGETS = (
     "bytecode_validator",
     "backend_differential",
     "compiler_budgets",
+    "package_file_parser",
+    "package_resolver",
 )
 DEFAULT_FUZZ_SECONDS = 300
 DEFAULT_BUILD_TIMEOUT_SECONDS = 900.0
@@ -53,6 +55,8 @@ TARGET_SEED_ENCODINGS = {
     "bytecode_validator": "portable-image-v1",
     "backend_differential": "cyclic-byte-choices",
     "compiler_budgets": "nine-profile-choices-and-source",
+    "package_file_parser": "lossy-utf8-package-file",
+    "package_resolver": "package-universe-choices",
 }
 SEED_ORIGIN_SCOPES = (
     "examples",

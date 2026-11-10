@@ -419,6 +419,8 @@ class ValidationTests(unittest.TestCase):
                 "bytecode_validator": 4,
                 "backend_differential": 7,
                 "compiler_budgets": 7,
+                "package_file_parser": 6,
+                "package_resolver": 4,
             },
         )
         self.assertEqual(
@@ -427,7 +429,7 @@ class ValidationTests(unittest.TestCase):
                 for target, entries in inventory.items()
                 for name in entries
             ),
-            13_843,
+            15_839,
         )
 
     def test_seed_inventory_rejects_changed_and_unlisted_seed_bytes(self):

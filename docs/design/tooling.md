@@ -12,7 +12,7 @@ command in these tables runs today unless its row says otherwise;
 
 | Command | Does |
 | --- | --- |
-| `wzi new <name>` | Scaffold `src/main.wzi` + `tests/` + the project instruction files; no manifest until the package system parses one |
+| `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` + the project instruction files |
 | `wzi run [file]` | Type-check and execute on the bytecode VM. |
 | `wzi check` | Type-check only; structured diagnostics |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |
@@ -558,9 +558,19 @@ value to that declaration.
 | `wzi build --wasm` | Component Model module. Planned, not built. |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
-| `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
+| `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)). The capability diff it will show is planned, not built. |
+| `wzi update [pkg]` | Resolve again and rewrite `wzi.lock`; with a name, raise that dependency's minimum. |
+| `wzi publish --registry <dir>` | Publish the package to a directory registry: artifact first, index last. |
+| `wzi yank <pkg> <version> --registry <dir>` | Stop new resolutions from choosing a version; a locked one still builds. |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, and how each channel send and spawned capture crosses to another task. |
+
+A command that loads a project reads `wzi.toml` and `wzi.lock` first and refuses before it launches
+anything when they disagree, with `lockfile-stale`, `artifact-mismatch` or `not-cached`. `--offline` is
+accepted by every command and never reaches a registry. `wzi capabilities --json` carries a
+`dependencies` section for a package project with the program identity
+([chapter 14](../spec/14-packages.md#program-identity)); the install diff and `wzi audit` that
+print it as well are planned, not built.
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the

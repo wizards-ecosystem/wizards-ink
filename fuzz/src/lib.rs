@@ -5,7 +5,8 @@ use std::io::Read;
 
 use wizc::api::ProgramView;
 use wizc::check::Checked;
-use wizc::compiler_control::{CompilerLimits, CompilerProfile};
+use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
+use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::diagnostics::Diagnostic;
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -123,6 +124,128 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Parsing a package file is bounded, and what parses emits text that parses to the same thing.
+pub fn check_package_file(data: &[u8]) {
+    let text = source(data, 0, MAX_SOURCE_BYTES);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    if let Ok(doc) = package::parse_doc(&request, "wzi.toml", &text) {
+        let emitted = package::emit(&doc);
+        let again = package::parse_doc(&request, "wzi.toml", &emitted)
+            .expect("emitted package text parses");
+        assert_eq!(package::emit(&again), emitted);
+    }
+    for root in [true, false] {
+        let _ = package::parse_package_file(&request, "wzi.toml", &text, root);
+    }
+    let _ = Lock::parse(&request, "wzi.lock", &text);
+    let usage = request.usage();
+    let bound = 64 * 8 * (text.len() as u64 + 1);
+    assert!(usage.storage <= bound, "storage {} over {bound}", usage.storage);
+}
+
+fn version(minor: u32) -> Version {
+    Version {
+        major: 1,
+        minor,
+        patch: 0,
+    }
+}
+
+fn identity(name: &str) -> Identity {
+    Identity::of("main", name, version(0))
+}
+
+type Needs = Vec<(Identity, Version)>;
+
+/// Selection is a function of the requirements alone, it satisfies them, and no selected version can be lowered.
+pub fn check_package_resolution(data: &[u8]) {
+    if data.is_empty() {
+        return;
+    }
+    let mut cursor = 0;
+    let mut below = |bound: u32| {
+        let byte = data[cursor % data.len()];
+        cursor += 1;
+        u32::from(byte) % bound
+    };
+    let names = ["a", "b", "c", "d", "e"];
+    let mut table: std::collections::BTreeMap<(Identity, Version), Needs> = Default::default();
+    for (index, name) in names.iter().enumerate() {
+        let mut floor = [0u32; 5];
+        for minor in 0..3 {
+            let mut needs = Vec::new();
+            for (offset, dependency) in names.iter().enumerate().skip(index + 1) {
+                if below(3) == 0 {
+                    floor[offset] = floor[offset].max(below(3));
+                    needs.push((identity(dependency), version(floor[offset])));
+                }
+            }
+            table.insert((identity(name), version(minor)), needs);
+        }
+    }
+    let mut root = Vec::new();
+    for name in names {
+        if below(2) == 0 {
+            root.push((identity(name), version(below(3))));
+        }
+    }
+    let select = |root: &[(Identity, Version)],
+                  table: &std::collections::BTreeMap<(Identity, Version), Needs>| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let chosen = package::select(&request, root, &mut |identity, version| {
+            Ok(table[&(identity.clone(), version)].clone())
+        })
+        .expect("a bounded universe resolves");
+        (chosen, request.usage())
+    };
+    let (chosen, usage) = select(&root, &table);
+    assert!(chosen.is_empty() || usage.work > 0, "selection charged nothing");
+    let mut reversed = root.clone();
+    reversed.reverse();
+    let mut reordered = table.clone();
+    for needs in reordered.values_mut() {
+        needs.reverse();
+    }
+    assert_eq!(select(&reversed, &reordered).0, chosen, "order changed the result");
+    let held: std::collections::BTreeMap<_, _> = chosen.iter().cloned().collect();
+    for (id, minimum) in &root {
+        assert!(held.get(id).is_some_and(|chosen| chosen >= minimum));
+    }
+    for (id, chosen_version) in &chosen {
+        for (needed, minimum) in &table[&(id.clone(), *chosen_version)] {
+            assert!(held[needed] >= *minimum, "an unsatisfied requirement");
+        }
+        if chosen_version.minor > 0 {
+            let mut trial = held.clone();
+            trial.insert(id.clone(), version(chosen_version.minor - 1));
+            let satisfies = root
+                .iter()
+                .all(|(id, minimum)| trial.get(id).is_some_and(|held| held >= minimum))
+                && trial.iter().all(|(id, held)| {
+                    table[&(id.clone(), *held)]
+                        .iter()
+                        .all(|(needed, minimum)| trial.get(needed).is_some_and(|held| held >= minimum))
+                });
+            assert!(!satisfies, "a selected version could be lower");
+        }
+    }
+    let rows = chosen
+        .iter()
+        .map(|(id, chosen_version)| LockedPackage {
+            name: id.name.clone(),
+            version: *chosen_version,
+            source: LockSource::Registry(id.registry.clone()),
+            tree: package::sha256_hex(format!("{} {chosen_version}", id.name).as_bytes()),
+        })
+        .collect();
+    let lock = Lock::new("0.0.1", "root", rows);
+    let text = lock.emit();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let parsed = Lock::parse(&request, "wzi.lock", &text).expect("an emitted lock parses");
+    assert_eq!(parsed, lock);
+    assert_eq!(parsed.emit(), text);
 }
 
 pub fn source(data: &[u8], skip: usize, maximum: usize) -> String {

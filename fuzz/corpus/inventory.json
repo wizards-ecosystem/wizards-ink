@@ -383,6 +383,100 @@
         "shape": "unknown-token-between-list-elements"
       }
     ],
+    "package_file_parser": [
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "fuzz/fuzz_targets/package_file_parser.rs"
+        ],
+        "path": "dependency-forms.toml",
+        "sha256": "e8d310350b1a48bd30678590f695b6c0d507df19258da922fb503c39db010c84",
+        "shape": "every-dependency-form"
+      },
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "crates/wizc/tests/fixtures/packages/app/wzi.lock"
+        ],
+        "path": "lockfile.toml",
+        "sha256": "7df163e21dc3d84930594775635b638d6885f1770582b83d5c350cbaaa12a361",
+        "shape": "lockfile-rows"
+      },
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "crates/wizc/tests/fixtures/packages/registry/index/mathx/versions.toml"
+        ],
+        "path": "registry-index.toml",
+        "sha256": "3e4585e48ec791c392d6eef64b425c0af10f85b29a9058d53680c8ea3efe8895",
+        "shape": "registry-index-rows"
+      },
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "crates/wizc/tests/fixtures/packages/app/wzi.toml"
+        ],
+        "path": "root-package-file.toml",
+        "sha256": "c5e6c90d788c00b9ed4674d85416e55268121d25896cb40793d9d70f0d715cfa",
+        "shape": "root-package-file"
+      },
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "fuzz/fuzz_targets/package_file_parser.rs"
+        ],
+        "path": "string-escapes.toml",
+        "sha256": "8c3b8b3099fc90fda0386cef5bad52367e92daf0c50515f0bc1ab4d88ffc689e",
+        "shape": "string-escapes-and-arrays"
+      },
+      {
+        "encoding": "lossy-utf8-package-file",
+        "origins": [
+          "fuzz/fuzz_targets/package_file_parser.rs"
+        ],
+        "path": "unknown-field.toml",
+        "sha256": "cd9a7b813774be00895fd66188fe850cc72472f5aed9c40b29f00b5e949b5c4f",
+        "shape": "unknown-key-refusal"
+      }
+    ],
+    "package_resolver": [
+      {
+        "encoding": "package-universe-choices",
+        "origins": [
+          "fuzz/fuzz_targets/package_resolver.rs"
+        ],
+        "path": "all-zero",
+        "sha256": "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1",
+        "shape": "dense-requirements-at-zero"
+      },
+      {
+        "encoding": "package-universe-choices",
+        "origins": [
+          "fuzz/fuzz_targets/package_resolver.rs"
+        ],
+        "path": "mixed",
+        "sha256": "b18a7cf6a942bf2f204ac7f4e0ef759cdbcacf0a26be53ee505689505989297c",
+        "shape": "mixed-requirements"
+      },
+      {
+        "encoding": "package-universe-choices",
+        "origins": [
+          "fuzz/fuzz_targets/package_resolver.rs"
+        ],
+        "path": "raised-roots",
+        "sha256": "4cf0d0b21f0edb7b04035fd2512ba2bdae6cd3b3e2e657749e05c73d17067065",
+        "shape": "roots-raise-minimums"
+      },
+      {
+        "encoding": "package-universe-choices",
+        "origins": [
+          "fuzz/fuzz_targets/package_resolver.rs"
+        ],
+        "path": "sparse",
+        "sha256": "c864fb23fc642b1cf8ca3d693c3317a514dbc0235a138cc7728e9b1e5851167c",
+        "shape": "sparse-requirements"
+      }
+    ],
     "parser": [
       {
         "encoding": "lossy-utf8-source",

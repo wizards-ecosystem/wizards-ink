@@ -1,0 +1,90 @@
+use std::sync::Arc;
+
+use super::graph::PackageScope;
+use super::resolution::Resolution;
+use super::resolve::Identity;
+use super::schema::{Dependency, Requirement, Target};
+
+#[derive(Clone, Debug)]
+pub(super) struct Active {
+    pub member: usize,
+    pub scope: Arc<PackageScope>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Graph {
+    pub root: Arc<PackageScope>,
+    pub active: Vec<Active>,
+}
+
+fn target_of(identity: &Dependency) -> &[Target] {
+    match &identity.requirement {
+        Requirement::Registry { targets, .. } => targets,
+        Requirement::Path(_) => &[],
+    }
+}
+
+fn member_of(resolution: &Resolution, dependency: &Dependency) -> Option<usize> {
+    match &dependency.requirement {
+        Requirement::Registry {
+            version, registry, ..
+        } => resolution.find(&Identity::of(registry, &dependency.key, *version)),
+        Requirement::Path(_) => resolution
+            .members
+            .iter()
+            .position(|member| member.identity.is_path() && member.identity.name == dependency.key),
+    }
+}
+
+fn is_active(dependency: &Dependency, host: Option<Target>) -> bool {
+    let targets = target_of(dependency);
+    targets.is_empty() || host.is_some_and(|host| targets.contains(&host))
+}
+
+/// The members reachable over dependencies active on `host`, each with the scope its modules import under.
+pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
+    let members = &resolution.members;
+    let mut reached = vec![false; members.len()];
+    let mut pending: Vec<usize> = resolution
+        .root
+        .dependencies
+        .iter()
+        .filter(|dependency| is_active(dependency, host))
+        .filter_map(|dependency| member_of(resolution, dependency))
+        .collect();
+    while let Some(index) = pending.pop() {
+        if std::mem::replace(&mut reached[index], true) {
+            continue;
+        }
+        pending.extend(
+            members[index]
+                .file
+                .dependencies
+                .iter()
+                .filter(|dependency| is_active(dependency, host))
+                .filter_map(|dependency| member_of(resolution, dependency)),
+        );
+    }
+    let scope = |label: String, file: &super::schema::PackageFile| {
+        let mut dependencies: Vec<String> = file
+            .dependencies
+            .iter()
+            .filter(|dependency| is_active(dependency, host))
+            .map(|dependency| dependency.key.clone())
+            .collect();
+        dependencies.sort();
+        Arc::new(PackageScope {
+            label,
+            dependencies,
+        })
+    };
+    let root = scope(String::new(), &resolution.root);
+    let active = (0..members.len())
+        .filter(|index| reached[*index])
+        .map(|index| Active {
+            member: index,
+            scope: scope(members[index].identity.name.clone(), &members[index].file),
+        })
+        .collect();
+    Graph { root, active }
+}

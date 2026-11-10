@@ -16,6 +16,12 @@ use super::materialize::record;
 use super::policy::DeclarationPolicy;
 use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
+/// The module names an import can reach: the importing module's package and the program's modules by name.
+struct Modules<'names> {
+    owner: &'names str,
+    by_name: &'names HashMap<String, ModuleId>,
+}
+
 #[derive(Clone, Copy)]
 enum ImportTarget {
     Module(ModuleId),
@@ -132,6 +138,7 @@ impl World {
         bank: &M::Diagnostics,
     ) -> Result<(), M::Error> {
         let mut declared = Declared::new(meter)?;
+        let owner = crate::package::owner_of(&self.modules[module_id.0 as usize].name).to_string();
         for item in module.written_items() {
             meter.work(1)?;
             let ast::Item::Import(import) = item else {
@@ -170,7 +177,11 @@ impl World {
                 )?;
                 continue;
             }
-            let target = self.import_target_with(meter, import, user_modules, diagnostics, bank)?;
+            let modules = Modules {
+                owner: &owner,
+                by_name: user_modules,
+            };
+            let target = self.import_target_with(meter, import, &modules, diagnostics, bank)?;
             meter.work(1)?;
             let info = &mut self.modules[module_id.0 as usize];
             bind_import(meter, info, alias, binding.span, target, diagnostics, bank)?;
@@ -237,7 +248,7 @@ impl World {
         &self,
         meter: &M,
         import: &ast::Import,
-        user_modules: &HashMap<String, ModuleId>,
+        modules: &Modules<'_>,
         diagnostics: &mut Vec<Diagnostic>,
         bank: &M::Diagnostics,
     ) -> Result<Option<ImportTarget>, M::Error> {
@@ -253,7 +264,7 @@ impl World {
             _ => (&import.path[..], None),
         };
         let Some(id) =
-            self.import_module_id(meter, module_path, import, user_modules, diagnostics, bank)?
+            self.import_module_id(meter, module_path, import, modules, diagnostics, bank)?
         else {
             return Ok(None);
         };
@@ -306,7 +317,7 @@ impl World {
         meter: &M,
         module_path: &[ast::Name],
         import: &ast::Import,
-        user_modules: &HashMap<String, ModuleId>,
+        modules: &Modules<'_>,
         diagnostics: &mut Vec<Diagnostic>,
         bank: &M::Diagnostics,
     ) -> Result<Option<ModuleId>, M::Error> {
@@ -338,7 +349,10 @@ impl World {
             [name] => {
                 let name = &name.text;
                 meter.work(meter.add(1, name.len())?)?;
-                let Some(id) = user_modules.get(name) else {
+                let Some(id) = modules
+                    .by_name
+                    .get(&crate::package::qualify(modules.owner, name))
+                else {
                     report(format_args!(
                         "cannot find module `{name}`: expected `{name}.wzi` in this project"
                     ))?;
@@ -347,9 +361,21 @@ impl World {
                 meter.work(1)?;
                 Ok(Some(*id))
             }
+            [package, name] => {
+                let (package, name) = (&package.text, &name.text);
+                meter.work(meter.add(1, package.len() + name.len())?)?;
+                let Some(id) = modules.by_name.get(&crate::package::qualify(package, name)) else {
+                    report(format_args!(
+                        "cannot find module `{name}` in the dependency `{package}`: a dependency's modules are the files of its `src/`"
+                    ))?;
+                    return Ok(None);
+                };
+                meter.work(1)?;
+                Ok(Some(*id))
+            }
             _ => {
                 report(format_args!(
-                    "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`"
+                    "imports are `import std.<module>`, `import <module>`, `import <dependency>.<module>`, or any of them followed by `.<Type>`"
                 ))?;
                 Ok(None)
             }

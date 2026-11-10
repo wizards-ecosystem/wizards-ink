@@ -1,0 +1,5 @@
+import lib.one
+
+fn main() uses io {
+    print("{one.one()}")
+}

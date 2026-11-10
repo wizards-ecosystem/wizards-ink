@@ -163,6 +163,7 @@ impl Request {
                 project::ModuleImports::of(
                     self,
                     module.ast(),
+                    crate::package::owner_of(&module.name),
                     module.ast().import_edges,
                     module.is_standard(),
                 )

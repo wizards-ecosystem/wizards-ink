@@ -51,9 +51,12 @@ fn racing_scaffolds_publish_one_complete_project() {
         std::fs::read_to_string(root.join("CLAUDE.md")).expect("Claude import"),
         "@AGENTS.md\n"
     );
-    assert!(
-        !root.join("wzi.toml").exists(),
-        "no manifest exists before a package system parses one"
+    assert_eq!(
+        std::fs::read_to_string(root.join("wzi.toml")).expect("package file"),
+        "[package]
+name = \"race_project\"
+version = \"0.1.0\"
+"
     );
     std::fs::remove_dir_all(&parent).expect("cleanup");
 }

@@ -160,6 +160,7 @@ impl Request {
                 ModuleImports::of(
                     self,
                     analyzed.ast(),
+                    crate::package::owner_of(&analyzed.name),
                     analyzed.ast().import_edges,
                     analyzed.is_standard(),
                 )

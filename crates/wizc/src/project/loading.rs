@@ -2,6 +2,7 @@ pub(super) mod access;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::RootDatabase;
 use crate::ast;
@@ -14,6 +15,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, ProgramSize, canonical_sort_work,
 };
+use crate::package::{self, PackageScope};
 
 #[cfg(not(target_family = "wasm"))]
 use super::ConfinedSourceRoot;
@@ -61,6 +63,8 @@ struct LoadedModules<'load, 'analyzer> {
     analyze: &'load mut ModuleAnalyzer<'analyzer>,
     // Only a program loaded from its entry is loaded in program order, so only it is counted as it loads.
     size: Option<ProgramSize>,
+    // The package the program modules being loaded belong to; a dependency's modules are named under it.
+    scope: Option<Arc<PackageScope>>,
 }
 
 impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
@@ -75,6 +79,7 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
             capacity,
             analyze,
             size,
+            scope: None,
         }
     }
 
@@ -88,6 +93,16 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
         (self.analyze)(name, path, source, origin)
+    }
+
+    /// The name a module of the package being loaded goes by: bare for the root, `package.module` below it.
+    fn qualify(&self, request: &CompilerRequest, stem: String) -> Result<String, CompilerError> {
+        let Some(scope) = self.scope.as_ref().filter(|scope| !scope.label.is_empty()) else {
+            return Ok(stem);
+        };
+        let qualified = request.format_text(format_args!("{}.{stem}", scope.label))?;
+        retire_text(request.control(), &stem)?;
+        Ok(qualified)
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
@@ -148,6 +163,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         analyze: &mut ModuleAnalyzer<'_>,
     ) -> Result<Vec<ModuleData>, CompilerError> {
         let request = self.request;
+        let root = project_root(request, entry)?;
+        let graph = self.package_graph(&root)?;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
         let mut loaded_modules = LoadedModules::new(
             &mut modules,
@@ -155,6 +172,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             analyze,
             Some(ProgramSize::default()),
         );
+        loaded_modules.scope = graph.as_ref().map(|graph| Arc::clone(&graph.root));
         let source = self.read_with(entry, || {
             self.access.read_entry(request, entry, self.failure)
         })?;
@@ -176,6 +194,9 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             &mut seen_capacity,
             &mut loaded_modules,
         )?;
+        if let Some(graph) = &graph {
+            self.load_dependencies(&root, graph, &mut loaded_modules)?;
+        }
         loaded_modules.append_prelude(request)?;
         retire_paths(request, &search_directories)?;
         retire_collection(request.control(), seen.iter(), true, |meter, name| {
@@ -377,11 +398,11 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         analyze: &mut ModuleAnalyzer<'_>,
     ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
         let request = self.request;
+        let graph = self.package_graph(root)?;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
-        let loaded = self.load_project_modules(
-            root,
-            &mut LoadedModules::new(&mut modules, &mut module_capacity, analyze, None),
-        );
+        let mut project = LoadedModules::new(&mut modules, &mut module_capacity, analyze, None);
+        project.scope = graph.as_ref().map(|graph| Arc::clone(&graph.root));
+        let loaded = self.load_project_modules(root, graph.as_ref(), &mut project);
         match loaded {
             Ok(entry) => Ok((modules, entry)),
             Err(error) if request.poll().is_ok() => {
@@ -395,6 +416,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     fn load_project_modules(
         &self,
         root: &Path,
+        graph: Option<&package::Loaded>,
         project: &mut LoadedModules<'_, '_>,
     ) -> Result<usize, CompilerError> {
         let request = self.request;
@@ -414,6 +436,9 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                 entry = index;
                 break;
             }
+        }
+        if let Some(graph) = graph {
+            self.load_dependencies(root, graph, project)?;
         }
         project.append_prelude(request)?;
         request.control().poll()?;
@@ -466,6 +491,92 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         sort_paths(request, paths)?;
         for path in paths.iter() {
             self.load_project_module(path, project)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn package_graph(&self, root: &Path) -> Result<Option<package::Loaded>, CompilerError> {
+        let request = self.request;
+        let Some(project) = self.access.package_project(request, root)? else {
+            return Ok(None);
+        };
+        package::load_graph(request, &project).map_err(|error| match error {
+            CompilerError::Load(load) => self.failure.resolve(request.control(), Ok(load)),
+            other => other,
+        })
+    }
+
+    #[cfg(target_family = "wasm")]
+    #[expect(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "a browser has no package cache to read"
+    )]
+    fn package_graph(&self, _root: &Path) -> Result<Option<package::Loaded>, CompilerError> {
+        Ok(None)
+    }
+
+    /// Each active dependency's `src/`, after the root package's modules.
+    fn load_dependencies(
+        &self,
+        root: &Path,
+        graph: &package::Loaded,
+        project: &mut LoadedModules<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        let request = self.request;
+        self.check_package_imports(project, 0, &graph.root)?;
+        for member in &graph.members {
+            let first = project.modules.len();
+            project.scope = Some(Arc::clone(&member.scope));
+            let directory = join_path_with_request(request, root, Path::new(&member.directory))?;
+            self.load_project_directory(&directory, "src", project)?;
+            charge_path_retirement_walk(request)?;
+            self.check_package_imports(project, first, &member.scope)?;
+        }
+        project.scope = Some(Arc::clone(&graph.root));
+        Ok(())
+    }
+
+    /// A package imports its dependencies by their declared names and no others ([ADR-0189]).
+    fn check_package_imports(
+        &self,
+        project: &LoadedModules<'_, '_>,
+        first: usize,
+        scope: &PackageScope,
+    ) -> Result<(), CompilerError> {
+        let meter = self.request.control();
+        for module in &project.modules[first..] {
+            meter.charge_work(1)?;
+            for item in &module.ast().items {
+                meter.charge_work(1)?;
+                let ast::Item::Import(import) = item else {
+                    continue;
+                };
+                let Some(ImportTarget::Package { package, .. }) =
+                    import_target(meter, &import.path)?
+                else {
+                    continue;
+                };
+                if scope.dependencies.iter().any(|key| key == package) {
+                    continue;
+                }
+                let (line, col) = line_column(&module.source, import.span.start as usize);
+                let load = package::refuse_load(
+                    "unknown-module",
+                    &module.path,
+                    Some(package::Pos { line, col }),
+                    format_args!(
+                        "`{package}` is not a dependency of {}: name it under `[dependencies]` in `wzi.toml`",
+                        if scope.label.is_empty() {
+                            "this package"
+                        } else {
+                            &scope.label
+                        }
+                    ),
+                );
+                return Err(self.failure.resolve(meter, Ok(load)));
+            }
         }
         Ok(())
     }
@@ -524,6 +635,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let request = self.request;
         request.control().charge_work(1)?;
         let name = module_name_with_request(request, path, self.failure)?;
+        let name = project.qualify(request, name)?;
         let mut rendered_path = None;
         let loaded = (|| {
             for known in project.modules.iter() {
@@ -660,13 +772,14 @@ impl ModuleImports {
     pub(crate) fn of(
         request: &CompilerRequest,
         module: &ast::Module,
+        owner: &str,
         edges: u64,
         standard: bool,
     ) -> Result<Self, CompilerError> {
         let local = if standard {
             Vec::new()
         } else {
-            local_imports(request, module)?
+            qualified_imports(request, module, owner)?
         };
         Ok(Self {
             edges,
@@ -861,6 +974,76 @@ pub(crate) fn local_imports(
     Ok(imports)
 }
 
+/// Where an `import` names a module: one of this package's, or one of a dependency's.
+pub(crate) enum ImportTarget<'path> {
+    Module(&'path str),
+    Package {
+        package: &'path str,
+        module: &'path str,
+    },
+}
+
+/// The module an import path names, with a trailing type or interface name set aside ([ADR-0093]).
+pub(crate) fn import_target<'path>(
+    meter: &CompilerControl,
+    path: &'path [ast::Name],
+) -> Result<Option<ImportTarget<'path>>, CompilerError> {
+    meter.work(1)?;
+    let module_path = match path.split_last() {
+        Some((last, prefix))
+            if !prefix.is_empty()
+                && crate::naming::is_canonical_in(
+                    meter,
+                    &last.text,
+                    crate::naming::NameClass::UpperCamel,
+                )?
+                && !matches!(prefix, [root] if text_eq(meter, &root.text, "std")?) =>
+        {
+            prefix
+        }
+        _ => path,
+    };
+    Ok(match module_path {
+        [root, _] if text_eq(meter, &root.text, "std")? => None,
+        [name] => Some(ImportTarget::Module(&name.text)),
+        [package, module] => Some(ImportTarget::Package {
+            package: &package.text,
+            module: &module.text,
+        }),
+        _ => None,
+    })
+}
+
+/// The modules `module` imports that the program may hold, by the names the program holds them under.
+pub(crate) fn qualified_imports(
+    request: &CompilerRequest,
+    module: &ast::Module,
+    owner: &str,
+) -> Result<Vec<String>, CompilerError> {
+    let meter = request.control();
+    meter.work(1)?;
+    let mut imports = Vec::new();
+    let mut capacity = 0;
+    for item in &module.items {
+        meter.charge_work(1)?;
+        let ast::Item::Import(import) = item else {
+            continue;
+        };
+        let name = match import_target(meter, &import.path)? {
+            Some(ImportTarget::Module(name)) => package::qualify(owner, name),
+            Some(ImportTarget::Package { package, module }) => package::qualify(package, module),
+            None => continue,
+        };
+        meter.charge_storage(LOGICAL_NODE_BYTES)?;
+        meter.work(name.len() as u64)?;
+        let required = next_len(meter, imports.len())?;
+        meter.reserve_vec(&mut imports, &mut capacity, required)?;
+        imports.push(name);
+    }
+    meter.poll()?;
+    Ok(imports)
+}
+
 /// Whether two versions of a module import the same standard modules, in the same order.
 pub(crate) fn same_standard_imports(
     request: &CompilerRequest,
@@ -965,6 +1148,42 @@ pub(crate) fn load_project_with_analyzer(
     analyze: &mut ModuleAnalyzer<'_>,
 ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
     ambient_lookup(request, sources, LoadFailureMode::Stop).load_project(root, analyze)
+}
+
+/// The directory a program's package file sits in: the entry's directory, or the one above `src/` and `tests/`.
+fn project_root(request: &CompilerRequest, entry: &Path) -> Result<PathBuf, CompilerError> {
+    let directory = entry
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let in_package_directory = path_file_name_is_with_request(request, directory, "src")?
+        || path_file_name_is_with_request(request, directory, "tests")?;
+    let root = match directory.parent() {
+        Some(root) if in_package_directory => root,
+        _ => directory,
+    };
+    copy_path_with_request(
+        request,
+        if root.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            root
+        },
+    )
+}
+
+fn line_column(source: &str, offset: usize) -> (u32, u32) {
+    let before = &source[..offset.min(source.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count())
+        + 1;
+    (
+        u32::try_from(line).unwrap_or(u32::MAX),
+        u32::try_from(column).unwrap_or(u32::MAX),
+    )
 }
 
 fn push<T>(

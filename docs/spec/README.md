@@ -1,6 +1,6 @@
 # Wizzy language specification
 
-These thirteen chapters define Wizzy's syntax and semantics under the accepted
+These fourteen chapters define Wizzy's syntax and semantics under the accepted
 [decision records](../decisions/). Consult [STATUS.md](../../STATUS.md) for what is
 implemented and the [foundation matrix](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/foundation-law-matrix.md), frozen at the
 evidence tag, for evidence by decision through ADR-0173.
@@ -20,16 +20,17 @@ evidence tag, for evidence by decision through ADR-0173.
 | [11. Concurrency](11-concurrency.md) | `spawn` and `scope`, `Task<T>`, `Channel<T>`, cancellation, preemption |
 | [12. Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13. Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
+| [14. Packages](14-packages.md) | `wzi.toml`, the lockfile, minimal version selection, the directory registry, tree digests, the cache, and the package graph |
 
 The generated [prelude and primitive inventory](prelude-inventory.md) lists every standard
 name with its signature, authority and behavior.
 
-Chapters 1 to 9 began as the v0.1 surface; chapters 10 to 13 add v0.2. Later accepted
+Chapters 1 to 9 began as the v0.1 surface; chapters 10 to 13 add v0.2, and chapter 14 adds v0.3. Later accepted
 records amend both sets. A version names a gate, not maturity
 ([ROADMAP](../../ROADMAP.md#program-map)), so a chapter's version label says where its
 surface was first decided, not how finished it is. Every unbuilt promise remains named
 where it belongs; attenuating the root capability and capability-taking operations,
-`Shared`, components, information flow, packages, and the outer library ring are future
+`Shared`, components, information flow, the install diff, and the outer library ring are future
 chapters rather than hidden exceptions to this surface.
 
 Beyond the language itself:

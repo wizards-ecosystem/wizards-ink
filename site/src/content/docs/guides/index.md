@@ -8,6 +8,8 @@ sidebar:
 Each guide covers one task you can complete with the current source build:
 
 - [Testing](./testing/): run test blocks, filter them, and get JSON results.
+- [Packages](./packages/): depend on a package from a directory registry, pin it, and rebuild
+  offline.
 - [Files and environment](./files-and-environment/): read files and program arguments
   with the authority the program declares.
 - [Structured concurrency](./structured-concurrency/): start tasks inside a scope and
@@ -17,4 +19,3 @@ Each guide covers one task you can complete with the current source build:
 - [Compiler queries for agents](./agents/): give a coding agent the compiler through
   `wzi serve` or `wzi mcp`.
 
-There is no package guide because Wizzy has no package system yet.

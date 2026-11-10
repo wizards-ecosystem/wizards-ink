@@ -23,11 +23,9 @@ my_project/
     └── geometry_test.wzi  // extra test modules (also runnable: any file's test blocks)
 ```
 
-A project has no manifest at this stage. The package system is M2 work
-([ROADMAP](../../ROADMAP.md#m2-authority-package-and-interop-vertical-slice)), and
-`wzi.toml` returns in the slice that ships its parser, strict schema validation, the
-consumers that read it, its tests, and its scaffold generation together. Until then
-nothing writes one and nothing reads one.
+A project may have a `wzi.toml` beside `src/`, which makes it a package that can depend on others
+([chapter 14](14-packages.md)). `wzi new` writes one. A project without it is a single package
+with no dependencies and loads as it always has.
 
 `src/` and `tests/` share one project-module namespace. Two `.wzi` files with the same
 filename stem are `duplicate-module`, including when one test file is loaded directly;
@@ -46,7 +44,8 @@ import geometry.Shape               // a pub type inside that module; binds Shap
 ```
 
 - The **standard library is always `std.`-namespaced** (`std.fs`, `std.http`, …); bare
-  names are project modules or (later) third-party packages. No ambiguity, no shadowing
+  names are modules of this package, and `import <dependency>.<module>` names a module of a
+  package `wzi.toml` declares ([chapter 14](14-packages.md#the-package-graph)). No ambiguity, no shadowing
   of std by dependencies.
 - An import binds one name: the one after `as` when it is written, and otherwise the
   last segment of its path

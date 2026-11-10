@@ -23,10 +23,11 @@ wzi test
 wzi run
 ```
 
-`wzi new` prints `created hello_wizzy/` and writes four files: `src/main.wzi`, which
-prints a greeting; `tests/main_test.wzi`, with one test block; and `AGENTS.md` and
-`CLAUDE.md`, which give a coding agent the project's workflow and authority rules. There
-is no manifest, because the package system is not built and nothing would read one.
+`wzi new` prints `created hello_wizzy/` and writes five files: `wzi.toml`, which
+names the package and its version; `src/main.wzi`, which prints a greeting;
+`tests/main_test.wzi`, with one test block; and `AGENTS.md` and `CLAUDE.md`, which give a
+coding agent the project's workflow and authority rules. The [packages guide](../../guides/packages/)
+shows what `wzi.toml` is for.
 
 Inside the project, every command finds the sources itself:
 

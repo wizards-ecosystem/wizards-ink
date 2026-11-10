@@ -66,7 +66,10 @@ fn admit(
                         .ok_or_else(|| control.overflow_error())?;
                 }
             }
-            ModuleImports::of(request, module, edges, index >= modules.len())
+            let owner = modules
+                .get(index)
+                .map_or("", |(name, _)| crate::package::owner_of(name));
+            ModuleImports::of(request, module, owner, edges, index >= modules.len())
         },
     )?;
     control.poll()
