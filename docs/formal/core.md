@@ -579,6 +579,21 @@ now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
 
+The shipped runtime's target driver answers a closed set of requests, and none of them
+reads the environment, a filesystem root or the wall clock
+([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)):
+
+```text
+stdout(text) | stderr(text)
+close(handle) | submit(ring-op) | complete | cancel(ticket)
+monotonic | spawn(image) | bootstrap
+```
+
+`submit` returns a ticket and `complete` reports at most one completion per call.
+`cancel` of a pending ticket removes it and reports it once as cancelled; a handle with a
+pending operation is not closed. A request the driver does not implement is refused by
+name, never answered with a default.
+
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed

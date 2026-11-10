@@ -95,7 +95,7 @@ userland work still starts only after the baseline above.
 
 | Boundary | Accepted home | Acceptance focus |
 | --- | --- | --- |
-| Host tooling and target runtime | M2 G-082 in [ROADMAP.md](../ROADMAP.md) | Distinct dependency budgets, one target driver for handles, ring I/O, monotonic time, console, spawn, and the bootstrap channel; preserve a `no_std` plus `alloc` runtime path |
+| Host tooling and target runtime | M2 G-082 in [ROADMAP.md](../ROADMAP.md) | Two drivers, two budgets ([ADR-0199](decisions/0199-two-drivers-two-budgets-one-deferred-output.md)): `scripts/os_handoff_gate.py` enforces the host-tooling and shipped-runtime dependency budgets, and `wizrt::TargetDriver` names handles, ring I/O, monotonic time, console, spawn, and the bootstrap channel; the `no_std` plus `alloc` runtime path stays. The core Wasm module and its run on an OS driver wait for a bound Bedrock revision and G-109 |
 | Systems data | M1 G-048 to G-050, [ADR-0134](decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | Sized and unsigned integers, `Byte`, value-semantic `Bytes`, explicit numeric conversions and overflow modes |
 | Authority | M2 G-070 to G-072, [authority design](design/authority.md) | Capabilities attenuate at operations; the target driver must not invent ambient environment or filesystem-root APIs |
 | Foreign boundaries | M2 G-077 to G-079, [ADR-0128](decisions/0128-there-are-two-foreign-boundaries.md) | Isolated Wasm components and generated, contract-checked native C-ABI bindings are separate boundaries |

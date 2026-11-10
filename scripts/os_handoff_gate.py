@@ -66,6 +66,27 @@ fn allocation_only_adapter_runs_the_compiler_fixture() {
     assert_eq!(target.stderr(), "");
 }
 """.replace("__FIXTURE__", f"../../{FIXTURE.removeprefix('crates/')}")
+HOST_TOOLING = frozenset({"cap-std", "libc", "rustix", "windows-sys", "wasmtime"})
+HOST_BUDGET = {
+    "wizc": HOST_TOOLING
+    | {"wizrt", "serde", "serde_json", "unicode-width", "cranelift"},
+    "wzi": HOST_TOOLING
+    | {"wizc", "clap", "serde", "serde_json", "getrandom", "same-file"},
+}
+TARGET_DRIVER_REQUESTS = frozenset(
+    {
+        "stdout",
+        "stderr",
+        "close",
+        "submit",
+        "complete",
+        "cancel",
+        "monotonic",
+        "spawn",
+        "bootstrap",
+    }
+)
+WINDOWS_JOB_SETTLE_SECONDS = 2.0
 WINDOWS_BOOTSTRAP = "--internal-windows-job-bootstrap"
 ARTIFACT_MAGIC = b"WIZART\0\0"
 ARTIFACT_MAJOR = 1
@@ -647,7 +668,9 @@ def run_controlled(
                 process, termination_grace_seconds, windows_job
             )
         else:
-            if windows_job is not None and windows_job.active_processes() != 0:
+            if windows_job is not None and not _wait_for_empty_windows_job(
+                windows_job, WINDOWS_JOB_SETTLE_SECONDS
+            ):
                 cleanup_required = True
                 forced_cleanup = _stop_process_tree(
                     process, termination_grace_seconds, windows_job
@@ -1018,6 +1041,39 @@ def _resolved_manifest_dependency(
         raise GateFailure(f"{table_name}.{alias} resolves to the wrong manifest path")
 
 
+def _verify_host_budget(source_root):
+    for crate, allowed in HOST_BUDGET.items():
+        manifest = source_root / "crates" / crate / "Cargo.toml"
+        if not manifest.is_file() or _is_link(manifest):
+            raise GateFailure(f"host-tooling manifest is missing or linked: {crate}")
+        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for location, table in _dependency_tables(document):
+            for alias, specification in table.items():
+                name = alias
+                if isinstance(specification, dict):
+                    name = specification.get("package", alias)
+                if name not in allowed:
+                    raise GateFailure(
+                        f"{crate} {location} depends on {name}, outside the host-tooling budget"
+                    )
+
+
+def _verify_target_driver_requests(code):
+    opening = re.search(r"^pub trait TargetDriver\s*\{", code, re.MULTILINE)
+    if opening is None:
+        raise GateFailure("wizrt does not declare TargetDriver")
+    depth = 1
+    index = opening.end()
+    while depth and index < len(code):
+        depth += {"{": 1, "}": -1}.get(code[index], 0)
+        index += 1
+    if depth:
+        raise GateFailure("wizrt TargetDriver is not closed")
+    requests = set(re.findall(r"\bfn\s+(\w+)", code[opening.end() : index]))
+    if requests != TARGET_DRIVER_REQUESTS:
+        raise GateFailure(f"wizrt TargetDriver names an unexpected request set: {sorted(requests)}")
+
+
 def _strict_json(data, label):
     def unique_object(pairs):
         result = {}
@@ -1150,6 +1206,38 @@ def _cargo_dependency_graph(source_root, document):
                 result.append((alias, package_id, kind["kind"], kind["target"]))
         return result
 
+    names_by_id = {
+        package.get("id"): package.get("name")
+        for package in packages
+        if isinstance(package, dict)
+    }
+
+    def closure(name):
+        seen = set()
+        pending = [package_ids[name]]
+        while pending:
+            node = node_by_id.get(pending.pop())
+            if node is None or not isinstance(node.get("deps"), list):
+                raise GateFailure(f"cargo metadata omitted a {name} dependency node")
+            for dependency in node["deps"]:
+                kinds = dependency.get("dep_kinds") if isinstance(dependency, dict) else None
+                package_id = dependency.get("pkg") if isinstance(dependency, dict) else None
+                if not isinstance(kinds, list) or not isinstance(package_id, str):
+                    raise GateFailure(f"cargo metadata contains a malformed {name} dependency")
+                if package_id not in seen and any(
+                    isinstance(kind, dict) and kind.get("kind") != "dev" for kind in kinds
+                ):
+                    seen.add(package_id)
+                    pending.append(package_id)
+        return {names_by_id.get(package_id) for package_id in seen}
+
+    for name in ("wizrt", "wizrun", "wizrt-target-witness"):
+        reached = sorted(HOST_TOOLING & closure(name))
+        if reached:
+            raise GateFailure(
+                f"{name} reaches host-tooling dependency {reached[0]} in the shipped-runtime closure"
+            )
+
     expected = {
         "wizrt": [],
         "wizrun": [("wizrt", package_ids["wizrt"], None, None)],
@@ -1202,7 +1290,10 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("wizrt is not declared no_std")
     if re.search(r"^extern crate alloc;\s*$", library_code, re.MULTILINE) is None:
         raise GateFailure("wizrt does not declare its alloc seam")
+    if re.search(r"^#!\[forbid\(unsafe_code\)\]\s*$", library_code, re.MULTILINE) is None:
+        raise GateFailure("wizrt does not forbid unsafe code")
     tokens = _runtime_tokens(library_source, library_code)
+    _verify_host_budget(source_root)
 
     runtime_manifest = tomllib.loads(manifest.read_text(encoding="utf-8"))
     runtime_package = runtime_manifest.get("package")
@@ -1222,10 +1313,18 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("wizrt has no runtime sources")
     for path in runtime_sources:
         source = path.read_text(encoding="utf-8")
-        if _is_link(path) or forbidden.search(_rust_without_comments(source)):
+        code = _rust_without_comments(source)
+        if _is_link(path) or forbidden.search(code):
             raise GateFailure(
                 f"wizrt source crosses the compiler or std boundary: {path.relative_to(source_root)}"
             )
+        if re.search(r"\bunsafe\b", code):
+            raise GateFailure(f"wizrt source contains unsafe code: {path.relative_to(source_root)}")
+
+    driver = source_root / "crates" / "wizrt" / "src" / "driver.rs"
+    if not driver.is_file() or _is_link(driver):
+        raise GateFailure("wizrt does not declare TargetDriver in driver.rs")
+    _verify_target_driver_requests(_rust_without_comments(driver.read_text(encoding="utf-8")))
 
     runner = tomllib.loads(runner_manifest.read_text(encoding="utf-8"))
     runner_package = runner.get("package")

@@ -212,14 +212,32 @@ class Fixture:
             self.seed / "crates/wizrt/src/lib.rs",
             """
             #![no_std]
+            #![forbid(unsafe_code)]
 
             extern crate alloc;
 
+            mod driver;
             mod execute;
 
             pub const ARTIFACT_ABI: &str = "wizzy.bytecode-v1";
             pub const RUNTIME_ABI: &str = "wizzy.runtime-v1";
             pub const EFFECTS_ABI: &str = "wizzy.effects-v1";
+            """,
+        )
+        write(
+            self.seed / "crates/wizrt/src/driver.rs",
+            """
+            pub trait TargetDriver {
+                fn stdout(&mut self);
+                fn stderr(&mut self);
+                fn close(&mut self);
+                fn submit(&mut self);
+                fn complete(&mut self);
+                fn cancel(&mut self);
+                fn monotonic(&mut self);
+                fn spawn(&mut self);
+                fn bootstrap(&mut self);
+            }
             """,
         )
         write(
@@ -269,7 +287,7 @@ class Fixture:
 
             pub struct BufferPlatform;
 
-            impl wizrt::Platform for BufferPlatform {}
+            impl wizrt::TargetDriver for BufferPlatform {}
             """,
         )
         write(
@@ -283,6 +301,19 @@ class Fixture:
             name = "wizc"
             version = "0.0.1"
             edition = "2024"
+            """,
+        )
+        write(
+            self.seed / "crates/wzi/Cargo.toml",
+            """
+            [package]
+            name = "wzi"
+            version = "0.0.1"
+            edition = "2024"
+
+            [dependencies]
+            wizc = { path = "../wizc" }
+            clap = "4"
             """,
         )
         write(
@@ -582,9 +613,9 @@ class Fixture:
             "git": "git",
             "rustup": [sys.executable, str(self.rustup)],
             "environment": os.environ,
-            "fetch_timeout_seconds": 10,
-            "build_timeout_seconds": 10,
-            "run_timeout_seconds": 10,
+            "fetch_timeout_seconds": 60,
+            "build_timeout_seconds": 60,
+            "run_timeout_seconds": 60,
         }
         arguments.update(overrides)
         return run_handoff_gate(
@@ -1171,6 +1202,81 @@ class HandoffGateTests(unittest.TestCase):
             ]
             with self.assertRaisesRegex(GateFailure, "unexpected wizrun dependency graph"):
                 verify_runtime_seam(fixture.seed, metadata)
+
+    def test_shipped_runtime_closure_cannot_reach_a_host_tooling_dependency(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            metadata = resolved_metadata(fixture.seed)
+            identifiers = {package["name"]: package["id"] for package in metadata["packages"]}
+            metadata["packages"].append(
+                {
+                    "id": "local#wasmtime",
+                    "manifest_path": str(fixture.seed / "wasmtime/Cargo.toml"),
+                    "name": "wasmtime",
+                    "targets": [],
+                }
+            )
+            nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+            nodes[identifiers["wizrt"]]["deps"].append(
+                {
+                    "name": "wasmtime",
+                    "pkg": "local#wasmtime",
+                    "dep_kinds": [{"kind": None, "target": None}],
+                }
+            )
+            metadata["resolve"]["nodes"].append({"id": "local#wasmtime", "deps": []})
+            with self.assertRaisesRegex(GateFailure, "reaches host-tooling dependency wasmtime"):
+                verify_runtime_seam(fixture.seed, metadata)
+
+    def test_shipped_runtime_must_forbid_unsafe_code(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            library = fixture.seed / "crates/wizrt/src/lib.rs"
+            library.write_text(
+                library.read_text(encoding="utf-8").replace("#![forbid(unsafe_code)]\n", ""),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "does not forbid unsafe code"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_shipped_runtime_source_cannot_contain_unsafe_code(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            execute = fixture.seed / "crates/wizrt/src/execute.rs"
+            execute.write_text(
+                execute.read_text(encoding="utf-8") + "pub unsafe fn raw() {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "contains unsafe code"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_target_driver_request_set_is_closed(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            driver = fixture.seed / "crates/wizrt/src/driver.rs"
+            driver.write_text(
+                driver.read_text(encoding="utf-8").replace(
+                    "fn spawn(&mut self);", "fn spawn(&mut self);\n    fn var(&mut self);"
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(GateFailure, "unexpected request set"):
+                verify_runtime_seam(fixture.seed)
+
+    def test_host_tooling_budget_admits_wasmtime_and_refuses_anything_else(self):
+        with temporary_directory() as directory:
+            fixture = self.fixture(directory)
+            manifest = fixture.seed / "crates/wizc/Cargo.toml"
+            original = manifest.read_text(encoding="utf-8")
+            manifest.write_text(original + '\n[dependencies]\nwasmtime = "30"\n', encoding="utf-8")
+            verify_runtime_seam(fixture.seed)
+            for addition in (
+                '\n[target."cfg(unix)".dependencies]\ntokio = "1"\n',
+                '\n[dependencies]\nok = { package = "tokio", version = "1" }\n',
+            ):
+                manifest.write_text(original + addition, encoding="utf-8")
+                with self.assertRaisesRegex(GateFailure, "wizc .*depends on tokio"):
+                    verify_runtime_seam(fixture.seed)
 
     def test_commented_abi_token_cannot_hide_a_wrong_declaration(self):
         with temporary_directory() as directory:

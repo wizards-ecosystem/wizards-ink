@@ -151,13 +151,15 @@ old boundary.
 
 `wizrt` is `no_std + alloc`; it depends only on `core` and `alloc`. It owns decoding,
 validation, the value/register machine, checked arithmetic, execution budgets, and the
-`Platform` trait. Default execution permits 10,000,000 instructions, 65,536 call frames,
-1,048,576 live registers, and 64 MiB of cumulative platform output. Output is charged
+`TargetDriver` trait, which names the target's whole request set (console, handles, ring
+I/O with cancel, monotonic time, spawn and the bootstrap channel) and no environment or
+filesystem-root request ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Default execution permits 10,000,000 instructions, 65,536 call frames,
+1,048,576 live registers, and 64 MiB of cumulative driver output. Output is charged
 before allocation or callback, so exceeding the limit cannot partially perform the next
 write. `run_with_limits` and `execute_with_limits` let a host choose stricter or larger
 explicit budgets. All runtime-owned growth uses fallible allocation. It contains no parser,
 checker, AST, compiler maps, paths, filesystem, clock, environment, process, or host stream
-implementation. A platform callback controls its own latency and must apply any additional
+implementation. A driver callback controls its own latency and must apply any additional
 target-specific deadline or backpressure policy.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends only

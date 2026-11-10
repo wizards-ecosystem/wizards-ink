@@ -10,7 +10,7 @@ struct Host {
     stderr: std::io::Stderr,
 }
 
-impl wizrt::Platform for Host {
+impl wizrt::TargetDriver for Host {
     type Error = std::io::Error;
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {

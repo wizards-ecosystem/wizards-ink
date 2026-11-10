@@ -9,7 +9,7 @@ const PORTABLE: &str = include_str!(
 #[derive(Default)]
 struct Capture(String);
 
-impl wizrt::Platform for Capture {
+impl wizrt::TargetDriver for Capture {
     type Error = core::convert::Infallible;
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {

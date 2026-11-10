@@ -16,7 +16,7 @@ struct Capture {
     stderr: String,
 }
 
-impl wizrt::Platform for Capture {
+impl wizrt::TargetDriver for Capture {
     type Error = core::convert::Infallible;
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {

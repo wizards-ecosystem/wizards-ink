@@ -555,7 +555,7 @@ value to that declaration.
 | Command | Does |
 | --- | --- |
 | `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
-| `wzi build --wasm` | Component Model module. Planned, not built. |
+| `wzi build --wasm` | Core WebAssembly module whose imports are exactly the `TargetDriver` requests ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Format decided, not built: there is no code generator before G-109 and no Bedrock revision is bound (2026-11-09). |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
 | `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
