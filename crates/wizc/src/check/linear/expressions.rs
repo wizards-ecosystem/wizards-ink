@@ -317,6 +317,9 @@ impl<'budget> Walk<'budget> {
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
             .slots;
         self.move_closure_captures(expr, captures, base, spawned, span)?;
+        if spawned {
+            self.refuse_bare_capabilities(body)?;
+        }
         let outer = self.enter_closure_state(expr, base, body, spawned)?;
         self.open_block()?;
         for param in params {

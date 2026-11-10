@@ -3,7 +3,7 @@ use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin as B;
 use crate::check::world::materialize::{WorldProducer, leaf, map, signature, tuple, unary, vector};
 
-use super::{bytes, checked, collections, numeric, runtime, strings};
+use super::{bytes, capabilities, checked, collections, numeric, runtime, strings};
 
 pub(super) fn builtins<M: WorldProducer>(
     meter: &M,
@@ -17,6 +17,7 @@ pub(super) fn builtins<M: WorldProducer>(
     strings::append(meter, &mut signatures, capacity)?;
     bytes::append(meter, &mut signatures, capacity)?;
     runtime::append(meter, &mut signatures, capacity)?;
+    capabilities::append(meter, &mut signatures, capacity)?;
     meter.poll()?;
     Ok(signatures)
 }

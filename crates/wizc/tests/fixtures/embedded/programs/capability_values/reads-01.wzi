@@ -1,0 +1,18 @@
+import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    match fs.read_only(caps, "/data") {
+        Ok(dir) => match dir.open_read("metrics.csv") {
+            Ok(file) => {
+                var reader = file
+                match fs.read(&reader, 3) {
+                    Ok(bytes) => print("read {bytes.len()}")
+                    Err(_) => print("read failed")
+                }
+                close(reader)
+            }
+            Err(_) => print("open failed")
+        }
+        Err(_) => print("dir failed")
+    }
+}

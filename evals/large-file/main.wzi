@@ -1,0 +1,58 @@
+// A file of any size goes through in fixed chunks: every byte is shifted by 13 (mod 256),
+// written to `output.bin`, and folded into an FNV-1a checksum, while memory holds one chunk.
+//
+//   wzi run evals/large-file/main.wzi --allow fs --allow io --allow env -- <directory>
+//
+// <directory> holds `input.bin`; `output.bin` is created beside it.
+
+import std.env
+import std.fs
+import std.num
+
+let chunk_size = 65536
+
+fn shifted(chunk: Bytes) -> Bytes {
+    var out = Bytes()
+    for byte in chunk {
+        out.push(num.wrapping_add(byte, 13))
+    }
+    out
+}
+
+fn fold(hash: Uint32, chunk: Bytes) -> Uint32 {
+    var next = hash
+    for byte in chunk {
+        next = num.wrapping_mul(next ^ Uint32(byte), 0x0100_0193)
+    }
+    next
+}
+
+fn transform(dir: fs.Dir) -> Result<(), fs.Error> uses fs, io {
+    var input = try fs.open_read(dir, "input.bin")
+    var output = try fs.create_new(dir, "output.bin")
+    var total = 0
+    var hash: Uint32 = 0x811c_9dc5
+    var chunk = try fs.read(&input, chunk_size)
+    while chunk.len() > 0 {
+        let moved = shifted(chunk)
+        hash = fold(hash, moved)
+        var at = 0
+        while at < moved.len() {
+            let wrote = try fs.write(&output, moved[at..moved.len()])
+            at += wrote
+        }
+        total += moved.len()
+        chunk = try fs.read(&input, chunk_size)
+    }
+    try fs.sync(&output)
+    close(input)
+    close(output)
+    print("{total} bytes, fnv1a {hash}")
+    Ok(())
+}
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses env, fs, io {
+    let args = env.args()
+    let dir = try fs.read_write(caps, args[1])
+    transform(dir)
+}

@@ -1,6 +1,9 @@
 //! The prelude and `std` primitives, shared by every backend through [`Host`].
 
 mod bytes;
+mod capabilities;
+
+pub use capabilities::Revocations;
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -27,6 +30,8 @@ pub trait Host {
     fn world(&self) -> &World;
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
+    fn revocations(&mut self) -> &mut Revocations;
+    fn root(&self) -> Value;
 }
 
 #[derive(Debug)]
@@ -804,14 +809,7 @@ impl dyn Host + '_ {
             B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
-            B::RandomFloat => {
-                // 53 bits of mantissa, the widest draw that stays exact in f64.
-                let bits = self.driver().entropy() >> 11;
-                plain(Value::Float(
-                    checked_float(bits as f64 / (1u64 << 53) as f64)
-                        .expect("random.float constructs a value in [0, 1)"),
-                ))
-            }
+            B::RandomFloat => plain(self.random_unit()),
             B::IoReadLine => match self.driver().read_line() {
                 Ok(None) => plain(self.none_value()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
@@ -825,6 +823,7 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             B::Exit => self.exit(args, module, span),
+            B::Cap(op) => self.capability_builtin(op, args, module, span),
         }
     }
 
@@ -1060,8 +1059,10 @@ impl dyn Host + '_ {
     }
 
     fn random_int(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
-        let low = args.int(0);
-        let high = args.int(1);
+        self.random_between(args.int(0), args.int(1), module, span)
+    }
+
+    fn random_between(&mut self, low: i64, high: i64, module: ModuleId, span: Span) -> RawOutcome {
         if low > high {
             return Err(self.panic_at(
                 module,
@@ -1072,6 +1073,15 @@ impl dyn Host + '_ {
         let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
         let draw = u128::from(self.driver().entropy()) % range_width;
         Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
+    }
+
+    fn random_unit(&mut self) -> Value {
+        // 53 bits of mantissa, the widest draw that stays exact in f64.
+        let bits = self.driver().entropy() >> 11;
+        Value::Float(
+            checked_float(bits as f64 / (1u64 << 53) as f64)
+                .expect("random.float constructs a value in [0, 1)"),
+        )
     }
 
     fn none_value(&self) -> Value {

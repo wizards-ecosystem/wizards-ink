@@ -1,3 +1,4 @@
+use crate::authority::{Allowance, Launch};
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome, TestRun, render_panic};
 
@@ -51,6 +52,17 @@ pub fn run_tests_with_profile(
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
+    run_tests_launched(checked, units, seed, filter, profile, &Allowance::default())
+}
+
+pub fn run_tests_launched(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    seed: u64,
+    filter: Option<&str>,
+    profile: crate::execution::ExecutionProfile,
+    allowance: &Allowance,
+) -> Result<TestOutcome, crate::interp::ExecutionError> {
     let program = compile(checked, units)?;
     let mut tests = Vec::new();
     for index in crate::interp::selected(checked, filter) {
@@ -60,8 +72,11 @@ pub fn run_tests_with_profile(
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
         let prepared = {
-            Vm::new_with_profile(&program, checked, &mut driver, profile)
-                .map(|mut vm| vm.call_test(index).err().map(|failure| *failure))
+            Vm::new_with_profile(&program, checked, &mut driver, profile).map(|mut vm| {
+                vm.call_test_launched(index, &Launch::for_test(checked, index, allowance))
+                    .err()
+                    .map(|failure| *failure)
+            })
         };
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
@@ -78,6 +93,26 @@ pub fn run_tests_observed(
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
+) -> Result<ObservedTestOutcome, String> {
+    run_tests_observed_launched(
+        checked,
+        units,
+        seed,
+        filter,
+        profile,
+        matrix,
+        &Allowance::default(),
+    )
+}
+
+pub fn run_tests_observed_launched(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    seed: u64,
+    filter: Option<&str>,
+    profile: crate::execution::ExecutionProfile,
+    matrix: Option<(&SimulationWorld, MatrixOptions)>,
+    allowance: &Allowance,
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
@@ -97,7 +132,10 @@ pub fn run_tests_observed(
             let mut vm = Vm::new_with_profile(&program, checked, &mut driver, profile)
                 .map_err(|error| error.to_string())?;
             vm.enable_coverage()?;
-            let failure = vm.call_test(index).err().map(|failure| *failure);
+            let failure = vm
+                .call_test_launched(index, &Launch::for_test(checked, index, allowance))
+                .err()
+                .map(|failure| *failure);
             (
                 failure,
                 vm.take_coverage(units)

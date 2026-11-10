@@ -1,0 +1,620 @@
+use std::collections::BTreeSet;
+
+use crate::check::types::{ModuleId, StructId};
+use crate::check::world::{
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
+};
+use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
+use crate::span::Span;
+
+use super::{BuiltinArgs, Host, RawOutcome};
+
+const READ: i64 = 1;
+const WRITE: i64 = 2;
+
+#[derive(Default, Debug)]
+pub struct Revocations {
+    next: i64,
+    revoked: BTreeSet<i64>,
+}
+
+impl Revocations {
+    fn issue(&mut self) -> i64 {
+        self.next += 1;
+        self.next
+    }
+
+    fn revoke(&mut self, id: i64) -> bool {
+        self.revoked.insert(id)
+    }
+
+    fn revoked(&self, chain: &[Value]) -> bool {
+        chain.iter().any(|id| match id {
+            Value::Int(id) => self.revoked.contains(id),
+            _ => false,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Enforcer {
+    HostEnforcement,
+    Unsupported,
+}
+
+struct Denial {
+    operation: String,
+    required: String,
+    granted: String,
+    enforcer: Enforcer,
+}
+
+fn field(value: &Value, index: usize) -> &Value {
+    let Value::Struct { fields, .. } = value else {
+        unreachable!("a checked capability argument")
+    };
+    &fields[index]
+}
+
+fn int(value: &Value) -> i64 {
+    let Value::Int(value) = value else {
+        unreachable!("a capability field that holds an Int")
+    };
+    *value
+}
+
+fn items(value: &Value) -> &[Value] {
+    let Value::List(items) = value else {
+        unreachable!("a capability field that holds a List")
+    };
+    items.as_slice()
+}
+
+fn text(value: &Value) -> &str {
+    let Value::Str(text) = value else {
+        unreachable!("a checked String")
+    };
+    text.as_ref()
+}
+
+fn structure(id: StructId, fields: Vec<Value>) -> Value {
+    Value::Struct {
+        id,
+        fields: Heap::new(fields),
+    }
+}
+
+fn rights_text(rights: i64) -> String {
+    match (rights & READ != 0, rights & WRITE != 0) {
+        (true, true) => "fs.read, fs.write",
+        (true, false) => "fs.read",
+        (false, true) => "fs.write",
+        (false, false) => "nothing",
+    }
+    .to_string()
+}
+
+impl dyn Host + '_ {
+    #[expect(clippy::too_many_lines, reason = "one arm per capability operation")]
+    pub(super) fn capability_builtin(
+        &mut self,
+        op: CapOp,
+        args: &mut BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        use CapOp as C;
+        let plain = |value: Value| Ok((value, None));
+        match op {
+            C::OpenDir { write } => plain(self.open_dir(write, args)),
+            C::ReadText
+            | C::ReadBytes
+            | C::WriteText
+            | C::WriteBytes
+            | C::Exists
+            | C::ListDir
+            | C::Stat
+            | C::MkdirAll
+            | C::RemoveFile
+            | C::RemoveDirAll
+            | C::RenameReplace
+            | C::OpenRead
+            | C::OpenWrite
+            | C::OpenAppend
+            | C::CreateNew
+            | C::CreatePrivate => plain(self.directory_operation(op, args)),
+            C::FileRead | C::FileWrite | C::FileSync | C::TryLock => {
+                if matches!(op, C::FileRead) && args.int(1) < 0 {
+                    return Err(self.panic_at(module, span, "fs.read needs max >= 0"));
+                }
+                let reply = self.file_operation(op, args);
+                Ok((reply, Some(args.swap_remove(0))))
+            }
+            C::FileRelease => {
+                let handle = int(field(&args[0], 0));
+                let _ = self.driver().fs(FsRequest::Close {
+                    handle: handle as u64,
+                });
+                plain(Value::unit())
+            }
+            C::EnvVars => plain(Self::env_vars(args)),
+            C::EnvOnly => plain(Self::env_only(args)),
+            C::EnvGet => {
+                let name = args.text(1);
+                let value = if visible(&args[0], name.as_ref()) {
+                    self.driver().env_var(name.as_ref())
+                } else {
+                    None
+                };
+                plain(self.option_value(value.map(Value::str)))
+            }
+            C::EnvNames => {
+                let names = self.driver().env_names().map_err(|error| {
+                    self.panic_at(module, span, format!("environment listing failed: {error}"))
+                })?;
+                let shown = names.into_iter().filter(|name| visible(&args[0], name));
+                plain(Value::List(WzList::new(shown.map(Value::str).collect())))
+            }
+            C::TimeClock => plain(structure(CLOCK, Vec::new())),
+            C::TimeNow => plain(Value::Int(self.driver().now_ms())),
+            C::TimeSleep => {
+                let millis = args.int(1);
+                if millis < 0 {
+                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
+                }
+                self.driver().sleep_ms(millis as u64);
+                plain(Value::unit())
+            }
+            C::RandomSource => plain(structure(SOURCE, Vec::new())),
+            C::RandomInt => self.random_between(args.int(1), args.int(2), module, span),
+            C::RandomFloat => plain(self.random_unit()),
+            C::IoConsole => plain(structure(CONSOLE, Vec::new())),
+            C::IoPrint => {
+                let line = format!("{}\n", args.text(1));
+                self.driver().stdout(&line).map_err(|error| {
+                    self.panic_at(module, span, format!("stdout failed: {error}"))
+                })?;
+                plain(Value::unit())
+            }
+            C::IoEprint => {
+                let text = args.text(1);
+                self.driver().stderr(text).map_err(|error| {
+                    self.panic_at(module, span, format!("stderr failed: {error}"))
+                })?;
+                plain(Value::unit())
+            }
+            C::IoReadLine => match self.driver().read_line() {
+                Ok(None) => plain(self.none_value()),
+                Ok(Some(line)) => plain(self.some_value(Value::str(line))),
+                Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
+            },
+            C::Delegate => plain(structure(DELEGATED, vec![args.swap_remove(0)])),
+            C::Receive => plain(field(&args[0], 0).clone()),
+            C::Revocable => {
+                let id = self.revocations().issue();
+                let Value::Struct { id: kind, fields } = &args[0] else {
+                    unreachable!("a checked directory argument")
+                };
+                let mut chain = items(&fields[2]).to_vec();
+                chain.push(Value::Int(id));
+                let narrowed = structure(
+                    *kind,
+                    vec![
+                        fields[0].clone(),
+                        fields[1].clone(),
+                        Value::List(WzList::new(chain)),
+                    ],
+                );
+                let revoker = structure(REVOKER, vec![Value::Int(id)]);
+                plain(Value::Tuple(Heap::new(vec![narrowed, revoker])))
+            }
+            C::TestRoot => plain(self.root()),
+            C::Revoke => {
+                let id = int(field(&args[0], 0));
+                if self.revocations().revoke(id) {
+                    self.driver().revoked(id);
+                }
+                plain(Value::unit())
+            }
+        }
+    }
+
+    fn enforcer(enforcer: Enforcer) -> Value {
+        Value::Enum {
+            id: ENFORCER,
+            variant: match enforcer {
+                Enforcer::HostEnforcement => 1,
+                Enforcer::Unsupported => 4,
+            },
+            payload: Heap::new(Vec::new()),
+        }
+    }
+
+    fn denied(&self, denial: Denial) -> Value {
+        let denial = structure(
+            DENIAL,
+            vec![
+                Value::str(denial.operation),
+                Value::str(denial.required),
+                Value::str(denial.granted),
+                Self::enforcer(denial.enforcer),
+            ],
+        );
+        self.err_value(Value::Enum {
+            id: self.world().fs_error,
+            variant: 3,
+            payload: Heap::new(vec![denial]),
+        })
+    }
+
+    fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
+        let rights = int(field(held, 1));
+        let chain = items(field(held, 2));
+        let (required, granted) = if self.revocations().revoked(chain) {
+            (rights_text(needs), "nothing: it was revoked".to_string())
+        } else if rights & needs == needs {
+            return Ok(());
+        } else {
+            (rights_text(needs & !rights), rights_text(rights))
+        };
+        Err(self.denied(Denial {
+            operation: operation.to_string(),
+            required,
+            granted,
+            enforcer: Enforcer::HostEnforcement,
+        }))
+    }
+
+    fn beneath(&self, operation: &str, path: &str) -> Result<(), Value> {
+        if files::lexically_beneath(path) {
+            return Ok(());
+        }
+        Err(self.denied(Denial {
+            operation: operation.to_string(),
+            required: format!("{path:?}"),
+            granted: "the directory and what lies beneath it".to_string(),
+            enforcer: Enforcer::HostEnforcement,
+        }))
+    }
+
+    fn failed(&self, operation: &str, path: &str, failure: FsFailure) -> Value {
+        match failure {
+            FsFailure::Io(error) => self.err_value(self.fs_error(&error, path)),
+            FsFailure::Escape(_) => self.denied(Denial {
+                operation: operation.to_string(),
+                required: format!("{path:?}"),
+                granted: "the directory and what lies beneath it".to_string(),
+                enforcer: Enforcer::HostEnforcement,
+            }),
+            FsFailure::Unsupported(what) => self.denied(Denial {
+                operation: operation.to_string(),
+                required: what.to_string(),
+                granted: "a host that cannot give it".to_string(),
+                enforcer: Enforcer::Unsupported,
+            }),
+        }
+    }
+
+    fn open_dir(&mut self, write: bool, args: &BuiltinArgs) -> Value {
+        let operation = if write {
+            "fs.read_write"
+        } else {
+            "fs.read_only"
+        };
+        let path = args.text(1).to_string();
+        let wanted = if write { WRITE } else { READ };
+        let Value::Struct { id, .. } = &args[0] else {
+            unreachable!("a checked capability argument")
+        };
+        let (parent, bounds, rights, chain) = if *id == DIR {
+            let held = &args[0];
+            if let Err(denial) = self.admit(operation, held, wanted) {
+                return denial;
+            }
+            if let Err(denial) = self.beneath(operation, &path) {
+                return denial;
+            }
+            let rights = wanted | (int(field(held, 1)) & READ);
+            (
+                Some(int(field(held, 0)) as u64),
+                Vec::new(),
+                rights,
+                field(held, 2).clone(),
+            )
+        } else {
+            let granted: Vec<&str> = items(field(&args[0], 0)).iter().map(text).collect();
+            let effect = if write { "fs.write" } else { "fs.read" };
+            if !granted.contains(&effect) {
+                let held = ["fs.read", "fs.write"]
+                    .into_iter()
+                    .filter(|effect| granted.contains(effect))
+                    .collect::<Vec<_>>();
+                return self.denied(Denial {
+                    operation: operation.to_string(),
+                    required: effect.to_string(),
+                    granted: if held.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        held.join(", ")
+                    },
+                    enforcer: Enforcer::HostEnforcement,
+                });
+            }
+            let rights = wanted
+                | if granted.contains(&"fs.read") {
+                    READ
+                } else {
+                    0
+                };
+            let bound = |effect: &str| -> Vec<String> {
+                items(field(&args[0], 1))
+                    .iter()
+                    .filter_map(|entry| {
+                        let Value::Tuple(pair) = entry else {
+                            return None;
+                        };
+                        (text(&pair[0]) == effect).then(|| text(&pair[1]).to_string())
+                    })
+                    .collect()
+            };
+            let mut bounds = bound(effect);
+            if write {
+                let reads = bound("fs.read");
+                if !bounds.is_empty() && !reads.is_empty() && bounds != reads {
+                    return self.denied(Denial {
+                        operation: operation.to_string(),
+                        required: "fs.read and fs.write within one directory".to_string(),
+                        granted: format!("fs.read within {reads:?}, fs.write within {bounds:?}"),
+                        enforcer: Enforcer::HostEnforcement,
+                    });
+                }
+                if bounds.is_empty() {
+                    bounds = reads;
+                }
+            }
+            (None, bounds, rights, Value::List(WzList::new(Vec::new())))
+        };
+        let request = FsRequest::OpenDir {
+            parent,
+            path: path.clone(),
+            bounds,
+        };
+        match self.driver().fs(request) {
+            Ok(FsReply::Handle(handle)) => self.ok_value(structure(
+                DIR,
+                vec![Value::Int(handle as i64), Value::Int(rights), chain],
+            )),
+            Ok(_) => unreachable!("opening a directory answers a handle"),
+            Err(failure) => self.failed(operation, &path, failure),
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm per directory operation")]
+    fn directory_operation(&mut self, op: CapOp, args: &BuiltinArgs) -> Value {
+        use CapOp as C;
+        let (operation, needs) = match op {
+            C::ReadText => ("fs.read_text", READ),
+            C::ReadBytes => ("fs.read_bytes", READ),
+            C::Exists => ("fs.exists", READ),
+            C::ListDir => ("fs.list_dir", READ),
+            C::Stat => ("fs.stat", READ),
+            C::OpenRead => ("fs.open_read", READ),
+            C::WriteText => ("fs.write_text", WRITE),
+            C::WriteBytes => ("fs.write_bytes", WRITE),
+            C::MkdirAll => ("fs.mkdir_all", WRITE),
+            C::RemoveFile => ("fs.remove_file", WRITE),
+            C::RemoveDirAll => ("fs.remove_dir_all", WRITE),
+            C::RenameReplace => ("fs.rename_replace", WRITE),
+            C::OpenWrite => ("fs.open_write", WRITE),
+            C::OpenAppend => ("fs.open_append", WRITE),
+            C::CreateNew => ("fs.create_new", WRITE),
+            C::CreatePrivate => ("fs.create_private", WRITE),
+            _ => unreachable!("a directory operation"),
+        };
+        let held = &args[0];
+        if let Err(denial) = self.admit(operation, held, needs) {
+            return denial;
+        }
+        let path = args.text(1).to_string();
+        let mut paths = vec![path.as_str()];
+        if matches!(op, C::RenameReplace) {
+            paths.push(args.text(2));
+        }
+        for path in paths {
+            if let Err(denial) = self.beneath(operation, path) {
+                return denial;
+            }
+        }
+        let dir = int(field(held, 0)) as u64;
+        let request = match op {
+            C::ReadText | C::ReadBytes => FsRequest::ReadFile {
+                dir,
+                path: path.clone(),
+            },
+            C::WriteText => FsRequest::WriteFile {
+                dir,
+                path: path.clone(),
+                bytes: args.text(2).as_bytes().to_vec(),
+            },
+            C::WriteBytes => FsRequest::WriteFile {
+                dir,
+                path: path.clone(),
+                bytes: args.bytes(2).as_slice().to_vec(),
+            },
+            C::ListDir => FsRequest::ListDir {
+                dir,
+                path: path.clone(),
+            },
+            C::Exists | C::Stat => FsRequest::Stat {
+                dir,
+                path: path.clone(),
+            },
+            C::MkdirAll => FsRequest::Mkdir {
+                dir,
+                path: path.clone(),
+            },
+            C::RemoveFile | C::RemoveDirAll => FsRequest::Remove {
+                dir,
+                path: path.clone(),
+                all: matches!(op, C::RemoveDirAll),
+            },
+            C::RenameReplace => FsRequest::Rename {
+                dir,
+                from: path.clone(),
+                to: args.text(2).to_string(),
+            },
+            C::OpenRead => open(dir, &path, OpenMode::Read),
+            C::OpenWrite => open(dir, &path, OpenMode::Truncate),
+            C::OpenAppend => open(dir, &path, OpenMode::Append),
+            C::CreateNew => open(dir, &path, OpenMode::CreateNew),
+            C::CreatePrivate => FsRequest::CreatePrivate {
+                dir,
+                path: path.clone(),
+            },
+            _ => unreachable!("a directory operation"),
+        };
+        let reply = match self.driver().fs(request) {
+            Ok(reply) => reply,
+            Err(FsFailure::Io(error))
+                if matches!(op, C::Exists) && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return self.ok_value(Value::Bool(false));
+            }
+            Err(failure) => return self.failed(operation, &path, failure),
+        };
+        match (op, reply) {
+            (C::ReadText, FsReply::Bytes(bytes)) => match String::from_utf8(bytes) {
+                Ok(text) => self.ok_value(Value::str(text)),
+                Err(_) => self.err_value(self.fs_error(
+                    &std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    ),
+                    &path,
+                )),
+            },
+            (C::ReadBytes, FsReply::Bytes(bytes)) => {
+                self.ok_value(Value::Bytes(WzBytes::new(bytes)))
+            }
+            (C::ListDir, FsReply::Names(names)) => self.ok_value(Value::List(WzList::new(
+                names.into_iter().map(Value::str).collect(),
+            ))),
+            (C::Exists, _) => self.ok_value(Value::Bool(true)),
+            (C::Stat, FsReply::Metadata(found)) => self.ok_value(structure(
+                METADATA,
+                vec![
+                    Value::Bool(found.is_dir),
+                    Value::Int(found.size as i64),
+                    Value::Int(found.modified_ms),
+                    Value::str(found.identity),
+                ],
+            )),
+            (
+                C::OpenRead | C::OpenWrite | C::OpenAppend | C::CreateNew | C::CreatePrivate,
+                FsReply::Handle(handle),
+            ) => {
+                let rights = if matches!(op, C::OpenRead) {
+                    READ
+                } else {
+                    WRITE
+                };
+                self.ok_value(structure(
+                    FILE,
+                    vec![
+                        Value::Int(handle as i64),
+                        Value::Int(rights),
+                        field(held, 2).clone(),
+                    ],
+                ))
+            }
+            (_, FsReply::Done) => self.ok_value(Value::unit()),
+            _ => unreachable!("a request answers its own reply"),
+        }
+    }
+
+    fn file_operation(&mut self, op: CapOp, args: &BuiltinArgs) -> Value {
+        use CapOp as C;
+        let (operation, needs) = match op {
+            C::FileRead => ("fs.read", READ),
+            C::FileWrite => ("fs.write", WRITE),
+            C::FileSync => ("fs.sync", WRITE),
+            _ => ("fs.try_claim_exclusive", 0),
+        };
+        let held = &args[0];
+        if let Err(denial) = self.admit(operation, held, needs) {
+            return denial;
+        }
+        let file = int(field(held, 0)) as u64;
+        let request = match op {
+            C::FileRead => FsRequest::Read {
+                file,
+                max: args.int(1) as u64,
+            },
+            C::FileWrite => FsRequest::Write {
+                file,
+                bytes: args.bytes(1).as_slice().to_vec(),
+            },
+            C::FileSync => FsRequest::Sync { file },
+            _ => FsRequest::Lock { file },
+        };
+        match self.driver().fs(request) {
+            Ok(FsReply::Bytes(bytes)) => self.ok_value(Value::Bytes(WzBytes::new(bytes))),
+            Ok(FsReply::Count(count)) => self.ok_value(Value::Int(count as i64)),
+            Ok(FsReply::Flag(flag)) => self.ok_value(Value::Bool(flag)),
+            Ok(_) => self.ok_value(Value::unit()),
+            Err(failure) => self.failed(operation, "", failure),
+        }
+    }
+
+    fn env_vars(args: &BuiltinArgs) -> Value {
+        let granted = items(field(&args[0], 0)).iter().any(|e| text(e) == "env");
+        let names: Vec<Value> = items(field(&args[0], 1))
+            .iter()
+            .filter_map(|entry| {
+                let Value::Tuple(pair) = entry else {
+                    return None;
+                };
+                (text(&pair[0]) == "env").then(|| text(&pair[1]).to_string())
+            })
+            .flat_map(|list| list.split(',').map(Value::str).collect::<Vec<_>>())
+            .collect();
+        let restricted = !granted || !names.is_empty();
+        structure(
+            VARS,
+            vec![Value::List(WzList::new(names)), Value::Bool(restricted)],
+        )
+    }
+
+    fn env_only(args: &BuiltinArgs) -> Value {
+        let vars = &args[0];
+        let wanted = items(&args[1]);
+        let kept = wanted
+            .iter()
+            .filter(|name| visible(vars, text(name)))
+            .cloned()
+            .collect();
+        structure(
+            VARS,
+            vec![Value::List(WzList::new(kept)), Value::Bool(true)],
+        )
+    }
+}
+
+fn visible(vars: &Value, name: &str) -> bool {
+    let Value::Bool(restricted) = field(vars, 1) else {
+        unreachable!("a checked env.Vars")
+    };
+    !restricted
+        || items(field(vars, 0))
+            .iter()
+            .any(|allowed| text(allowed) == name)
+}
+
+fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {
+    FsRequest::Open {
+        dir,
+        path: path.to_string(),
+        mode,
+    }
+}

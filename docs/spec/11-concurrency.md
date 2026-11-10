@@ -205,7 +205,8 @@ let ch: Channel<Int> = channel(capacity)
 `channel(n)` makes a channel that buffers `n` messages. The type argument comes from
 context, which is why the annotation above is written. Its payload must satisfy `Transfer`:
 a channel cannot own a function, task, channel, or capability, or a value containing one,
-and a resource it carries moves through it.
+and a resource it carries moves through it. A capability crosses only inside `Delegated<C>`
+(`spawn work(delegate(dir))`): a bare capability named in a `spawn` is `capability-crossing`.
 
 | Operation | Meaning |
 | --- | --- |

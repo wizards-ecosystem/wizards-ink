@@ -20,8 +20,10 @@ Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 
 The compiler builds nominal capture summaries, whole-effect launch checks, capability
 reporting, opaque representation boundaries, the unified production/simulation/replay
-driver, and the **root capability handed to `main`**. Attenuating that root, scoped grants,
-and capability-taking standard-library operations are unbuilt M2 work.
+driver, and the **root capability handed to `main`**, narrowed by the module functions that
+own `fs.Dir`, `env.Vars`, `time.Clock`, `random.Source` and `io.Console`, with scoped
+grants for `fs` and `env`. Narrowing `net` and `process`, and the audit report, are unbuilt
+M2 work.
 
 The [capability-runtime threat model](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-threat-model-2026-10-07.md)
 and [paired fixture contracts](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-adversarial-fixtures-2026-10-07.md)
@@ -55,17 +57,16 @@ What it stands for is fixed by
 [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) and
 stated in [spec/09](../spec/09-modules.md).
 
-Everything below in this section, from attenuation to narrowing to a target to
-capability-taking primitives, is the design the root exists for and is **not built**.
-`fn main()` remains valid and unchanged, and every program in the accepted corpus today
-uses ambient authority. In the design, effectful stdlib primitives require a capability
-value. This sketch does not run today, and `net` is not yet a declared effect:
+Narrowing is built for `fs`, `env`, `time`, `random` and `io`; `net` and `process` are not yet
+declared effects. `fn main()` remains valid and unchanged, and the ambient forms
+(`fs.read_text(path)`) stay the convenience mode. A capability-taking primitive takes the
+narrowed value
+([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)):
 
-```wzi
-fn main(caps: Caps) uses io, fs.read, net {
+```wzi no-parse
+fn main(caps: Caps) uses io, fs.read {
     // caps is the root capability, injected by the runtime, the ONLY source of authority
-    let data_dir = caps.fs.read_only("./data")     // attenuate: narrower authority
-    let api = caps.net.host("api.example.com")     // this host only
+    let data_dir = fs.read_only(caps, "./data").unwrap()    // attenuate: narrower authority
 
     run_plugin(plugin, data_dir)    // the plugin can read ./data and do NOTHING else:
                                     // no other authority value exists in its world
@@ -120,9 +121,9 @@ halves of it, and the check happens *before* `main` runs. Nothing the entry can 
 outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
 turns one into authority the check did not see, so refusing to start covers everything the
 run could do at effect granularity. This is not an OS sandbox. A scoped grant
-(`--allow net:api.example.com`) is **refused with a message** rather than silently widened,
-because narrowing an effect to one target is an attenuation operation, and those do not
-exist yet.
+(`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has
+no target form yet (`net` is not a declared effect) is **refused with a message** rather
+than silently widened.
 
 The same two flags gate `wzi test` and `wzi repl`. A test run starts only when the ground
 effects of the selected test blocks are inside the grant, checked before any test runs; a
@@ -134,16 +135,19 @@ A flag is a filter, never a shape: `--allow fs` on a program that reads grants `
 and leaves no `fs` for a later `fs.write` to be derived from, and running with no flags is
 a launch like any other rather than an absent one.
 
-The design for the scoped grant, once attenuation exists: `wzi run --allow net:H` ≡
-wrapping `main` with `caps.with(net: caps.net.host(H))`. One attenuation semantics, one
-scope syntax, one error shape ("the capability you hold does not include X"), two entry
-points. It adds nothing to the language. `caps.with` and `caps.net.host` do not exist, which is
-why the scoped grant is refused rather than honored.
+A scoped grant is `--allow fs.read:./data` (or `fs.write:`, `fs:`, `env:NAME[,NAME]`); an
+effect with nothing to narrow (`io`, `time`, `random`, `proc`, `secrets`) takes no target and
+a target on one is refused. The launch stores the bound as text on the root entry and
+touches no host state; `fs.read_only(caps, path)` is `Denied` for a path outside the bound,
+and the first narrowing opens the bound once and the requested path through it. One
+attenuation semantics, one scope syntax, one error shape ("the capability you hold does not
+include X; it holds Y"), two entry points. `caps.with` and `caps.fs.read_only` left the
+design ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)).
 
 **The path a narrowed grant takes, and what enforces each step.** The guarantee M2 is
 built for runs from the entry grant to the primitive, and each step has a different
 enforcer: the root the launch materializes (ADR-0123: the compiler's ground-effect check
-and the host's preflight); attenuation and explicit delegation (`caps.fs.read_only`, and
+and the host's preflight); attenuation and explicit delegation (`fs.read_only(caps, path)`, `delegate`, and
 delegation visible where authority is audited under
 [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md); a language
 check); a stored abstraction such as a callback that captures the narrowed value (the
@@ -207,8 +211,8 @@ bound, preserving nominal owners, capture facts and uncertainty. Its fixed-impor
 fixed-header comparison is not an installed-package manifest diff or an approval for
 an upgrade. Those package boundaries still require the system described below.
 
-Scoped capability attenuation remains future: the root value exists, but nothing
-narrows it yet, so there is no observed attenuation for a manifest to record. Installed
+Observed attenuation is recorded by the audit report, which is a later task: the manifest
+reads effects, not the narrowing a run performed. Installed
 package manifests are designed to consume this analysis and the package initialization
 effects. Their derivation rule is recorded in
 [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md):

@@ -1,6 +1,6 @@
 use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::{EnumInfo, StructInfo, World};
+use crate::check::world::{DELEGATED, EnumInfo, FILE, StructInfo, World};
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
@@ -43,7 +43,7 @@ impl Table {
             let mut changed = false;
             for index in 0..table.structs.len() {
                 meter.work(1)?;
-                let next = table.struct_formula(&world.structs[index], meter)?;
+                let next = table.struct_formula(index, &world.structs[index], meter)?;
                 changed |= replace(&mut table.structs[index], next, meter)?;
             }
             for index in 0..table.enums.len() {
@@ -84,10 +84,18 @@ impl Table {
 
     fn struct_formula<M: Producer>(
         &self,
+        index: usize,
         info: &StructInfo,
         meter: &M,
     ) -> Result<Formula, M::Error> {
         if info.opaque && info.module != self.from {
+            let (file, delegated) = (FILE.0 as usize, DELEGATED.0 as usize);
+            if self.wanted == Trait::Transfer && (index == file || index == delegated) {
+                return Formula::new(false, meter);
+            }
+            if self.wanted == Trait::Copy && index == delegated {
+                return Formula::new(true, meter);
+            }
             if self.wanted == Trait::Copy && !info.resource {
                 return every_param(info.generics, meter);
             }

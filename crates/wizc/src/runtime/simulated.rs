@@ -1,0 +1,441 @@
+use std::collections::BTreeMap;
+use std::io;
+
+use super::SimulationDriver;
+use super::files::{
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, Metadata, OpenMode, bound_remainder, parts,
+};
+
+const READ_CHUNK: u64 = 1 << 20;
+const MAX_LINKS: usize = 40;
+
+#[derive(Debug)]
+enum Open {
+    Dir(String),
+    File {
+        path: String,
+        at: usize,
+        readable: bool,
+        writable: bool,
+        append: bool,
+        locked: bool,
+    },
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Handles {
+    next: Handle,
+    open: BTreeMap<Handle, Open>,
+    nodes: BTreeMap<String, u64>,
+}
+
+impl Handles {
+    pub(super) fn open_files(&self) -> usize {
+        self.open
+            .values()
+            .filter(|open| matches!(open, Open::File { .. }))
+            .count()
+    }
+
+    pub(super) fn release_directories(&mut self) {
+        self.open
+            .retain(|_, open| matches!(open, Open::File { .. }));
+    }
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir == "/" {
+        format!("/{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn parent(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some(("", _)) | None => "/",
+        Some((parent, _)) => parent,
+    }
+}
+
+fn failure(kind: io::ErrorKind, message: impl Into<String>) -> FsFailure {
+    FsFailure::Io(io::Error::new(kind, message.into()))
+}
+
+impl SimulationDriver {
+    #[expect(clippy::too_many_lines, reason = "one arm per driver request")]
+    pub(super) fn sim_fs(&mut self, request: &FsRequest) -> FsOutcome {
+        match request {
+            FsRequest::OpenDir {
+                parent,
+                path,
+                bounds,
+            } => {
+                let target = match parent {
+                    Some(parent) => {
+                        let root = self.dir_path(*parent)?;
+                        self.resolve(&root, path)?
+                    }
+                    None => self.ambient(path, bounds)?,
+                };
+                if !self.is_directory(&target) {
+                    return Err(self.not_a_directory(&target));
+                }
+                Ok(FsReply::Handle(self.adopt(Open::Dir(target))))
+            }
+            FsRequest::ReadFile { dir, path } => {
+                let target = self.beneath(*dir, path)?;
+                Ok(FsReply::Bytes(self.load(&target)?))
+            }
+            FsRequest::WriteFile { dir, path, bytes } => {
+                let target = self.beneath(*dir, path)?;
+                self.store(target, bytes)?;
+                Ok(FsReply::Done)
+            }
+            FsRequest::ListDir { dir, path } => {
+                let target = self.beneath(*dir, path)?;
+                let mut names = self.list_directory(&target)?;
+                let prefix = if target == "/" {
+                    "/".to_string()
+                } else {
+                    format!("{target}/")
+                };
+                names.extend(self.links.keys().filter_map(|link| {
+                    link.strip_prefix(&prefix)
+                        .filter(|rest| !rest.contains('/'))
+                        .map(str::to_string)
+                }));
+                names.sort();
+                names.dedup();
+                Ok(FsReply::Names(names))
+            }
+            FsRequest::Open { dir, path, mode } => {
+                let target = self.beneath(*dir, path)?;
+                let exists = self.files.contains_key(&target);
+                match mode {
+                    OpenMode::Read => {
+                        self.load(&target)?;
+                    }
+                    OpenMode::CreateNew if exists => {
+                        return Err(failure(io::ErrorKind::AlreadyExists, target));
+                    }
+                    OpenMode::Truncate | OpenMode::CreateNew => self.store(target.clone(), &[])?,
+                    OpenMode::Append if !exists => self.store(target.clone(), &[])?,
+                    OpenMode::Append => {}
+                }
+                Ok(FsReply::Handle(self.adopt(Open::File {
+                    path: target,
+                    at: 0,
+                    readable: *mode == OpenMode::Read,
+                    writable: *mode != OpenMode::Read,
+                    append: *mode == OpenMode::Append,
+                    locked: false,
+                })))
+            }
+            FsRequest::CreatePrivate { dir, path } => {
+                let target = self.beneath(*dir, path)?;
+                if self.files.contains_key(&target) {
+                    return Err(failure(io::ErrorKind::AlreadyExists, target));
+                }
+                self.store(target.clone(), &[])?;
+                Ok(FsReply::Handle(self.adopt(Open::File {
+                    path: target,
+                    at: 0,
+                    readable: false,
+                    writable: true,
+                    append: false,
+                    locked: false,
+                })))
+            }
+            FsRequest::Read { file, max } => {
+                let (path, at, readable) = match self.handles.open.get(file) {
+                    Some(Open::File {
+                        path, at, readable, ..
+                    }) => (path.clone(), *at, *readable),
+                    _ => return Err(Self::unknown(*file)),
+                };
+                if !readable {
+                    return Err(failure(
+                        io::ErrorKind::PermissionDenied,
+                        "not open for reading",
+                    ));
+                }
+                let data = self.load(&path)?;
+                let end = data
+                    .len()
+                    .min(at.saturating_add((*max).min(READ_CHUNK) as usize));
+                let chunk = data[at.min(end)..end].to_vec();
+                if let Some(Open::File { at, .. }) = self.handles.open.get_mut(file) {
+                    *at = end;
+                }
+                Ok(FsReply::Bytes(chunk))
+            }
+            FsRequest::Write { file, bytes } => {
+                let (path, at, writable, append) = match self.handles.open.get(file) {
+                    Some(Open::File {
+                        path,
+                        at,
+                        writable,
+                        append,
+                        ..
+                    }) => (path.clone(), *at, *writable, *append),
+                    _ => return Err(Self::unknown(*file)),
+                };
+                if !writable {
+                    return Err(failure(
+                        io::ErrorKind::PermissionDenied,
+                        "not open for writing",
+                    ));
+                }
+                let mut data = self.load(&path)?;
+                let start = if append { data.len() } else { at };
+                if data.len() < start + bytes.len() {
+                    data.resize(start + bytes.len(), 0);
+                }
+                data[start..start + bytes.len()].copy_from_slice(bytes);
+                self.store(path, &data)?;
+                if let Some(Open::File { at, .. }) = self.handles.open.get_mut(file) {
+                    *at = start + bytes.len();
+                }
+                Ok(FsReply::Count(bytes.len() as u64))
+            }
+            FsRequest::Sync { file } => match self.handles.open.get(file) {
+                Some(Open::File { .. }) => Ok(FsReply::Done),
+                _ => Err(Self::unknown(*file)),
+            },
+            FsRequest::Stat { dir, path } => {
+                let target = self.beneath(*dir, path)?;
+                let directory = self.is_directory(&target);
+                if !directory && !self.files.contains_key(&target) {
+                    return Err(failure(io::ErrorKind::NotFound, target));
+                }
+                let size = self.files.get(&target).map_or(0, Vec::len) as u64;
+                let identity = self.node(&target);
+                Ok(FsReply::Metadata(Metadata {
+                    is_dir: directory,
+                    size,
+                    modified_ms: self.now_ms,
+                    identity: format!("sim:{identity}"),
+                }))
+            }
+            FsRequest::Mkdir { dir, path } => {
+                let target = self.beneath(*dir, path)?;
+                if self.files.contains_key(&target) {
+                    return Err(failure(io::ErrorKind::AlreadyExists, target));
+                }
+                self.refuse_non_file(&target).or_else(|error| {
+                    if error.kind() == io::ErrorKind::IsADirectory {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+                })?;
+                let mut built = String::new();
+                for part in target.split('/').filter(|part| !part.is_empty()) {
+                    built = format!("{built}/{part}");
+                    self.directories.insert(built.clone());
+                }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Remove { dir, path, all } => {
+                let target = self.beneath(*dir, path)?;
+                if self.links.remove(&target).is_some() {
+                    return Ok(FsReply::Done);
+                }
+                if *all {
+                    if self.files.contains_key(&target) {
+                        return Err(failure(io::ErrorKind::NotADirectory, target));
+                    }
+                    if !self.is_directory(&target) {
+                        return Err(failure(io::ErrorKind::NotFound, target));
+                    }
+                    let prefix = format!("{target}/");
+                    self.files
+                        .retain(|name, _| name != &target && !name.starts_with(&prefix));
+                    self.directories
+                        .retain(|name| name != &target && !name.starts_with(&prefix));
+                    self.links.retain(|name, _| !name.starts_with(&prefix));
+                    return Ok(FsReply::Done);
+                }
+                if self.is_directory(&target) {
+                    return Err(failure(io::ErrorKind::IsADirectory, target));
+                }
+                if self.files.remove(&target).is_none() {
+                    return Err(failure(io::ErrorKind::NotFound, target));
+                }
+                self.handles.nodes.remove(&target);
+                Ok(FsReply::Done)
+            }
+            FsRequest::Rename { dir, from, to } => {
+                let source = self.beneath(*dir, from)?;
+                let target = self.beneath(*dir, to)?;
+                if self.is_directory(&target) {
+                    return Err(failure(io::ErrorKind::IsADirectory, target));
+                }
+                let bytes = self
+                    .files
+                    .remove(&source)
+                    .ok_or_else(|| failure(io::ErrorKind::NotFound, source.clone()))?;
+                match self.handles.nodes.remove(&source) {
+                    Some(node) => {
+                        self.handles.nodes.insert(target.clone(), node);
+                    }
+                    None => {
+                        self.handles.nodes.remove(&target);
+                    }
+                }
+                self.files.insert(target, bytes);
+                Ok(FsReply::Done)
+            }
+            FsRequest::Lock { file } => {
+                let path = match self.handles.open.get(file) {
+                    Some(Open::File { path, .. }) => path.clone(),
+                    _ => return Err(Self::unknown(*file)),
+                };
+                let held = self.handles.open.iter().any(|(other, open)| {
+                    other != file
+                        && matches!(open, Open::File { path: held, locked: true, .. } if *held == path)
+                });
+                if !held && let Some(Open::File { locked, .. }) = self.handles.open.get_mut(file) {
+                    *locked = true;
+                }
+                Ok(FsReply::Flag(!held))
+            }
+            FsRequest::Close { handle } => {
+                self.handles.open.remove(handle);
+                Ok(FsReply::Done)
+            }
+        }
+    }
+
+    fn adopt(&mut self, open: Open) -> Handle {
+        self.handles.next += 1;
+        self.handles.open.insert(self.handles.next, open);
+        self.handles.next
+    }
+
+    fn unknown(handle: Handle) -> FsFailure {
+        failure(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+    }
+
+    fn dir_path(&self, handle: Handle) -> Result<String, FsFailure> {
+        match self.handles.open.get(&handle) {
+            Some(Open::Dir(path)) => Ok(path.clone()),
+            _ => Err(Self::unknown(handle)),
+        }
+    }
+
+    fn beneath(&self, dir: Handle, path: &str) -> Result<String, FsFailure> {
+        let root = self.dir_path(dir)?;
+        self.resolve(&root, path)
+    }
+
+    fn node(&mut self, path: &str) -> u64 {
+        let next = self.handles.nodes.len() as u64 + 1;
+        *self.handles.nodes.entry(path.to_string()).or_insert(next)
+    }
+
+    fn not_a_directory(&self, path: &str) -> FsFailure {
+        if self.files.contains_key(path) {
+            failure(io::ErrorKind::NotADirectory, path)
+        } else {
+            failure(io::ErrorKind::NotFound, path)
+        }
+    }
+
+    fn ambient(&self, path: &str, bounds: &[String]) -> Result<String, FsFailure> {
+        let opened = if bounds.is_empty() {
+            let wanted = parts("/", path).ok_or_else(|| FsFailure::Escape(path.to_string()))?;
+            self.resolve("/", &wanted.join("/"))?
+        } else {
+            let (bound, rest) = bounds
+                .iter()
+                .find_map(|bound| bound_remainder("/", bound, path).map(|rest| (bound, rest)))
+                .ok_or_else(|| {
+                    FsFailure::Escape(format!("{path:?} is outside every granted directory"))
+                })?;
+            let named = parts("/", bound).ok_or_else(|| FsFailure::Escape(bound.clone()))?;
+            let root = self.resolve("/", &named.join("/"))?;
+            self.ambient_root(&root)?;
+            self.resolve(&root, &rest)?
+        };
+        self.ambient_root(&opened)?;
+        Ok(opened)
+    }
+
+    fn ambient_root(&self, path: &str) -> Result<(), FsFailure> {
+        let allowed = self
+            .roots
+            .iter()
+            .any(|root| root == "/" || path == root || path.starts_with(&format!("{root}/")));
+        if allowed {
+            Ok(())
+        } else {
+            Err(failure(
+                io::ErrorKind::PermissionDenied,
+                format!("{path}: the simulated host grants no access there"),
+            ))
+        }
+    }
+
+    fn resolve(&self, root: &str, relative: &str) -> Result<String, FsFailure> {
+        let mut pending: Vec<String> = relative.split('/').rev().map(str::to_string).collect();
+        let mut current = root.to_string();
+        let mut hops = 0;
+        while let Some(part) = pending.pop() {
+            match part.as_str() {
+                "" | "." => continue,
+                ".." => {
+                    if current == root {
+                        return Err(FsFailure::Escape(format!("{relative:?} leaves {root}")));
+                    }
+                    current = parent(&current).to_string();
+                    continue;
+                }
+                _ => {}
+            }
+            let next = join(&current, &part);
+            let Some(target) = self.links.get(&next) else {
+                current = next;
+                continue;
+            };
+            hops += 1;
+            if hops > MAX_LINKS {
+                return Err(failure(
+                    io::ErrorKind::Other,
+                    "too many levels of symbolic links",
+                ));
+            }
+            if target.starts_with('/') {
+                if root != "/" {
+                    return Err(FsFailure::Escape(format!(
+                        "{next} leads outside the directory"
+                    )));
+                }
+                current = "/".to_string();
+            }
+            pending.extend(target.split('/').rev().map(str::to_string));
+        }
+        Ok(current)
+    }
+
+    fn load(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.refuse_non_file(path)?;
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path))
+    }
+
+    fn store(&mut self, path: String, bytes: &[u8]) -> io::Result<()> {
+        self.refuse_non_file(&path)?;
+        let parent_missing = path
+            .rsplit_once('/')
+            .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent));
+        if parent_missing {
+            return Err(io::Error::new(io::ErrorKind::NotFound, path));
+        }
+        self.files.insert(path, bytes.to_vec());
+        Ok(())
+    }
+}

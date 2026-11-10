@@ -1,4 +1,6 @@
+pub mod files;
 pub mod observations;
+mod simulated;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -6,6 +8,8 @@ use std::fmt;
 use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
+
+use files::{FsFailure, FsOutcome, FsRequest};
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct EffectEvent {
@@ -91,6 +95,7 @@ pub enum HostRequest {
     ReadBytes { path: String },
     WriteBytes { path: String, bytes: Vec<u8> },
     ListDirectory { path: String },
+    Fs(FsRequest),
 }
 
 impl HostRequest {
@@ -106,6 +111,7 @@ impl HostRequest {
                 format!("fs.write_bytes:{path:?}:{}", hex(bytes))
             }
             Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
+            Self::Fs(request) => request.operation(),
         }
     }
 }
@@ -196,6 +202,16 @@ pub trait RuntimeDriver {
     fn read_line(&mut self) -> io::Result<Option<String>>;
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
+    fn env_names(&mut self) -> io::Result<Vec<String>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this driver has no environment",
+        ))
+    }
+    fn fs(&mut self, _request: FsRequest) -> FsOutcome {
+        Err(FsFailure::Unsupported("this driver has no filesystem"))
+    }
+    fn revoked(&mut self, _revoker: i64) {}
     fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()>;
     fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
@@ -225,6 +241,7 @@ pub struct ProductionDriver<'stdout> {
     stdout: &'stdout mut dyn Write,
     stderr: &'stdout mut dyn Write,
     rng: u64,
+    files: files::HostFiles,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
 }
@@ -241,9 +258,14 @@ impl<'stdout> ProductionDriver<'stdout> {
             stdout,
             stderr,
             rng: seed,
+            files: files::HostFiles::default(),
             trace: Vec::new(),
             exits: Vec::new(),
         }
+    }
+
+    pub fn open_files(&self) -> usize {
+        self.files.open_files()
     }
 
     fn event(&mut self, operation: impl Into<EffectOperation>) {
@@ -296,6 +318,30 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let value = std::env::var(name).ok();
         self.event(format!("env:{name:?}=>{value:?}"));
         value
+    }
+
+    fn env_names(&mut self) -> io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for (name, _) in std::env::vars_os() {
+            names.push(directory_entry_name(name)?);
+        }
+        names.sort();
+        self.event(format!("env.names=>{names:?}"));
+        Ok(names)
+    }
+
+    fn revoked(&mut self, revoker: i64) {
+        self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn fs(&mut self, request: FsRequest) -> FsOutcome {
+        let outcome = self.files.handle(&request);
+        self.event(format!(
+            "{}=>{}",
+            request.operation(),
+            files::render(&outcome)
+        ));
+        outcome
     }
 
     fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
@@ -389,6 +435,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn requested_exits(&self) -> &[u8] {
         &self.exits
     }
+
+    fn finish(&mut self) {
+        self.files.release_directories();
+    }
 }
 
 #[derive(Debug)]
@@ -397,6 +447,8 @@ pub struct SimulationDriver {
     pub env: BTreeMap<String, String>,
     pub files: BTreeMap<String, Vec<u8>>,
     pub directories: BTreeSet<String>,
+    pub links: BTreeMap<String, String>,
+    pub roots: BTreeSet<String>,
     pub stdin: VecDeque<String>,
     pub stdout: String,
     pub stderr: String,
@@ -404,6 +456,7 @@ pub struct SimulationDriver {
     pub strategy: ScheduleStrategy,
     seed: u64,
     profile: ExecutionProfile,
+    handles: simulated::Handles,
     admission_refused: bool,
     entropy_rng: u64,
     schedule_rng: u64,
@@ -438,6 +491,8 @@ impl SimulationDriver {
             env: BTreeMap::new(),
             files: BTreeMap::new(),
             directories: BTreeSet::new(),
+            links: BTreeMap::new(),
+            roots: BTreeSet::new(),
             stdin: VecDeque::new(),
             stdout: String::new(),
             stderr: String::new(),
@@ -445,6 +500,7 @@ impl SimulationDriver {
             strategy: ScheduleStrategy::Seeded,
             seed,
             profile,
+            handles: simulated::Handles::default(),
             admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
             schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
@@ -518,6 +574,10 @@ impl SimulationDriver {
 
     pub fn fault_now_ms(&self) -> Option<i64> {
         self.fault_now_ms
+    }
+
+    pub fn open_files(&self) -> usize {
+        self.handles.open_files()
     }
 
     pub fn applied_faults(&self) -> usize {
@@ -841,6 +901,32 @@ impl RuntimeDriver for SimulationDriver {
         value
     }
 
+    fn env_names(&mut self) -> io::Result<Vec<String>> {
+        let names: Vec<String> = self.env.keys().cloned().collect();
+        self.event(format!("env.names=>{names:?}"));
+        Ok(names)
+    }
+
+    fn revoked(&mut self, revoker: i64) {
+        self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn fs(&mut self, request: FsRequest) -> FsOutcome {
+        let operation = request.operation();
+        let outcome = match self.record_host_request(&operation, HostRequest::Fs(request.clone())) {
+            Some(error) => Err(FsFailure::Io(error)),
+            None => self.sim_fs(&request),
+        };
+        if let Some(occurrence) = self.host_occurrences.last_mut() {
+            occurrence.error = match &outcome {
+                Err(FsFailure::Io(error)) => Some(format!("{:?}", error.kind())),
+                _ => None,
+            };
+        }
+        self.event(format!("{operation}=>{}", files::render(&outcome)));
+        outcome
+    }
+
     fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
         let path = Self::normalized_path(path);
         let request = HostRequest::ReadText { path: path.clone() };
@@ -982,6 +1068,7 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn finish(&mut self) {
+        self.handles.release_directories();
         if self.admission_refused || self.divergence.is_some() {
             return;
         }

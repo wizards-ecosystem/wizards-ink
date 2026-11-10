@@ -11,13 +11,16 @@ pub(super) fn nominals<M: WorldProducer>(
     meter: &M,
     storage: &mut WorldStorage,
 ) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {
-    let structs = sequence![
+    let mut structs = sequence![
         meter,
         &mut storage.structs;
         range(meter)?,
         caps(meter)?,
         utf8_error(meter)?
     ];
+    let capabilities = super::capabilities::structs(meter)?;
+    meter.grow(&mut structs, &mut storage.structs, capabilities.len())?;
+    structs.extend(capabilities);
     let enums = sequence![
         meter,
         &mut storage.enums;
@@ -25,7 +28,8 @@ pub(super) fn nominals<M: WorldProducer>(
         result(meter)?,
         parse_error(meter)?,
         fs_error(meter)?,
-        desc(meter)?
+        desc(meter)?,
+        super::capabilities::enforcer(meter)?
     ];
     meter.poll()?;
     Ok((structs, enums))
@@ -283,7 +287,8 @@ fn fs_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
                     || Ok(
                         (text(meter, "Other")?, sequence![meter; leaf(meter, || Ty::Str)?])
                     )
-                )?
+                )?,
+                super::capabilities::denied_variant(meter)?
             ],
             labels: sequence![meter; ],
             public: true,

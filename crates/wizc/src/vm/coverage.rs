@@ -603,6 +603,18 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn args(&mut self) -> &[String] {
         self.inner.args()
     }
+    fn env_names(&mut self) -> std::io::Result<Vec<String>> {
+        self.inner.env_names()
+    }
+    fn fs(
+        &mut self,
+        request: crate::runtime::files::FsRequest,
+    ) -> crate::runtime::files::FsOutcome {
+        self.inner.fs(request)
+    }
+    fn revoked(&mut self, revoker: i64) {
+        self.inner.revoked(revoker);
+    }
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)
     }

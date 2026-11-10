@@ -217,6 +217,9 @@ impl Parser<'_, '_, '_> {
         } else {
             self.error_here("expected", format_args!("expected a test name string"))?;
         }
+        if self.at(T::LParen)? {
+            self.parse_rule(Rule::Parameters)?;
+        }
         if self.at_past_newlines(T::LBrace)? {
             self.skip_newlines()?;
         }

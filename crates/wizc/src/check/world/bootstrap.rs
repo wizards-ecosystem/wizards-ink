@@ -26,6 +26,7 @@ macro_rules! append_sequence {
 
 mod builtins;
 mod bytes;
+mod capabilities;
 mod checked;
 mod collections;
 mod nominals;
@@ -49,6 +50,7 @@ use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
+use super::{CLOCK, CONSOLE, CapOp, DIR, FILE, METADATA, SOURCE, VARS};
 
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);
@@ -60,6 +62,11 @@ const FS_ERROR: EnumId = EnumId(3);
 const DESC: EnumId = EnumId(4);
 
 const PRELUDE_BUILTINS: &[&str] = &[
+    "%test_root",
+    "delegate",
+    "receive",
+    "revocable",
+    "revoke",
     "print",
     "List",
     "Map",
@@ -291,9 +298,14 @@ pub(super) fn module<M: Producer>(
     }
     for kind in fns {
         meter.work(1)?;
-        let ids = ids_of_kind(meter, builtins, *kind)?;
+        let mut ids = ids_of_kind(meter, builtins, *kind)?;
         meter.work(1)?;
         let name = builtins[ids[0].0 as usize].name;
+        if let Some(ValueDef::Builtins(earlier)) = info.values.get_mut(name) {
+            meter.grow(earlier, &mut 0, ids.len())?;
+            earlier.append(&mut ids);
+            continue;
+        }
         info.storage
             .values
             .insert(meter, &mut info.values, name, || {
@@ -429,12 +441,14 @@ fn prelude_values<M: Producer>(
     Ok(values)
 }
 
+#[expect(clippy::too_many_lines, reason = "one entry per standard module")]
 fn modules<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     capacity: &mut u64,
 ) -> Result<Vec<ModuleInfo>, M::Error> {
     use Builtin as B;
+    use CapOp as C;
     let encoded = encoded_number_kinds(meter, builtins)?;
     Ok(sequence![meter, capacity;
         module(meter, builtins, "std", &[], &[])?,
@@ -449,13 +463,91 @@ fn modules<M: Producer>(
                 B::FsWriteBytes,
                 B::FsExists,
                 B::FsListDir,
+                B::Cap(C::OpenDir { write: false }),
+                B::Cap(C::OpenDir { write: true }),
+                B::Cap(C::ReadText),
+                B::Cap(C::WriteText),
+                B::Cap(C::ReadBytes),
+                B::Cap(C::WriteBytes),
+                B::Cap(C::Exists),
+                B::Cap(C::ListDir),
+                B::Cap(C::Stat),
+                B::Cap(C::MkdirAll),
+                B::Cap(C::RemoveFile),
+                B::Cap(C::RemoveDirAll),
+                B::Cap(C::RenameReplace),
+                B::Cap(C::OpenRead),
+                B::Cap(C::OpenWrite),
+                B::Cap(C::OpenAppend),
+                B::Cap(C::CreateNew),
+                B::Cap(C::CreatePrivate),
+                B::Cap(C::FileRead),
+                B::Cap(C::FileWrite),
+                B::Cap(C::FileSync),
+                B::Cap(C::TryLock),
+                B::Cap(C::FileRelease),
             ],
-            &[("Error", TypeDef::Enum(FS_ERROR))],
+            &[
+                ("Error", TypeDef::Enum(FS_ERROR)),
+                ("Dir", TypeDef::Struct(DIR)),
+                ("File", TypeDef::Struct(FILE)),
+                ("Metadata", TypeDef::Struct(METADATA)),
+            ],
         )?,
-        module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
-        module(meter, builtins, "io", &[B::IoReadLine, B::IoEprint], &[])?,
-        module(meter, builtins, "time", &[B::TimeNowMs, B::TimeSleepMs], &[])?,
-        module(meter, builtins, "random", &[B::RandomInt, B::RandomFloat], &[])?,
+        module(
+            meter,
+            builtins,
+            "env",
+            &[
+                B::EnvArgs,
+                B::EnvVar,
+                B::Cap(C::EnvVars),
+                B::Cap(C::EnvOnly),
+                B::Cap(C::EnvGet),
+                B::Cap(C::EnvNames),
+            ],
+            &[("Vars", TypeDef::Struct(VARS))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "io",
+            &[
+                B::IoReadLine,
+                B::IoEprint,
+                B::Cap(C::IoConsole),
+                B::Cap(C::IoPrint),
+                B::Cap(C::IoEprint),
+                B::Cap(C::IoReadLine),
+            ],
+            &[("Console", TypeDef::Struct(CONSOLE))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "time",
+            &[
+                B::TimeNowMs,
+                B::TimeSleepMs,
+                B::Cap(C::TimeClock),
+                B::Cap(C::TimeNow),
+                B::Cap(C::TimeSleep),
+            ],
+            &[("Clock", TypeDef::Struct(CLOCK))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "random",
+            &[
+                B::RandomInt,
+                B::RandomFloat,
+                B::Cap(C::RandomSource),
+                B::Cap(C::RandomInt),
+                B::Cap(C::RandomFloat),
+            ],
+            &[("Source", TypeDef::Struct(SOURCE))],
+        )?,
         module(meter, builtins, "bytes", &encoded, &[])?,
         module(meter, builtins, "num", &NUM_BUILTINS, &[])?
     ])

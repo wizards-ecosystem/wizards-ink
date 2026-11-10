@@ -180,6 +180,8 @@ pub struct Vm<'program> {
     /// Coverage or separations need the instrumented dispatch.
     instrumented: bool,
     matrix_control: Option<super::fault_matrix::Control>,
+    revocations: crate::interp::builtins::Revocations,
+    root: Option<Value>,
     checked: &'program Checked,
     driver: super::coverage::Driver<'program>,
     consts: Vec<Option<Value>>,
@@ -1567,6 +1569,14 @@ impl Host for Vm<'_> {
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
         self.raise_boxed(module, span, message)
+    }
+
+    fn revocations(&mut self) -> &mut crate::interp::builtins::Revocations {
+        &mut self.revocations
+    }
+
+    fn root(&self) -> Value {
+        self.root.clone().expect("a test run mints its root first")
     }
 }
 

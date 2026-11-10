@@ -89,9 +89,9 @@ process ([STATUS.md](../../STATUS.md#known-defects-and-limitations)).
 - **Shielded, complete unwind.** Cleanup may suspend or fail. Cancellation remains
   shielded until cleanup finishes; later failures and termination requests are suppressed
   under the first cause without skipping remaining cleanup.
-- `inout` borrowing of a resource is allowed (`fn read_line(f: inout FileHandle)`); use
+- `inout` borrowing of a resource is allowed (`fn read_line(f: inout File)`); use
   without consuming, exclusivity enforced like any `inout`.
-- `read` borrowing leaves a resource with its owner (`fn size(f: read FileHandle) -> Int`):
+- `read` borrowing leaves a resource with its owner (`fn size(f: read File) -> Int`):
   the callee may read it but never move or clean it, and the place stays borrowed until the
   call returns. Prelude queries such as `len` take their receiver `read`, so a query never
   closes anything ([spec/05](../spec/05-functions.md#read-parameters)). It lowers to the

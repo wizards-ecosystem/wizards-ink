@@ -4,7 +4,7 @@ use wizc::authority::{Allowance, Launch};
 use wizc::check::{Checked, MainAbi};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::SimulationDriver;
+use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm;
 
 const AMBIENT: &str = include_str!(
@@ -288,4 +288,195 @@ fn portable_bytecode_refuses_the_capability_entry() {
     let message = error.to_string();
     assert!(message.contains("portable bytecode v1"), "{message}");
     assert!(message.contains("`wzi run`"), "{message}");
+}
+
+fn simulated(source: &str, world: &str, vm: bool) -> (u8, String, String, Vec<String>) {
+    let (modules, checked) = checked(source);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
+    let mut driver = world.driver(
+        wizc::interp::eval::TEST_SEED,
+        wizc::execution::ExecutionProfile::default(),
+    );
+    let outcome = if vm {
+        vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    } else {
+        interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    };
+    let trace = wizc::runtime::RuntimeDriver::effect_trace(&driver)
+        .iter()
+        .map(|event| event.operation.to_string())
+        .collect();
+    (
+        outcome.code,
+        driver.stdout.clone(),
+        outcome.failure.unwrap_or_default(),
+        trace,
+    )
+}
+
+const WORLD: &str = r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"],"env":{"HOME":"/h","PATH":"/p"}}"#;
+
+const ATTENUATIONS: &str =
+    include_str!("fixtures/embedded/programs/capability_values/attenuations-01.wzi");
+
+#[test]
+fn a_handle_opening_attenuation_is_one_trace_event_and_pure_narrowing_is_none() {
+    let walked = simulated(ATTENUATIONS, WORLD, false);
+    let compiled = simulated(ATTENUATIONS, WORLD, true);
+    assert_eq!(walked, compiled, "the backends disagreed");
+    assert_eq!(walked.2, "");
+    assert_eq!(walked.1, "Some(\"/h\") None 0 1\ntrue\n");
+    let opens = walked
+        .3
+        .iter()
+        .filter(|operation| operation.starts_with("fs.open_dir"))
+        .count();
+    assert_eq!(opens, 2, "{:?}", walked.3);
+    let others = walked
+        .3
+        .iter()
+        .filter(|operation| !operation.starts_with("stdout:"))
+        .count();
+    assert_eq!(others, 7, "{:?}", walked.3);
+}
+
+#[test]
+fn a_seeded_replay_of_two_attenuations_is_byte_equal() {
+    let (modules, checked) = checked(ATTENUATIONS);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+    let mut first = world.driver(41, wizc::execution::ExecutionProfile::default());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut first);
+    assert_eq!(outcome.failure, None);
+    let mut replay = world.replay(first.recording());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut replay);
+    assert_eq!(outcome.failure, None);
+    assert_eq!(replay.divergence(), None);
+    assert_eq!(first.effect_trace(), replay.effect_trace());
+}
+
+#[test]
+fn the_fault_matrix_reaches_directory_opens_and_file_reads() {
+    use std::io::ErrorKind;
+    use wizc::runtime::ScriptedFault;
+    const READS: &str = include_str!("fixtures/embedded/programs/capability_values/reads-01.wzi");
+    for (operation, expected) in [
+        ("fs.open_dir", "dir failed\n"),
+        ("fs.open", "open failed\n"),
+        ("fs.read", "read failed\n"),
+    ] {
+        for use_vm in [false, true] {
+            let (modules, checked) = checked(READS);
+            let units = units(&modules);
+            let launch = Launch::unflagged(&checked);
+            let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+            let mut driver = world.driver(1, wizc::execution::ExecutionProfile::default());
+            driver.script_fault(ScriptedFault::new(
+                operation,
+                1,
+                ErrorKind::PermissionDenied,
+                "injected",
+            ));
+            let outcome = if use_vm {
+                vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+            } else {
+                interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+            };
+            assert_eq!(outcome.failure, None, "{operation}");
+            assert_eq!(driver.stdout, expected, "{operation} vm={use_vm}");
+            assert_eq!(driver.applied_faults(), 1, "{operation}");
+            assert_eq!(driver.open_files(), 0, "{operation}");
+        }
+    }
+}
+
+#[test]
+fn a_test_block_receives_the_root_its_own_body_needs() {
+    const TESTS: &str = include_str!("fixtures/embedded/programs/capability_values/tests-01.wzi");
+    let (_modules, checked) = checked(TESTS);
+    let found: Vec<Vec<String>> = (0..checked.world().tests.len())
+        .map(|index| {
+            Launch::for_test(&checked, index, &Allowance::default())
+                .root()
+                .effects()
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(found, [vec!["fs.read".to_string()], Vec::new(), Vec::new()]);
+    let bounded = Allowance::parse(checked.world(), &["fs.read:/data".to_string()], false).unwrap();
+    let launch = Launch::for_test(&checked, 0, &bounded);
+    assert_eq!(
+        launch.root().bounds(),
+        [wizc::authority::Bound {
+            effect: "fs.read".to_string(),
+            target: "/data".to_string()
+        }]
+    );
+}
+
+#[test]
+fn no_path_leads_from_an_absent_capability_to_an_effect() {
+    use wizc::check::types::Ty;
+    use wizc::check::world::{
+        Builtin, CLOCK, CONSOLE, DELEGATED, DIR, FILE, REVOKER, SOURCE, VARS, builtin_effects,
+    };
+
+    let world = wizc::check::world::World::new();
+    let capability = |ty: &Ty| match ty {
+        Ty::Struct(id, _) => {
+            *id == world.caps
+                || [DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER].contains(id)
+        }
+        _ => false,
+    };
+    let carries = |ty: &Ty| match ty {
+        Ty::Tuple(parts) => parts.iter().any(capability),
+        other => capability(other),
+    };
+    let ambient = |kind: Builtin| {
+        matches!(
+            kind,
+            Builtin::Print
+                | Builtin::FsReadText
+                | Builtin::FsWriteText
+                | Builtin::FsReadBytes
+                | Builtin::FsWriteBytes
+                | Builtin::FsExists
+                | Builtin::FsListDir
+                | Builtin::EnvArgs
+                | Builtin::EnvVar
+                | Builtin::IoReadLine
+                | Builtin::IoEprint
+                | Builtin::TimeNowMs
+                | Builtin::TimeSleepMs
+                | Builtin::RandomInt
+                | Builtin::RandomFloat
+                | Builtin::Exit
+        )
+    };
+    let mut effectful = 0;
+    let mut minting = 0;
+    for builtin in &world.builtins {
+        let first_is_capability = builtin.params.first().is_some_and(capability);
+        if !builtin_effects(builtin.kind).is_empty() {
+            effectful += 1;
+            assert!(
+                ambient(builtin.kind) || first_is_capability,
+                "{} carries an effect with no capability first",
+                builtin.name
+            );
+        }
+        if carries(&builtin.return_type) {
+            minting += 1;
+            assert!(
+                first_is_capability || builtin.name == "%test_root",
+                "{} returns a capability without taking one",
+                builtin.name
+            );
+        }
+    }
+    assert!(effectful > 30 && minting > 15, "{effectful} {minting}");
 }

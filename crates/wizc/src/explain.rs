@@ -513,6 +513,30 @@ there.
 See docs/spec/11-concurrency.md.",
     ),
     (
+        "capability-crossing",
+        "A capability would cross into a spawned task without `delegate`.
+
+A capability is a value, and copying one inside a task is possession. Crossing
+into another task is a different act: the sender hands the receiver authority,
+so the language makes the handover visible. `delegate(cap)` wraps the
+capability in a `Delegated` value that may cross, and `receive` unwraps it.
+
+    fn count(data: Delegated<fs.Dir>) -> Int uses fs.read {
+        let dir = receive(data)
+        ...
+    }
+
+    scope {
+        let task = spawn count(delegate(dir))
+        task.join()
+    }
+
+`spawn count(dir)` is refused, and so is a `Channel<Caps>`: a capability crosses
+only inside `Delegated`.
+
+See docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md.",
+    ),
+    (
         "task-escapes-scope",
         "\
 A task handle would outlive the `scope` that started its task.

@@ -3,6 +3,20 @@
 // are inferred like any other, and a callback it takes runs on the Wizzy stack,
 // so a callback that blocks parks like anything else.
 
+pub fn close(file: fs.File) {
+    fs.release(file)
+    match file {
+        fs.File(..) => {}
+    }
+}
+
+pub fn close(revoker: Revoker) {
+    revoke(revoker)
+    match revoker {
+        Revoker(..) => {}
+    }
+}
+
 pub fn to_list(window: Range) -> List<Int> {
     var out = List<Int>()
     for i in window {

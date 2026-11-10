@@ -248,6 +248,16 @@ impl Launch {
         })
     }
 
+    /// The root a `test` block receives: its own canonical ground effects, bounded by the flags.
+    pub fn for_test(checked: &Checked, index: usize, allowance: &Allowance) -> Self {
+        let world = checked.world();
+        let effects = canonical(world, &checked.effects().tests[index].ground);
+        let bounds = allowance.bounds(world, &effects);
+        Self {
+            root: RootGrant { effects, bounds },
+        }
+    }
+
     /// The launch a run with no narrowing flags performs.
     pub fn unflagged(checked: &Checked) -> Self {
         Self {
@@ -302,8 +312,11 @@ pub(super) fn is_full_authority(path: &str) -> bool {
 }
 
 fn granted(checked: &Checked) -> Vec<String> {
-    let world = checked.world();
-    let mut effects: Vec<String> = required(checked)
+    canonical(checked.world(), &required(checked))
+}
+
+fn canonical(world: &World, needed: &EffectSet) -> Vec<String> {
+    let mut effects: Vec<String> = needed
         .iter()
         .map(|id| world.effects.path(id).to_string())
         .collect();

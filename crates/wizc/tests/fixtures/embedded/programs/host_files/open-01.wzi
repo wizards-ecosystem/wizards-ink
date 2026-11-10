@@ -1,0 +1,5 @@
+import std.fs
+
+fn open(dir: fs.Dir) -> Result<fs.File, fs.Error> uses fs.read {
+    fs.open_read(dir, "in.txt")
+}

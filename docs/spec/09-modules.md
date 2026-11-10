@@ -246,18 +246,37 @@ type name, so no module declares one, and no other type opens the entry ABI.
 Because [ADR-0081](../decisions/0081-opaque-types-seal-construction.md) seals it, guest
 code may bind, copy, pass, return, and store a `Caps`, which is `Copy`, but has no
 constructor, no field access, no structural pattern, and no `Show`, `Eq`, `Ord`, `Hash`, or
-`Data`. Attenuating it (`caps.fs.read_only(path)`) and capability-taking standard-library
-operations are later v0.3 work and do not exist. Portable bytecode v1 has a closed scalar
+`Data`. Narrowing it is a function of the module that owns the narrower value, overloaded
+on its first parameter ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)):
+`fs.read_only(caps, "./data")` answers `Result<fs.Dir, fs.Error>`, `fs.read_write` the same
+with write rights, `env.vars(caps)`, `time.clock(caps)`, `random.source(caps)` and
+`io.console(caps)` answer `env.Vars`, `time.Clock`, `random.Source` and `io.Console`.
+Each is an ordinary `pub opaque` value, `Copy`, and a function that takes one carries its
+effect: `dir.read_text(path)` resolves to `fs.read_text(dir, path)` through the type's home
+module, and `fs.read_only(dir, path)` narrows a directory to a subdirectory. A
+capability holds the rights it was narrowed to, and an operation outside them is
+`Err(fs.Error.Denied(Denial))` rather than a panic: the `Denial` names the `operation`, the
+`required` right, what is `granted`, and the `Enforcer` that stopped it. A path that is
+absolute or contains `..` is denied before any host call, a symlink that leaves the
+directory is denied by the host (`HostEnforcement`), and a host that cannot give that
+guarantee answers `Unsupported`. A launch flag `--allow fs.read:./data` bounds what the root
+may narrow to. `fs.File` is an opaque resource opened through a directory and closed
+exactly once on every exit. A capability crosses into another task only inside
+`Delegated<C>`: `delegate(cap)` wraps it and `receive(d)` unwraps it, and
+`revocable(dir)` answers a forwarding view and a `Revoker` resource whose `close` revokes
+every copy of the view. Portable bytecode v1 has a closed scalar
 entry contract and refuses this signature with a dedicated build error
 ([portable bytecode](../design/portable-bytecode.md)); `wzi run` executes such a program,
 and a zero-parameter `main` remains portable.
 
-Test blocks take no arguments, and no expression makes a `Caps`, so a test body reaches
-only the ambient surface however its run was narrowed.
+A test block takes no parameters or one, `test "name" (caps: Caps) { ... }`, and that
+parameter receives a root minted for the block alone from the block's own canonical ground
+effects, under the same launch flags as `main`; no expression makes a `Caps`, so a block
+without the parameter reaches only the ambient surface however its run was narrowed.
 
 `std.fs.Error` is the public transparent enum `NotFound(String)`,
-`PermissionDenied(String)`, or `Other(String)`. The first two payloads are the requested
-path; `Other` carries `"{path}: {host-message}"`. A module import permits the fully
+`PermissionDenied(String)`, `Other(String)`, or `Denied(Denial)`. The first two payloads are the requested
+path; `Denied` is a capability refusing an operation; `Other` carries `"{path}: {host-message}"`. A module import permits the fully
 qualified `fs.Error.NotFound(path)` spelling. Importing the type itself, as
 `import std.fs.Error as FsError`, permits `FsError.NotFound(path)` and brings its variants into bare construction and pattern scope
 under the ordinary ambiguity rules.

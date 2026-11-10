@@ -198,3 +198,242 @@ fn vm_cancellation_shields_suspending_cleanup() {
     assert!(walked.1.is_empty());
     assert_eq!(walked.3, 0);
 }
+
+struct Simulated {
+    code: u8,
+    stdout: String,
+    failure: String,
+    trace: Vec<String>,
+}
+
+fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
+    let (modules, checked) = clean(source);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let unflagged = Launch::unflagged(&checked);
+    let launch = launch.unwrap_or(&unflagged);
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
+    let mut driver = world.driver(
+        wizc::interp::eval::TEST_SEED,
+        wizc::execution::ExecutionProfile::default(),
+    );
+    let result = if vm {
+        wizc::vm::run_main_with_driver(&checked, &units, launch, &mut driver)
+    } else {
+        wizc::interp::run_main_with_driver(&checked, &units, launch, &mut driver)
+    };
+    assert_eq!(driver.open_files(), 0);
+    Simulated {
+        code: result.code,
+        stdout: driver.stdout.clone(),
+        failure: result.failure.unwrap_or_default(),
+        trace: driver
+            .effect_trace()
+            .iter()
+            .map(|event| event.operation.to_string())
+            .collect(),
+    }
+}
+
+fn both(source: &str, world: &str) -> Simulated {
+    let walked = simulate(source, world, None, false);
+    let compiled = simulate(source, world, None, true);
+    assert_eq!(
+        (&walked.stdout, &walked.failure, &walked.trace),
+        (&compiled.stdout, &compiled.failure, &compiled.trace),
+        "the backends disagreed"
+    );
+    compiled
+}
+
+const SANDBOX: &str = r#"{"directories":["/sandbox/data"],
+    "files":{"/sandbox/data/ok.txt":"ok","/sandbox/secret":"S3CRET"},
+    "links":{"/sandbox/data/out":"../secret","/sandbox/data/up":"../../sandbox","/sandbox/data/abs":"/sandbox/secret"},
+    "roots":["/sandbox"]}"#;
+
+const ESCAPES: &str = include_str!("fixtures/embedded/programs/capability_threats/escapes-01.wzi");
+
+#[test]
+fn a_path_leaving_the_root_is_denied_before_any_forbidden_read() {
+    let run = both(ESCAPES, SANDBOX);
+    assert_eq!(run.failure, "");
+    assert_eq!(
+        run.stdout,
+        "denied HostEnforcement\ndenied HostEnforcement\ndenied HostEnforcement\n\
+         denied HostEnforcement\ndenied HostEnforcement\nread ok\nsub denied\n"
+    );
+    assert!(
+        !run.trace
+            .iter()
+            .any(|operation| operation.contains("../secret")
+                || operation.contains("\"/sandbox/secret\"")),
+        "a lexical escape reached the host: {:?}",
+        run.trace
+    );
+    assert!(
+        !run.trace
+            .iter()
+            .any(|operation| operation.ends_with("=>Ok(6 bytes)")),
+        "the secret was read: {:?}",
+        run.trace
+    );
+}
+
+#[test]
+fn a_scoped_grant_bounds_what_the_root_can_narrow() {
+    const SCOPED: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/scoped-01.wzi");
+    let (_, checked) = clean(SCOPED);
+    let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
+    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+    let launch = Launch::authorize(&checked, &allowance).unwrap();
+    for vm in [false, true] {
+        let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
+        assert_eq!(run.failure, "");
+        assert_eq!(
+            run.stdout,
+            "opened\ndenied \"/sandbox\"\ndenied \"/sandbox/data/../secret\"\ndenied \"/elsewhere\"\n"
+        );
+    }
+}
+
+#[test]
+fn a_stat_names_the_opened_object_and_a_replacement_is_another_object() {
+    const WORLD: &str =
+        r#"{"directories":["/w"],"files":{"/w/x":"one","/w/y":"two"},"roots":["/w"]}"#;
+    const SOURCE: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/source-01.wzi");
+    let run = both(SOURCE, WORLD);
+    assert_eq!(run.failure, "");
+    assert_eq!(run.stdout, "true false true false\n");
+}
+
+#[test]
+fn a_read_only_recipient_cannot_write_and_keeps_its_root_after_the_sender_retires() {
+    const WORLD: &str =
+        r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
+    const SOURCE: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/source-02.wzi");
+    let run = both(SOURCE, WORLD);
+    assert_eq!(run.failure, "");
+    assert_eq!(
+        run.stdout,
+        "a,b\ndenied \"fs.write\" holding \"fs.read\"\ndenied \"fs.write\"\nconfined\n"
+            .replace('"', "")
+    );
+    assert!(
+        run.trace
+            .iter()
+            .all(|operation| !operation.starts_with("fs.write_file"))
+    );
+}
+
+const REVOCATION: &str =
+    include_str!("fixtures/embedded/programs/capability_threats/revocation-01.wzi");
+
+#[test]
+fn revocation_denies_every_alias_and_stored_callback_after_it_and_not_before() {
+    const WORLD: &str =
+        r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
+    let run = both(REVOCATION, WORLD);
+    assert_eq!(run.failure, "");
+    assert_eq!(
+        run.stdout,
+        "before ok true / ok true / ok true\n\
+         after denied \"nothing: it was revoked\" / denied \"nothing: it was revoked\" / denied \"nothing: it was revoked\"\n\
+         admitted a,b\nparent ok true\n"
+            .replace('"', "")
+    );
+    let revokes = run
+        .trace
+        .iter()
+        .filter(|operation| operation.starts_with("cap.revoke:#"))
+        .count();
+    assert_eq!(revokes, 1);
+}
+
+#[test]
+fn a_revoker_closes_once_when_its_task_is_cancelled() {
+    const WORLD: &str =
+        r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"]}"#;
+    const SOURCE: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/source-03.wzi");
+    let run = simulate(SOURCE, WORLD, None, true);
+    assert!(run.failure.contains("cancelled"), "{}", run.failure);
+    assert_eq!(run.code, 1);
+    let revokes = run
+        .trace
+        .iter()
+        .filter(|operation| operation.starts_with("cap.revoke:#"))
+        .count();
+    assert_eq!(revokes, 1, "{:?}", run.trace);
+}
+
+fn codes_of(source: &str) -> Vec<String> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let syntax = modules[0].syntax_diagnostics();
+    assert!(
+        syntax.is_empty(),
+        "{syntax:?}
+{source}"
+    );
+    let checked = project::check_modules(&modules, 0).unwrap();
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| tables.diagnostics.iter().map(|d| d.code.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_capability_crosses_into_a_task_only_inside_delegated() {
+    let bare = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-03.wzi"
+    );
+    assert!(codes_of(bare).contains(&"capability-crossing".to_string()));
+    let rooted = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-01.wzi"
+    );
+    assert!(codes_of(rooted).contains(&"capability-crossing".to_string()));
+    let wrapped = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-02.wzi"
+    );
+    assert_eq!(codes_of(wrapped), Vec::<String>::new());
+    for held in ["Channel<fs.Dir>", "Channel<Caps>"] {
+        let source = include_str!(
+            "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-04.wzi"
+        )
+        .replace("HELD", held);
+        assert!(!codes_of(&source).is_empty(), "{held}");
+    }
+}
+
+#[test]
+fn decoding_never_yields_a_capability_a_handle_or_a_secret() {
+    for target in [
+        "Caps",
+        "fs.Dir",
+        "fs.File",
+        "env.Vars",
+        "time.Clock",
+        "random.Source",
+        "io.Console",
+        "Revoker",
+        "Delegated<fs.Dir>",
+        "Holder",
+    ] {
+        let source = include_str!(
+            "fixtures/embedded/programs/capability_threats/decoding_never_yields_a_capability_a_handle_or_a_secret-01.wzi"
+        )
+        .replace("TARGET", target);
+        let codes = codes_of(&source);
+        assert!(
+            codes
+                .iter()
+                .any(|code| code == "missing-bound" || code == "no-json"),
+            "{target}: {codes:?}"
+        );
+    }
+}

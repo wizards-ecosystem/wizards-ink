@@ -61,6 +61,7 @@ fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
         | HostRequest::ListDirectory { path } => path.len(),
         HostRequest::WriteText { path, text } => path.len() + text.len(),
         HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
+        HostRequest::Fs(_) => unreachable!("these programs make no capability requests"),
     }
 }
 
@@ -254,6 +255,8 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
     let SimulationWorld {
         files,
         directories,
+        links,
+        roots,
         stdin,
         env,
         args,
@@ -263,6 +266,9 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
         + inventory_map(files)
         + directories.len() * size_of::<String>()
         + directories.iter().map(String::len).sum::<usize>()
+        + inventory_map(links)
+        + roots.len() * size_of::<String>()
+        + roots.iter().map(String::len).sum::<usize>()
         + inventory_strings(stdin)
         + inventory_map(env)
         + inventory_strings(args)

@@ -6,6 +6,7 @@ fn label(error: FsError) -> String {
         NotFound(path) => "missing:{path}"
         PermissionDenied(path) => "denied:{path}"
         Other(detail) => "other:{detail}"
+        Denied(denial) => "refused:{denial.required}"
     }
 }
 

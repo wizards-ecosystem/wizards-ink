@@ -1,0 +1,18 @@
+import std.fs
+
+fn main(caps: Caps) uses fs, io {
+    let dir = fs.read_write(caps, "/work").unwrap()
+    var out = fs.create_new(dir, "a.txt").unwrap()
+    let _ = fs.write(&out, "hello".encode_utf8()).unwrap()
+    close(out)
+    var input = fs.open_read(dir, "a.txt").unwrap()
+    print("{fs.read(&input, 3).unwrap().len()} {fs.read(&input, 9).unwrap().len()}")
+    close(input)
+    let kept = fs.read_only(dir, "link").unwrap()
+    print("{kept.read_text("inner.txt").unwrap()}")
+    match fs.read_only(dir, "escape") {
+        Ok(_) => print("LEAK")
+        Err(fs.Error.Denied(denial)) => print("denied {denial.enforcer}")
+        Err(_) => print("failed")
+    }
+}

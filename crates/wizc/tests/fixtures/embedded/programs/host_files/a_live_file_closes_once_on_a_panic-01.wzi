@@ -1,0 +1,6 @@
+fn main(caps: Caps) uses fs.read {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    var file = open(dir).unwrap()
+    let _ = fs.read(&file, 1).unwrap()
+    panic("boom")
+}

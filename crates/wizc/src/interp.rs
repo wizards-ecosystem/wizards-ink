@@ -339,23 +339,26 @@ pub fn run_main_with_profile(
 pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
-        MainAbi::RootCaps => {
-            let root = launch.root();
-            let granted = root.effects().iter().cloned().map(Value::str);
-            let bounds = root.bounds().iter().map(|bound| {
-                Value::Tuple(heap::Heap::new(vec![
-                    Value::str(bound.effect.clone()),
-                    Value::str(bound.target.clone()),
-                ]))
-            });
-            vec![Value::Struct {
-                id: checked.world.caps,
-                fields: heap::Heap::new(vec![
-                    Value::List(WzList::from_values(granted)),
-                    Value::List(WzList::from_values(bounds)),
-                ]),
-            }]
-        }
+        MainAbi::RootCaps => vec![root_value(checked, launch)],
+    }
+}
+
+/// The one `Caps` a launch makes: from the root it was granted, and nowhere else.
+pub(super) fn root_value(checked: &Checked, launch: &Launch) -> Value {
+    let root = launch.root();
+    let granted = root.effects().iter().cloned().map(Value::str);
+    let bounds = root.bounds().iter().map(|bound| {
+        Value::Tuple(heap::Heap::new(vec![
+            Value::str(bound.effect.clone()),
+            Value::str(bound.target.clone()),
+        ]))
+    });
+    Value::Struct {
+        id: checked.world.caps,
+        fields: heap::Heap::new(vec![
+            Value::List(WzList::from_values(granted)),
+            Value::List(WzList::from_values(bounds)),
+        ]),
     }
 }
 
@@ -426,6 +429,24 @@ pub fn run_tests_with_profile(
     filter: Option<&str>,
     profile: ExecutionProfile,
 ) -> Result<TestOutcome, ExecutionError> {
+    run_tests_launched(
+        checked,
+        units,
+        seed,
+        filter,
+        profile,
+        &crate::authority::Allowance::default(),
+    )
+}
+
+pub fn run_tests_launched(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    seed: u64,
+    filter: Option<&str>,
+    profile: ExecutionProfile,
+    allowance: &crate::authority::Allowance,
+) -> Result<TestOutcome, ExecutionError> {
     validate_execution(checked, units)?;
     let mut tests = Vec::new();
     for index in selected(checked, filter) {
@@ -434,8 +455,10 @@ pub fn run_tests_with_profile(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let result = Interp::with_profile(checked, units, &mut driver, profile)
-            .map(|mut interp| interp.call_test(index));
+        let result =
+            Interp::with_profile(checked, units, &mut driver, profile).map(|mut interp| {
+                interp.call_test_launched(index, &Launch::for_test(checked, index, allowance))
+            });
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = match result? {

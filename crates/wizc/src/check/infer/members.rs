@@ -315,7 +315,10 @@ impl Checker<'_> {
 
     pub(super) fn struct_is_sealed(&self, id: StructId) -> bool {
         let info = self.world.struct_info(id);
-        info.public && info.opaque && info.module != self.module_id
+        info.public
+            && info.opaque
+            && info.module != self.module_id
+            && self.world.prelude_module != Some(self.module_id)
     }
 
     pub(super) fn sealed_struct(&mut self, id: StructId, span: Span) -> CheckResult<bool> {
@@ -646,7 +649,19 @@ impl Checker<'_> {
             )?;
             return materialize::error_type(self.budget);
         };
-        let def = materialize::copy_value_def(self.budget, def)?;
+        let mut def = materialize::copy_value_def(self.budget, def)?;
+        if let ValueDef::Builtins(set) = &mut def {
+            // A module member named as a value is its ambient form, not one of the capability overloads.
+            let mut ambient = set.iter().copied().filter(|id| {
+                !matches!(
+                    world.builtin(*id).kind,
+                    crate::check::world::Builtin::Cap(_)
+                )
+            });
+            if let (Some(only), None) = (ambient.next(), ambient.next()) {
+                *set = vec![only];
+            }
+        }
         if self.value_is_private(&def)? {
             self.error(
                 "private-item",

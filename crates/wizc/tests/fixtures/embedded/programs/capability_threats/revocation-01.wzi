@@ -1,0 +1,22 @@
+import std.fs
+
+fn probe(view: fs.Dir) -> String uses fs.read {
+    match view.exists("metrics.csv") {
+        Ok(found) => "ok {found}"
+        Err(fs.Error.Denied(denial)) => "denied {denial.granted}"
+        Err(_) => "error"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "/data").unwrap()
+    let (view, revoker) = revocable(dir)
+    let alias = view
+    let stored = fn() { probe(view) }
+    print("before {probe(view)} / {probe(alias)} / {stored()}")
+    let admitted = view.read_text("metrics.csv")
+    close(revoker)
+    print("after {probe(view)} / {probe(alias)} / {stored()}")
+    print("admitted {admitted.unwrap()}")
+    print("parent {probe(dir)}")
+}

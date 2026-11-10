@@ -575,6 +575,12 @@ stdout(text) | stderr(text) | stdin
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
+fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
+fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
+fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
+fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
+fs-rename(dir, from, to) | fs-close(handle)
+env-vars | revoke(revoker)
 now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
@@ -605,6 +611,24 @@ silently reconfigured.
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
+`[P-CAP]` A capability is a value of a sealed nominal that only its minting function
+builds: `Caps`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
+`io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
+number, the rights `{read, write}` it was narrowed to, and the revoker identities between
+it and the root; handle and revoker numbers come from per-run counters, so replay is
+byte-equal. Every capability-taking primitive checks, in the same step as its driver
+request and with no suspension between them, that (1) the value holds the right the
+primitive needs, (2) no revoker on its chain is closed, and (3) a path argument is relative
+and has no `..`; a failed check answers `Err(Denied(operation, required, granted,
+enforcer))` and issues no request. A narrowing that opens a handle (`fs-open-dir`) is one
+request and one trace event; `env.only`, `time.clock`, `random.source`, `io.console`,
+`delegate`, `receive` and `revocable` issue none, and `revoke` issues `revoke(revoker)` the
+first time only. The driver answers `Escape` for a path that leaves its directory through
+a link and `Unsupported` where it cannot give beneath-resolution; both map to `Denied`
+with the enforcers `HostEnforcement` and `Unsupported`. A file read returns at most `max`
+octets and the empty sequence at end of file; a write answers the count accepted. Closing a
+file issues `fs-close` once, and a directory handle is released when the run ends.
+
 ---
 
 ## 4. Total surface elaboration
@@ -615,6 +639,13 @@ node becomes `mark(expected-type, retained-children)`, and a hole `mark(t, [])` 
 type `t` its use gave it, `Never` in every part nothing gave; a successful checked node has
 exactly one row below. Recovery children are checked but never make a rejected program
 executable.
+
+`[E-ROOT]` `fn main(caps: Caps)` receives the root a launch made from the entry's ground
+effects and the launch flags: the effects as a sorted set, and one `(effect, target)` bound
+per scoped grant that no unscoped grant covers. A `test "name" (caps: Caps)` block
+elaborates to `let caps: Caps = <root of this block>` before its body, where the root is
+made the same way from the block's own ground effects; the form with no parameter is
+unchanged and no other expression makes a `Caps`.
 
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
@@ -1118,8 +1149,9 @@ propositions.
 
 ## 9. Deliberate boundary
 
-- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` when that
-  runtime lands; current ambient primitives already exercise nominal authority.
+- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` and `process` have no
+  rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait

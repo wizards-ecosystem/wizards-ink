@@ -110,6 +110,61 @@ fn an_authority_free_capability_entry_survives_deny_all() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+const SCOPED: &str = "import std.fs
+
+fn tell(found: Result<fs.Dir, fs.Error>) -> String {
+    match found {
+        Ok(_) => \"opened\"
+        Err(fs.Error.Denied(denial)) => \"denied {denial.enforcer}\"
+        Err(_) => \"failed\"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print(tell(fs.read_only(caps, \"data\")))
+    print(tell(fs.read_only(caps, \".\")))
+}
+
+test \"the same bound holds in a test block\" (caps: Caps) {
+    assert fs.read_only(caps, \"data\").is_ok()
+    assert fs.read_only(caps, \"..\").is_err()
+}
+";
+
+#[test]
+fn a_scoped_grant_launches_and_bounds_the_narrowing_in_run_and_test() {
+    let dir = program("scoped-bound", SCOPED);
+    std::fs::create_dir_all(dir.join("data")).expect("data directory");
+    let ran = wzi(
+        &dir,
+        &[
+            "run",
+            "main.wzi",
+            "--allow",
+            "fs.read:data",
+            "--allow",
+            "io",
+        ],
+    );
+    assert!(ran.status.success(), "{}", combined_output(&ran));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "opened
+denied HostEnforcement
+"
+    );
+    let open = wzi(&dir, &["run", "main.wzi"]);
+    assert_eq!(
+        String::from_utf8_lossy(&open.stdout),
+        "opened
+opened
+"
+    );
+    let tested = wzi(&dir, &["test", "main.wzi", "--allow", "fs.read:data"]);
+    assert!(tested.status.success(), "{}", combined_output(&tested));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_target_on_an_effect_with_nothing_to_narrow_is_refused() {
     let dir = program("scoped", ROOT);

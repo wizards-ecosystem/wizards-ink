@@ -1086,6 +1086,7 @@ fn declare_modules(
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
     resolve_imports(budget, &mut world, modules, &mut slots)?;
+    world.bind_prelude_std_in(budget, slots.ids.as_slice()[standard.prelude])?;
     check_signatures(budget, &mut world, modules, &mut slots)?;
     world.register_derived_codecs_in(budget, modules, slots.ids.as_slice())?;
     world.publish_prelude_in(budget, slots.ids.as_slice()[standard.prelude])?;

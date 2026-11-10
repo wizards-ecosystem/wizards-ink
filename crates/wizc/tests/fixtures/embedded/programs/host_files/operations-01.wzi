@@ -1,0 +1,43 @@
+import std.fs
+
+fn main(caps: Caps) uses fs, io {
+    let dir = fs.read_write(caps, "ROOT").unwrap()
+    fs.mkdir_all(dir, "nest/deeper").unwrap()
+    var out = fs.create_new(dir, "nest/deeper/a.txt").unwrap()
+    print("wrote {fs.write(&out, "hello world".encode_utf8()).unwrap()}")
+    fs.sync(&out).unwrap()
+    close(out)
+    var more = fs.open_append(dir, "nest/deeper/a.txt").unwrap()
+    let _ = fs.write(&more, "!".encode_utf8()).unwrap()
+    close(more)
+    var input = fs.open_read(dir, "nest/deeper/a.txt").unwrap()
+    print("first {fs.read(&input, 5).unwrap().len()}")
+    print("rest {fs.read(&input, 100).unwrap().len()}")
+    print("eof {fs.read(&input, 100).unwrap().len()}")
+    close(input)
+    var held = fs.open_write(dir, "lock").unwrap()
+    var other = fs.open_write(dir, "lock").unwrap()
+    print(
+        "lock {fs.try_claim_exclusive(&held).unwrap()} {fs.try_claim_exclusive(&other).unwrap()}",
+    )
+    close(other)
+    close(held)
+    fs.rename_replace(dir, "nest/deeper/a.txt", "nest/b.txt").unwrap()
+    print(
+        "moved {fs.exists(dir, "nest/b.txt").unwrap()} {fs.exists(dir, "nest/deeper/a.txt").unwrap()}",
+    )
+    print("listed {fs.list_dir(dir, "nest").unwrap().join(",")}")
+    match fs.create_private(dir, "private.key") {
+        Ok(key) => {
+            close(key)
+            print("private ok")
+        }
+        Err(fs.Error.Denied(denial)) => print("private {denial.enforcer}")
+        Err(_) => print("private failed")
+    }
+    let found = fs.stat(dir, "nest/b.txt").unwrap()
+    print("stat {found.size} {found.is_dir}")
+    fs.remove_file(dir, "nest/b.txt").unwrap()
+    fs.remove_dir_all(dir, "nest").unwrap()
+    print("gone {fs.exists(dir, "nest").unwrap()}")
+}
