@@ -151,7 +151,7 @@ impl Lock {
             sections: Vec::new(),
         };
         for package in &self.packages {
-            let entries = vec![
+            let mut entries = vec![
                 text("name", &package.name),
                 text("version", &package.version.to_string()),
                 text("source", &package.source.text()),
@@ -201,7 +201,7 @@ impl Lock {
             });
         }
         for row in &self.trust {
-            let mut entries = vec![
+            let entries = vec![
                 text("step", &row.step),
                 text("plugin", &row.plugin),
                 text("artifact", &row.artifact),
