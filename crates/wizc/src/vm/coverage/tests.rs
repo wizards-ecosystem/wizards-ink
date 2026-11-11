@@ -75,28 +75,45 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
             self.calls.push("env_var");
             self.simulation.env.get(name).cloned()
         }
-        fn fs_read_text(&mut self, _: &str) -> std::io::Result<String> {
+        fn fs_read_text(&mut self, _: &crate::runtime::files::HostPath) -> std::io::Result<String> {
             self.fail("read_text")
         }
-        fn fs_write_text(&mut self, _: &str, _: &str) -> std::io::Result<()> {
+        fn fs_write_text(
+            &mut self,
+            _: &crate::runtime::files::HostPath,
+            _: &str,
+        ) -> std::io::Result<()> {
             self.fail("write_text")
         }
-        fn fs_read_bytes(&mut self, _: &str) -> std::io::Result<Vec<u8>> {
+        fn fs_read_bytes(
+            &mut self,
+            _: &crate::runtime::files::HostPath,
+        ) -> std::io::Result<Vec<u8>> {
             self.fail("read_bytes")
         }
-        fn fs_write_bytes(&mut self, _: &str, _: &[u8]) -> std::io::Result<()> {
+        fn fs_write_bytes(
+            &mut self,
+            _: &crate::runtime::files::HostPath,
+            _: &[u8],
+        ) -> std::io::Result<()> {
             self.fail("write_bytes")
         }
-        fn fs_exists(&mut self, _: &str) -> bool {
+        fn fs_exists(&mut self, _: &crate::runtime::files::HostPath) -> bool {
             self.calls.push("exists");
             true
         }
-        fn fs_list_dir(&mut self, _: &str) -> std::io::Result<Vec<String>> {
+        fn fs_list_dir(
+            &mut self,
+            _: &crate::runtime::files::HostPath,
+        ) -> std::io::Result<Vec<String>> {
             self.fail("list_dir")
         }
         fn now_ms(&mut self) -> i64 {
             self.calls.push("now");
             self.simulation.now_ms
+        }
+        fn monotonic_ms(&mut self) -> i64 {
+            self.simulation.monotonic_ms()
         }
         fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
             self.calls.push("sleep");
@@ -169,14 +186,14 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
     assert!(driver.stdout("out").is_err());
     assert!(driver.stderr("err").is_err());
     assert!(driver.read_line().is_err());
-    assert!(driver.fs_read_text("a").is_err());
-    assert!(driver.fs_write_text("a", "value").is_err());
-    assert!(driver.fs_list_dir("/").is_err());
+    assert!(driver.fs_read_text(&"a".into()).is_err());
+    assert!(driver.fs_write_text(&"a".into(), "value").is_err());
+    assert!(driver.fs_list_dir(&"/".into()).is_err());
     assert_eq!(driver.outcomes.len(), 6);
     assert!(driver.outcomes.iter().all(|outcome| outcome.anchor == CodeAnchor { body: 3, pc: Some(7) } && matches!(&outcome.result, HostResult::Error { category, raw_os_error: None, .. } if category == "PermissionDenied")));
     assert_eq!(driver.args(), ["argument"]);
     assert_eq!(driver.env_var("MODE").as_deref(), Some("value"));
-    assert!(driver.fs_exists("anything"));
+    assert!(driver.fs_exists(&"anything".into()));
     assert_eq!(driver.now_ms(), 0);
     driver.submit(crate::runtime::host::HostOp::Sleep { ms: 5 });
     assert_eq!(driver.complete(true).len(), 1);
@@ -186,7 +203,13 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
     assert_eq!(driver.requested_exits(), [2]);
     assert_eq!(driver.choose_task(&[7, 8], 9), 1);
     assert_eq!(driver.choose_queued_task(&VecDeque::from([7, 8]), 9), 0);
-    assert_eq!(driver.effect_trace().len(), 2);
+    assert_eq!(
+        driver
+            .effect_trace()
+            .last()
+            .map(|event| event.operation.as_str()),
+        Some("proc.exit:2=>Ok")
+    );
     driver.finish();
     drop(driver);
     assert_eq!(

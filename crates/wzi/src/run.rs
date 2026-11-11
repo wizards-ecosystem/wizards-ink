@@ -74,6 +74,10 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
+    if let Err(error) = wizc::runtime::host::signals::install() {
+        eprintln!("error: signal handlers: {error}");
+        return ExitCode::FAILURE;
+    }
     let mut observation_error = None;
     let outcome = {
         let mut stdout = std::io::stdout();

@@ -232,6 +232,11 @@ walker has no scheduler and runs a wait to completion on the spot. Closing a chi
 process group (`PR_SET_PDEATHSIG` on Linux) or kill-on-close job object (Windows), escalates to a
 kill after 500 ms where the platform has the distinction, and reaps descendants.
 
+The same turn asks the driver for a host signal. An interrupt (SIGINT, CTRL_C) cancels the root
+and makes it end as `exit(130)` does; a terminate (SIGTERM, CTRL_BREAK) cancels the root. Both
+unwind through the root's cleanup like any cancellation, and a blocked `complete(true)` wakes
+every 50 ms to see one ([host semantics](host-semantics.md#signals)).
+
 ## Schedule independence is an M6 decision
 
 The language promises no result under a different schedule. The FIFO scheduler repeats a run

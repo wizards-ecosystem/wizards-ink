@@ -402,7 +402,8 @@ pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>
                 variant(meter, "PermissionDenied", sequence![meter; str_ty(meter)?])?,
                 variant(meter, "Other", sequence![meter; str_ty(meter)?])?,
                 variant(meter, "Failed", sequence![meter; int(meter)?])?,
-                denied_variant(meter)?
+                denied_variant(meter)?,
+                variant(meter, "Unsupported", sequence![meter; str_ty(meter)?])?
             ]
         )?
     ])
@@ -497,6 +498,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "names", sequence![meter; strukt(meter, VARS)?], list_of(meter, str_ty(meter)?)?, C::EnvNames)?,
         sig(meter, "clock", sequence![meter; caps(meter)?], strukt(meter, CLOCK)?, C::TimeClock)?,
         sig(meter, "now_ms", sequence![meter; strukt(meter, CLOCK)?], int(meter)?, C::TimeNow)?,
+        sig(meter, "monotonic_ms", sequence![meter; strukt(meter, CLOCK)?], int(meter)?, C::TimeMonotonic)?,
         sig(meter, "sleep_ms", sequence![meter; strukt(meter, CLOCK)?, int(meter)?], unit(meter)?, C::TimeSleep)?,
         sig(meter, "source", sequence![meter; caps(meter)?], strukt(meter, SOURCE)?, C::RandomSource)?,
         sig(meter, "int", sequence![meter; strukt(meter, SOURCE)?, int(meter)?, int(meter)?], int(meter)?, C::RandomInt)?,

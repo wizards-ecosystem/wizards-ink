@@ -16,18 +16,18 @@ impl Vm<'_> {
     ) -> Trap<Option<Outcome>> {
         let Site { module, span } = site;
         let current = self.current;
-        if let Some(op) = self.task_mut(current).pending_op.take() {
-            if let Some(TaskResume::Host(completion)) = self.take_resume(WaitToken::Host(op)) {
-                let host: &mut dyn Host = self;
-                return Ok(Some(host.end_wait(
-                    kind,
-                    std::mem::take(args),
-                    retain,
-                    completion.result,
-                    module,
-                    span,
-                )));
-            }
+        if let Some(op) = self.task_mut(current).pending_op.take()
+            && let Some(TaskResume::Host(completion)) = self.take_resume(WaitToken::Host(op))
+        {
+            let host: &mut dyn Host = self;
+            return Ok(Some(host.end_wait(
+                kind,
+                std::mem::take(args),
+                retain,
+                completion.result,
+                module,
+                span,
+            )));
         }
         let host: &mut dyn Host = self;
         let op = match host.begin_wait(kind, args, module, span)? {

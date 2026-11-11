@@ -775,6 +775,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.random` | `source` | `fn source(Caps) -> Source` | primitive | none | none |
 | `std.time` | `Clock` | `pub opaque type Clock` | type | none | none |
 | `std.time` | `clock` | `fn clock(Caps) -> Clock` | primitive | none | none |
+| `std.time` | `monotonic_ms` | `fn monotonic_ms() -> Int` | primitive | time | state |
+| `std.time` | `monotonic_ms` | `fn monotonic_ms(Clock) -> Int` | primitive | time | state |
 | `std.time` | `now_ms` | `fn now_ms() -> Int` | primitive | time | state |
 | `std.time` | `now_ms` | `fn now_ms(Clock) -> Int` | primitive | time | state |
 | `std.time` | `sleep_ms` | `fn sleep_ms(Clock, Int) -> ()` | primitive | time | state, suspend |

@@ -3,6 +3,7 @@ use crate::execution::CallAdmission;
 use crate::interp::heap;
 use crate::interp::value::{TaskKey, Value, drain_deferred};
 use crate::runtime::RuntimeDriver;
+use crate::runtime::host::{HostSignal, signals};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, Callee, Op};
 
@@ -329,13 +330,42 @@ impl Vm<'_> {
         reported
     }
 
+    /// An interrupt ends the program as `exit(130)` would, and a terminate cancels the root; both unwind the root's cleanup.
+    fn deliver_signal(&mut self, signal: HostSignal) {
+        let Some(root) = self
+            .tasks
+            .first()
+            .and_then(Option::as_ref)
+            .map(|task| task.key)
+        else {
+            return;
+        };
+        if signal == HostSignal::Interrupt && self.interrupted.is_none() {
+            self.driver.request_exit(signals::INTERRUPT_EXIT);
+            self.interrupted = Some(signals::INTERRUPT_EXIT);
+        }
+        self.cancel_task(root);
+    }
+
+    fn take_signal(&mut self) -> bool {
+        let Some(signal) = self.driver.signal() else {
+            return false;
+        };
+        self.deliver_signal(signal);
+        true
+    }
+
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
         loop {
+            self.take_signal();
             if self.ready.is_empty() && self.host_ops.is_empty() {
                 break;
             }
             let idle = self.ready.is_empty();
             if !self.deliver_completions(idle) && idle {
+                if self.take_signal() {
+                    continue;
+                }
                 return Err(self.deadlock(site));
             }
             if self.ready.is_empty() {

@@ -1566,12 +1566,18 @@ const ALLOCATION: &str = include_str!(
 const CAP_BUILDS_NOTHING: &[&str] = &[
     "FileRelease",
     "TimeNow",
+    "TimeMonotonic",
     "TimeSleep",
     "RandomInt",
     "RandomFloat",
     "IoPrint",
     "IoEprint",
     "Revoke",
+    "PipeRelease",
+    "ChildRelease",
+    "ProcTakeStdin",
+    "ProcTakeStdout",
+    "ProcTakeStderr",
 ];
 
 #[test]

@@ -551,9 +551,11 @@ fn modules<M: Producer>(
             "time",
             &[
                 B::TimeNowMs,
+                B::TimeMonotonicMs,
                 B::TimeSleepMs,
                 B::Cap(C::TimeClock),
                 B::Cap(C::TimeNow),
+                B::Cap(C::TimeMonotonic),
                 B::Cap(C::TimeSleep),
             ],
             &[("Clock", TypeDef::Struct(CLOCK))],

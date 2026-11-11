@@ -74,14 +74,14 @@ fn production_directory_listing_rejects_a_non_unicode_name() {
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
     let error = driver
-        .fs_list_dir(root.to_str().expect("Unicode temporary path"))
+        .fs_list_dir(&root.to_str().expect("Unicode temporary path").into())
         .expect_err("the guest cannot represent the entry name");
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     assert!(
         driver.effect_trace()[0]
             .operation
             .as_str()
-            .contains("InvalidData")
+            .contains("Unsupported")
     );
     drop(driver);
 
@@ -95,7 +95,7 @@ fn a_non_unicode_windows_directory_name_is_rejected() {
 
     let name = std::ffi::OsString::from_wide(&[0xd800]);
     let error = directory_entry_name(name).expect_err("an unpaired surrogate is not Unicode");
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn simulated_directories_are_immediate_and_sorted() {
         ("/work/nested/hidden".to_string(), Vec::new()),
     ]);
     assert_eq!(
-        driver.fs_list_dir("\\work\\").expect("directory"),
+        driver.fs_list_dir(&"\\work\\".into()).expect("directory"),
         ["alpha", "nested", "zeta"]
     );
 }
@@ -122,7 +122,7 @@ fn production_writes_do_not_create_missing_parent_directories() {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
-    let result = driver.fs_write_text(missing.to_str().unwrap(), "bad");
+    let result = driver.fs_write_text(&missing.to_str().unwrap().into(), "bad");
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
     assert!(!root.exists());
 }
@@ -136,14 +136,16 @@ fn a_scripted_fault_fires_once_at_its_exact_occurrence() {
         io::ErrorKind::PermissionDenied,
         "disk is read-only",
     ));
-    driver.fs_write_text("/first", "one").expect("first write");
+    driver
+        .fs_write_text(&"/first".into(), "one")
+        .expect("first write");
     let error = driver
-        .fs_write_text("/second", "two")
+        .fs_write_text(&"/second".into(), "two")
         .expect_err("scripted failure");
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     assert!(!driver.files.contains_key("/second"));
     driver
-        .fs_write_text("/second", "three")
+        .fs_write_text(&"/second".into(), "three")
         .expect("the one-shot fault retired");
     assert_eq!(driver.files["/second"], b"three");
 }
@@ -158,7 +160,7 @@ fn replay_checks_effect_results_and_finishes_the_whole_recording() {
         .insert("/input".to_string(), b"hello".to_vec());
     let _ = recorded.args();
     let _ = recorded.env_var("MODE");
-    let _ = recorded.fs_read_text("/input");
+    let _ = recorded.fs_read_text(&"/input".into());
     let _ = recorded.entropy();
     let _ = recorded.choose_task(&[2, 7], 0);
     recorded.finish();
@@ -170,7 +172,7 @@ fn replay_checks_effect_results_and_finishes_the_whole_recording() {
     replay.files.insert("/input".to_string(), b"hello".to_vec());
     let _ = replay.args();
     let _ = replay.env_var("MODE");
-    let _ = replay.fs_read_text("/input");
+    let _ = replay.fs_read_text(&"/input".into());
     let _ = replay.entropy();
     let _ = replay.choose_task(&[2, 7], 0);
     replay.finish();
@@ -308,13 +310,15 @@ fn every_write_request_traces_its_length_and_never_its_content() {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut production = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
-    production.fs_write_text(&text, "S3CRET").unwrap();
     production
-        .fs_write_bytes(bytes.to_str().unwrap(), b"S3CRET")
+        .fs_write_text(&text.as_str().into(), "S3CRET")
+        .unwrap();
+    production
+        .fs_write_bytes(&bytes.to_str().unwrap().into(), b"S3CRET")
         .unwrap();
     let mut simulated = SimulationDriver::new(1);
-    simulated.fs_write_text("/t", "S3CRET").unwrap();
-    simulated.fs_write_bytes("/b", b"S3CRET").unwrap();
+    simulated.fs_write_text(&"/t".into(), "S3CRET").unwrap();
+    simulated.fs_write_bytes(&"/b".into(), b"S3CRET").unwrap();
     for trace in [production.effect_trace(), simulated.effect_trace()] {
         let operations: Vec<_> = trace.iter().map(|event| event.operation.as_str()).collect();
         assert!(

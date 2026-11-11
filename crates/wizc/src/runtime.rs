@@ -11,8 +11,10 @@ use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
 
-use files::{FsFailure, FsOutcome, FsRequest};
-use host::{Completion, HostIo, HostOp, OpId, ProcOutcome, ProcRequest, render_proc};
+use files::{FsFailure, FsOutcome, FsRequest, HostPath};
+use host::{
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, render_proc, signals,
+};
 pub use scripted::ScriptedProcess;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -277,13 +279,19 @@ pub trait RuntimeDriver {
     fn delegated(&mut self) {}
     /// The last reference to a directory handle dropped; no request, no trace event.
     fn release_directory(&mut self, _handle: u64) {}
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()>;
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()>;
-    fn fs_exists(&mut self, path: &str) -> bool;
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String>;
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()>;
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>>;
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()>;
+    fn fs_exists(&mut self, path: &HostPath) -> bool;
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>>;
     fn now_ms(&mut self) -> i64;
+    /// Milliseconds since the run began; it never goes back, and the wall clock's adjustments do not move it.
+    fn monotonic_ms(&mut self) -> i64;
+    /// The host signal a user or supervisor sent since the last call; a driver with none answers `None`.
+    fn signal(&mut self) -> Option<HostSignal> {
+        None
+    }
     /// Starts a parking host operation; its completion arrives from `complete`.
     fn submit(&mut self, op: HostOp) -> OpId;
     /// The operations that finished; with `block`, waits for at least one when any is outstanding.
@@ -329,6 +337,7 @@ pub struct ProductionDriver<'stdout> {
     files: files::HostFiles,
     host: HostIo,
     leaked_handles: usize,
+    started: std::time::Instant,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
 }
@@ -348,6 +357,7 @@ impl<'stdout> ProductionDriver<'stdout> {
             files: files::HostFiles::default(),
             host: HostIo::default(),
             leaked_handles: 0,
+            started: std::time::Instant::now(),
             trace: Vec::new(),
             exits: Vec::new(),
         }
@@ -457,14 +467,14 @@ impl RuntimeDriver for ProductionDriver<'_> {
         outcome
     }
 
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
-        let result = std::fs::read_to_string(path);
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
+        let result = path.to_path().and_then(std::fs::read_to_string);
         self.event(format!("fs.read:{path:?}=>{}", io_result(&result)));
         result
     }
 
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
-        let result = std::fs::write(path, text);
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
+        let result = path.to_path().and_then(|path| std::fs::write(path, text));
         self.event(format!(
             "fs.write:{path:?}:{} bytes=>{}",
             text.len(),
@@ -473,14 +483,14 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        let result = std::fs::read(path);
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
+        let result = path.to_path().and_then(std::fs::read);
         self.event(format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result)));
         result
     }
 
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        let result = std::fs::write(path, bytes);
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
+        let result = path.to_path().and_then(|path| std::fs::write(path, bytes));
         self.event(format!(
             "fs.write_bytes:{path:?}:{} bytes=>{}",
             bytes.len(),
@@ -489,16 +499,16 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
-    fn fs_exists(&mut self, path: &str) -> bool {
-        let exists = std::path::Path::new(path).exists();
+    fn fs_exists(&mut self, path: &HostPath) -> bool {
+        let exists = path.to_path().is_ok_and(std::path::Path::exists);
         self.event(format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
 
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
         let result = (|| {
             let mut names = Vec::new();
-            for entry in std::fs::read_dir(path)? {
+            for entry in std::fs::read_dir(path.to_path()?)? {
                 names.push(directory_entry_name(entry?.file_name())?);
             }
             names.sort();
@@ -514,6 +524,18 @@ impl RuntimeDriver for ProductionDriver<'_> {
             .map_or(0, |duration| duration.as_millis() as i64);
         self.event(format!("time.now_ms=>{now}"));
         now
+    }
+
+    fn monotonic_ms(&mut self) -> i64 {
+        let elapsed = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.event(format!("time.monotonic_ms=>{elapsed}"));
+        elapsed
+    }
+
+    fn signal(&mut self) -> Option<HostSignal> {
+        let signal = signals::take()?;
+        self.event(format!("host.signal:{}", signal.name()));
+        Some(signal)
     }
 
     fn submit(&mut self, op: HostOp) -> OpId {
@@ -593,7 +615,10 @@ pub struct SimulationDriver {
     pub stdout: String,
     pub stderr: String,
     pub now_ms: i64,
+    /// Signals the simulated host sends, each when virtual time reaches its first field.
+    pub signals: Vec<(i64, HostSignal)>,
     pub strategy: ScheduleStrategy,
+    monotonic_ms: i64,
     seed: u64,
     profile: ExecutionProfile,
     handles: simulated::Handles,
@@ -640,7 +665,9 @@ impl SimulationDriver {
             stdout: String::new(),
             stderr: String::new(),
             now_ms: 0,
+            signals: Vec::new(),
             strategy: ScheduleStrategy::Seeded,
+            monotonic_ms: 0,
             seed,
             profile,
             handles: simulated::Handles::default(),
@@ -1002,14 +1029,14 @@ impl SimulationDriver {
         Ok(names.into_iter().collect())
     }
 
-    fn normalized_path(path: &str) -> String {
-        let normalized = path.replace('\\', "/");
+    fn normalized_path(path: &HostPath) -> io::Result<String> {
+        let normalized = path.to_str()?.replace('\\', "/");
         let trimmed = normalized.trim_end_matches('/');
-        if trimmed.is_empty() {
+        Ok(if trimmed.is_empty() {
             "/".to_string()
         } else {
             trimmed.to_string()
-        }
+        })
     }
 }
 
@@ -1122,8 +1149,8 @@ impl RuntimeDriver for SimulationDriver {
         outcome
     }
 
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
-        let path = Self::normalized_path(path);
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
+        let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadText { path: path.clone() };
         let operation = request.operation();
         let result = self
@@ -1139,8 +1166,8 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
-        let path = Self::normalized_path(path);
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
+        let path = Self::normalized_path(path)?;
         let request = HostRequest::WriteText {
             path: path.clone(),
             text: text.to_string(),
@@ -1150,8 +1177,8 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
-        let path = Self::normalized_path(path);
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
+        let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadBytes { path: path.clone() };
         let operation = request.operation();
         let result = self.read_file(&operation, request, &path);
@@ -1160,8 +1187,8 @@ impl RuntimeDriver for SimulationDriver {
         result
     }
 
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        let path = Self::normalized_path(path);
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
+        let path = Self::normalized_path(path)?;
         let request = HostRequest::WriteBytes {
             path: path.clone(),
             bytes: bytes.to_vec(),
@@ -1171,15 +1198,20 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn fs_exists(&mut self, path: &str) -> bool {
-        let path = Self::normalized_path(path);
-        let exists = self.files.contains_key(&path) || self.is_directory(&path);
-        self.event(format!("fs.exists:{path:?}=>{exists}"));
+    fn fs_exists(&mut self, path: &HostPath) -> bool {
+        let (shown, exists) = match Self::normalized_path(path) {
+            Ok(path) => {
+                let exists = self.files.contains_key(&path) || self.is_directory(&path);
+                (path, exists)
+            }
+            Err(_) => (path.to_string(), false),
+        };
+        self.event(format!("fs.exists:{shown:?}=>{exists}"));
         exists
     }
 
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
-        let path = Self::normalized_path(path);
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
+        let path = Self::normalized_path(path)?;
         let request = HostRequest::ListDirectory { path: path.clone() };
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {
@@ -1193,6 +1225,25 @@ impl RuntimeDriver for SimulationDriver {
         let now = self.now_ms;
         self.event(format!("time.now_ms=>{now}"));
         now
+    }
+
+    fn monotonic_ms(&mut self) -> i64 {
+        let elapsed = self.monotonic_ms;
+        self.event(format!("time.monotonic_ms=>{elapsed}"));
+        elapsed
+    }
+
+    fn signal(&mut self) -> Option<HostSignal> {
+        let due = self
+            .signals
+            .iter()
+            .enumerate()
+            .filter(|(_, (at, _))| *at <= self.now_ms)
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(index, _)| index)?;
+        let (_, signal) = self.signals.remove(due);
+        self.event(format!("host.signal:{}", signal.name()));
+        Some(signal)
     }
 
     fn submit(&mut self, op: HostOp) -> OpId {
@@ -1372,8 +1423,8 @@ fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
 fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
     name.into_string().map_err(|name| {
         io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("directory entry name is not valid Unicode: {name:?}"),
+            io::ErrorKind::Unsupported,
+            format!("name is not valid Unicode: {name:?}"),
         )
     })
 }

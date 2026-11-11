@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io;
 use std::path::{Component, Path};
 
@@ -33,35 +34,124 @@ impl OpenMode {
     }
 }
 
+/// A path as the host names it: octets, not text. Only UTF-8 reaches a guest, so a host entry that is not UTF-8 is `Unsupported`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HostPath(Vec<u8>);
+
+impl HostPath {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn to_string_lossy(&self) -> String {
+        String::from_utf8_lossy(&self.0).into_owned()
+    }
+
+    pub fn to_str(&self) -> io::Result<&str> {
+        std::str::from_utf8(&self.0).map_err(|_| not_utf8(self))
+    }
+
+    pub fn to_path(&self) -> io::Result<&Path> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            Ok(Path::new(std::ffi::OsStr::from_bytes(&self.0)))
+        }
+        #[cfg(not(unix))]
+        {
+            self.to_str().map(Path::new)
+        }
+    }
+}
+
+fn not_utf8(path: &HostPath) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{path:?} is not valid UTF-8 on this host"),
+    )
+}
+
+impl From<&str> for HostPath {
+    fn from(text: &str) -> Self {
+        Self(text.as_bytes().to_vec())
+    }
+}
+
+impl From<String> for HostPath {
+    fn from(text: String) -> Self {
+        Self(text.into_bytes())
+    }
+}
+
+impl From<Vec<u8>> for HostPath {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<&[u8]> for HostPath {
+    fn from(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+}
+
+impl fmt::Display for HostPath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for chunk in self.0.utf8_chunks() {
+            let quoted = format!("{:?}", chunk.valid());
+            formatter.write_str(&quoted[1..quoted.len() - 1])?;
+            for byte in chunk.invalid() {
+                write!(formatter, "\\x{byte:02x}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for HostPath {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "\"{self}\"")
+    }
+}
+
+impl serde::Serialize for HostPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.to_str() {
+            Ok(text) => serializer.serialize_str(text),
+            Err(_) => serializer.collect_str(self),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum FsRequest {
     OpenDir {
         parent: Option<Handle>,
-        path: String,
+        path: HostPath,
         bounds: Vec<String>,
     },
     ReadFile {
         dir: Handle,
-        path: String,
+        path: HostPath,
     },
     WriteFile {
         dir: Handle,
-        path: String,
+        path: HostPath,
         bytes: Vec<u8>,
     },
     ListDir {
         dir: Handle,
-        path: String,
+        path: HostPath,
     },
     Open {
         dir: Handle,
-        path: String,
+        path: HostPath,
         mode: OpenMode,
     },
     CreatePrivate {
         dir: Handle,
-        path: String,
+        path: HostPath,
     },
     Read {
         file: Handle,
@@ -76,21 +166,21 @@ pub enum FsRequest {
     },
     Stat {
         dir: Handle,
-        path: String,
+        path: HostPath,
     },
     Mkdir {
         dir: Handle,
-        path: String,
+        path: HostPath,
     },
     Remove {
         dir: Handle,
-        path: String,
+        path: HostPath,
         all: bool,
     },
     Rename {
         dir: Handle,
-        from: String,
-        to: String,
+        from: HostPath,
+        to: HostPath,
     },
     Lock {
         file: Handle,

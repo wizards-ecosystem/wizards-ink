@@ -766,7 +766,7 @@ impl dyn Host + '_ {
 
             B::FsReadText => {
                 let path = args.text(0);
-                plain(match self.driver().fs_read_text(path.as_ref()) {
+                plain(match self.driver().fs_read_text(&path.as_ref().into()) {
                     Ok(text) => self.ok_value(Value::str(text)),
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
@@ -775,7 +775,10 @@ impl dyn Host + '_ {
                 let path = args.text(0);
                 let text = args.text(1);
                 plain(
-                    match self.driver().fs_write_text(path.as_ref(), text.as_ref()) {
+                    match self
+                        .driver()
+                        .fs_write_text(&path.as_ref().into(), text.as_ref())
+                    {
                         Ok(()) => self.ok_value(Value::unit()),
                         Err(error) => self.err_value(self.fs_error(&error, path)),
                     },
@@ -783,11 +786,11 @@ impl dyn Host + '_ {
             }
             B::FsExists => {
                 let path = args.text(0);
-                plain(Value::Bool(self.driver().fs_exists(path.as_ref())))
+                plain(Value::Bool(self.driver().fs_exists(&path.as_ref().into())))
             }
             B::FsListDir => {
                 let path = args.text(0);
-                plain(match self.driver().fs_list_dir(path.as_ref()) {
+                plain(match self.driver().fs_list_dir(&path.as_ref().into()) {
                     Ok(names) => self.ok_value(Value::List(WzList::new(
                         names.into_iter().map(Value::str).collect(),
                     ))),
@@ -806,6 +809,7 @@ impl dyn Host + '_ {
                 plain(self.option_value(value.map(Value::str)))
             }
             B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
+            B::TimeMonotonicMs => plain(Value::Int(self.driver().monotonic_ms())),
             B::TimeSleepMs => {
                 let millis = args.int(0);
                 if millis < 0 {
@@ -1102,6 +1106,7 @@ impl dyn Host + '_ {
         let (variant, detail) = match error.kind() {
             std::io::ErrorKind::NotFound => (0, path.to_string()),
             std::io::ErrorKind::PermissionDenied => (1, path.to_string()),
+            std::io::ErrorKind::Unsupported => (4, path.to_string()),
             _ => (2, format!("{path}: {error}")),
         };
         Value::Enum {

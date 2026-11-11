@@ -39,6 +39,11 @@ const exactRoutes = [
   ["docs/design/effects.md", "reference/effects", "Effects"],
   ["docs/design/formal.md", "design/formal", "Formal model"],
   [
+    "docs/design/host-semantics.md",
+    "reference/host-semantics",
+    "Host semantics",
+  ],
+  [
     "docs/design/interactions.md",
     "design/interactions",
     "Interactions and failure domains",

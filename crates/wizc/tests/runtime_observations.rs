@@ -50,7 +50,7 @@ impl RuntimeDriver for Witness {
     fn env_var(&mut self, v: &str) -> Option<String> {
         self.inner.env_var(v)
     }
-    fn fs_read_text(&mut self, v: &str) -> std::io::Result<String> {
+    fn fs_read_text(&mut self, v: &wizc::runtime::files::HostPath) -> std::io::Result<String> {
         if let Some((entered, release)) = &self.latch {
             entered.send(()).unwrap();
             release.recv().unwrap();
@@ -58,23 +58,34 @@ impl RuntimeDriver for Witness {
         assert!(!self.panic_read, "original host panic");
         self.inner.fs_read_text(v)
     }
-    fn fs_write_text(&mut self, p: &str, v: &str) -> std::io::Result<()> {
+    fn fs_write_text(
+        &mut self,
+        p: &wizc::runtime::files::HostPath,
+        v: &str,
+    ) -> std::io::Result<()> {
         self.inner.fs_write_text(p, v)
     }
-    fn fs_read_bytes(&mut self, p: &str) -> std::io::Result<Vec<u8>> {
+    fn fs_read_bytes(&mut self, p: &wizc::runtime::files::HostPath) -> std::io::Result<Vec<u8>> {
         self.inner.fs_read_bytes(p)
     }
-    fn fs_write_bytes(&mut self, p: &str, v: &[u8]) -> std::io::Result<()> {
+    fn fs_write_bytes(
+        &mut self,
+        p: &wizc::runtime::files::HostPath,
+        v: &[u8],
+    ) -> std::io::Result<()> {
         self.inner.fs_write_bytes(p, v)
     }
-    fn fs_exists(&mut self, v: &str) -> bool {
+    fn fs_exists(&mut self, v: &wizc::runtime::files::HostPath) -> bool {
         self.inner.fs_exists(v)
     }
-    fn fs_list_dir(&mut self, v: &str) -> std::io::Result<Vec<String>> {
+    fn fs_list_dir(&mut self, v: &wizc::runtime::files::HostPath) -> std::io::Result<Vec<String>> {
         self.inner.fs_list_dir(v)
     }
     fn now_ms(&mut self) -> i64 {
         self.inner.now_ms()
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        self.inner.monotonic_ms()
     }
     fn submit(&mut self, op: wizc::runtime::host::HostOp) -> wizc::runtime::host::OpId {
         self.inner.submit(op)
@@ -976,7 +987,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
             Limits::default(),
         );
         let mut observed = ObservedDriver::new(&mut inner, collector);
-        assert!(observed.fs_read_text("private argument").is_err());
+        assert!(observed.fs_read_text(&"private argument".into()).is_err());
         done_tx.send(()).unwrap();
         observed.collector
     });
@@ -1003,7 +1014,7 @@ fn synchronous_callbacks_match_success_error_panic_and_externally_released_delay
     let collector = logical_collector(&[], Backend::Vm, Limits::default());
     let mut observed = ObservedDriver::new(&mut inner, collector);
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        observed.fs_read_text("private argument")
+        observed.fs_read_text(&"private argument".into())
     }))
     .unwrap_err();
     assert_eq!(

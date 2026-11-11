@@ -54,32 +54,43 @@ impl RuntimeDriver for FinishSpy<'_> {
         self.inner.env_var(name)
     }
 
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+    fn fs_read_text(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<String> {
         self.inner.fs_read_text(path)
     }
 
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+    fn fs_write_text(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        text: &str,
+    ) -> io::Result<()> {
         self.inner.fs_write_text(path, text)
     }
 
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+    fn fs_read_bytes(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<Vec<u8>> {
         self.inner.fs_read_bytes(path)
     }
 
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn fs_write_bytes(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         self.inner.fs_write_bytes(path, bytes)
     }
 
-    fn fs_exists(&mut self, path: &str) -> bool {
+    fn fs_exists(&mut self, path: &crate::runtime::files::HostPath) -> bool {
         self.inner.fs_exists(path)
     }
 
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+    fn fs_list_dir(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<Vec<String>> {
         self.inner.fs_list_dir(path)
     }
 
     fn now_ms(&mut self) -> i64 {
         self.inner.now_ms()
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        self.inner.monotonic_ms()
     }
 
     fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {

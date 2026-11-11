@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::files::Handle;
 
+pub mod signals;
 #[cfg(all(unix, not(target_family = "wasm")))]
 mod unix;
 #[cfg(target_family = "wasm")]
@@ -22,10 +23,29 @@ pub(super) const READ_CHUNK: u64 = 1 << 20;
 /// The token of an identity whose host cannot tell when a process started.
 pub(super) const UNAVAILABLE: &str = "unavailable";
 pub const TERMINATE_GRACE: Duration = Duration::from_millis(500);
+/// A blocked wait wakes this often to see a signal that arrived meanwhile.
+const SIGNAL_TICK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize)]
 #[serde(transparent)]
 pub struct OpId(pub u64);
+
+/// What a user or supervisor sent the process: `Interrupt` is `SIGINT` or `CTRL_C`, `Terminate` is `SIGTERM` or `CTRL_BREAK`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostSignal {
+    Interrupt,
+    Terminate,
+}
+
+impl HostSignal {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Interrupt => "interrupt",
+            Self::Terminate => "terminate",
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -222,16 +242,19 @@ impl HostIo {
                 op,
                 result: Ok(Reply::Done),
             }));
+            if block && done.is_empty() && signals::pending() {
+                return done;
+            }
             let wait = if !done.is_empty() || !block {
-                Some(Duration::ZERO)
+                Duration::ZERO
             } else if let Some((at, _)) = self.timers.first() {
-                Some(at.saturating_duration_since(now))
+                at.saturating_duration_since(now).min(SIGNAL_TICK)
             } else if self.os.pending() == 0 {
                 return done;
             } else {
-                None
+                SIGNAL_TICK
             };
-            done.extend(self.os.poll(wait));
+            done.extend(self.os.poll(Some(wait)));
             if !done.is_empty() || !block {
                 return done;
             }

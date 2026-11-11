@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
-use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, Metadata, OpenMode};
+use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode};
 use super::{bound_remainder, is_escape};
 
 #[cfg(windows)]
@@ -70,25 +70,32 @@ impl HostFiles {
                 bounds,
             } => {
                 let dir = match parent {
-                    Some(parent) => self.dir(*parent)?.open_dir(path)?,
-                    None if bounds.is_empty() => Dir::open_ambient_dir(path, ambient_authority())?,
-                    None => self.open_bound(path, bounds)?,
+                    Some(parent) => self.dir(*parent)?.open_dir(path.to_path()?)?,
+                    None if bounds.is_empty() => {
+                        Dir::open_ambient_dir(path.to_path()?, ambient_authority())?
+                    }
+                    None => self.open_bound(path.to_str()?, bounds)?,
                 };
                 Ok(FsReply::Handle(self.adopt_dir(dir)))
             }
-            FsRequest::ReadFile { dir, path } => Ok(FsReply::Bytes(self.dir(*dir)?.read(path)?)),
+            FsRequest::ReadFile { dir, path } => {
+                Ok(FsReply::Bytes(self.dir(*dir)?.read(path.to_path()?)?))
+            }
             FsRequest::WriteFile { dir, path, bytes } => {
-                self.dir(*dir)?.write(path, bytes)?;
+                self.dir(*dir)?.write(path.to_path()?, bytes)?;
                 Ok(FsReply::Done)
             }
             FsRequest::ListDir { dir, path } => {
                 let mut names = Vec::new();
-                for entry in self.dir(*dir)?.read_dir(path)? {
+                for entry in self.dir(*dir)?.read_dir(path.to_path()?)? {
                     let name = entry?.file_name();
                     names.push(name.into_string().map_err(|name| {
                         io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("directory entry {} is not UTF-8", name.to_string_lossy()),
+                            io::ErrorKind::Unsupported,
+                            format!(
+                                "directory entry {} is not valid UTF-8",
+                                name.to_string_lossy()
+                            ),
                         )
                     })?);
                 }
@@ -103,7 +110,7 @@ impl HostFiles {
                     OpenMode::Append => options.append(true).create(true),
                     OpenMode::CreateNew => options.write(true).create_new(true),
                 };
-                let file = self.dir(*dir)?.open_with(path, &options)?;
+                let file = self.dir(*dir)?.open_with(path.to_path()?, &options)?;
                 Ok(FsReply::Handle(self.adopt_file(file.into_std())))
             }
             FsRequest::CreatePrivate { dir, path } => {
@@ -126,6 +133,7 @@ impl HostFiles {
             }
             FsRequest::Stat { dir, path } => {
                 let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
                 match dir.open_dir(path) {
                     Ok(inner) => {
                         let found = inner.dir_metadata()?;
@@ -143,11 +151,12 @@ impl HostFiles {
                 }
             }
             FsRequest::Mkdir { dir, path } => {
-                self.dir(*dir)?.create_dir_all(path)?;
+                self.dir(*dir)?.create_dir_all(path.to_path()?)?;
                 Ok(FsReply::Done)
             }
             FsRequest::Remove { dir, path, all } => {
                 let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
                 if *all {
                     dir.remove_dir_all(path)?;
                 } else {
@@ -157,7 +166,7 @@ impl HostFiles {
             }
             FsRequest::Rename { dir, from, to } => {
                 let dir = self.dir(*dir)?;
-                dir.rename(from, dir, to)?;
+                dir.rename(from.to_path()?, dir, to.to_path()?)?;
                 Ok(FsReply::Done)
             }
             FsRequest::Lock { file } => match self.file(*file)?.try_lock() {
@@ -235,20 +244,20 @@ impl HostFiles {
 }
 
 #[cfg(unix)]
-fn create_private(dir: &Dir, path: &str) -> Result<std::fs::File, FsFailure> {
+fn create_private(dir: &Dir, path: &HostPath) -> Result<std::fs::File, FsFailure> {
     use cap_std::fs::OpenOptionsExt as _;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
-    Ok(dir.open_with(path, &options)?.into_std())
+    Ok(dir.open_with(path.to_path()?, &options)?.into_std())
 }
 
 #[cfg(windows)]
-fn create_private(dir: &Dir, path: &str) -> Result<std::fs::File, FsFailure> {
-    Ok(owner_only::create(dir, path)?)
+fn create_private(dir: &Dir, path: &HostPath) -> Result<std::fs::File, FsFailure> {
+    Ok(owner_only::create(dir, path.to_str()?)?)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn create_private(_dir: &Dir, _path: &str) -> Result<std::fs::File, FsFailure> {
+fn create_private(_dir: &Dir, _path: &HostPath) -> Result<std::fs::File, FsFailure> {
     Err(FsFailure::Unsupported(
         "owner-only creation is not available on this host",
     ))

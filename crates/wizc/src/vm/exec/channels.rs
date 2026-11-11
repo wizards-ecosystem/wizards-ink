@@ -78,6 +78,11 @@ impl Vm<'_> {
     }
 
     pub(super) fn cancellation(&self, site: Site) -> Box<Panic> {
+        if let (0, Some(code)) = (self.current, self.interrupted) {
+            let mut panic = self.raise_boxed(site.module, site.span, "interrupted".to_string());
+            panic.cause = FailureCause::Termination(code);
+            return panic;
+        }
         let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
         panic.cause = FailureCause::Cancellation;
         panic

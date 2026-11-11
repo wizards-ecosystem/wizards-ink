@@ -222,6 +222,8 @@ pub struct Vm<'program> {
     root_failure: Option<Box<Panic>>,
     terminating: bool,
     termination_owner: Option<usize>,
+    /// The exit code an interrupt signal asked for; the root takes it as its termination when its cancellation lands.
+    interrupted: Option<u8>,
     global_exit: Option<Box<Panic>>,
     global_suppressed: Vec<Panic>,
     #[cfg(not(target_family = "wasm"))]

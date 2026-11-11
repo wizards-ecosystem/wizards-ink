@@ -268,6 +268,7 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
         args,
         processes,
         now_ms: _,
+        signals,
     } = world;
     size_of::<MatrixReport>()
         + inventory_map(files)
@@ -279,6 +280,7 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
         + inventory_strings(stdin)
         + inventory_map(env)
         + inventory_strings(args)
+        + size_of_val(signals.as_slice())
         + size_of_val(processes.as_slice())
         + processes
             .iter()

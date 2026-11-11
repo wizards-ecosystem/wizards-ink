@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::interp::Panic;
-use crate::runtime::files::FsRequest;
+use crate::runtime::files::{FsRequest, HostPath};
 use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
@@ -198,6 +198,12 @@ impl Payload for String {
     }
 }
 
+impl Payload for crate::runtime::files::HostPath {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.add(self.as_bytes().len())
+    }
+}
+
 impl<T: Payload> Payload for Option<T> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         if let Some(value) = self {
@@ -358,6 +364,7 @@ impl Payload for SimulationWorld {
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
         self.args.extra(weight)?;
+        self.signals.extra(weight)?;
         self.processes.extra(weight)
     }
 }
@@ -515,7 +522,13 @@ impl Payload for MatrixReport {
     }
 }
 
-plain!(u8, u32, usize, crate::vm::coverage::InstructionSite);
+plain!(
+    u8,
+    u32,
+    usize,
+    crate::vm::coverage::InstructionSite,
+    (i64, crate::runtime::host::HostSignal)
+);
 
 pub(in crate::vm) fn reserve<T>(
     values: &mut Vec<T>,
@@ -540,13 +553,13 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             }
             FsRequest::OpenDir {
                 parent: *parent,
-                path: text(path)?,
+                path: host_path(path)?,
                 bounds: copied,
             }
         }
         FsRequest::ReadFile { dir, path } => FsRequest::ReadFile {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
         },
         FsRequest::WriteFile {
             dir,
@@ -554,21 +567,21 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             bytes: data,
         } => FsRequest::WriteFile {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
             bytes: bytes(data)?,
         },
         FsRequest::ListDir { dir, path } => FsRequest::ListDir {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
         },
         FsRequest::Open { dir, path, mode } => FsRequest::Open {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
             mode: *mode,
         },
         FsRequest::CreatePrivate { dir, path } => FsRequest::CreatePrivate {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
         },
         FsRequest::Write { file, bytes: data } => FsRequest::Write {
             file: *file,
@@ -576,27 +589,31 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
         },
         FsRequest::Stat { dir, path } => FsRequest::Stat {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
         },
         FsRequest::Mkdir { dir, path } => FsRequest::Mkdir {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
         },
         FsRequest::Remove { dir, path, all } => FsRequest::Remove {
             dir: *dir,
-            path: text(path)?,
+            path: host_path(path)?,
             all: *all,
         },
         FsRequest::Rename { dir, from, to } => FsRequest::Rename {
             dir: *dir,
-            from: text(from)?,
-            to: text(to)?,
+            from: host_path(from)?,
+            to: host_path(to)?,
         },
         FsRequest::Read { .. }
         | FsRequest::Sync { .. }
         | FsRequest::Lock { .. }
         | FsRequest::Close { .. } => request.clone(),
     })
+}
+
+fn host_path(path: &HostPath) -> Result<HostPath, AggregateReason> {
+    bytes(path.as_bytes()).map(HostPath::from)
 }
 
 fn texts(values: &[String]) -> Result<Vec<String>, AggregateReason> {

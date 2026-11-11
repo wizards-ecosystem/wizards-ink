@@ -6,7 +6,7 @@ const MODE: &str = "WIZC_HOST_CHILD";
 const ENTRY: &str = "runtime::host::tests::child_entry";
 
 fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(60)
+    Instant::now() + Duration::from_mins(1)
 }
 
 fn wait_for(io: &mut HostIo, id: OpId) -> io::Result<Reply> {
@@ -156,6 +156,10 @@ fn child_entry() {
                 }
             }
             if mode == "tree" {
+                #[expect(
+                    clippy::zombie_processes,
+                    reason = "the test ends the tree through its owner"
+                )]
                 let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", ENTRY, "--nocapture"])
                     .env(MODE, "sleep")

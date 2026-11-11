@@ -99,6 +99,7 @@ pub enum HostOperation {
     Exists,
     ListDirectory,
     Now,
+    Monotonic,
     Sleep,
     Entropy,
     Exit,
@@ -1012,10 +1013,14 @@ impl RuntimeDriver for ObservedDriver<'_> {
             HostOutcome::Returned
         })
     }
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+    fn fs_read_text(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<String> {
         host!(self, ReadText, self.inner.fs_read_text(path), io_outcome)
     }
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+    fn fs_write_text(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        text: &str,
+    ) -> io::Result<()> {
         host!(
             self,
             WriteText,
@@ -1023,10 +1028,14 @@ impl RuntimeDriver for ObservedDriver<'_> {
             io_outcome
         )
     }
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+    fn fs_read_bytes(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<Vec<u8>> {
         host!(self, ReadBytes, self.inner.fs_read_bytes(path), io_outcome)
     }
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn fs_write_bytes(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         host!(
             self,
             WriteBytes,
@@ -1034,12 +1043,12 @@ impl RuntimeDriver for ObservedDriver<'_> {
             io_outcome
         )
     }
-    fn fs_exists(&mut self, path: &str) -> bool {
+    fn fs_exists(&mut self, path: &crate::runtime::files::HostPath) -> bool {
         host!(self, Exists, self.inner.fs_exists(path), |_| {
             HostOutcome::Returned
         })
     }
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+    fn fs_list_dir(&mut self, path: &crate::runtime::files::HostPath) -> io::Result<Vec<String>> {
         host!(
             self,
             ListDirectory,
@@ -1049,6 +1058,14 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn now_ms(&mut self) -> i64 {
         host!(self, Now, self.inner.now_ms(), |_| HostOutcome::Returned)
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        host!(self, Monotonic, self.inner.monotonic_ms(), |_| {
+            HostOutcome::Returned
+        })
+    }
+    fn signal(&mut self) -> Option<super::host::HostSignal> {
+        self.inner.signal()
     }
     fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
         if matches!(op, crate::runtime::host::HostOp::Sleep { .. }) {

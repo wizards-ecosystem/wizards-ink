@@ -1,0 +1,16 @@
+import std.process
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let cmd = process.Command(
+        exe: "EXE",
+        argv: ["child"],
+        cwd: "TMP",
+        env: [("WZ_CHILD", "exit"), ("WZ_CODE", "3")],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Null,
+        stderr: process.Stdio.Null,
+    )
+    let child = process.spawn(runner, cmd).unwrap()
+    print("status {process.wait(child).unwrap()}")
+}
