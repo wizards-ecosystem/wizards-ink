@@ -56,3 +56,7 @@ and states what it does and does not establish.
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the
 pre-package language surface.
+
+The runtime workloads that are not about the memory engine (JSON, strings, maps, interfaces,
+channels, a compiler-like graph, `zstd` through a native binding, startup, size and RSS) are in
+[benchmarks/runtime/](../runtime/README.md).

@@ -1,0 +1,59 @@
+interface Area {
+    fn area(value: Self) -> Int
+}
+
+struct Square {
+    side: Int
+}
+
+struct Rect {
+    width: Int
+    height: Int
+}
+
+struct Triangle {
+    base: Int
+    height: Int
+}
+
+conform Square to Area {
+    fn area(value: Square) -> Int {
+        value.side * value.side
+    }
+}
+
+conform Rect to Area {
+    fn area(value: Rect) -> Int {
+        value.width * value.height
+    }
+}
+
+conform Triangle to Area {
+    fn area(value: Triangle) -> Int {
+        value.base * value.height / 2
+    }
+}
+
+fn total_area<T: Area>(values: List<T>) -> Int {
+    var total = 0
+    for value in values {
+        total += value.area()
+    }
+    total
+}
+
+fn main() uses io {
+    var squares: List<Square> = []
+    var rects: List<Rect> = []
+    var triangles: List<Triangle> = []
+    for i in 0..20000 {
+        squares.push(Square(side: i % 13 + 1))
+        rects.push(Rect(width: i % 7 + 1, height: i % 11 + 1))
+        triangles.push(Triangle(base: i % 17 + 1, height: i % 5 + 1))
+    }
+    var total = 0
+    for _ in 0..10 {
+        total += total_area(squares) + total_area(rects) + total_area(triangles)
+    }
+    print("checksum {total}")
+}

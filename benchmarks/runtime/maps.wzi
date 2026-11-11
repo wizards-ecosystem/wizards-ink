@@ -1,0 +1,20 @@
+fn main() uses io {
+    var table = Map<Int, Int>()
+    for i in 0..100000 {
+        table[i * 7919 % 100003] = i
+    }
+    var total = 0
+    for i in 0..100000 {
+        total += table[i] ?? 0
+    }
+    var names = Map<String, Int>()
+    for i in 0..50000 {
+        let key = "key{i % 5000}"
+        names[key] = (names[key] ?? 0) + i
+    }
+    for (key, value) in names {
+        total += value + key.byte_count()
+    }
+    total += table.len() + names.len()
+    print("checksum {total}")
+}
