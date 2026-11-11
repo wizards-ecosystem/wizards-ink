@@ -7,11 +7,12 @@ use wizc::api::{
     TransitionSnapshot,
 };
 use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
+use wizc::package::Description;
 use wizc::project;
 
 use super::{
     Failure, Format, compiler, exit_code, fail, fail_request, open_session,
-    open_session_with_request, queries, report_diagnostics,
+    open_session_with_request, package, queries, report_diagnostics,
 };
 
 const CAPABILITY_ROW: &str = "      ";
@@ -103,7 +104,12 @@ pub(super) fn capabilities(file: Option<&Path>, json: bool, explain_evidence: bo
         Ok(session) => session,
         Err(error) => return fail_request(Format::of(json), &request, error),
     };
-    let (output, incomplete) = match prepare_capabilities(&request, &session, json) {
+    let dependencies = match package::description(&request, file) {
+        Ok(dependencies) => dependencies,
+        Err(error) => return fail_request(Format::of(json), &request, error),
+    };
+    let prepared = prepare_capabilities(&request, &session, json, dependencies.as_ref());
+    let (output, incomplete) = match prepared {
         Ok(output) => output,
         Err(error) => return fail_request(Format::of(json), &request, error),
     };
@@ -114,16 +120,30 @@ pub(super) fn capabilities(file: Option<&Path>, json: bool, explain_evidence: bo
     exit_code(!incomplete)
 }
 
+#[derive(serde::Serialize)]
+struct WithDependencies<'report> {
+    #[serde(flatten)]
+    manifest: &'report wizc::authority::Manifest,
+    dependencies: &'report Description,
+}
+
 pub(super) fn prepare_capabilities(
     request: &CompilerRequest,
     session: &Session,
     json: bool,
+    dependencies: Option<&Description>,
 ) -> Result<(compiler::PreparedOutput, bool), CompilerError> {
     let manifest = wizc::authority::manifest_with_request(session, request)?;
     let incomplete = manifest.unsound.is_some();
     let mut output = compiler::Output::new(request)?;
     if json {
-        output.stdout().push_json_pretty(&manifest)?;
+        match dependencies {
+            Some(dependencies) => output.stdout().push_json_pretty(&WithDependencies {
+                manifest: &manifest,
+                dependencies,
+            })?,
+            None => output.stdout().push_json_pretty(&manifest)?,
+        }
         output.stdout().push_str("\n")?;
     } else {
         if let Some(reason) = &manifest.unsound {
@@ -156,6 +176,13 @@ pub(super) fn prepare_capabilities(
         output.stdout().push_str("\n")?;
         output.stdout().push_str(queries::SUSPENSION_NOTE)?;
         output.stdout().push_str("\n")?;
+        if let Some(dependencies) = dependencies {
+            output.stdout().push_format(format_args!(
+                "\nprogram identity {} ({} dependencies)\n",
+                dependencies.identity,
+                dependencies.packages.len()
+            ))?;
+        }
     }
     manifest.retire_with_request(request)?;
     Ok((output.finish()?, incomplete))

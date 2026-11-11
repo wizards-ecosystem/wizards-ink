@@ -1,0 +1,6 @@
+import shapes.area
+import area as mine
+
+fn main() uses io {
+    print("{area.square(2)}")
+}

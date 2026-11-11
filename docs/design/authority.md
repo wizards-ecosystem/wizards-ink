@@ -235,8 +235,8 @@ reports as **⊤ full-authority-equivalent**, never as a peer of
 Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks
 a `proc` requirement "full-authority equivalent"; the audit entry needs the package system.
 
-Scopes and the install-time diff below are not built: they need a package system, which
-Wizzy does not have yet.
+Scopes and the install-time diff below are not built. The package system they need exists
+([chapter 14](../spec/14-packages.md)); the diff over it does not.
 
 Approval is **diff-based, never list-based**: Android users grant about 84% of permission
 requests and rarely read them (`cited` in [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)),

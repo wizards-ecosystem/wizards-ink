@@ -79,6 +79,7 @@ pub struct Session {
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
+    packages: Option<Arc<crate::package::Packages>>,
     #[cfg(not(target_family = "wasm"))]
     confined: Option<project::ConfinedSourceRoot>,
 }

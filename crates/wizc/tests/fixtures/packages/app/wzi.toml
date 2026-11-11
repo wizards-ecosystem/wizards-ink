@@ -1,0 +1,10 @@
+[package]
+name = "inventory"
+version = "0.3.0"
+
+[registries]
+main = { path = "../registry" }
+
+[dependencies]
+shapes = { version = "1.0.0" }
+textutil = { version = "1.2.0" }

@@ -234,7 +234,13 @@ impl Session {
             Some(self.graph_after_edit(request, index, module_file, &analyzed)?)
         };
         let program = if let Some(graph) = &graph {
-            Program::new(request, db, &graph.files, graph.entry)?
+            Program::in_packages(
+                request,
+                db,
+                &graph.files,
+                graph.entry,
+                self.packages.as_ref(),
+            )?
         } else {
             self.program_with_file(request, index, module_file)?
         };
@@ -315,7 +321,13 @@ impl Session {
         request.poll()?;
         request.work(3)?;
         next.db.with_database(|db| {
-            let program = Program::new(request, db, &next.module_files, next.entry)?;
+            let program = Program::in_packages(
+                request,
+                db,
+                &next.module_files,
+                next.entry,
+                next.packages.as_ref(),
+            )?;
             request.check_program_for_role(db, program, &next.role)
         })?;
         let mut revisions = Vec::new();
@@ -445,7 +457,13 @@ impl Session {
             request.push_vec(&mut files, &mut capacity, file)?;
         }
         request.work(1)?;
-        Program::new(request, self.db.database(), &files, self.entry)
+        Program::in_packages(
+            request,
+            self.db.database(),
+            &files,
+            self.entry,
+            self.packages.as_ref(),
+        )
     }
 }
 

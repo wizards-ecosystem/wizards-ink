@@ -326,6 +326,20 @@ impl World {
         module.0 as usize >= STD_MODULES && !self.is_prelude(module)
     }
 
+    /// Whether `module` is declared by the same package as `conforming`: a conformance belongs to the package that owns its type or interface ([ADR-0133]).
+    pub(in crate::check) fn declared_by_package(
+        &self,
+        module: ModuleId,
+        conforming: ModuleId,
+    ) -> bool {
+        let package_of = |id: ModuleId| {
+            self.modules
+                .get(id.0 as usize)
+                .map_or("", |info| crate::package::owner_of(&info.name))
+        };
+        self.declared_by_program(module) && package_of(module) == package_of(conforming)
+    }
+
     /// Whether `ty` meets `interface<args>` where the bounds in `scope` hold.
     pub(in crate::check) fn entails_in(
         &self,
@@ -656,10 +670,10 @@ impl World {
                 }
                 let owns_type = head
                     .owner(self)
-                    .is_some_and(|module| self.declared_by_program(module));
+                    .is_some_and(|module| self.declared_by_package(module, module_id));
                 let owns_interface = self
-                    .declared_by_program(self.interface_info(interface).module)
-                    || (!owns_type && self.owns_an_argument(meter, &info.args)?);
+                    .declared_by_package(self.interface_info(interface).module, module_id)
+                    || (!owns_type && self.owns_an_argument(meter, module_id, &info.args)?);
                 let first = self.first_overlap(meter, id)?;
                 if !owns_type || !owns_interface || first.is_some() {
                     let (conforming, instance) = self.pair_text(meter, info, head, interface)?;
@@ -714,7 +728,12 @@ impl World {
     }
 
     /// Whether the program declares a nominal type written directly as an interface argument: a type parameter or a container owns nothing.
-    fn owns_an_argument<M: Producer>(&self, meter: &M, args: &[Ty]) -> Result<bool, M::Error> {
+    fn owns_an_argument<M: Producer>(
+        &self,
+        meter: &M,
+        conforming: ModuleId,
+        args: &[Ty],
+    ) -> Result<bool, M::Error> {
         for arg in args {
             meter.work(1)?;
             let owner = match arg {
@@ -722,7 +741,7 @@ impl World {
                 Ty::Enum(id, _) => self.enum_info(*id).module,
                 _ => continue,
             };
-            if self.declared_by_program(owner) {
+            if self.declared_by_package(owner, conforming) {
                 return Ok(true);
             }
         }

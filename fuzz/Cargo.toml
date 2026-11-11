@@ -79,3 +79,17 @@ path = "fuzz_targets/binding_contract.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "package_file_parser"
+path = "fuzz_targets/package_file_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package_resolver"
+path = "fuzz_targets/package_resolver.rs"
+test = false
+doc = false
+bench = false

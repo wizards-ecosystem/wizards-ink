@@ -499,9 +499,13 @@ pub(super) fn validate_execution(
     Ok(())
 }
 
-/// The test blocks whose name contains a filter, in written order; `None` selects every one.
+/// The test blocks of the root package whose name contains a filter, in written order; `None` selects every one.
 pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
-    (0..checked.world.tests.len())
+    let world = &checked.world;
+    (0..world.tests.len())
+        .filter(|&index| {
+            crate::package::owner_of(&world.module(world.tests[index].module).name).is_empty()
+        })
         .filter(|&index| match filter {
             Some(text) => checked.world.tests[index].name.contains(text),
             None => true,

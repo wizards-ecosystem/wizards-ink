@@ -28,6 +28,8 @@ TARGETS = (
     "backend_differential",
     "compiler_budgets",
     "binding_contract",
+    "package_file_parser",
+    "package_resolver",
 )
 DEFAULT_FUZZ_SECONDS = 300
 DEFAULT_BUILD_TIMEOUT_SECONDS = 900.0
@@ -55,6 +57,8 @@ TARGET_SEED_ENCODINGS = {
     "backend_differential": "cyclic-byte-choices",
     "compiler_budgets": "nine-profile-choices-and-source",
     "binding_contract": "lossy-utf8-source",
+    "package_file_parser": "lossy-utf8-package-file",
+    "package_resolver": "package-universe-choices",
 }
 SEED_ORIGIN_SCOPES = (
     "examples",

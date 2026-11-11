@@ -396,7 +396,11 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
             .import_target_with(
                 &Controlled(&budget),
                 &import(path, Some("a"), 3),
-                &users,
+                &Modules {
+                    owner: "",
+                    by_name: &users,
+                    packages: None,
+                },
                 &mut diagnostics,
                 &TableStorage::default(),
             )

@@ -160,6 +160,14 @@ impl Request {
                 ModuleImports::of(
                     self,
                     analyzed.ast(),
+                    crate::package::owner_of(&analyzed.name),
+                    inputs
+                        .packages
+                        .as_ref()
+                        .and_then(|packages| {
+                            packages.scope(crate::package::owner_of(&analyzed.name))
+                        })
+                        .map(|scope| &**scope),
                     analyzed.ast().import_edges,
                     analyzed.is_standard(),
                 )
@@ -278,7 +286,15 @@ fn check_work_recording(
         let analyzed = analyze_attached(db, module)?;
         sources.push(meter, || analyzed)?;
     }
-    let modules = project::copy_modules(&request, sources.program_modules())?;
+    let mut modules = project::copy_modules(&request, sources.program_modules())?;
+    if let Some(packages) = &inputs.packages {
+        for module in modules.iter_mut().filter(|module| !module.is_standard()) {
+            meter.charge_work(1)?;
+            module.package = packages
+                .scope(crate::package::owner_of(&module.name))
+                .cloned();
+        }
+    }
     let mut inference = None;
     let checked = project::check_loaded_recording(
         meter,

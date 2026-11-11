@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::lower::Lowered;
+use crate::package::Packages;
 use crate::project::ModuleData;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
@@ -77,6 +78,7 @@ pub(super) struct ProgramRecord {
     modules: Vec<ModuleHandle>,
     entry: usize,
     implicit_prelude: Option<ModuleHandle>,
+    packages: Option<Arc<Packages>>,
     fingerprint: u64,
     position: u32,
     /// The whole-program check of this version.
@@ -130,6 +132,7 @@ pub(super) struct ProgramParts {
     pub(super) modules: Vec<ModuleHandle>,
     pub(super) entry: usize,
     pub(super) implicit_prelude: Option<ModuleHandle>,
+    pub(super) packages: Option<Arc<Packages>>,
 }
 
 /// One store's live records, published cells, buckets, free slots and reserved slots.

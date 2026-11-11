@@ -1,7 +1,10 @@
 //! A request's inputs: handles to the source, module and program records it
 //! admitted, owned by the root of the use or the request that admitted them.
 
+use std::sync::Arc;
+
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::package::Packages;
 use crate::standard::StandardSource;
 
 use super::Db;
@@ -67,13 +70,27 @@ impl ModuleFile {
 pub(crate) struct Program(pub(super) ProgramHandle);
 
 impl Program {
+    #[cfg(test)]
     pub(crate) fn new(
         request: &CompilerRequest,
         db: &dyn Db,
         files: &[ModuleFile],
         entry: usize,
     ) -> Result<Self, CompilerError> {
-        request.retain_program_input(db, files, entry).map(Self)
+        Self::in_packages(request, db, files, entry, None)
+    }
+
+    /// A program whose modules belong to the packages `packages` describes.
+    pub(crate) fn in_packages(
+        request: &CompilerRequest,
+        db: &dyn Db,
+        files: &[ModuleFile],
+        entry: usize,
+        packages: Option<&Arc<Packages>>,
+    ) -> Result<Self, CompilerError> {
+        request
+            .retain_program_input(db, files, entry, packages)
+            .map(Self)
     }
 }
 

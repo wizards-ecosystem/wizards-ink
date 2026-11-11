@@ -88,7 +88,7 @@ fn program(db: &Database, owner: &ScopedRoot, text: &str) -> ProgramVersion {
         .unwrap();
     ProgramVersion(
         store
-            .retain_program(&budget, owner.root(), &[module], 0, None)
+            .retain_program(&budget, owner.root(), &[module], 0, None, None)
             .unwrap(),
     )
 }

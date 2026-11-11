@@ -1,0 +1,12 @@
+[package]
+name = "forms"
+version = "1.2.3"
+
+[dependencies]
+registered = { version = "1.4.0" }
+elsewhere = { version = "2.0.1", registry = "mirror", targets = ["windows", "linux", "macos"] }
+local_util = { path = "../local_util" }
+
+[registries]
+main = { path = "../registry" }
+mirror = { path = 'C:\mirror' }

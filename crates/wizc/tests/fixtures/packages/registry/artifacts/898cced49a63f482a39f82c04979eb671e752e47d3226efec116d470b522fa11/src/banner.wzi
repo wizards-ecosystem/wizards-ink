@@ -1,0 +1,5 @@
+import mathx.arith
+
+pub fn tripled(n: Int) -> Int {
+    arith.triple(n)
+}

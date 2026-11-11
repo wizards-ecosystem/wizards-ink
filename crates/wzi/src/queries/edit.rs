@@ -784,6 +784,19 @@ fn target_covers_with_request(
                 return Ok(false);
             };
             request.work(1)?;
+            let package_file = std::path::Path::new(file)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name == wizc::package::PACKAGE_FILE || name == wizc::package::LOCK_FILE
+                });
+            if package_file {
+                return wizc::project::same_file_with_request(
+                    request,
+                    path_text_with_request(request, parent)?,
+                    path_text_with_request(request, root)?,
+                );
+            }
             let Some(name) = parent.file_name().and_then(|name| name.to_str()) else {
                 return Ok(false);
             };

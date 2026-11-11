@@ -1,0 +1,169 @@
+---
+title: Packages
+description: Publish a package to a directory registry, depend on it from another project, pin the resolved build in wzi.lock, and rebuild from the cache with the registry gone.
+sidebar:
+  order: 3
+---
+
+A package is a directory with a `wzi.toml` and a `src/`. A project depends on a package by
+name, `wzi.lock` pins exactly which files that name meant, and every command checks the pin
+before it runs anything. This guide publishes one package and uses it from another. It needs
+a built `wzi` on `PATH`; no other tool is involved.
+
+## Publish a package
+
+`wzi new` writes a `wzi.toml` with the project's name and version `0.1.0`. A package that other
+projects import keeps its modules in `src/`; replace the scaffold's entry module with one:
+
+```sh
+wzi new mathx
+printf 'pub fn double(x: Int) -> Int {\n    x * 2\n}\n' > mathx/src/arith.wzi
+rm mathx/src/main.wzi mathx/tests/main_test.wzi
+cd mathx
+wzi publish --registry ../registry
+```
+
+```text
+published mathx 0.1.0 (eac512528010cedb546277d828dddef170e531c8c3f3c1987a9eefe3113eacd5)
+```
+
+A registry is a directory, and publishing to a directory that is absent or empty makes it one.
+The hexadecimal name is the package's **tree digest**, a SHA-256 over its `wzi.toml` and every file of
+its `src/` (a `.git/`, `target/`, `tests/` or `.env` beside them is neither hashed nor published), so the
+registry holds `artifacts/eac51252.../` and an index row naming that digest. Publishing the
+same contents again prints `already published`; different contents under a published version
+are refused with `version-exists`.
+
+## Depend on it
+
+In the project that uses the package, name the registry in `wzi.toml` and let `wzi add` write the
+requirement and the lock:
+
+```sh
+cd ..
+wzi new app
+printf '\n[registries]\nmain = { path = "../registry" }\n' >> app/wzi.toml
+cd app
+wzi add mathx
+```
+
+```text
+locked 1 package
+  mathx 0.1.0
+```
+
+`wzi add` adds `mathx = { version = "0.1.0" }` to `[dependencies]`, resolves the requirement
+against the registry, copies the package into `.wzi/cache/`, and writes `wzi.lock`. Without
+`--version` it requires the latest version the registry has that is not yanked. The dependency's name is
+the name its modules are imported under:
+
+```wzi
+import mathx.arith
+
+fn main() uses io {
+    print("{arith.double(21)}")
+}
+```
+
+```sh
+wzi run
+```
+
+```text
+42
+```
+
+A dependency's modules come from its `src/` only, and a package imports only the dependencies its
+own `wzi.toml` names, even when another package it uses depends on a third.
+
+## Rebuild without the registry
+
+`wzi.lock` and `.wzi/cache/` are all a build reads. Move the registry away and run again with
+`--offline`, which never reaches a registry:
+
+```sh
+mv ../registry ../registry.away
+wzi --offline run
+```
+
+```text
+42
+```
+
+Delete `.wzi/` and the same command stops instead of guessing:
+
+```text
+error: not-cached: .wzi/cache/eac51252...: the artifact is not cached: run without `--offline` once, with its registry reachable
+```
+
+Without `--offline`, a command first copies the locked artifacts the cache lacks from their
+registries, checking each against its digest, so a fresh checkout builds from the lock and the
+registry alone. The cache is re-hashed whenever a project loads, and a changed file is
+`artifact-mismatch`. `.wzi/` is local state: keep it out of version control.
+
+## Program identity
+
+`wzi capabilities --json` reports a `dependencies` section that names every package in the
+build and an `identity`, one digest over the toolchain, your files, the lock, and the dependencies'
+files:
+
+```json
+"dependencies": {
+  "identity": "cefd48307627f4a3de45c6b9bf8e7c91f5676ebaccf670e9c2bc9ff64f66cd84",
+  "toolchain": "0.0.1",
+  "root": "app",
+  "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "eac51252..." } ]
+}
+```
+
+The identity is the same after a clean rebuild and on every operating system, and it changes when
+anything it covers changes. The repository's CI builds a fixture package this way on each host and
+compares the identities.
+
+## When the lock and the package file disagree
+
+Every command that loads a project, including `run`, `test`, `build` and `check`, checks `wzi.lock`
+against `wzi.toml` using only the locked artifacts, and refuses unless the lock meets every requirement
+and pins nothing that nothing reaches:
+
+```text
+error: lockfile-stale: wzi.lock: mathx 1.2.0 is required but 0.1.0 is locked: run `wzi update` to rewrite it
+```
+
+`wzi update` resolves again and rewrites the lock. `wzi update <name>` raises that dependency's
+minimum to `--version`, or to the latest in the same major, and edits `wzi.toml` to say so. Only `wzi add` and `wzi update`
+write the lock.
+
+Resolution takes, for each package, the greatest minimum any requirement names: if one dependency
+needs `mathx` 1.0.0 and another needs 1.1.0, the build holds 1.1.0, whatever newer versions exist.
+Adding a release to a registry changes nothing until a requirement asks for it.
+
+## Withdraw a version
+
+```sh
+wzi yank mathx 0.1.0 --registry ../registry
+```
+
+A yank stops new resolutions from choosing the version: `wzi add` and `wzi update` refuse it with
+`yanked-version`. A project whose `wzi.lock` already pins it keeps building, and the artifact stays
+in the registry. `--undo` allows the version again.
+
+## What is refused
+
+| Code | When |
+| --- | --- |
+| `unknown-package-field` | `wzi.toml` has a key or table outside the schema, reported at its line and column |
+| `lockfile-stale` | The lock is absent or disagrees with `wzi.toml` or a path dependency |
+| `not-cached` | A locked artifact is not in `.wzi/cache` and `--offline` forbids fetching it |
+| `artifact-mismatch` | A cached or served file does not hash to its name |
+| `unknown-version`, `yanked-version` | A requirement names a version the registry lacks, or one that was yanked |
+| `dependency-cycle`, `self-dependency` | Packages depend on each other or on themselves |
+| `dependency-shadows-module` | A package has a module named like one of its dependencies |
+| `two-majors-in-one-importer` | One package names a dependency at two major versions |
+| `invalid-package-path` | A file of a package has a name some host cannot hold, or two names that differ only in case |
+| `registry-busy` | Another publish or yank holds the package's index entry |
+| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's |
+| `unknown-module` | An import names a package this package does not depend on, reported by the checker on that import |
+
+The [package chapter](../../reference/spec/14-packages/) states each rule, and the
+[CLI reference](../../reference/cli/) lists the commands.
