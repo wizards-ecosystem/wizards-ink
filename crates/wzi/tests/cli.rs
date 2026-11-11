@@ -2152,7 +2152,7 @@ fn the_manifest_lists_secrets_apart_from_random() {
     let root = project("secret-manifest");
     write_main(
         &root,
-        "import std.random\nimport std.secrets\n\nfn roll() -> Int uses random {\n    random.int(1, 6)\n}\n\nfn mint() -> Secret uses secrets {\n    secrets.token(8)\n}\n\nfn main() uses io, random, secrets {\n    let _ = mint()\n    print(\"{roll()}\")\n}\n",
+        "import std.random\nimport std.secrets\n\npub fn roll() -> Int uses random {\n    random.int(1, 6)\n}\n\npub fn mint() -> Secret uses secrets {\n    secrets.token(8)\n}\n\nfn main() uses io, random, secrets {\n    let _ = mint()\n    print(\"{roll()}\")\n}\n",
     );
     let output = wzi(&root, &["capabilities", "--json"]);
     assert!(output.status.success(), "{}", combined_output(&output));
