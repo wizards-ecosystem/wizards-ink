@@ -24,7 +24,7 @@ enum Step<'statement> {
     Closure {
         expr: ExprId,
         position: Option<Position>,
-        outer: FnEffects,
+        outer: Box<FnEffects>,
     },
 }
 
@@ -136,7 +136,7 @@ impl<'budget> Walk<'budget> {
                     outer,
                 } => {
                     self.pop_scope()?;
-                    let found = std::mem::replace(&mut self.effects, outer);
+                    let found = std::mem::replace(&mut self.effects, *outer);
                     if let Some(position) = position {
                         self.place_fn_value(expr, position, found)?;
                     } else {
@@ -546,7 +546,7 @@ impl<'budget> Walk<'budget> {
         pending.push(|| Step::Closure {
             expr,
             position,
-            outer,
+            outer: Box::new(outer),
         })?;
         pending.push_value(body)?;
         if let ExprKind::Closure { params, .. } = &self.ast.expr(expr).kind {
