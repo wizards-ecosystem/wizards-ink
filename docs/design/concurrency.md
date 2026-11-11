@@ -40,9 +40,11 @@ fuel cost; none declares one today.
 The VM implements those checkpoints. The tree walker is a sequential test-only reference
 and does not expose the concurrency surface.
 
-Foreign calls are later work. Their accepted design runs calls "dirty" on native stacks:
-unpreemptible, counted against a dirty budget. G-077 delivers and qualifies that boundary
-under [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md). Current host
+Foreign calls run "dirty": unpreemptible, not a cancellation point, with a cancellation requested
+during one delivered at the next checkpoint after it. A native binding call and a component call
+are implemented that way on the VM ([ADR-0195](../decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md)),
+and a callback enters Wizzy through `[R-DIRTY]` only. A native crash is FD-13 and not supervisable.
+The boundary is delivered under [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md). Current host
 callbacks and compiled Wizzy execution do not establish foreign-call behavior
 ([delivery stages](../decisions/0155-milestone-evidence-follows-delivery-stages.md)).
 

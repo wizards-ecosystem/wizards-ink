@@ -672,9 +672,31 @@ pub struct Program {
     /// Closure site to body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
+    /// The component declarations of every module, by module and item.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) components: Vec<ComponentSite>,
+    /// The binding declarations of every module, by module and item.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) bindings: Vec<BindingSite>,
     pub(crate) locations: crate::interp::Locations,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) identity: Arc<()>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug)]
+pub(crate) struct ComponentSite {
+    pub(crate) module: ModuleId,
+    pub(crate) item: u32,
+    pub(crate) declaration: Arc<crate::foreign::declaration::Declaration>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug)]
+pub(crate) struct BindingSite {
+    pub(crate) module: ModuleId,
+    pub(crate) item: u32,
+    pub(crate) binding: Arc<crate::foreign::binding::Binding>,
 }
 
 impl Program {
@@ -874,6 +896,10 @@ impl Default for Program {
             closure_bodies: std::collections::HashMap::new(),
             checked_identity: None,
             locations: crate::interp::Locations::default(),
+            #[cfg(not(target_family = "wasm"))]
+            components: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            bindings: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             identity: Arc::new(()),
         }

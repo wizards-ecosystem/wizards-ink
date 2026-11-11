@@ -96,8 +96,8 @@ neither a general proof nor final M1 qualification.
 | `S-SCOPE` | scope typing, task handle regions | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/a_task_handle_cannot_outlive_its_scope-06.wzi` |
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
-| `S-BINDING` | native binding well-formedness | `crates/wizc/tests/foreign_spine.rs` |
-| `S-COMPONENT` | component well-formedness | `crates/wizc/tests/foreign_spine.rs` |
+| `S-BINDING` | native binding well-formedness | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/tests/native_binding.rs` |
+| `S-COMPONENT` | component well-formedness and wrappers | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/tests/component.rs` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
 | `S-DERIVE` | derived JSON conformances | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-14.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
@@ -109,6 +109,8 @@ neither a general proof nor final M1 qualification.
 | `P-DRIVER` | runtime-driver requests/replay, target-driver requests | `crates/wizrt/tests/driver.rs`, `crates/wizrt-target-witness/tests/driver.rs`, `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-02.wzi` |
 | `P-CAP` | capability values, possession, denial and revocation | `crates/wizc/tests/capabilities.rs`, `crates/wizc/tests/capability_threats.rs`, `crates/wizc/tests/host_files.rs` |
 | `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-01.wzi` |
+| `P-NATIVE` | binding call: driver answer, contract checks, shape-table call | `crates/wizc/tests/native_binding.rs`, `crates/wizc/src/foreign/native/call.rs` |
+| `P-COMPONENT` | component instantiation, calls and traps | `crates/wizc/tests/component.rs`, `crates/wizc/src/vm/exec/tests/component.rs` |
 | `E-ROOT` | the entry and test-block root | `crates/wizc/tests/capabilities.rs`, `crates/wizc/tests/authority.rs` |
 | `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/imports.rs`, `crates/wizc/tests/fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-01.wzi` |
 | `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
@@ -137,7 +139,7 @@ neither a general proof nor final M1 qualification.
 | `R-DOMAIN-FAIL` | domain failure as a value | `crates/wizc/tests/supervise.rs`, `crates/wizc/tests/backend_artifact_store.rs` |
 | `R-RESTART` | restart policy | `crates/wizc/tests/supervise.rs` |
 | `R-CANCEL` | cancellation/cleanup shield | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/resources.rs` |
-| `R-DIRTY` | nested entry for foreign calls | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/src/vm/exec/tests/dirty.rs` |
+| `R-DIRTY` | nested entry for foreign calls | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/src/vm/exec/tests/dirty.rs`, `crates/wizc/tests/native_binding.rs` |
 | `R-CHANNEL` | channel creation | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-06.wzi` |
 | `R-SEND` | channel send | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-05.wzi` |
 | `R-RECEIVE` | channel receive | `crates/wizc/tests/concurrency.rs`, `crates/wizc/tests/fixtures/embedded/programs/concurrency/handoffs_follow_the_ownership_model-08.wzi` |

@@ -16,6 +16,7 @@ pub(super) fn append<M: WorldProducer>(
     host(meter, signatures, capacity)?;
     concurrency(meter, signatures, capacity)?;
     faults(meter, signatures, capacity)?;
+    components(meter, signatures, capacity)?;
     Ok(())
 }
 
@@ -476,6 +477,59 @@ fn faults<M: WorldProducer>(
             sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
             leaf(meter, || Ty::Never)?,
             B::FaultPropagate
+        )?
+    ];
+    Ok(())
+}
+
+fn components<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
+        signature(
+            meter,
+            "component_instantiate",
+            1,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Int)?,
+            B::ComponentInstantiate
+        )?,
+        signature(
+            meter,
+            "component_call",
+            2,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Param(1))?,
+            B::ComponentCall
+        )?,
+        signature(
+            meter,
+            "component_close",
+            1,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            tuple(meter, sequence![meter; ])?,
+            B::ComponentClose
+        )?,
+        signature(
+            meter,
+            "native_call",
+            2,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Param(1))?,
+            B::NativeCall
+        )?,
+        signature(
+            meter,
+            "native_twin",
+            1,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Bool)?,
+            B::NativeTwin
         )?
     ];
     Ok(())

@@ -367,6 +367,10 @@ impl<'program> Vm<'program> {
             saved_main: None,
             unwind: None,
             dirty: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            components: crate::foreign::component::Components::default(),
+            #[cfg(not(target_family = "wasm"))]
+            natives: super::binding::Natives::default(),
             root_failure: None,
             terminating: false,
             termination_owner: None,

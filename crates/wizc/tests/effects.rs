@@ -1597,6 +1597,9 @@ fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
     const ONCE: &[&str] = &["constant_list", "constant_list_twice", "constant_struct"];
     // Builtins that exit, read the terminal, touch the file system or need a task scope: nothing here runs them.
     const UNRUN: &[(&str, bool)] = &[
+        ("ComponentCall", true),
+        ("ComponentClose", true),
+        ("ComponentInstantiate", true),
         ("Exit", false),
         ("FsListDir", true),
         ("FsReadBytes", true),
@@ -1604,6 +1607,8 @@ fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
         ("FsWriteBytes", true),
         ("FsWriteText", true),
         ("IoReadLine", true),
+        ("NativeCall", true),
+        ("NativeTwin", true),
         ("TaskJoin", true),
     ];
     // The probes that are no one builtin call, with whether the machine builds a value for them.

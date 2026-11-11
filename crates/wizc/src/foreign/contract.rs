@@ -100,8 +100,8 @@ const SCALARS: &[&str] = &[
     "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "Uint8", "Uint16", "Uint32", "Uint64",
 ];
 const FLOATS: &[&str] = &["Float", "Float32", "Float64"];
-const MAX_ARGUMENTS: usize = 8;
-const MAX_FLOATS: usize = 2;
+pub const MAX_ARGUMENTS: usize = 8;
+pub const MAX_FLOATS: usize = 2;
 
 pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {
     let mut found = Vec::new();
@@ -382,8 +382,15 @@ fn native_params(
                 ));
                 0
             }
-            Shape::Path if resources.contains(&text.as_str()) => 1,
-            Shape::Optional(handle) if resources.contains(&handle.as_str()) => 1,
+            Shape::Path if resources.contains(&text.as_str()) && param.read => 1,
+            Shape::Path if resources.contains(&text.as_str()) => {
+                found.push(Finding::new(
+                    "foreign-clause-shape",
+                    ty.span,
+                    format!("a `{text}` parameter is `read {text}`: only the resource's own `cleanup` consumes it"),
+                ));
+                0
+            }
             Shape::Aggregate => {
                 found.push(Finding::unsupported(
                     Reason::AggregateByValue,
@@ -868,7 +875,7 @@ fn result_parts(module: &Module, ty: TypeId) -> Option<(TypeId, String)> {
     }
 }
 
-fn describe(module: &Module, ty: TypeId) -> String {
+pub(crate) fn describe(module: &Module, ty: TypeId) -> String {
     match &module.ty(ty).kind {
         TypeRefKind::Path { segments, args } => {
             let path = segments
@@ -893,7 +900,7 @@ fn describe(module: &Module, ty: TypeId) -> String {
     }
 }
 
-fn param_name<'module>(module: &'module Module, param: &Param) -> Option<&'module Name> {
+pub(crate) fn param_name<'module>(module: &'module Module, param: &Param) -> Option<&'module Name> {
     match &module.pat(param.pat).kind {
         PatKind::Path {
             segments,

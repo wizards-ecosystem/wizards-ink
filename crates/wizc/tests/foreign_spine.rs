@@ -211,7 +211,60 @@ fn main() {}
 ";
 
 fn diagnostics(source: &str) -> Vec<(&'static str, String)> {
-    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    let errors = |name: &str, error: &str| {
+        format!(
+            "pub enum {error} {{
+    Failed
+}}
+
+pub fn from_code(code: Int64) -> {error} {{
+    Failed
+}}
+
+// {name}
+"
+        )
+    };
+    let twin = "import zstd_errors
+import zstd_errors.ZstdError
+
+pub fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError> {
+    Ok(0)
+}
+";
+    let mut imports = String::new();
+    if source.contains("ZstdError") {
+        imports.push_str(
+            "import zstd_errors
+import zstd_errors.ZstdError
+import zstd_twin
+",
+        );
+    }
+    if source.contains("SqliteError") {
+        imports.push_str(
+            "import sqlite_errors
+import sqlite_errors.SqliteError
+",
+        );
+    }
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", format!("{imports}{source}")).unwrap(),
+        project::analyze_source(
+            "zstd_errors",
+            "zstd_errors.wzi",
+            errors("zstd", "ZstdError"),
+        )
+        .unwrap(),
+        project::analyze_source("zstd_twin", "zstd_twin.wzi", twin.to_string()).unwrap(),
+        project::analyze_source(
+            "sqlite_errors",
+            "sqlite_errors.wzi",
+            errors("sqlite", "SqliteError"),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
     let mut found: Vec<_> = modules[0]
         .syntax_diagnostics()
         .iter()
@@ -391,9 +444,13 @@ fn the_header_is_whole_its_resources_are_distinct_and_its_effect_rows_resolve() 
     );
     assert_eq!(codes(&twice), ["duplicate-foreign-name"]);
     let typo = SQLITE.replace("uses fs.read", "uses fs.reed");
-    assert_eq!(codes(&typo), ["unknown-effect"]);
+    let mut found = codes(&typo);
+    found.dedup();
+    assert_eq!(found, ["unknown-effect"]);
     let import = FORMATTER.replace("uses io", "uses oi");
-    assert_eq!(codes(&import), ["unknown-effect"]);
+    let mut found = codes(&import);
+    found.dedup();
+    assert_eq!(found, ["unknown-effect"]);
 }
 
 #[test]

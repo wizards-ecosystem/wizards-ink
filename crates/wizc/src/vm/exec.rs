@@ -1,8 +1,12 @@
 //! The machine: one dispatch loop over an explicit frame stack.
 //! A call pushes a window onto one register stack, so a context switch only returns to the loop.
 
+#[cfg(not(target_family = "wasm"))]
+mod binding;
 mod calls;
 mod channels;
+#[cfg(not(target_family = "wasm"))]
+mod component;
 mod dirty;
 mod entry;
 mod frames;
@@ -212,6 +216,10 @@ pub struct Vm<'program> {
     unwind: Option<Unwind>,
     /// The frame count under each live `[R-DIRTY]` entry, innermost last.
     dirty: Vec<usize>,
+    #[cfg(not(target_family = "wasm"))]
+    components: crate::foreign::component::Components,
+    #[cfg(not(target_family = "wasm"))]
+    natives: binding::Natives,
     root_failure: Option<Box<Panic>>,
     terminating: bool,
     termination_owner: Option<usize>,

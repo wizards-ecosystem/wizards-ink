@@ -75,6 +75,8 @@ pub struct Module {
     pub import_edges: u64,
     /// The JSON codecs derived after the written items ([ADR-0159]).
     pub derived: Option<Derived>,
+    /// The generated source of each component declaration, and the name that declaration is shown at.
+    pub wrapped: Vec<(Span, Span)>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
@@ -102,6 +104,33 @@ impl Module {
             .is_some_and(|derived| span.start >= derived.text.start)
     }
 
+    /// Whether `span` is in a component declaration's generated wrappers, whose clauses the compiler wrote.
+    pub fn is_wrapped_span(&self, span: Span) -> bool {
+        self.wrapped
+            .iter()
+            .any(|(text, _)| text.start <= span.start && span.end <= text.end)
+    }
+
+    /// Whether the generated resource `name` at `span` belongs to a binding whose contract says `transfer yes` for it ([ADR-0195]).
+    pub fn transfers(&self, name: &str, span: Span) -> bool {
+        let Some((_, declaration)) = self
+            .wrapped
+            .iter()
+            .find(|(text, _)| text.start <= span.start && span.end <= text.end)
+        else {
+            return false;
+        };
+        self.items.iter().any(|item| {
+            matches!(item, Item::Foreign(def)
+                if def.name.span == *declaration
+                    && def.clauses.iter().any(|clause| {
+                        clause.key.text == "resource"
+                            && clause.words.first().is_some_and(|word| word.text == name)
+                            && matches!(clause.words.get(3..), Some([transfer, yes]) if transfer.text == "transfer" && yes.text == "yes")
+                    }))
+        })
+    }
+
     /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
     pub fn shown_span(&self, span: Span) -> Span {
         let Some(derived) = &self.derived else {
@@ -109,6 +138,13 @@ impl Module {
         };
         if span.start < derived.text.start {
             return span;
+        }
+        if let Some((_, declaration)) = self
+            .wrapped
+            .iter()
+            .find(|(text, _)| text.start <= span.start && span.end <= text.end)
+        {
+            return *declaration;
         }
         for item in self.derived_items() {
             if let Item::Conform(block) = item
@@ -134,6 +170,11 @@ impl Module {
                 Item::Conform(block) => Some((block.span, self.block_origin(block))),
                 _ => None,
             })
+            .chain(
+                self.wrapped
+                    .iter()
+                    .map(|(text, declaration)| (*text, Some(*declaration))),
+            )
             .collect();
         ShownSpans {
             text_start: Some(derived.text.start),

@@ -237,7 +237,8 @@ impl<'modules> ProgramView<'modules> {
                 admit_collection_growth(meter, capacity, required)?;
                 request.reserve_vec(&mut all, &mut capacity, required)?;
                 let slot = RetirementPermit::new(meter, 1)?;
-                let diagnostic = diagnostics::copy(meter, diagnostic)?;
+                let mut diagnostic = diagnostics::copy(meter, diagnostic)?;
+                diagnostic.span = module.ast().shown_span(diagnostic.span);
                 let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                 all.push(slot.create(|| diagnostic).into_inner());
                 meter.poll()
@@ -253,6 +254,18 @@ impl<'modules> ProgramView<'modules> {
             )?;
             all[from..]
                 .sort_by_key(|syntax| (syntax.diagnostic.span.start, syntax.diagnostic.span.end));
+            let mut kept = from;
+            for at in from..all.len() {
+                let repeated = kept > from
+                    && all[kept - 1].diagnostic.code == all[at].diagnostic.code
+                    && all[kept - 1].diagnostic.span == all[at].diagnostic.span
+                    && all[kept - 1].diagnostic.message == all[at].diagnostic.message;
+                if !repeated {
+                    all.swap(kept, at);
+                    kept += 1;
+                }
+            }
+            all.truncate(kept);
         }
         meter.poll()?;
         Ok(all)

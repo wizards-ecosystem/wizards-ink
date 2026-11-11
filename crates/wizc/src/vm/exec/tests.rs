@@ -1,4 +1,8 @@
+#[cfg(target_os = "linux")]
+mod binding;
 mod calls;
+#[cfg(not(target_family = "wasm"))]
+mod component;
 mod dirty;
 #[cfg(not(target_family = "wasm"))]
 mod native;

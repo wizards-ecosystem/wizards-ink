@@ -197,7 +197,13 @@ impl StoredBody {
         let record = RetirementPermit::new(budget, 1)?;
         let handle = RetirementPermit::new(budget, 2)?;
         let key = Identity::share(budget, key)?;
-        let source = owned_text(budget, source_slice(budget, source, span)?)?;
+        // A generated body lies beyond the program text and keeps none of it.
+        let text = if span.start as usize >= source.len() {
+            ""
+        } else {
+            source_slice(budget, source, span)?
+        };
+        let source = owned_text(budget, text)?;
         let retirement_work = prepare_frozen_work(
             budget,
             [

@@ -15,9 +15,14 @@ Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 
 **Status.** The declarations parse, format and validate (`implemented`, `tested` by
 `crates/wizc/tests/foreign_spine.rs`), and the dirty entry, the evidence set and the
-`component-trap` failure cause exist. Nothing calls native code or a component yet: no
-declaration produces a callable until the wrappers land with the runtimes, so an accepted
-declaration is checked and otherwise unused.
+`component-trap` failure cause exist. A `component` declaration produces its wrappers and
+runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
+declaration produces its wrappers and calls the library through the closed shape table on the
+bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
+SQLite, zstd and a callback fixture). The lock file that holds the digests of components and
+libraries is the package lane's, and until it lands a launcher passes them as `Sources`. A launch
+that holds no lock for a component's artifact or a binding's library refuses to run
+(`component-unlocked`, `native-unlocked`).
 
 ## Declarations
 
@@ -78,6 +83,98 @@ per function. It crosses as two C arguments, the thunk and then its context, and
 index of the context, the argument after the thunk. The callback's own parameters and result are
 scalars, and it returns nothing or a scalar.
 
+### Calling a binding
+
+The declaration generates ordinary Wizzy items beside it, so `binding zstd` above is used like this:
+
+```wzi no-parse
+fn pack(out: inout Bytes, body: Bytes) -> Result<Int, ZstdError> {
+    zstd.compress(&out, body, 3)
+}
+```
+
+| Generated item | Is |
+| --- | --- |
+| `struct Zstd` and `let zstd` | The value `zstd.compress(...)` is called on |
+| One `fn` per declared function | Takes `read Zstd` first, so a call reads `zstd.compress(...)` |
+| `resource R` and `fn close(owner: R)` | One per `resource R cleanup "symbol"` clause: a linear `Int` handle, and the cleanup symbol as its only consumer |
+
+The wrapper is the only code that reaches native code, and it does so through two primitives,
+`native_twin` and `native_call`; writing one by hand is `error[native-primitive]`. Every
+resource is a task-bound nominal unless its clause ends `transfer yes`, as a component's are.
+Arguments cross by the table below. A resource parameter must be `read` and crosses as its handle;
+one that is not `read` is `foreign-clause-shape`, because only `cleanup` consumes a resource.
+
+| Wizzy | C |
+| --- | --- |
+| `Bool`, `Int8` to `Int64`, `Int`, `Uint8` to `Uint64` | One integer argument, widened to 64 bits by its declared signedness |
+| `Float`, `Float64` / `Float32` | `double` / `float`; a `Float` refuses `NaN` and infinity both ways |
+| `read Bytes`, `inout Bytes` | A pointer and a length (`size_t`); the region is a copy for the call, and an `inout` one comes back as the argument's new value |
+| `read String` | A NUL-terminated copy; an embedded NUL is a wrapper refusal |
+| a `read` resource | Its handle, never null |
+| a callback | Two arguments, its thunk and then its context |
+
+**Results.** The wrapper reads the C return by the `returns` clause. `value` is read at the
+declared width (a register's upper bits are not trusted). `status` is a C `int`: zero is `Ok(())`
+and anything else is `Err(E.from_code(code))`. `size-or-error` is a signed 64-bit `size_t`: a
+negative value is `Err(E.from_code(value))` with the value as returned (zstd's `-70`), and a
+non-negative one is `Ok` and may not exceed the length of the first `inout Bytes` argument. `handle`
+is a pointer that is never null, and `nullable-handle` is `None` for null. `from_code` is a
+module-level `pub fn from_code(Int64) -> E` of the enum's module; when the enum is imported, the
+binding's module imports that module too (`import errors` and `import errors.E`) and the wrapper
+calls `errors.from_code`.
+
+**Checks.** Every check belongs to the wrapper, and a violation is a panic whose message begins
+`native contract violated:`, which a supervisor can contain: the width of each argument, a NUL in
+a `String`, a null or closed handle, a result larger than its region, a null `handle` result,
+reentrancy, affinity and a retained callback. `reentrancy none` refuses a binding call made from
+inside a callback of another. `affinity loader` refuses a call from an OS thread other than the one
+that linked the library for this launch. A C error code is not a violation: it is an `Err`.
+
+**Callbacks.** A callback parameter is held to its own row (`fn(Int) -> Int uses io`, authority-free
+when none is written), the wrapper declares the union of those rows, and a closure or named
+function that may suspend is `error[callback-suspends]` where it is passed. `callbacks <p> via <n>
+abort <a>` fixes the C layout: the callback is the pair of adjacent arguments, the thunk at
+`n - 1` and its context at `n`. The thunk's own C parameters are the context first, then the
+callback's parameters, as in `sqlite3_exec`'s `int (*)(void *, int, char **, char **)`. The thunk
+enters Wizzy through the dirty entry. A panic or a resource limit inside the callback is stored,
+the thunk returns `a` to foreign code (and returns it without entering Wizzy again for the rest of
+the call), and the wrapper raises the stored failure at its call site on return with the callback's
+chain intact. Cancellation requested during the call is delivered at the next checkpoint after
+it. A callback used after its call returned, from another OS thread, or re-entrantly returns its `abort`
+value to foreign code and is a violation naming `callback duration`, raised when its owner's next
+binding call returns.
+
+**Lock and launch.** The launch holds, for each library, its target, sha256 and path
+(`LockedLibrary` in `Sources`, the same carrier as a component's digest). A target is written
+`<architecture>-<os>`, such as `x86_64-linux`. Before `main` runs the launcher opens each declared
+binding's file once and hashes the bytes through that handle (`error[native-digest-mismatch]` names
+the library, target and both digests), then loads those same bytes: on Linux `dlopen(RTLD_NOW |
+RTLD_LOCAL)` of `/proc/self/fd/<n>` for the descriptor it hashed, on Windows `LoadLibraryExW` with
+the handle still held open without write or delete sharing, searching only the library's own
+directory and System32. It then looks up every `symbol` and `cleanup` (`error[native-symbol-missing]`).
+A library is never unloaded, one load serves every launch of the same digest, and its file stays
+open. A binding with no lock entry is `error[native-unlocked]`. The lock pins the named library
+only: a library it links against is resolved by the operating system's loader and is not hashed.
+
+**Simulation.** Under `SimulationDriver` no library is opened. Each call asks the driver, which
+records the driver request `native(binding.fn, args-digest)` (a resource's cleanup is
+`binding.Resource.close`), honours a `ScriptedFault` on `native:<binding>.<fn>` as a panic, and
+answers from the binding's `twin`: a module whose public
+functions have the binding's names and signatures, imported by the binding's module and sharing
+its error enum through a third module. A twin is held to the same argument checks and the same entry
+nesting check as the library, and its call is traced as a native `foreignBegin` and `foreignEnd`.
+A twin whose signatures differ is an ordinary type error at the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
+binding.
+
+**Backends.** A body that calls native code is VM-only: the native tier's eligibility does not admit
+the primitives, the portable image refuses them as builtins outside its runtime, and the tree walker
+panics with "a native binding runs only on the bytecode VM".
+
+**Callers.** "C calling a Wizzy export" is this: a C library invoking a Wizzy callable through a
+thunk during a binding call, the only form that exists before G-109; `cb_export` is its acceptance
+program. A native crash is FD-13 and is not supervisable.
+
 ### Component clauses
 
 A component names the WIT world it implements with `world "package:namespace/world"`, then
@@ -98,6 +195,91 @@ component formatter from "formatter.wasm" {
 Signature types are the canonical ABI forms: numbers by width, `Bool`, `String`, `Bytes`,
 `List`, `Option`, `Result`, tuples and the component's own resources.
 
+## Instantiating a component
+
+A component is a Wasm component run by wasmtime 48 without WASI
+([ADR-0196](../decisions/0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)).
+The declaration generates ordinary Wizzy items beside it, so `component formatter` above is
+used like this:
+
+```wzi no-parse
+fn tidy(body: String) -> Result<String, String> uses io {
+    let plugin = formatter.instantiate(log: fn(line: String) { print(line) })
+    let session = plugin.open(80)
+    session.feed(body)
+}
+```
+
+| Generated item | Is |
+| --- | --- |
+| `struct Formatter` and `let formatter` | The value `formatter.instantiate(...)` is called on |
+| `resource FormatterInstance` | The linear instance; its `close` drops the store |
+| `fn instantiate(_, log: fn(String) uses io)` | One callable per declared import, each held to its `uses` row |
+| One `fn` per declared function | Takes `read FormatterInstance` first, so `plugin.open(80)` reads by dot call |
+| `resource Session` and its methods | The linear guest resource; `close` runs the guest's destructor |
+
+The imports are labeled arguments (`log: ...`), as every call's labels are
+([chapter 5](05-functions.md#argument-labels-and-defaults)); a named function is as good as a
+closure. `plugin` and `session` are linear and close at the end of `tidy`, newest first. The
+generated names are the compiler's: `component_instantiate`, `component_call` and
+`component_close` are the primitives the wrappers call, and writing one by hand is
+`error[component-primitive]`.
+
+**Imports are Wizzy callables and nothing else.** The guest can call the callables handed to
+`instantiate` and nothing more. An artifact that imports anything the declaration does not list,
+every `wasi:*` interface included, is `error[component-import-denied]` naming that import, raised
+before any guest code runs; an artifact that does not import a declared import, or whose exports,
+signatures or interface package differ from the declaration, is `error[component-world-mismatch]`.
+A compiled component carries no world name, so a world is identified by what it imports and
+exports, and the `world` clause names the package its exported interfaces must sit under. Both
+refusals, and the digest check below, panic at the `instantiate` call.
+
+**Task-bound.** An instance and a resource are not `Transfer` ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)):
+the checker marks the nominals a declaration generates as task-bound, so a channel send or a `spawn` capture of one is
+`missing-bound` with the reason "a component's instance or resource stays on the task that created it (ADR-0196)". A public
+component also declares them `opaque`, so no other module can build one. A later record may give them `Transfer`.
+
+**Authority.** Calling into a component can run any callable it was handed, so every wrapper
+exercises the union of the declared imports' rows: a function that calls `session.feed` needs the
+`uses` that `log` declares. A callable handed to `instantiate` is held to its import's row (an import that writes no `uses` has an empty ceiling, so only an authority-free callable fits), and a
+closure or named function that may suspend is `error[callback-suspends]` where it is handed over
+([the dirty entry](#the-dirty-entry-and-the-failure-cause)). The class is `component-enforced`:
+every wrapper of an export carries that evidence, and it joins into its callers.
+
+**Lock.** The launch holds the sha256 of each artifact, and the artifact is read, hashed and
+checked against it before it is compiled: a different file is `error[component-digest-mismatch]`,
+and a launch with no digest for it is `error[component-unlocked]`. The artifact path is relative
+to the project and may not leave it.
+
+**Values.** A call crosses by the canonical ABI through wasmtime's dynamic `Val` API:
+
+| Wizzy | WIT |
+| --- | --- |
+| `Bool`, `Int8` to `Int64`, `Int`, `Uint8` to `Uint64` | `bool`, `s8` to `s64`, `u8` to `u64` |
+| `Float32`, `Float64`, `Float` | `f32`, `f64`, `f64` (a `Float` refuses `NaN` and infinity) |
+| `String`, `Bytes` | `string`, `list<u8>` |
+| `List<T>`, `Option<T>`, `Result<T, E>`, tuples | `list<T>`, `option<T>`, `result<T, E>`, `tuple<...>` |
+| the component's own resource | `own<R>` by value, `borrow<R>` as a `read` parameter |
+
+A value of any other type has no canonical form (`unsupported-boundary`, reason `shape`). A WIT
+`own` is linear and closed exactly once; a `borrow` lasts for the call, and the canonical ABI
+refuses to remove a lent `own`. A resource crosses only as a whole parameter or result of an
+export, and a method's first parameter is the resource as `read`.
+
+**Traps.** A trap in the guest is `FailureCause::ComponentTrap` with the component, the instance,
+the trap code (`unreachable-code-reached`, `out-of-bounds-memory-access`, ...) and the message.
+The instance is poisoned, its store is dropped and its resources are closed at the boundary
+(FD-12); the next instance works. A Wizzy panic or resource limit inside an import traps the
+instance too, and the original failure is the one raised at the call. Only the synchronous
+canonical ABI is admitted: an asynchronous option is `error[unsupported-boundary]` with the reason
+`async-canonical-abi`, and an import that is not a function is the reason `import-kind`.
+
+**Calls.** A component call is dirty: it is not a cancellation point, and a cancellation requested
+during it is delivered at the next checkpoint after it returns. It is bounded only by the guest;
+M2 sets no fuel or epoch budget. A call may not re-enter the instance it is running in. The
+observation stream records `foreignBegin` and `foreignEnd` for the call and for every dirty entry
+under it.
+
 ## Refusals
 
 A clause outside its closed vocabulary is a named error. `foreign-vocabulary` names the word
@@ -117,8 +299,13 @@ reach is `error[unsupported-boundary]`, and its message names one closed reason:
 | `import-kind` | A component import that is not a function the declaration lists |
 
 The checker produces `shape`, `aggregate-by-value`, `callback-context` and `import-kind`
-from the declaration; the others are produced where the loader and the component runtime
-read the artifact.
+from the declaration; `async-canonical-abi` and the `import-kind` of an artifact import are
+produced where the component runtime reads the artifact. A retained callback is reported at run
+time as a contract violation naming `callback duration`, and `variadic` has no spelling a
+signature can reach. The component runtime's other refusals are `component-import-denied`,
+`component-world-mismatch`, `component-digest-mismatch`, `component-unlocked` and
+`component-invalid`; the native runtime's are `native-unlocked`, `native-digest-mismatch`,
+`native-library-invalid`, `native-symbol-missing`, `native-twin-none` and `native-primitive`.
 
 ## Evidence
 
@@ -148,7 +335,9 @@ runs to completion on the current task with no scheduler turn, no cancellation d
 park. It is lawful only for a callable whose summary has no `suspend` fact, and a named
 function that parks is `error[callback-suspends]`, naming the call it parks at
 ([ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)). A closure has no
-summary of its own, so one that tries to park fails the entry with the same name. A deadlock
+summary of its own: one handed to a component's `instantiate` is checked
+where it is handed over, by the calls it makes, and any other that tries to park fails the entry
+with the same name. A deadlock
 or a failed scope of the outer task waits for its next checkpoint, and the entry's teardown
 leaves the deferred drops of the program to the machine. A panic or a
 resource limit inside the entry is returned to the foreign call site, which re-raises it there

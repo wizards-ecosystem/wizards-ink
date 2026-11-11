@@ -264,6 +264,25 @@ separates the directions only for a function's own `uses` ceiling: the interface
 changed signature, rows included, as `breaking`, and the authority-transition query reports it as unassessed
 ([tooling](../design/tooling.md#interface-queries)).
 
+## A component's authority is its handed callables
+
+A call into a [component](15-foreign-boundaries.md#instantiating-a-component) can run any callable
+its instance was handed, so the wrappers of its exports, its resources and `instantiate` exercise
+the union of the declared imports' `uses` rows and a caller needs that authority. Each
+callable handed over is held to the row of its import (`fn(String) uses io`), and one that may
+suspend is refused where it is handed over. What the guest's own instructions can do is not
+an effect: the boundary gives it nothing else to call, and the class is `component-enforced`
+(`wzi capabilities` prints it).
+
+## A binding's authority is its written row
+
+A call into a [binding](15-foreign-boundaries.md#calling-a-binding) exercises the `uses` row its
+function writes (absent means none) and the row of each callback type it takes, and nothing is
+inferred beneath them: the contract is trusted. The class is `trusted-native`, or `opaque-native`
+when the header says `trust opaque-native`, which is reported as full-authority-equivalent
+(`wzi capabilities` prints it). A callback handed to a binding is held to its own row and refused
+where it is handed over if it may suspend (`callback-suspends`).
+
 ## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed

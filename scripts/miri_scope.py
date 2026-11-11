@@ -18,7 +18,9 @@ block counts as reached when any line from its `unsafe` keyword to its closing b
 has a nonzero count. An `unsafe impl` item has no body to execute, so it is listed but
 never required. A block whose SAFETY comment starts with `SAFETY: JIT-only` hands memory
 to or takes it back from code Cranelift compiled, which no test under Miri can run, so
-it too is listed, under its own heading, and never required.
+it too is listed, under its own heading, and never required. So is a block whose
+SAFETY comment starts with `SAFETY: host-loader`: it loads a library or resolves a
+symbol through the host's dynamic loader, which Miri cannot run.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ TESTS = (
     "native::continuation::",
     "native::helpers::tests::",
     "native::tests::",
+    "foreign::native::",
 )
 FILES = (
     "crates/wizc/src/interp/heap.rs",
@@ -49,6 +52,9 @@ FILES = (
     "crates/wizc/src/native/continuation.rs",
     "crates/wizc/src/native/helpers.rs",
     "crates/wizc/src/native/state.rs",
+    "crates/wizc/src/foreign/native/callbacks.rs",
+    "crates/wizc/src/foreign/native/load.rs",
+    "crates/wizc/src/foreign/native/shapes.rs",
 )
 
 SOURCES = "crates/wizc/src"
@@ -65,6 +71,9 @@ MISSING = "file not in report"
 ITEM = "not executable"
 JIT_ONLY = "JIT-only"
 JIT_MARK = "// SAFETY: JIT-only"
+HOST_LOADER = "host-loader"
+HOST_MARK = "// SAFETY: host-loader"
+EXEMPT_MARKS = ((JIT_ONLY, JIT_MARK), (HOST_LOADER, HOST_MARK))
 
 
 class SourceError(Exception):
@@ -220,15 +229,15 @@ class Row:
     status: str
 
 
-def jit_only(lines: list[str], site: Site) -> bool:
-    """Whether the nearest SAFETY comment directly above a block starts with the mark."""
+def exempt_mark(lines: list[str], site: Site) -> str | None:
+    """The exempt class named by the nearest SAFETY comment directly above a block, if any."""
     at = site.first - 2
     while at >= 0 and lines[at].lstrip().startswith("//"):
         comment = lines[at].strip()
         if comment.startswith("// SAFETY:"):
-            return comment.startswith(JIT_MARK)
+            return next((label for label, mark in EXEMPT_MARKS if comment.startswith(mark)), None)
         at -= 1
-    return False
+    return None
 
 
 def check(lcov: Path, root: Path, files: tuple[str, ...]) -> list[Row]:
@@ -251,14 +260,15 @@ def check(lcov: Path, root: Path, files: tuple[str, ...]) -> list[Row]:
                     status = REACHED
                 else:
                     status = UNREACHED
-            if site.kind == "block" and jit_only(source_lines, site):
-                status = f"{JIT_ONLY}, {status}"
+            label = exempt_mark(source_lines, site) if site.kind == "block" else None
+            if label:
+                status = f"{label}, {status}"
             rows.append(Row(relative, site, status))
     return rows
 
 
 def exempt(row: Row) -> bool:
-    return row.status.startswith(JIT_ONLY)
+    return row.status.startswith(tuple(label for label, _ in EXEMPT_MARKS))
 
 
 def holds(rows: list[Row]) -> bool:
@@ -277,11 +287,12 @@ def render(rows: list[Row]) -> str:
     for row in blocks:
         if row.status != REACHED:
             lines.append(f"unreached: {row.file}:{row.site.first}-{row.site.last} ({row.status})")
-    jit = [row for row in rows if exempt(row)]
-    if jit:
-        lines.append(f"JIT-only blocks, listed and not required: {len(jit)}")
-        for row in jit:
-            lines.append(f"jit-only: {row.file}:{row.site.first}-{row.site.last} ({row.status})")
+    for label, _ in EXEMPT_MARKS:
+        listed = [row for row in rows if row.status.startswith(label)]
+        if listed:
+            lines.append(f"{label} blocks, listed and not required: {len(listed)}")
+            for row in listed:
+                lines.append(f"{label.lower()}: {row.file}:{row.site.first}-{row.site.last} ({row.status})")
     return "\n".join(lines)
 
 

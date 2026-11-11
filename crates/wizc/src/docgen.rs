@@ -86,6 +86,9 @@ pub struct Entry {
     /// For a function: allocates nothing, directly or through any call ([ADR-0193]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fip: Option<bool>,
+    /// The foreign reaches of a function, as `class (binding name.member)`; empty is `proved` ([ADR-0197]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
     pub docs: String,
     #[serde(skip)]
     pub span: Span,
@@ -205,6 +208,44 @@ fn push_article(page: &mut String, entry: &Entry) {
     page.push_str("</article>");
 }
 
+fn evidence_notes(session: &Session, effects: &FnEffects) -> Vec<String> {
+    effects
+        .evidence
+        .iter()
+        .filter_map(|entry| {
+            let module = session
+                .modules
+                .get((entry.via.module as usize).checked_sub(STD_MODULES)?)?;
+            let Some(crate::ast::Item::Foreign(def)) =
+                module.ast().items.get(entry.via.item as usize)
+            else {
+                return None;
+            };
+            let member = def.members.get(entry.via.member as usize);
+            let what = match member {
+                Some(member) => member.name.text.clone(),
+                None => def
+                    .clauses
+                    .iter()
+                    .filter(|clause| clause.key.text == "resource")
+                    .nth((entry.via.member as usize).checked_sub(def.members.len())?)?
+                    .words
+                    .first()
+                    .map(|word| format!("{}.close", word.text))?,
+            };
+            let kind = match def.kind {
+                crate::ast::ForeignKind::Binding => "binding",
+                crate::ast::ForeignKind::Component => "component",
+            };
+            Some(format!(
+                "{} ({kind} {}.{what})",
+                entry.class.name(),
+                def.name.text
+            ))
+        })
+        .collect()
+}
+
 fn module_entries(
     session: &Session,
     module: &ModuleData,
@@ -259,13 +300,10 @@ fn module_entries(
             })
             .map(|(position, info)| {
                 let origin = Origin::Fn(FnId(position as u32));
-                fn_entry(
-                    world,
-                    module,
-                    info,
-                    &session.checked.effects.fns[position],
-                    origin,
-                )
+                let effects = &session.checked.effects.fns[position];
+                let mut entry = fn_entry(world, module, info, effects, origin);
+                entry.evidence = evidence_notes(session, effects);
+                entry
             }),
     );
     entries.extend(
@@ -310,6 +348,9 @@ fn push_authority(page: &mut String, entry: &Entry) {
             "<p class=\"uses\">inferred: uses {}</p>",
             escape(&entry.inferred.join(", "))
         );
+    }
+    for note in &entry.evidence {
+        let _ = write!(page, "<p class=\"contract\">evidence: {}</p>", escape(note));
     }
     if let Some(fip) = entry.fip {
         let shown = if fip { "fip" } else { "not fip" };
@@ -508,6 +549,7 @@ fn fn_entry(
         unknown: effects.unknown,
         function_types,
         fip: Some(effects.is_fip()),
+        evidence: Vec::new(),
         docs: info.docs.clone(),
         span: info.span,
         origin,
@@ -533,6 +575,7 @@ fn entry_without_authority(
         unknown: false,
         function_types,
         fip: None,
+        evidence: Vec::new(),
         docs: docs.to_string(),
         span,
         origin,
@@ -615,12 +658,16 @@ fn requirement_line(
 }
 
 fn pattern_text<'module>(module: &'module ModuleData, param: &ParamSig) -> &'module str {
-    module
-        .lowered
-        .module
-        .pat(param.pattern)
-        .span
-        .text(&module.source)
+    let pattern = module.lowered.module.pat(param.pattern);
+    match &pattern.kind {
+        crate::ast::PatKind::Path {
+            segments,
+            args: None,
+        } if pattern.span.end as usize > module.source.len() && segments.len() == 1 => {
+            &segments[0].text
+        }
+        _ => pattern.span.text(&module.source),
+    }
 }
 
 fn param_text(

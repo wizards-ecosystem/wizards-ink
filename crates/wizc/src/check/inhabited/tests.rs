@@ -109,6 +109,7 @@ fn structure(name: &str, index: u32, fields: Vec<(String, Ty)>) -> StructInfo {
         public: false,
         opaque: false,
         resource: false,
+        task_bound: false,
         close: None,
         span: Span::new(index, index + 1),
     }

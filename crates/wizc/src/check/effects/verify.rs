@@ -1,16 +1,19 @@
-use crate::check::ModuleTables;
+use crate::ast::{self, ExprId, ExprKind};
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::{
     Transferred, prepare_diagnostic, prepare_optional_diagnostic,
 };
+use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
+use crate::check::{CallTarget, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::foreign::dirty;
 use crate::span::Span;
 
 use super::report::{join_names, retire_names, retire_text};
@@ -38,6 +41,7 @@ enum Mismatch {
 pub(super) fn clauses(
     budget: &dyn Budget,
     world: &World,
+    modules: &[(String, &ast::Module)],
     analysis: &EffectAnalysis,
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
@@ -49,6 +53,12 @@ pub(super) fn clauses(
         budget.work(1)?;
         let info = &world.fns[index];
         if has_hole(budget, tables_of(tables, info.module), info)? {
+            continue;
+        }
+        let wrapper = modules
+            .get((info.module.0 as usize).wrapping_sub(world::STD_MODULES))
+            .is_some_and(|(_, ast)| ast.is_wrapped_span(info.name_span));
+        if wrapper {
             continue;
         }
         let ground = &analysis.fns[index].ground;
@@ -127,6 +137,132 @@ pub(super) fn ceilings(
         }
     }
     budget.poll()
+}
+
+/// A callable handed to a generated wrapper (a component's `instantiate`, a binding's callback) runs without a scheduler turn, so one that may park is refused where it is handed over ([ADR-0195], [ADR-0196]).
+pub(super) fn callbacks(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    analysis: &EffectAnalysis,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    let mut refusals: Vec<(ModuleId, Diagnostic)> = Vec::new();
+    {
+        let module = |id: ModuleId| {
+            modules
+                .get((id.0 as usize).checked_sub(world::STD_MODULES)?)
+                .map(|(_, ast)| *ast)
+        };
+        let view = dirty::View {
+            world,
+            effects: analysis,
+            tables,
+            module: &module,
+        };
+        for (index, (_, ast)) in modules.iter().enumerate() {
+            budget.work(1)?;
+            let id = ModuleId((index + world::STD_MODULES) as u32);
+            let mut names: Vec<_> = tables[index].name_resolutions.iter().collect();
+            names.sort_unstable_by_key(|(expr, _)| expr.0);
+            for (expr, resolution) in names {
+                budget.work(1)?;
+                let NameRes::Builtin(builtin) = resolution else {
+                    continue;
+                };
+                let sig = world.builtin(*builtin);
+                let span = ast.expr(*expr).span;
+                if is_wrapper_primitive(sig.kind) && !ast.is_wrapped_span(span) {
+                    refusals.push((id, reserved(sig.name, span)));
+                }
+            }
+            let mut calls: Vec<_> = tables[index].call_resolutions.iter().collect();
+            calls.sort_unstable_by_key(|(expr, _)| expr.0);
+            for (expr, call) in calls {
+                budget.work(1)?;
+                if let CallTarget::Builtin(builtin) = call.target {
+                    let sig = world.builtin(builtin);
+                    let span = ast.expr(*expr).span;
+                    if is_wrapper_primitive(sig.kind)
+                        && !ast.is_wrapped_span(span)
+                        && !refusals.iter().any(|(_, seen)| seen.span == span)
+                    {
+                        refusals.push((id, reserved(sig.name, span)));
+                    }
+                    continue;
+                }
+                let CallTarget::Fn(callee) = call.target else {
+                    continue;
+                };
+                let info = world.fn_info(callee);
+                let Some(callee_ast) = module(info.module) else {
+                    continue;
+                };
+                if !callee_ast.is_wrapped_span(info.name_span) {
+                    continue;
+                }
+                let arguments: Vec<ExprId> = match &ast.expr(*expr).kind {
+                    ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => {
+                        args.iter().map(|arg| arg.value).collect()
+                    }
+                    _ => continue,
+                };
+                for argument in arguments {
+                    budget.work(1)?;
+                    let refused = match &ast.expr(argument).kind {
+                        ExprKind::Closure { body, .. } => {
+                            dirty::admit_closure(&view, id, *body).err()
+                        }
+                        ExprKind::Name(_) => match tables[index].name_resolutions.get(&argument) {
+                            Some(NameRes::Fn(named)) => dirty::admit_fn(&view, *named).err(),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some((at, diagnostic)) = refused {
+                        refusals.push((at, diagnostic));
+                    }
+                }
+            }
+        }
+    }
+    for (at, diagnostic) in refusals {
+        let table = at.0 as usize - world::STD_MODULES;
+        let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
+        let message = format_text(budget, format_args!("{}", diagnostic.message))?;
+        let diagnostic =
+            prepare_diagnostic(budget, Severity::Error, diagnostic.code, diagnostic.span)?
+                .try_create(|| Ok(message))?;
+        prepared.publish(diagnostic)?;
+    }
+    budget.poll()
+}
+
+fn reserved(name: &str, span: crate::span::Span) -> Diagnostic {
+    let (code, declaration) = if name.starts_with("native") {
+        ("native-primitive", "binding")
+    } else {
+        ("component-primitive", "component")
+    };
+    Diagnostic::error(
+        code,
+        span,
+        format!(
+            "`{name}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may"
+        ),
+    )
+}
+
+fn is_wrapper_primitive(kind: world::Builtin) -> bool {
+    matches!(
+        kind,
+        world::Builtin::ComponentInstantiate
+            | world::Builtin::ComponentCall
+            | world::Builtin::ComponentClose
+            | world::Builtin::NativeCall
+            | world::Builtin::NativeTwin
+    )
 }
 
 fn has_hole(

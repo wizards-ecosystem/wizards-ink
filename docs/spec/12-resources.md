@@ -246,6 +246,19 @@ turn, is `resource-overwritten` at the first such assignment, because the next t
 overwrite it; give it back after the loop instead. A `loop`
 ends only at a `break`, so what follows it sees the state of its breaks alone.
 
+## Foreign resources
+
+A resource of a [component](15-foreign-boundaries.md#instantiating-a-component) is an ordinary
+linear `resource` the declaration generates, with the `close` it generates: a WIT `own` is
+closed exactly once, a `borrow` is a `read` parameter, and the instance is itself a resource whose
+`close` drops the store. A trap closes the instance's resources at the boundary, and a resource
+whose instance is gone closes as a no-op.
+
+A `resource R cleanup "symbol"` of a [binding](15-foreign-boundaries.md#calling-a-binding) is a
+linear resource holding the library's handle as an `Int`, with a generated `close` that calls the
+cleanup symbol. A binding function takes it `read`, so only `close` consumes it; it is task-bound
+unless the clause ends `transfer yes` ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)).
+
 ## Unwind implementation
 
 Language law requires the same explicit unwind state machine for normal scope end,

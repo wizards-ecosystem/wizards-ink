@@ -7,7 +7,7 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
-use super::{EffectEvent, RuntimeDriver};
+use super::{EffectEvent, NativeAnswer, RuntimeDriver};
 
 macro_rules! host {
     ($self:ident, $operation:ident, $call:expr, $outcome:expr) => {{
@@ -100,6 +100,7 @@ pub enum HostOperation {
     Sleep,
     Entropy,
     Exit,
+    Native,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -138,6 +139,26 @@ pub enum NativeTransition {
     Trapped,
     ResourceLimit,
     Spawn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Boundary {
+    /// A foreign call entering a Wizzy callable without a scheduler turn.
+    Dirty,
+    /// A call into a Wasm component or one of its resources.
+    Component,
+    /// A call into a native library, which holds the dirty entries of its callbacks.
+    Native,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ForeignOutcome {
+    Returned,
+    Panic,
+    ResourceLimit,
+    Trap,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -190,6 +211,13 @@ pub enum Kind {
         operation: HostOperation,
         outcome: HostOutcome,
     },
+    ForeignBegin {
+        boundary: Boundary,
+    },
+    ForeignEnd {
+        boundary: Boundary,
+        outcome: ForeignOutcome,
+    },
     Refused {
         reason: Refusal,
     },
@@ -224,6 +252,8 @@ impl Kind {
             Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
+            Self::ForeignBegin { boundary } => Category::ForeignBegin { boundary },
+            Self::ForeignEnd { boundary, outcome } => Category::ForeignEnd { boundary, outcome },
             Self::Refused { reason } => return Err(reason),
         })
     }
@@ -396,6 +426,13 @@ pub enum Category {
     HostEnd {
         operation: HostOperation,
         outcome: HostOutcome,
+    },
+    ForeignBegin {
+        boundary: Boundary,
+    },
+    ForeignEnd {
+        boundary: Boundary,
+        outcome: ForeignOutcome,
     },
 }
 
@@ -963,6 +1000,12 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn revoked(&mut self, revoker: i64) {
         self.inner.revoked(revoker);
+    }
+    fn loads_native(&self) -> bool {
+        self.inner.loads_native()
+    }
+    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+        host!(self, Native, self.inner.native(call, digest), io_outcome)
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);

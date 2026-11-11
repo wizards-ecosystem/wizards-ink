@@ -10,6 +10,9 @@ use crate::syntax::lexer::hidden;
 
 use super::Lowerer;
 
+mod components;
+mod natives;
+
 struct Writer<'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
     text: String,
@@ -300,17 +303,28 @@ impl Writer<'_, '_> {
     }
 }
 
-/// The module and diagnostics with the codecs of the types it declares, their functions numbered from `next_item`.
+/// The module and diagnostics with the codecs of the types it declares and the wrappers of its components and bindings, their functions numbered from `next_item`.
 pub(super) fn codecs(
-    lowerer: Lowerer<'_, '_, '_>,
+    mut lowerer: Lowerer<'_, '_, '_>,
     next_item: u32,
 ) -> Result<(Module, Vec<Diagnostic>), CompilerError> {
-    if !lowerer.imports_json {
-        return Ok((lowerer.module, lowerer.diagnostics));
-    }
     let meter = lowerer.meter;
     let source = lowerer.source;
-    let text = codec_source(meter, &lowerer.module)?;
+    let mut writer = Writer {
+        meter,
+        text: String::new(),
+        capacity: 0,
+    };
+    let mut blocks = components::source(&mut writer, &lowerer.module, &mut lowerer.diagnostics)?;
+    blocks.extend(natives::source(
+        &mut writer,
+        &lowerer.module,
+        &mut lowerer.diagnostics,
+    )?);
+    let mut text = writer.text;
+    if lowerer.imports_json {
+        text.push_str(&codec_source(meter, &lowerer.module)?);
+    }
     if text.is_empty() {
         return Ok((lowerer.module, lowerer.diagnostics));
     }
@@ -336,7 +350,9 @@ pub(super) fn codecs(
     }
     debug_assert!(
         lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
-        "generated codec source parses:\n{text}"
+        "generated source parses ({:?} {:?}):\n{text}",
+        lexed.diagnostics,
+        parsed.diagnostics
     );
     let start = u32::try_from(lowerer.module.items.len()).map_err(|_| meter.overflow_error())?;
     let mut derived = lowerer.resume(&combined, &lexed, &parsed.tree);
@@ -346,6 +362,23 @@ pub(super) fn codecs(
         text: Span::new(base, end),
     });
     derived.module_from(parsed.tree.root, next_item)?;
+    for (from, to, declaration) in blocks {
+        derived.module.wrapped.push((
+            Span::new(
+                shifted(meter, Span::new(from as u32, from as u32), base)?.start,
+                shifted(meter, Span::new(to as u32, to as u32), base)?.start,
+            ),
+            declaration,
+        ));
+    }
+    // A component's wrappers are items like any written ones; only the codec blocks after them are derived.
+    let wrappers = derived.module.items[start as usize..]
+        .iter()
+        .take_while(|item| !matches!(item, Item::Conform(_)))
+        .count();
+    if let Some(range) = &mut derived.module.derived {
+        range.first_item = start + wrappers as u32;
+    }
     #[cfg(debug_assertions)]
     assert!(
         crate::ast::invariants::check(&combined, &derived.module, meter)?,

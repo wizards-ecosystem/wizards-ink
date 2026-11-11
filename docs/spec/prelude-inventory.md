@@ -387,6 +387,9 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
+| `prelude` | `component_call` | `fn component_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
+| `prelude` | `component_close` | `fn component_close<resource T>(T) -> ()` | primitive | none | state, nonportable |
+| `prelude` | `component_instantiate` | `fn component_instantiate<resource T>(T) -> Int` | primitive | none | state, nonportable |
 | `prelude` | `concat` | `fn concat(Bytes, Bytes) -> Bytes` | primitive | none | none |
 | `prelude` | `concat` | `fn concat<resource T>(List<T>, List<T>) -> List<T>` | primitive | none | none |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none |
@@ -476,6 +479,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `min` | `fn min(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `prelude` | `min` | `fn min(Uint8, Uint8) -> Uint8` | primitive | none | none |
 | `prelude` | `min` | `fn min<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `native_call` | `fn native_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
+| `prelude` | `native_twin` | `fn native_twin<resource T>(T) -> Bool` | primitive | none | state, nonportable |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | none | none |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | none | none |

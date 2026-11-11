@@ -323,7 +323,28 @@ impl Projection<'_, '_> {
                 return Err(meter.stop_error(CompilerError::Invalidated));
             };
             let Some(member) = def.members.get(via.member as usize) else {
-                return Err(meter.stop_error(CompilerError::Invalidated));
+                let cleanup = (via.member as usize)
+                    .checked_sub(def.members.len())
+                    .and_then(|at| {
+                        def.clauses
+                            .iter()
+                            .filter(|clause| clause.key.text == "resource")
+                            .nth(at)
+                    })
+                    .and_then(|clause| clause.words.first());
+                let Some(resource) = cleanup else {
+                    return Err(meter.stop_error(CompilerError::Invalidated));
+                };
+                admit_aggregate_owner(meter)?;
+                let fact = EvidenceFact {
+                    class: copy_prepaid_text(meter, entry.class.name())?,
+                    via: format_prepaid_text(
+                        meter,
+                        format_args!("binding {}.{}.close", def.name.text, resource.text),
+                    )?,
+                };
+                push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
+                continue;
             };
             let method = match via.method {
                 Some(index) => match member.methods.get(index as usize) {

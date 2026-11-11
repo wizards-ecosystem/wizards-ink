@@ -516,15 +516,23 @@ eight, at most two of them floating: a scalar and a `read String` or resource ar
 `read Bytes` or `inout Bytes` is two, a callback is two, its thunk and then its context. `inout`
 appears only on `Bytes`. A function parameter is a callback only when `callbacks p via n abort
 a` names it, once, and then `n` is the index of its context; its own parameters and result are
-scalars or nothing. Every `uses` row names declared effects. A refusal is `unsupported-boundary`
+scalars or nothing. Every `uses` row names declared effects. A resource parameter is `read`. A refusal is `unsupported-boundary`
 with the reason `shape`, `aggregate-by-value` or `callback-context`, or a named clause
-error. `b` introduces no value, type or effect.
+error. `b` introduces the wrappers of its declaration: a struct and a value of its name, a
+linear handle resource with a `close` for each `resource` clause, and one function per declared
+function whose first parameter is the value, whose body is a `[P-NATIVE]` step guarded by the
+driver's answer, and whose evidence is `{trusted-native via b.f}` (`opaque-native` under that
+trust).
 
 `[S-COMPONENT]` A `component` item is well formed when it has exactly one `world` of the form
 `package:namespace/world`, distinct member names, and signatures whose types are numbers,
 `Bool`, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and its own resources. A
 function type in a signature is `unsupported-boundary` with the reason `import-kind`, and any
-other type is the reason `shape`. The item introduces no value, type or effect.
+other type is the reason `shape`. The item introduces the wrappers of its declaration: a
+struct and a value of its name, a linear instance, one function per declared function whose
+first parameter is the instance, a linear resource with a `close` and its methods for each
+declared resource, and `instantiate`, which takes one callable per import held to that import's
+row. It introduces no effect.
 
 ### 2.3 Total auxiliary functions
 
@@ -631,7 +639,7 @@ fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
 fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
 fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
 fs-rename(dir, from, to) | fs-close(handle)
-env-vars | revoke(revoker)
+env-vars | revoke(revoker) | native(call, digest)
 now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
@@ -680,6 +688,21 @@ does not serve is refused by name, never answered with a default.
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
+`[P-NATIVE]` A binding call `b.f(v*)` is two steps. The first is the driver request
+`native("b.f", d)`, where `d` is the digest of the argument values: the reply is `library` under
+production and `twin` under simulation, a `ScriptedFault` on `native:b.f` panics, and `twin` for a
+binding with `twin none` panics with `native-twin-none`. On `twin` the wrapper's result is the
+twin function's. On `library` the second step checks the arguments against the contract (each
+integer of its declared width, a `String` without NUL, a handle open and non-null, no binding call
+already running, the loading thread when `affinity loader`), lends each `read Bytes` and `inout
+Bytes` as a copy with its length, calls the symbol through the shape table with the callback as a
+thunk and a context, and checks the result against the contract (a `size-or-error` value within
+the length of its first `inout Bytes`, a `handle` that is not null, a retained callback). A
+violated check panics `native contract violated: ...`. A C error value is mapped by `returns` to
+`Err(E.from_code(c))`, never a panic. Inside the call every thunk entry is `[R-DIRTY]`, and its
+failure is raised at this step's site on return. The step is not a checkpoint and not a park, and
+is defined only on the bytecode VM.
+
 `[P-CAP]` A capability is a value of a sealed nominal that only its minting function
 builds: `Caps`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
 `io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
@@ -706,6 +729,22 @@ with no request and no trace event, when the last copy of the value drops. `fs-c
 creates a file only its owner can open: mode 0600 on Unix, and on Windows a protected
 DACL of one entry for the caller, set at creation; a host that cannot do that answers
 `Unsupported`. `env-vars` lists, and traces, only the names the capability may see.
+
+`[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
+each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock
+and then checks its world. It yields a fresh instance `m` whose store holds `g_1 ... g_n` and
+nothing else when the artifact imports exactly `i_1 ... i_n`, exports exactly the declared
+functions and methods at their declared canonical ABI types, and uses no asynchronous option;
+otherwise it panics before any guest instruction runs, as `component-import-denied`,
+`component-world-mismatch`, `component-digest-mismatch`, `component-unlocked` or
+`unsupported-boundary`. A call `f(m, vs)` converts `vs` by the canonical ABI, consuming each
+`own` and lending each `borrow` for the call, runs the guest, answers every import call
+`i_k(ws)` by an `[R-DIRTY]` entry of `g_k`, and yields the converted result. A call is not a
+checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
+`component-trap`, drops the store of `m`, closes the resources `m` owns, and no later call of
+`m` succeeds. An entry that yields a panic or a resource limit `r` traps the guest, and the
+call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
+destructor once.
 
 ---
 

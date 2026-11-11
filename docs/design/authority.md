@@ -291,7 +291,7 @@ Foreign code is not an escape hatch from the design:
 foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked
 native C-ABI binding, and every foreign reach carries one of four evidence classes
 (`proved`, `component-enforced`, `trusted-native`, `opaque-native`) on every surface that
-reports authority, with `opaque-native` reported as full-authority-equivalent. `unsafe`
+reports authority, with `opaque-native` reported as full-authority-equivalent. A `binding`'s class is its header's `trust`, and a wrapper carries it to every caller. `unsafe`
 and `extern` stay shut and there is no `caps.unsafe`, because ordinary source never
 manipulates raw pointers. How a conventional host runs a program by default, and what a
 package may do at build time, is
