@@ -3,15 +3,11 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::check::infer::TableStorage;
 use crate::check::types::Ty;
-use crate::check::types::materialize::Materializer;
-use crate::check::world::SignatureTypeCheck;
 use crate::check::world::materialize::{function, leaf, map, tuple, unary};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use crate::span::Span;
 
 struct StopAtPoll {
     control: CompilerControl,
@@ -167,23 +163,6 @@ fn admitted_function(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
         return_type,
         crate::check::types::Row::free(),
     )
-}
-
-fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
-    let meter = Controlled(control);
-    let mut checks = vector(&meter).unwrap();
-    let check = record(&meter, || {
-        Ok(SignatureTypeCheck::MapKey {
-            key: leaf(&meter, || Ty::Int)?,
-            bounds: vector(&meter)?,
-            names: vector(&meter)?,
-            span: Span::new(0, 0),
-        })
-    })
-    .unwrap();
-    meter.grow(&mut checks, &mut 0, 1).unwrap();
-    checks.push(check);
-    checks
 }
 
 #[test]

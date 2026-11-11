@@ -195,38 +195,6 @@ fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
         .collect()
 }
 
-fn assert_stopped(
-    budget: &StopBudget,
-    stop: InjectedStop,
-    run: impl FnOnce() -> Result<ReceiverViability, CompilerError>,
-) {
-    match stop {
-        InjectedStop::Error => {
-            let result = run();
-            assert_eq!(
-                result,
-                Err(CompilerError::Invalidated),
-                "unexpected result at {:?}",
-                budget.target
-            );
-        }
-        InjectedStop::Cancel => {
-            let result = run();
-            assert_eq!(
-                result,
-                Err(CompilerError::Cancelled),
-                "unexpected result at {:?}",
-                budget.target
-            );
-        }
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert_eq!(
-        budget.control.usage(),
-        budget.usage_at_stop.get().expect("injected stop usage")
-    );
-}
-
 fn assert_unit_stopped(
     budget: &StopBudget,
     stop: InjectedStop,

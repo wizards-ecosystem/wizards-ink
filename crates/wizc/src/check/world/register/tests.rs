@@ -133,17 +133,6 @@ fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn usage(control: &CompilerControl, work: u64, storage: u64) {
-    assert_eq!(
-        control.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-}
-
 fn name(text: &str, start: u32) -> ast::Name {
     ast::Name {
         text: text.into(),
@@ -173,50 +162,6 @@ fn functions(names: &[&str]) -> ast::Module {
             conformance: None,
         }));
     }
-    module
-}
-
-fn comprehensive_module() -> ast::Module {
-    let mut module = functions(&["f"]);
-    module.items.extend([
-        ast::Item::Struct(ast::StructDef {
-            docs: String::new(),
-            resource: false,
-            opaque: false,
-            name: name("S", 10),
-            generics: Vec::new(),
-            fields: Vec::new(),
-            public: false,
-            span: Span::new(10, 10),
-        }),
-        ast::Item::Enum(ast::EnumDef {
-            docs: String::new(),
-            opaque: false,
-            name: name("E", 11),
-            generics: Vec::new(),
-            variants: Vec::new(),
-            public: false,
-            span: Span::new(11, 11),
-        }),
-        ast::Item::Const(ast::ConstDef {
-            docs: String::new(),
-            name: name("c", 12),
-            ty: None,
-            value: ast::ExprId(0),
-            public: false,
-            span: Span::new(12, 12),
-        }),
-        ast::Item::Effect(ast::EffectDef {
-            path: vec![name("local", 14)],
-            public: false,
-            span: Span::new(14, 14),
-        }),
-        ast::Item::Test(ast::TestDef {
-            name: "works".to_owned(),
-            body: ast::ExprId(0),
-            span: Span::new(15, 15),
-        }),
-    ]);
     module
 }
 
