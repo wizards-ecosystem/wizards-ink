@@ -80,8 +80,35 @@ class PlanTests(unittest.TestCase):
 
     def test_shared_test_support_runs_every_integration_target(self):
         self.assertIn(
-            ("cargo", "test", "-p", "wizc", "--tests", "--locked"),
+            ("cargo", "test", "-p", "wizc", "--tests", "--locked", *check.skip_args(
+                [test for tests in check.MERGE_ONLY_TESTS.values() for test in tests]
+            )),
             self.plan("crates/wizc/tests/support/mod.rs"),
+        )
+
+    def test_a_fixture_runs_only_the_targets_that_include_it(self):
+        tree(self.root, "crates/wizc/tests/fixtures/a.wzi")
+        (self.root / "crates/wizc/tests/vm.rs").write_text(
+            'const A: &str = include_str!("fixtures/a.wzi");', encoding="utf-8"
+        )
+        plan = self.plan("crates/wizc/tests/fixtures/a.wzi")
+        self.assertIn(("cargo", "test", "-p", "wizc", "--locked", "--test", "vm"), plan)
+        self.assertFalse(any("--tests" in argv for argv in plan))
+
+    def test_a_fixture_nothing_includes_runs_every_integration_target(self):
+        tree(self.root, "crates/wizc/tests/fixtures/orphan.wzi")
+        self.assertTrue(any("--tests" in argv for argv in self.plan("crates/wizc/tests/fixtures/orphan.wzi")))
+
+    def test_merge_only_populations_are_skipped_at_the_commit_tier(self):
+        tree(self.root, "crates/wizc/tests/native_agreement.rs")
+        plan = self.plan("crates/wizc/tests/native_agreement.rs")
+        self.assertIn(
+            (
+                "cargo", "test", "-p", "wizc", "--locked", "--test", "native_agreement", "--",
+                "--skip", "every_corpus_program_compiles_natively",
+                "--skip", "every_corpus_program_runs_natively_like_the_vm", "--exact",
+            ),
+            plan,
         )
 
     def test_documentation_runs_the_documentation_tests_without_clippy(self):
@@ -91,10 +118,10 @@ class PlanTests(unittest.TestCase):
         for name in check.DOC_TESTS:
             self.assertIn(name, plan[0])
 
-    def test_a_crate_readme_is_documentation(self):
-        plan = self.plan("crates/wizc/README.md")
-        self.assertNotIn(FMT, plan)
-        self.assertNotIn(CLIPPY_WIZC, plan)
+    def test_only_the_root_pages_and_docs_are_documentation(self):
+        self.assertEqual(self.plan("crates/wizc/README.md", "site/src/pages/index.astro"), [])
+        for path in ("README.md", "STATUS.md", "docs/writing.md"):
+            self.assertEqual(self.plan(path)[0][:5], ("cargo", "test", "-p", "wizc", "--locked"))
 
     def test_a_test_or_crate_that_is_gone_is_not_a_target(self):
         tree(self.root, "crates/wizc/tests/kept.rs")
