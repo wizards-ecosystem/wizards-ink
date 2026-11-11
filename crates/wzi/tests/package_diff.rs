@@ -1,5 +1,6 @@
 //! The install diff, driven the way a person drives it: policy, acknowledgment and audit.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -41,11 +42,11 @@ fn app_file(policy: &str, dependencies: &[(&str, &str)]) -> String {
     if !dependencies.is_empty() {
         file.push_str("\n[dependencies]\n");
         for (name, version) in dependencies {
-            file.push_str(&format!("{name} = {{ version = \"{version}\" }}\n"));
+            let _ = write!(file, "{name} = {{ version = \"{version}\" }}\n");
         }
     }
     if !policy.is_empty() {
-        file.push_str(&format!("\n[policy]\n{policy}"));
+        let _ = write!(file, "\n[policy]\n{policy}");
     }
     file
 }
@@ -73,7 +74,7 @@ fn publish(world: &World, name: &str, version: &str, needs: &[(&str, &str)], sou
     if !needs.is_empty() {
         file.push_str("\n[dependencies]\n");
         for (need, minimum) in needs {
-            file.push_str(&format!("{need} = {{ version = \"{minimum}\" }}\n"));
+            let _ = write!(file, "{need} = {{ version = \"{minimum}\" }}\n");
         }
     }
     std::fs::write(dir.join("wzi.toml"), file).expect("package file");
@@ -113,7 +114,7 @@ fn each_policy_decides_each_fact_it_keys() {
             let mut policy = String::new();
             for key in ["declared", "inferred", "native", "provenance", "artifacts"] {
                 let chosen = if key == fact { disposition } else { "allow" };
-                policy.push_str(&format!("{key} = \"{chosen}\"\n"));
+                let _ = write!(policy, "{key} = \"{chosen}\"\n");
             }
             let file = app_file(&policy, &[]);
             std::fs::write(world.app.join("wzi.toml"), &file).expect("policy");

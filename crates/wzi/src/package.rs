@@ -420,8 +420,7 @@ mod tests {
 ", "",
         ] {
             let refusal = confirm(&denied(), answer.as_bytes(), Vec::new())
-                .err()
-                .expect("anything but y refuses");
+                .expect_err("anything but y refuses");
             assert_eq!(refusal.code(), "policy-denied");
         }
     }
