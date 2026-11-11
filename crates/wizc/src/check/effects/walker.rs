@@ -15,7 +15,7 @@ use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
     BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
-    FnEffects, SlotEffects, tables_of,
+    FnEffects, SlotEffects, ambient, tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,6 +126,13 @@ impl<'budget> Walk<'budget> {
                 && self.default_builds(default)?
             {
                 self.effects.default_builds |= 1 << index.min(63);
+            }
+        }
+        let info = self.world.fn_info(id);
+        if info.public {
+            let marker = ambient::marker(self.budget, self.world)?;
+            if info.declared_effects.contains_in(self.budget, marker)? {
+                self.effects.ground.insert_in(self.budget, marker)?;
             }
         }
         Ok(())

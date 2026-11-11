@@ -5,7 +5,9 @@ use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
-pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
+pub const STD_EFFECTS: &[&str] = &[
+    "ambient", "env", "fs.read", "fs.write", "io", "proc", "random", "time",
+];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
 pub const STD_MODULES: usize = 8;

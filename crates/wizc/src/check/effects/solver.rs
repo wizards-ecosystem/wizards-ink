@@ -19,7 +19,8 @@ use crate::diagnostics::Diagnostic;
 use super::summary::OrderedSet;
 use super::walker::{Outcome, Position, Walk, WalkInputs};
 use super::{
-    BodyEffects, EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tables_of, verify,
+    BodyEffects, EffectAnalysis, FnEffects, SlotEffects, ambient, module_ast, tables_mut,
+    tables_of, verify,
 };
 
 struct Progress<'counters> {
@@ -293,6 +294,7 @@ pub(in crate::check) fn check(
     effects_erased |= check_initializers(inputs, tables, storage, &analysis)?;
     verify::clauses(budget, world, &analysis, tables, storage, effects_erased)?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
+    ambient::crossings(budget, world, &analysis, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
     budget.poll()?;
     Ok(analysis)

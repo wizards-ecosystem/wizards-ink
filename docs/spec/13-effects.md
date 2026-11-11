@@ -73,6 +73,10 @@ handed capability. A channel operation adds behavior facets but no authority kin
 security or compatibility query that reaches unknown reports an incomplete answer and
 never silently under-approximates.
 
+`ambient` is a provenance in inferred summaries and a marker effect a `pub` item may declare as
+its ceiling, as `inferred` and `declared` relate for every other effect
+([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)).
+
 ## `wzi fix` maintains clauses
 
 `wzi fix` inserts a missing clause, deletes a dead one, and rewrites one that is spelled
@@ -264,6 +268,29 @@ separates the directions only for a function's own `uses` ceiling: the interface
 changed signature, rows included, as `breaking`, and the authority-transition query reports it as unassessed
 ([tooling](../design/tooling.md#interface-queries)).
 
+## Ambient authority stops at a package boundary
+
+A `pub` function of a dependency that reaches a convenience form such as `fs.exists(path)`,
+which acts on the host without a capability, must say so. Without `ambient` in its ceiling it
+is `error[ambient-across-boundary]`, which names the effect reached and two fixes: take the
+module's capability type as a parameter (`fs.Dir` for the filesystem), or declare `ambient`.
+`wzi fix` applies the second.
+
+```wzi
+import std.fs
+
+pub fn present() -> Bool uses ambient, fs.read {
+    fs.exists("config.txt")
+}
+```
+
+`ambient` is registered as an effect that no primitive carries, so only a `pub` clause
+introduces it. It is nominal: a caller of such an item gains `ambient`, so a root `main`
+that calls one needs `--allow ambient` in restricted mode, open mode grants it, and
+`--deny-all` refuses it. `wzi capabilities` marks the row as a red flag. The root package
+and private functions are exempt, and a `pub` function that reaches ambient authority
+through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)).
+
 ## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed
@@ -320,5 +347,3 @@ without impersonating another module's authority or requiring a compiler change.
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` left the design:
   an opaque `time.Clock` cannot be user-constructed, and the simulation driver is the
   substitute ([design/effects.md](../design/effects.md)).
-- **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
-  [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.

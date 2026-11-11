@@ -352,3 +352,69 @@ fn two_majors_of_one_package_build_and_run_under_their_importers() {
     assert!(run.status.success(), "{}", text(&run));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "84");
 }
+
+const AMBIENT_LIBRARY: &str =
+    include_str!("../../wizc/tests/fixtures/packages/programs/ambient_declared.wzi");
+const AMBIENT_MAIN: &str =
+    include_str!("../../wizc/tests/fixtures/packages/programs/calls_declared.wzi");
+
+#[test]
+fn a_root_main_calling_a_declared_ambient_item_needs_allow_ambient_to_launch() {
+    let world = world("ambient-launch");
+    let registry = world.registry.to_string_lossy().to_string();
+    let dir = world.parent.join("lib");
+    std::fs::create_dir_all(dir.join("src")).expect("src");
+    std::fs::write(
+        dir.join("wzi.toml"),
+        "[package]\nname = \"lib\"\nversion = \"1.0.0\"\n",
+    )
+    .expect("file");
+    std::fs::write(dir.join("src/cfg.wzi"), AMBIENT_LIBRARY).expect("module");
+    let published = wzi(&dir, &["publish", "--registry", &registry]);
+    assert!(published.status.success(), "{}", text(&published));
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        "[package]\nname = \"inventory\"\nversion = \"0.3.0\"\n\n[registries]\nmain = { path = \"../registry\" }\n\n[dependencies]\nlib = { version = \"1.0.0\" }\n",
+    )
+    .expect("file");
+    std::fs::write(world.app.join("src/main.wzi"), AMBIENT_MAIN).expect("main");
+    let updated = wzi(&world.app, &["update"]);
+    assert!(updated.status.success(), "{}", text(&updated));
+
+    for flags in [
+        vec!["run"],
+        vec![
+            "run", "--allow", "ambient", "--allow", "fs.read", "--allow", "io",
+        ],
+    ] {
+        let ran = wzi(&world.app, &flags);
+        assert!(ran.status.success(), "{flags:?}: {}", text(&ran));
+        assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "false");
+    }
+    for flags in [
+        vec!["run", "--allow", "fs.read", "--allow", "io"],
+        vec!["run", "--deny-all"],
+    ] {
+        let refused = wzi(&world.app, &flags);
+        assert!(!refused.status.success(), "{flags:?}: {}", text(&refused));
+        assert_eq!(
+            String::from_utf8_lossy(&refused.stdout),
+            "",
+            "{flags:?} reached main before refusing"
+        );
+        let refusal = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            refusal.contains("ambient, which you did not allow")
+                || refusal.contains("ambient, fs.read, io, which you did not allow"),
+            "{flags:?}: {refusal}"
+        );
+    }
+
+    let manifest = wzi(&world.app, &["capabilities"]);
+    assert!(manifest.status.success(), "{}", text(&manifest));
+    assert!(
+        text(&manifest).contains("ambient (red flag"),
+        "{}",
+        text(&manifest)
+    );
+}
