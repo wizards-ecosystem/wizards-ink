@@ -5,12 +5,15 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::activation::member_of;
 use super::assess::Facts;
-use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage};
+use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance};
+use super::policy::Policy;
 use super::registry::{Registry, Row};
 use super::resolve::{Disagreement, Identity, Need, reachable, select, verify};
 use super::schema::{PackageFile, Requirement, Version, confusable_key, parse_package_file};
+use super::sign;
 use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, refuse};
+use crate::foreign::evidence::EvidenceClass;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Fetched {
@@ -25,6 +28,7 @@ pub(super) struct Member {
     pub version: Version,
     pub tree: String,
     pub path: Option<String>,
+    pub provenance: Option<Provenance>,
     pub yanked: bool,
     pub file: PackageFile,
     pub files: Files,
@@ -81,6 +85,7 @@ impl Resolution {
                     inferred: facts.inferred.clone(),
                     native: facts.native.clone(),
                     plugins: Vec::new(),
+                    provenance: member.provenance.clone(),
                     yanked: member.yanked,
                 })
                 .collect(),
@@ -265,7 +270,7 @@ impl<'run> Online<'run> {
                 format_args!("registry `{name}` is not read under `--offline`"),
             ));
         }
-        let opened = Registry::open_named(request, self.project, &definition.path)?;
+        let opened = Registry::open_named(request, self.project, definition)?;
         self.registries.push((name.to_string(), opened));
         Ok(self.registries.len() - 1)
     }
@@ -366,6 +371,7 @@ impl<'run> Online<'run> {
                 version,
                 tree: fetched.tree,
                 path: Some(relative),
+                provenance: None,
                 yanked: false,
                 file: fetched.file,
                 files: fetched.files,
@@ -418,11 +424,14 @@ impl<'run> Online<'run> {
         }
         let label = Project::cache_path(&row.tree);
         let file = read_member(request, &files, &label, &identity.name, Some(version))?;
+        let index = self.registry(request, &identity.registry)?;
+        let provenance = self.registries[index].1.provenance(&row);
         Ok(Member {
             identity,
             version,
             tree: row.tree,
             path: None,
+            provenance,
             yanked: row.yanked,
             file,
             files,
@@ -508,6 +517,7 @@ pub(super) fn from_lock(
                 )
             }
             LockSource::Registry(registry) => {
+                check_provenance(root, registry, row)?;
                 let (_, files) = store::cached(request, project, &row.tree)?;
                 let label = Project::cache_path(&row.tree);
                 let file = read_member(request, &files, &label, &row.name, Some(row.version))?;
@@ -527,6 +537,7 @@ pub(super) fn from_lock(
             version: row.version,
             tree: fetched.tree,
             path,
+            provenance: row.provenance.clone(),
             yanked: row.yanked,
             file: fetched.file,
             files: fetched.files,
@@ -571,7 +582,67 @@ pub(super) fn from_lock(
     };
     check(request, &resolution)?;
     check_recorded_imports(&resolution, lock)?;
+    enforce_evidence(&root.policy, lock)?;
     Ok(resolution)
+}
+
+/// A locked registry package carries the signatures of the key the root pins for its registry, and they still verify.
+fn check_provenance(
+    root: &PackageFile,
+    registry: &str,
+    row: &LockedPackage,
+) -> Result<(), CompilerError> {
+    let pinned = root
+        .registries
+        .iter()
+        .find(|held| held.name == registry)
+        .and_then(|held| held.key.as_deref());
+    let recorded = row.provenance.as_ref();
+    if pinned != recorded.map(|recorded| recorded.registry.as_str()) {
+        return Err(stale(format_args!(
+            "the registry key `[registries]` pins for `{registry}` is not the one {} {} was locked under",
+            row.name, row.version
+        )));
+    }
+    if let Some(recorded) = recorded {
+        let message = sign::release_message(&row.name, &row.version.to_string(), &row.tree);
+        if !sign::verify(&recorded.publisher, &message, &recorded.signature) {
+            return Err(refuse(
+                "signature-invalid",
+                LOCK_FILE,
+                None,
+                format_args!(
+                    "the signature the lock records for {} {} does not verify for its tree",
+                    row.name, row.version
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `max_evidence`: no locked package reaches a class above the root's bound.
+pub(super) fn enforce_evidence(policy: &Policy, lock: &Lock) -> Result<(), CompilerError> {
+    let bound = policy.max_evidence();
+    for package in &lock.packages {
+        for class in &package.native {
+            let found = EvidenceClass::parse(class).unwrap_or(EvidenceClass::OpaqueNative);
+            if found > bound {
+                return Err(refuse(
+                    "evidence-exceeds-policy",
+                    LOCK_FILE,
+                    None,
+                    format_args!(
+                        "{} {} reaches `{class}` and the root's `max_evidence` is `{}`",
+                        package.name,
+                        package.version,
+                        bound.name()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_recorded_imports(resolution: &Resolution, lock: &Lock) -> Result<(), CompilerError> {
@@ -624,6 +695,9 @@ fn check(request: &CompilerRequest, resolution: &Resolution) -> Result<(), Compi
                 format_args!("`{name}` is the root package and also one of its own dependencies"),
             ));
         }
+        if !member.identity.is_path() {
+            check_registry_member(&resolution.root.policy, member)?;
+        }
         let major = member.identity.major;
         if let Some(other) = identities.insert((name, major), &member.identity.registry) {
             return Err(refuse(
@@ -648,6 +722,36 @@ fn check(request: &CompilerRequest, resolution: &Resolution) -> Result<(), Compi
         }
     }
     cycle(request, resolution)
+}
+
+fn check_registry_member(policy: &Policy, member: &Member) -> Result<(), CompilerError> {
+    let (name, version) = (&member.identity.name, member.version);
+    if policy.requires_signed() && member.provenance.is_none() {
+        return Err(refuse(
+            "provenance-required",
+            PACKAGE_FILE,
+            None,
+            format_args!(
+                "{name} {version} from `{}` has no signature under a pinned registry key and `require_provenance` is `signed`",
+                member.identity.registry
+            ),
+        ));
+    }
+    if policy.builds_from_source()
+        && let Some((path, _)) = member.files.iter().find(|(path, _)| {
+            path != PACKAGE_FILE && !(path.starts_with("src/") && path.ends_with(".wzi"))
+        })
+    {
+        return Err(refuse(
+            "prebuilt-artifact",
+            PACKAGE_FILE,
+            None,
+            format_args!(
+                "{name} {version} holds `{path}`, which is not Wizzy source, and `build_from_source` is set"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn cycle(request: &CompilerRequest, resolution: &Resolution) -> Result<(), CompilerError> {

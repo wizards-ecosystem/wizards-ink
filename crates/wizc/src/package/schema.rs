@@ -6,6 +6,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use super::fields::{Fields, PACKAGE_FILE_CODES};
 use super::file::{Entry, Pos, Value};
 use super::policy::Policy;
+use super::sign;
 use super::{parse_doc, refuse};
 
 pub const DEFAULT_REGISTRY: &str = "main";
@@ -104,6 +105,8 @@ pub struct Dependency {
 pub struct Registry {
     pub name: String,
     pub path: String,
+    /// The `ed25519:` key the registry signs its owner lists with, when the root pins one.
+    pub key: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -141,6 +144,33 @@ pub fn confusable_key(name: &str) -> String {
             other => other.to_ascii_lowercase(),
         })
         .collect()
+}
+
+/// Whether `left` and `right` are different names one edit apart or reading alike: the typosquatting rule.
+pub fn near_name(left: &str, right: &str) -> bool {
+    left != right && (confusable_key(left) == confusable_key(right) || one_edit(left, right))
+}
+
+/// Damerau-Levenshtein distance one: an insertion, a deletion, a substitution or a swap of neighbours.
+fn one_edit(left: &str, right: &str) -> bool {
+    let (left, right): (Vec<char>, Vec<char>) = (left.chars().collect(), right.chars().collect());
+    let (short, long) = if left.len() <= right.len() {
+        (&left, &right)
+    } else {
+        (&right, &left)
+    };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let at = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    if short.len() < long.len() {
+        return short[at..] == long[at + 1..];
+    }
+    short[at + 1..] == long[at + 1..]
+        || (at + 1 < short.len()
+            && short[at] == long[at + 1]
+            && short[at + 1] == long[at]
+            && short[at + 2..] == long[at + 2..])
 }
 
 pub fn parse_package_file(
@@ -468,16 +498,47 @@ fn read_registries(
             &label,
             pos,
             fields,
-            &["path"],
+            &["path", "key"],
         )?;
         let (location, at) = reader.require_string("path")?;
         if location.is_empty() {
             return Err(reader.invalid(at, format_args!("`path` is empty")));
         }
+        let key = match reader.string("key")? {
+            Some((key, at)) if !sign::is_key(key) => {
+                return Err(reader.invalid(
+                    at,
+                    format_args!(
+                        "`{key}` is not a key: write `ed25519:` and the base64 of 32 bytes"
+                    ),
+                ));
+            }
+            key => key.map(|(key, _)| key.to_string()),
+        };
         registries.push(Registry {
             name: entry.key.clone(),
             path: location.to_string(),
+            key,
         });
     }
     Ok(registries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::near_name;
+
+    #[test]
+    fn one_insertion_deletion_substitution_swap_or_lookalike_is_near_and_two_edits_are_not() {
+        for other in [
+            "mailar", "mailr", "maailer", "mialer", "mailers", "Mailer", "mai1er",
+        ] {
+            assert!(near_name("mailer", other), "{other}");
+            assert!(near_name(other, "mailer"), "{other}");
+        }
+        for other in ["mailer", "mailxx", "mlier", "milaer_x", "std", ""] {
+            assert!(!near_name("mailer", other), "{other:?}");
+        }
+        assert!(near_name("a", "b") && near_name("a", "") && !near_name("", ""));
+    }
 }

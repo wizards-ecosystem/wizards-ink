@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::package::{self, Acknowledgment, Description, Locks, Outcome, Project, Report, Version};
+use wizc::package::{
+    self, Acknowledgment, Description, Keys, Locks, Outcome, Project, Report, Signer, Version,
+};
 
 use super::{Failure, Format, fail, fail_request};
 
@@ -40,6 +42,12 @@ pub(super) enum Package {
         /// The registry directory; an absent or empty one becomes an empty registry
         #[arg(long)]
         registry: PathBuf,
+        /// A file holding `ed25519-seed:` and the base64 of the publisher's 32-byte seed; signs the release
+        #[arg(long)]
+        key: Option<PathBuf>,
+        /// The registry's seed file, needed only to list a new owner of this package
+        #[arg(long, requires = "key")]
+        registry_key: Option<PathBuf>,
     },
     /// Stop new resolutions from choosing a published version; a locked one still builds
     Yank {
@@ -84,7 +92,11 @@ impl Package {
                 version,
                 non_interactive,
             } => update(name.as_deref(), version.as_deref(), non_interactive),
-            Self::Publish { registry } => publish(&registry),
+            Self::Publish {
+                registry,
+                key,
+                registry_key,
+            } => publish(&registry, key.as_deref(), registry_key.as_deref()),
             Self::Yank {
                 name,
                 version,
@@ -155,6 +167,9 @@ fn version(text: &str) -> Result<Version, Failure> {
 }
 
 fn locked(outcome: &Locks) {
+    for warning in &outcome.warnings {
+        eprintln!("warning[near-name]: {warning}");
+    }
     print!("{}", outcome.report.render());
     let noun = if outcome.members.len() == 1 {
         "package"
@@ -333,12 +348,41 @@ fn audit(json: bool, acknowledge: Option<&[String]>) -> ExitCode {
     )
 }
 
-fn publish(registry: &Path) -> ExitCode {
+fn signer(file: &Path) -> Result<Signer, Failure> {
+    let invalid = |why: &str| Failure::Message {
+        code: "invalid-key",
+        message: format!("invalid-key: {}: {why}", file.display()),
+    };
+    let text = std::fs::read_to_string(file).map_err(|error| invalid(&error.to_string()))?;
+    Signer::parse(&text)
+        .ok_or_else(|| invalid("a key file holds `ed25519-seed:` and the base64 of a 32-byte seed"))
+}
+
+fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {
     with_request(
-        |request| Ok(package::publish(request, Path::new("."), registry)?),
+        |request| {
+            let publisher = key.map(signer).transpose()?;
+            let operator = registry_key.map(signer).transpose()?;
+            let Some(publisher) = &publisher else {
+                return Ok(package::publish(request, Path::new("."), registry)?);
+            };
+            let keys = Keys {
+                publisher,
+                registry: operator.as_ref(),
+            };
+            Ok(package::publish_signed(
+                request,
+                Path::new("."),
+                registry,
+                &keys,
+            )?)
+        },
         |published| {
+            let signed = published
+                .publisher
+                .map_or_else(String::new, |key| format!(" signed by {key}"));
             println!(
-                "{} {} {} ({})",
+                "{} {} {} ({}){signed}",
                 if published.already {
                     "already published"
                 } else {

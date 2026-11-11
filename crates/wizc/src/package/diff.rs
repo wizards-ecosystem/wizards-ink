@@ -47,10 +47,17 @@ fn items(package: &LockedPackage, fact: Fact) -> Vec<String> {
         Fact::Inferred => package.inferred.clone(),
         Fact::Native => package.native.clone(),
         Fact::Build => package.plugins.clone(),
-        Fact::Provenance => vec![match &package.source {
-            LockSource::Registry(name) => format!("registry {name}"),
-            LockSource::Path(path) => format!("path {path}"),
-        }],
+        Fact::Provenance => {
+            let mut held = vec![match &package.source {
+                LockSource::Registry(name) => format!("registry {name}"),
+                LockSource::Path(path) => format!("path {path}"),
+            }];
+            if let Some(provenance) = &package.provenance {
+                held.push(format!("registry-key {}", provenance.registry));
+                held.push(format!("publisher {}", provenance.publisher));
+            }
+            held
+        }
         Fact::Artifacts => vec![format!("tree {}", package.tree)],
     }
 }

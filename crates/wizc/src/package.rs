@@ -19,6 +19,7 @@ mod registry;
 mod resolution;
 mod resolve;
 mod schema;
+mod sign;
 #[cfg(not(target_family = "wasm"))]
 mod store;
 
@@ -32,18 +33,22 @@ pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Entry, Pos, Section, Value, emit};
 pub use graph::{Loaded, Member, PackageScope, Packages};
 pub(crate) use graph::{owner_of, qualify};
-pub use lock::{Acknowledgment, Lock, LockSource, LockedPackage};
+pub use lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance};
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
     Audited, Description, Locks, Outcome, Published, acknowledge, add, audit, describe, load_graph,
-    prepare, program_identity, publish, raise, update, yank,
+    prepare, program_identity, publish, publish_signed, raise, update, yank,
 };
 pub use policy::{Disposition, Fact, Policy};
+#[cfg(not(target_family = "wasm"))]
+pub use registry::Keys;
 pub use resolve::{Disagreement, Identity, Need, reachable, select, verify};
 pub use schema::{
     DEFAULT_REGISTRY, Dependency, PackageFile, Registry, Requirement, Target, Version,
-    confusable_key, parse_package_file, valid_name,
+    confusable_key, near_name, parse_package_file, valid_name,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use sign::Signer;
 #[cfg(not(target_family = "wasm"))]
 pub use store::Project;
 

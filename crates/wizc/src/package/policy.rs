@@ -1,4 +1,5 @@
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::foreign::evidence::EvidenceClass;
 
 use super::fields::{Fields, PACKAGE_FILE_CODES};
 use super::file::{Entry, Pos};
@@ -69,6 +70,9 @@ pub struct Policy {
     native: Disposition,
     provenance: Disposition,
     artifacts: Disposition,
+    signed: bool,
+    evidence: EvidenceClass,
+    from_source: bool,
 }
 
 impl Default for Policy {
@@ -79,6 +83,9 @@ impl Default for Policy {
             native: Disposition::Warn,
             provenance: Disposition::Warn,
             artifacts: Disposition::Allow,
+            signed: false,
+            evidence: EvidenceClass::OpaqueNative,
+            from_source: false,
         }
     }
 }
@@ -95,13 +102,28 @@ impl Policy {
         }
     }
 
+    /// `require_provenance = "signed"`: every registry package carries a verified signature.
+    pub fn requires_signed(&self) -> bool {
+        self.signed
+    }
+
+    /// `max_evidence`: the highest evidence class a locked package may carry.
+    pub fn max_evidence(&self) -> EvidenceClass {
+        self.evidence
+    }
+
+    /// `build_from_source = true`: a registry package holds Wizzy source and nothing prebuilt.
+    pub fn builds_from_source(&self) -> bool {
+        self.from_source
+    }
+
     pub(super) fn read(
         request: &CompilerRequest,
         path: &str,
         at: Pos,
         entries: &[Entry],
     ) -> Result<Self, CompilerError> {
-        let keys = ["declared", "inferred", "native", "provenance", "artifacts"];
+        let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"];
         let fields = Fields::new(
             request,
             path,
@@ -109,10 +131,42 @@ impl Policy {
             "[policy]",
             at,
             entries,
-            &keys,
+            &[
+                "declared",
+                "inferred",
+                "native",
+                "provenance",
+                "artifacts",
+                "require_provenance",
+                "max_evidence",
+                "build_from_source",
+            ],
         )?;
         let mut policy = Self::default();
-        for key in keys {
+        if let Some((text, at)) = fields.string("require_provenance")? {
+            policy.signed = match text {
+                "signed" => true,
+                "any" => false,
+                _ => {
+                    return Err(fields.invalid(
+                        at,
+                        format_args!("`{text}` is not a requirement: write `signed` or `any`"),
+                    ));
+                }
+            };
+        }
+        if let Some((text, at)) = fields.string("max_evidence")? {
+            policy.evidence = EvidenceClass::parse(text).ok_or_else(|| {
+                fields.invalid(
+                    at,
+                    format_args!(
+                        "`{text}` is not an evidence class: write `proved`, `component-enforced`, `trusted-native` or `opaque-native`"
+                    ),
+                )
+            })?;
+        }
+        policy.from_source = fields.bool("build_from_source")?.unwrap_or(false);
+        for key in dispositions {
             let Some((text, at)) = fields.string(key)? else {
                 continue;
             };
