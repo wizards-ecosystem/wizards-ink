@@ -1162,6 +1162,125 @@ read from a C header, so a word the set lacks is not guessed at.
 See docs/spec/15-foreign-boundaries.md.",
     ),
     (
+        "foreign-unknown-clause",
+        "A `binding` or `component` declaration has a clause its kind does not take.
+
+A binding header takes `abi`, `trust`, `affinity`, `twin`, `error` and `resource`; a binding function takes `symbol`, `returns`, `blocking`, `callbacks`, `reentrancy`, `cleanup` and `uses`; a component takes `world`. Any other word is refused by name, so a typo is never a silent default.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-duplicate-clause",
+        "A clause that is written once appears twice in a `binding` or `component` declaration.
+
+Each clause states one fact of the contract, and two of them could disagree, so the second is refused. A component's `world` is written once.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-missing-clause",
+        "A `binding` or `component` declaration leaves out a clause its contract needs.
+
+Every field of a binding contract is written, and nothing is read from a C header. A component names the WIT world it implements with `world \"package:namespace/world\"`.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-clause-shape",
+        "A clause of a `binding` or `component` declaration has the wrong number or kind of words.
+
+`symbol` takes one string, `callbacks` takes `none` or `<parameter> via <n> abort <integer>`, and the closed words take exactly one word each.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-symbol",
+        "A `symbol` or `cleanup` string of a binding is not a C symbol.
+
+A symbol is letters, digits and underscores, so the loader looks up exactly the name the contract wrote and nothing a shell or a path could add.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-return-mismatch",
+        "A binding function's `returns` clause does not agree with its signature.
+
+`status` pairs with `Result<(), E>`, `size-or-error` with `Result<Int, E>` where `E` is the header's `error` enum, `handle` with a declared resource, `nullable-handle` with that resource as an `Option`, and `value` with a scalar.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-world-form",
+        "The `world` clause of a `component` declaration is not `package:namespace/world`.
+
+The string names a WIT world, and the artifact's exported interfaces must sit under its package.
+
+    component formatter from \"formatter.wasm\" {
+        world \"wizzy:plugin/formatter\"      // package `wizzy:plugin`, world `formatter`
+    }
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "duplicate-foreign-name",
+        "A `binding` or `component` declaration declares one name twice.
+
+Functions, imports and resources of one declaration are found by their names, so each is written once.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-import-denied",
+        "A component artifact imports something its declaration does not list.
+
+A component is instantiated with the Wizzy callables handed to `instantiate` and nothing else, so a guest that imports `wasi:filesystem/types` or `wasi:sockets/tcp` is refused by that name before any of its code runs. A guest that wants a clock or a file is handed a callable that does it.
+
+    component plugin from \"plugin.wasm\" {
+        world \"wizzy:plugin/formatter\"
+        import log(line: String) uses io    // the only import the guest may have
+    }
+
+See docs/decisions/0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md.",
+    ),
+    (
+        "component-world-mismatch",
+        "A component artifact is not the world its declaration names.
+
+The artifact must import exactly the declared imports and export exactly the declared functions and resource methods, with the declared canonical ABI types, and its exported interfaces must sit under the declared package. The message names what differs.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-digest-mismatch",
+        "A component artifact is not the one the lock names.
+
+The artifact's sha256 is checked against the lock before it is compiled, so a replaced file is refused rather than run.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-unlocked",
+        "A component is instantiated by a launch that holds no lock for its artifact.
+
+The launch says which artifact it may run by its digest; without one nothing is compiled.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-invalid",
+        "A component artifact cannot be read or is not a valid component.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "component-primitive",
+        "A program calls one of the primitives that a `component` declaration's generated wrappers use.
+
+`component_instantiate`, `component_call` and `component_close` are how the wrappers reach the runtime. They are not part of the language, because a forged call could address an instance the program was never handed.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
         "no-pointers",
         "\
 Wizzy has no pointer or reference types and nothing to dereference.

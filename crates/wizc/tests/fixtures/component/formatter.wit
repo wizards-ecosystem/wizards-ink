@@ -1,0 +1,20 @@
+package wizzy:plugin;
+
+interface sessions {
+    resource session {
+        feed: func(text: string) -> result<string, string>;
+        width: func() -> s32;
+    }
+    open: func(width: s32) -> session;
+    finish: func(s: session) -> s32;
+    explode: func();
+}
+
+world formatter {
+    import log: func(line: string);
+    export echo: func(text: string) -> string;
+    export echo-bytes: func(data: list<u8>) -> list<u8>;
+    export sum: func(items: list<u32>) -> u64;
+    export half: func(value: option<s32>) -> option<s32>;
+    export sessions;
+}
