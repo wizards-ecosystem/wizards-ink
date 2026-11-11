@@ -48,6 +48,13 @@ impl Signer {
     }
 }
 
+/// The key-file text for `seed`.
+#[cfg(not(target_family = "wasm"))]
+pub fn seed_text(seed: &[u8; 32]) -> String {
+    let body = Base64::encode_to_string(seed).expect("base64 encodes any bytes");
+    format!("{SEED}{body}\n")
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn encode(bytes: &[u8]) -> String {
     let body = Base64::encode_to_string(bytes).expect("base64 encodes any bytes");

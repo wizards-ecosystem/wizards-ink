@@ -12,6 +12,7 @@ use super::{parse_doc, refuse};
 pub const DEFAULT_REGISTRY: &str = "main";
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DEPENDENCIES: usize = 256;
+const MIN_EDIT_NAME: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Version {
@@ -148,10 +149,12 @@ pub fn confusable_key(name: &str) -> String {
 
 /// Whether `left` and `right` are different names one edit apart or reading alike: the typosquatting rule.
 pub fn near_name(left: &str, right: &str) -> bool {
-    left != right && (confusable_key(left) == confusable_key(right) || one_edit(left, right))
+    left != right
+        && (confusable_key(left) == confusable_key(right)
+            || (left.len().min(right.len()) >= MIN_EDIT_NAME && one_edit(left, right)))
 }
 
-/// Damerau-Levenshtein distance one: an insertion, a deletion, a substitution or a swap of neighbours.
+/// Damerau-Levenshtein distance one, for names of at least four characters: an insertion, a deletion, a substitution or a swap of neighbours.
 fn one_edit(left: &str, right: &str) -> bool {
     let (left, right): (Vec<char>, Vec<char>) = (left.chars().collect(), right.chars().collect());
     let (short, long) = if left.len() <= right.len() {
@@ -539,6 +542,6 @@ mod tests {
         for other in ["mailer", "mailxx", "mlier", "milaer_x", "std", ""] {
             assert!(!near_name("mailer", other), "{other:?}");
         }
-        assert!(near_name("a", "b") && near_name("a", "") && !near_name("", ""));
+        assert!(!near_name("a", "b") && !near_name("kit", "kat") && near_name("kit", "Kit"));
     }
 }

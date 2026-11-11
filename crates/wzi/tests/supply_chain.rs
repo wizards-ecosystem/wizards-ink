@@ -745,3 +745,29 @@ fn a_key_file_is_validated_and_never_echoed() {
     assert!(!lonely.status.success());
     assert!(!world.registry.join("index").exists());
 }
+
+#[test]
+fn a_new_key_is_random_owner_only_usable_and_never_replaced() {
+    let world = world("new-key", None, "");
+    let file = world.parent.join("fresh.key");
+    let path = path_text(&file);
+    let made = wzi(&world.parent, &["key", &path]);
+    assert!(made.status.success(), "{}", text(&made));
+    let contents = std::fs::read_to_string(&file).unwrap();
+    let public = Signer::parse(&contents).expect("a seed").public();
+    assert!(text(&made).contains(&public), "{}", text(&made));
+    assert!(!text(&made).contains(contents.trim()));
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions())
+            & 0o777,
+        0o600
+    );
+    let other = world.parent.join("other.key");
+    wzi(&world.parent, &["key", &path_text(&other)]);
+    assert_ne!(std::fs::read_to_string(&other).unwrap(), contents);
+
+    let again = wzi(&world.parent, &["key", &path]);
+    refused_with(&again, "cannot-write-key");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), contents);
+}

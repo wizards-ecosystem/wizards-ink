@@ -48,7 +48,7 @@ pub use schema::{
     confusable_key, near_name, parse_package_file, valid_name,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use sign::Signer;
+pub use sign::{Signer, seed_text};
 #[cfg(not(target_family = "wasm"))]
 pub use store::Project;
 

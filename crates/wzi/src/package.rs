@@ -60,6 +60,11 @@ pub(super) enum Package {
         #[arg(long)]
         undo: bool,
     },
+    /// Write a new Ed25519 signing key to a file that does not exist yet and print its public key
+    Key {
+        /// Where the seed is written; an existing file is never replaced
+        file: PathBuf,
+    },
     /// Show the six facts of every locked package under the project's policy
     Audit {
         #[arg(long)]
@@ -104,6 +109,7 @@ impl Package {
                 registry,
                 undo,
             } => yank(&name, &version, &registry, undo),
+            Self::Key { file } => key(&file),
             Self::Audit { json, acknowledge } => audit(json, acknowledge.as_deref()),
         }
     }
@@ -357,6 +363,33 @@ fn signer(file: &Path) -> Result<Signer, Failure> {
     let text = std::fs::read_to_string(file).map_err(|error| invalid(&error.to_string()))?;
     Signer::parse(&text)
         .ok_or_else(|| invalid("a key file holds `ed25519-seed:` and the base64 of a 32-byte seed"))
+}
+
+fn new_key(file: &Path) -> Result<String, Failure> {
+    let failed = |why: String| Failure::Message {
+        code: "cannot-write-key",
+        message: format!("cannot-write-key: {}: {why}", file.display()),
+    };
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|error| failed(error.to_string()))?;
+    let text = package::seed_text(&seed);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(file)
+        .and_then(|mut out| out.write_all(text.as_bytes()))
+        .map_err(|error| failed(error.to_string()))?;
+    let signer = Signer::parse(&text).expect("a generated seed parses");
+    Ok(signer.public())
+}
+
+fn key(file: &Path) -> ExitCode {
+    with_request(
+        |_| new_key(file),
+        |public| println!("wrote {} (public key {public})", file.display()),
+    )
 }
 
 fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {

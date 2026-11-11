@@ -148,11 +148,11 @@ packages declare and exercise. A dependency whose public functions reach code th
 
 A signature says who published a release. A registry has a key, each package has a publisher, and the
 registry's signed `owners.toml` says which publisher answers for which versions. Make a seed with any
-random source; the file holds `ed25519-seed:` and the base64 of 32 random bytes, and nothing else:
+`wzi key`, which writes `ed25519-seed:` and the base64 of 32 random bytes to a file that must not exist, owner-only on Unix, and prints the public key:
 
 ```sh
-printf 'ed25519-seed:%s\n' "$(head -c 32 /dev/urandom | base64)" > publisher.key
-printf 'ed25519-seed:%s\n' "$(head -c 32 /dev/urandom | base64)" > registry.key
+wzi key publisher.key
+wzi key registry.key
 wzi publish --registry ../registry --key publisher.key --registry-key registry.key
 ```
 
