@@ -127,9 +127,7 @@ mod built {
 }"#;
 
     const USES: &str = r#"import zstd_binding
-import zstd_binding.zstd
 import sqlite_binding
-import sqlite_binding.sqlite
 
 fn zeroes(n: Int) -> Bytes {
     var region = Bytes()
@@ -150,21 +148,21 @@ fn main() uses io {
     }
     let body = text.encode_utf8()
     var packed = zeroes(body.len())
-    match zstd.compress(&packed, body, 3) {
+    match zstd_binding.zstd.compress(&packed, body, 3) {
         Ok(size) => {
             var back = zeroes(body.len())
-            match zstd.decompress(&back, packed[0..size]) {
+            match zstd_binding.zstd.decompress(&back, packed[0..size]) {
                 Ok(count) => print("zstd {size < body.len()} {count == body.len()} {back == body}")
                 Err(error) => print("decompress {error}")
             }
         }
         Err(error) => print("compress {error}")
     }
-    match sqlite.open(":memory:") {
+    match sqlite_binding.sqlite.open(":memory:") {
         Some(db) => {
-            print("{sqlite.run(db, "create table t(x integer)")}")
-            print("{sqlite.run(db, "insert into t values (3), (1), (2)")}")
-            let result = sqlite.rows(db, "select x from t order by x", fn(value: Int) -> Int {
+            print("{sqlite_binding.sqlite.run(db, "create table t(x integer)")}")
+            print("{sqlite_binding.sqlite.run(db, "insert into t values (3), (1), (2)")}")
+            let result = sqlite_binding.sqlite.rows(db, "select x from t order by x", fn(value: Int) -> Int {
                 print("row {value}")
                 0
             })
