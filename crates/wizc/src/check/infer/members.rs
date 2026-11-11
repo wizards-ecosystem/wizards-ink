@@ -740,7 +740,11 @@ impl Checker<'_> {
             }
             Ok(None)
         })?;
-        let qualification = qualification.unwrap_or(module_name);
+        let (qualification, separator) = if world.is_prelude(module) {
+            ("", "")
+        } else {
+            (qualification.unwrap_or(module_name.as_str()), ".")
+        };
         let operations = BorrowedCandidates::collect(budget, |operations| {
             for function in &world.fns {
                 budget.work(1)?;
@@ -762,7 +766,7 @@ impl Checker<'_> {
                     &mut message,
                     &mut capacity,
                     format_args!(
-                        "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; "
+                        "`{qualification}{separator}{name}` has a sealed representation outside module `{module_name}`: use its public operations; "
                     ),
                 )?;
                 if operations.is_empty() {
@@ -787,7 +791,7 @@ impl Checker<'_> {
                         first = false;
                         append_text(budget, &mut message, &mut capacity, "`")?;
                         append_text(budget, &mut message, &mut capacity, qualification)?;
-                        append_text(budget, &mut message, &mut capacity, ".")?;
+                        append_text(budget, &mut message, &mut capacity, separator)?;
                         append_text(budget, &mut message, &mut capacity, operation)?;
                         append_text(budget, &mut message, &mut capacity, "`")
                     })?;

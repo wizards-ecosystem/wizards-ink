@@ -261,6 +261,7 @@ fn collect_entries(
     push_builtin_entries(budget, world, &builtin_scopes.values, rows)?;
     push_variant_entries(budget, world, rows)?;
     push_function_entries(budget, checked, rows)?;
+    push_declared_type_entries(budget, world, rows)?;
     push_interface_entries(budget, world, rows)
 }
 
@@ -424,6 +425,31 @@ fn push_function_entries(
             let entry = function_entry(budget, checked, *id)?;
             rows.push(budget, entry)?;
         }
+    }
+    Ok(())
+}
+
+fn push_declared_type_entries(
+    budget: &dyn Budget,
+    world: &world::World,
+    rows: &mut CollectedEntries<'_>,
+) -> Result<(), CompilerError> {
+    for info in &world.structs {
+        budget.work(1)?;
+        if !world.is_prelude(info.module) || !info.public {
+            continue;
+        }
+        let mut signature = PrepaidTextBuffer::default();
+        signature.append_format(budget, format_args!("type {}", info.name))?;
+        append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
+        let entry = effect_free_entry(
+            budget,
+            "prelude",
+            &info.name,
+            Cow::Owned(signature.into_inner()),
+            "type",
+        )?;
+        rows.push(budget, entry)?;
     }
     Ok(())
 }

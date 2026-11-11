@@ -1,0 +1,27 @@
+resource Tracked {
+    name: String
+}
+
+fn close(value: Tracked) {
+    match value {
+        Tracked(name: _) => {}
+    }
+}
+
+fn name_of(value: Tracked) -> String {
+    match value {
+        Tracked(name: name) => name
+    }
+}
+
+fn main() uses io {
+    var held: List<Tracked> = []
+    held.push(Tracked(name: "a"))
+    held.push(Tracked(name: "b"))
+    held.push(Tracked(name: "c"))
+    held.push(Tracked(name: "d"))
+    let middle = held.remove(1)
+    let first = held.remove(0)
+    let last = held.remove(held.len() - 1)
+    print("{name_of(middle)} {name_of(first)} {name_of(last)} {held.len()}")
+}

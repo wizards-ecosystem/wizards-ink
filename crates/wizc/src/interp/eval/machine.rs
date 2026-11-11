@@ -228,6 +228,12 @@ enum LoopState {
         end: i64,
         inclusive: bool,
     },
+    Stride {
+        pat: PatId,
+        body: ExprId,
+        next: Option<i64>,
+        low: i64,
+    },
     While {
         condition: ExprId,
         body: ExprId,

@@ -90,6 +90,24 @@ impl Machine<'_, '_> {
                 inclusive: *inclusive,
             });
         }
+        if let Value::Struct { id, fields } = &value
+            && Some(*id) == self.interp.world().stride()
+        {
+            let Value::Struct { fields, .. } = &fields[0] else {
+                unreachable!("Stride window survived checking")
+            };
+            let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+                (&fields[0], &fields[1], &fields[2])
+            else {
+                unreachable!("Range fields survived checking")
+            };
+            return self.next_loop(LoopState::Stride {
+                pat,
+                body,
+                next: descent_start(*start, *end, *inclusive),
+                low: *start,
+            });
+        }
         let len = iter_len(&value);
         let frame = self.frames.last_mut().expect("active frame");
         frame.write_slot(slot, value);
@@ -182,6 +200,23 @@ impl Machine<'_, '_> {
                 let Some(value) = advance_range(next, end, inclusive) else {
                     return Action::Value(Value::unit());
                 };
+                let (pat, body) = (*pat, *body);
+
+                let frame = self.frames.last_mut().expect("active frame");
+                self.interp.bind_irrefutable(frame, pat, Value::Int(value));
+                self.conts.push(Cont::LoopBody(state));
+                self.scoped_expr(body)
+            }
+            LoopState::Stride {
+                pat,
+                body,
+                next,
+                low,
+            } => {
+                let Some(value) = *next else {
+                    return Action::Value(Value::unit());
+                };
+                *next = (value > *low).then(|| value - 1);
                 let (pat, body) = (*pat, *body);
 
                 let frame = self.frames.last_mut().expect("active frame");
@@ -289,6 +324,14 @@ impl Machine<'_, '_> {
                 }
             }
         }
+    }
+}
+
+fn descent_start(start: i64, end: i64, inclusive: bool) -> Option<i64> {
+    match (inclusive, start.cmp(&end)) {
+        (_, std::cmp::Ordering::Greater) | (false, std::cmp::Ordering::Equal) => None,
+        (true, _) => Some(end),
+        (false, _) => Some(end - 1),
     }
 }
 

@@ -1,0 +1,9 @@
+interface Stride {
+    fn width(value: Self) -> Int
+}
+
+fn measure(value: Stride) -> Int {
+    0
+}
+
+fn main() {}

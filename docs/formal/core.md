@@ -165,7 +165,7 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
     | bytes(o*)
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
-    | closure(f, env, S) | builtin(b)
+    | closure(f, env, S) | builtin(b) | stride(r)
     | task(i) | channel(i) | chain(r)
 ```
 
@@ -176,7 +176,8 @@ operation that reads it.
 bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
 canonicalizes a NaN. `bytes(o*)` holds a finite sequence of octets `0 <= o <= 255`; it is a
 whole value like a list, so a slice of it is another `bytes` value and no value is a view
-of another (`[P-BYTES]`).
+of another (`[P-BYTES]`). `stride(r)` is the prelude's opaque `Stride`: it holds the one
+`Range` value `r` and nothing else.
 
 Map and set sequences are insertion order. Set membership and map lookup use structural
 hash/equality, but iteration uses the stored sequence. A heap sequence is its canonical
@@ -377,7 +378,7 @@ names `x` as an owner; while `x` is live, `[R-UNWIND]` cleans its fields instead
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
 body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
-`Deque`, `Set`, `Map`, or `Range`; a linear iterable is consumed and each element is moved
+`Deque`, `Set`, `Map`, `Range`, or `Stride`; a linear iterable is consumed and each element is moved
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
 entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
@@ -575,6 +576,10 @@ and these family definitions:
 - structural display/equality/order/hash recurse left-to-right over the type declaration;
   `Desc(x)` reverses only ordering; sorting is stable and key order is fixed by
   [spec/10](../spec/10-traits.md);
+- `reversed(r)` is `stride(r)`, and `pow(b, n)` is the product of `n` copies of `b` by the
+  trapping `Int` multiplication (`1` for `n = 0`); `checked_pow` answers `None` where that
+  product leaves `Int`, `num.wrapping_pow` answers it modulo the width and
+  `num.saturating_pow` at the nearer bound, and all four panic when `n < 0`;
 - collection primitives operate on the insertion-ordered sequences in `[G-VALUE]` with
   the bounds, return types, ownership transfer, and out-of-range behavior in
   [spec/03](../spec/03-types.md);
@@ -850,7 +855,11 @@ bind, before the code after them runs. `return`, `break`, and `continue` become 
 binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
 unit, checks cancellation, and advances. `break` returns `()`;
 `return`/panic/resource-limit/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
-yielding it without incrementing.
+yielding it without incrementing. For `stride(r)`, where `r` holds the start `s`, the end `e` and
+`inclusive`, the loop yields `e` and then each value down to `s` when `e` is not below `s` and `inclusive`
+holds, the same values from `e - 1` when `e` is above `s` and `inclusive` does not, and
+nothing otherwise; its last value `s` ends it without decrementing, so it terminates at
+`Int.MIN`.
 
 `loop(pretest(c), body)` evaluates `c` before the first pass. `false` returns `()`;
 `true` evaluates the body. A body value or `continue` consumes one loop-back-edge fuel

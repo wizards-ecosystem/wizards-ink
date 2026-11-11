@@ -83,6 +83,7 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "checked_abs",
     "checked_shl",
     "checked_shr",
+    "checked_pow",
     "checked_sqrt",
     "checked_int",
     "Int8",
@@ -187,19 +188,21 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "propagate",
 ];
 
-const NUM_BUILTINS: [Builtin; 15] = [
+const NUM_BUILTINS: [Builtin; 17] = [
     Builtin::Integer(Family::Wrapping, IntOp::Add),
     Builtin::Integer(Family::Wrapping, IntOp::Sub),
     Builtin::Integer(Family::Wrapping, IntOp::Mul),
     Builtin::Integer(Family::Wrapping, IntOp::Div),
     Builtin::Integer(Family::Wrapping, IntOp::Neg),
     Builtin::Integer(Family::Wrapping, IntOp::Abs),
+    Builtin::Integer(Family::Wrapping, IntOp::Pow),
     Builtin::Integer(Family::Saturating, IntOp::Add),
     Builtin::Integer(Family::Saturating, IntOp::Sub),
     Builtin::Integer(Family::Saturating, IntOp::Mul),
     Builtin::Integer(Family::Saturating, IntOp::Div),
     Builtin::Integer(Family::Saturating, IntOp::Neg),
     Builtin::Integer(Family::Saturating, IntOp::Abs),
+    Builtin::Integer(Family::Saturating, IntOp::Pow),
     Builtin::ToBits,
     Builtin::FromBits,
     Builtin::TotalKey,

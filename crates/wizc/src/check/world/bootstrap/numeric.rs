@@ -72,13 +72,14 @@ fn integer_operations<M: WorldProducer>(
                 IntOp::Abs,
                 IntOp::Shl,
                 IntOp::Shr,
+                IntOp::Pow,
             ] {
                 if !op.exists(family, kind) {
                     continue;
                 }
                 let params = match op {
                     IntOp::Neg | IntOp::Abs => types(meter, &[value])?,
-                    IntOp::Shl | IntOp::Shr => types(meter, &[value, count])?,
+                    IntOp::Shl | IntOp::Shr | IntOp::Pow => types(meter, &[value, count])?,
                     _ => types(meter, &[value, value])?,
                 };
                 let return_type = match family {
