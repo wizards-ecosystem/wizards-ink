@@ -48,7 +48,7 @@ pub fn prepare<'function>(
             |message: String| format!("argument {} of `{}`: {message}", index + 1, function.name);
         match (cross, value) {
             (Cross::Scalar(scalar), value) => {
-                prepared.args.push(argument(*scalar, value).map_err(at)?)
+                prepared.args.push(argument(*scalar, value).map_err(at)?);
             }
             (Cross::Text, Value::Str(text)) => {
                 let text = CString::new(text.as_str()).map_err(|error| {
@@ -94,7 +94,10 @@ impl Prepared<'_> {
     }
 
     /// Calls `code`, with the callback's thunk and context filled in when there is one.
-    pub fn invoke(
+    ///
+    /// # Safety
+    /// `code` is a function pointer whose C signature is the one this call's function declares.
+    pub unsafe fn invoke(
         &mut self,
         code: *const (),
         thunk: Option<(usize, usize)>,
@@ -103,7 +106,7 @@ impl Prepared<'_> {
             self.args[*at] = Arg::I(thunk as u64);
             self.args[*at + 1] = Arg::I(context as u64);
         }
-        // SAFETY: the binding's contract is trusted to state the C signature these classes and this return class were made from.
+        // SAFETY: the caller guarantees the signature, and the classes and return class come from the same contract.
         unsafe { call(code, &self.args, reach(&self.function.returns)) }
             .map_err(|_| format!("`{}` is outside the shape table", self.function.name))
     }
@@ -342,7 +345,8 @@ mod tests {
             Value::integer(FixedInt::wrap(IntKind::U8, 7)),
         ];
         let mut call = prepare(&fill_it, &values).unwrap();
-        let word = call.invoke(fill as *const (), None).unwrap();
+        // SAFETY: the callee has the signature the function declares.
+        let word = unsafe { call.invoke(fill as *const (), None) }.unwrap();
         let message = call.finish(word).unwrap_err();
         assert!(
             message.contains("reports 4 bytes in a region of 3"),
@@ -364,7 +368,8 @@ mod tests {
             Value::integer(FixedInt::wrap(IntKind::U8, 7)),
         ];
         let mut call = prepare(&fill_it, &values).unwrap();
-        let word = call.invoke(fill_exact as *const (), None).unwrap();
+        // SAFETY: the callee has the signature the function declares.
+        let word = unsafe { call.invoke(fill_exact as *const (), None) }.unwrap();
         let Value::Tuple(fields) = call.finish(word).unwrap() else {
             panic!("a size and the region")
         };
@@ -382,7 +387,8 @@ mod tests {
         let small = Value::integer(FixedInt::wrap(IntKind::I32, 5));
         let text = |text: &str| Value::str(text);
         let mut call = prepare(&measure, &[text("héllo"), small.clone()]).unwrap();
-        let word = call.invoke(width as *const (), None).unwrap();
+        // SAFETY: the callee has the signature the function declares.
+        let word = unsafe { call.invoke(width as *const (), None) }.unwrap();
         let value = call.finish(word).unwrap();
         assert_eq!(value.as_integer().unwrap().word(), 6005);
         let refused = prepare(&measure, &[text("a\0b"), small]).err().unwrap();

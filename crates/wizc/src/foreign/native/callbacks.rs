@@ -222,7 +222,7 @@ mod tests {
         // SAFETY: the address is a thunk for (F32) -> ().
         let void: extern "C" fn(usize, f32) = unsafe { mem::transmute(pointer(void)) };
         with_context(&mut run, Returns::Void, Value::Void, |token| {
-            void(token, 1.0)
+            void(token, 1.0);
         });
         assert_eq!(calls, 1);
     }

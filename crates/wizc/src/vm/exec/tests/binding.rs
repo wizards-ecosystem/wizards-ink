@@ -71,7 +71,7 @@ fn library() -> LockedLibrary {
 fn cancellation_requested_during_a_native_call_is_held_inside_and_delivered_after() {
     let sources = Sources {
         root: std::env::temp_dir(),
-        digests: Default::default(),
+        digests: std::collections::BTreeMap::default(),
         libraries: vec![library()],
     };
     let modules = project::with_prelude(vec![
@@ -103,12 +103,8 @@ fn cancellation_requested_during_a_native_call_is_held_inside_and_delivered_afte
             site: info.site,
         })
     };
-    let mut driver = crate::runtime::ProductionDriver::new(
-        Vec::new(),
-        1,
-        &mut std::io::sink(),
-        &mut std::io::sink(),
-    );
+    let (mut out, mut err) = (std::io::sink(), std::io::sink());
+    let mut driver = crate::runtime::ProductionDriver::new(Vec::new(), 1, &mut out, &mut err);
     let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
     vm.link_bindings(Some(&sources)).unwrap();
     let outer = program.fns[id("outer").0 as usize];

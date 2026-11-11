@@ -222,8 +222,8 @@ fn function(
     }
     real.push(mapped);
     let simulated = format!("native_twin(({operands}))");
-    match &binding.twin {
-        Some(twin) => {
+    if let Some(twin) = &binding.twin {
+        {
             writer.format_line(1, format_args!("if {simulated} {{"))?;
             writer.format_line(2, format_args!("{twin}.{name}({})", passed.join(", ")))?;
             writer.line(1, "} else {")?;
@@ -232,11 +232,10 @@ fn function(
             }
             writer.line(1, "}")?;
         }
-        None => {
-            writer.format_line(1, format_args!("let _simulated: Bool = {simulated}"))?;
-            for line in &real {
-                writer.line(1, line)?;
-            }
+    } else {
+        writer.format_line(1, format_args!("let _simulated: Bool = {simulated}"))?;
+        for line in &real {
+            writer.line(1, line)?;
         }
     }
     writer.line(0, "}")

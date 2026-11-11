@@ -1,6 +1,7 @@
 //! The native boundary end to end: vendored C built with `cc`, declared in Wizzy, called through the shape table.
 #![cfg(target_os = "linux")]
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -106,7 +107,7 @@ fn locked(library: &str, path: &Path) -> LockedLibrary {
 fn sources(libraries: Vec<LockedLibrary>) -> Sources {
     Sources {
         root: scratch().to_path_buf(),
-        digests: Default::default(),
+        digests: std::collections::BTreeMap::default(),
         libraries,
     }
 }
@@ -1067,7 +1068,7 @@ binding sqlite from \"libwzk_sqlite\" {
 }
 ";
 
-const SQLITE_MAIN_BODY: &str = r#"
+const SQLITE_MAIN_BODY: &str = r"
 fn reach(db: read Db) -> Int32 {
     sqlite.version()
 }
@@ -1087,7 +1088,7 @@ fn version_of() -> Int32 {
 fn main() {
     let _version = version_of()
 }
-"#;
+";
 
 fn sqlite_modules(main: &str) -> Vec<Module> {
     vec![

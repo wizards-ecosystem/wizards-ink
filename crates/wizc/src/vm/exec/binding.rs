@@ -1,17 +1,19 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::thread;
 
 use crate::check::world::Builtin;
 use crate::execution::FailureCause;
-use crate::foreign::binding::{Affinity, Binding, Cross, Function, Returns};
+use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
 use crate::foreign::component::Sources;
 use crate::foreign::native::call::{
-    callback_abort, callback_classes, callback_reach, callback_values, callback_word, prepare,
+    Prepared, callback_abort, callback_classes, callback_reach, callback_values, callback_word,
+    prepare,
 };
 use crate::foreign::native::callbacks::{take_retained_use, thunk, with_context};
 use crate::foreign::native::libraries::{Linked, Refusal, link};
-use crate::foreign::native::shapes::Value as Word;
+use crate::foreign::native::shapes::{Arg, Value as Word};
 use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
@@ -131,26 +133,7 @@ impl Vm<'_> {
                 &format!("affinity loader: `{call}` was called from a different OS thread than the one that loaded `{}`", binding.library),
             ));
         }
-        let (function, address) = match binding.functions.get(member) {
-            Some(function) => (function.clone(), linked.functions[member]),
-            None => {
-                let at = member - binding.functions.len();
-                let Some(resource) = binding.resources.get(at) else {
-                    return Err(
-                        self.native_violation(site, "the call names no function of the binding")
-                    );
-                };
-                (
-                    Function {
-                        name: format!("{}.close", resource.name),
-                        symbol: resource.cleanup.clone(),
-                        params: vec![Cross::Handle],
-                        returns: Returns::Status,
-                    },
-                    linked.cleanups[at],
-                )
-            }
-        };
+        let (function, address) = self.binding_function(&binding, &linked, member, site)?;
         let mut prepared = prepare(&function, &fields[2..])
             .map_err(|message| self.native_violation(site, &message))?;
         let code = std::ptr::with_exposed_provenance::<()>(address);
@@ -163,37 +146,7 @@ impl Vm<'_> {
         self.observe_foreign(Kind::ForeignBegin {
             boundary: Boundary::Native,
         });
-        let outcome = match (prepared.callable().cloned(), callback) {
-            (Some(callable), Some(callback)) => {
-                match thunk(&callback_classes(&callback), callback_reach(&callback)) {
-                    Some(thunk) => {
-                        let mut run =
-                            |args: &[crate::foreign::native::shapes::Arg]| -> Result<Word, ()> {
-                                let entered = callback_values(&callback, args)
-                                    .map_err(|message| self.native_violation(site, &message))
-                                    .and_then(|values| self.enter_dirty(callable.clone(), values))
-                                    .and_then(|value| {
-                                        callback_word(&callback, &value).map_err(|message| {
-                                            self.native_violation(site, &message)
-                                        })
-                                    });
-                                entered.map_err(|panic| {
-                                    pending.get_or_insert(panic);
-                                })
-                            };
-                        let (word, _) = with_context(
-                            &mut run,
-                            callback_reach(&callback),
-                            callback_abort(&callback),
-                            |token| prepared.invoke(code, Some((thunk, token))),
-                        );
-                        word
-                    }
-                    None => Err("the callback's shape is outside the table".to_string()),
-                }
-            }
-            _ => prepared.invoke(code, None),
-        };
+        let outcome = self.invoke_native(&mut prepared, callback, code, site, &mut pending);
         self.natives.running = false;
         self.observe_foreign(Kind::ForeignEnd {
             boundary: Boundary::Native,
@@ -225,6 +178,66 @@ impl Vm<'_> {
             .map_err(|message| self.native_violation(site, &message))
     }
 
+    fn binding_function(
+        &self,
+        binding: &Binding,
+        linked: &Linked,
+        member: usize,
+        site: Site,
+    ) -> Raised<(Function, usize)> {
+        if let Some(function) = binding.functions.get(member) {
+            return Ok((function.clone(), linked.functions[member]));
+        }
+        let at = member - binding.functions.len();
+        let Some(resource) = binding.resources.get(at) else {
+            return Err(self.native_violation(site, "the call names no function of the binding"));
+        };
+        let cleanup = Function {
+            name: format!("{}.close", resource.name),
+            symbol: resource.cleanup.clone(),
+            params: vec![Cross::Handle],
+            returns: Returns::Status,
+        };
+        Ok((cleanup, linked.cleanups[at]))
+    }
+
+    fn invoke_native(
+        &mut self,
+        prepared: &mut Prepared<'_>,
+        callback: Option<Callback>,
+        code: *const (),
+        site: Site,
+        pending: &mut Option<Box<Panic>>,
+    ) -> Result<Word, String> {
+        let (Some(callable), Some(callback)) = (prepared.callable().cloned(), callback) else {
+            // SAFETY: the binding's contract is trusted to give the symbol's C signature, which `prepared` was made from.
+            return unsafe { prepared.invoke(code, None) };
+        };
+        let Some(thunk) = thunk(&callback_classes(&callback), callback_reach(&callback)) else {
+            return Err("the callback's shape is outside the table".to_string());
+        };
+        let mut run = |args: &[Arg]| -> Result<Word, ()> {
+            let entered = callback_values(&callback, args)
+                .map_err(|message| self.native_violation(site, &message))
+                .and_then(|values| self.enter_dirty(callable.clone(), values))
+                .and_then(|value| {
+                    callback_word(&callback, &value)
+                        .map_err(|message| self.native_violation(site, &message))
+                });
+            entered.map_err(|panic| {
+                pending.get_or_insert(panic);
+            })
+        };
+        let (word, _) = with_context(
+            &mut run,
+            callback_reach(&callback),
+            callback_abort(&callback),
+            // SAFETY: as above.
+            |token| unsafe { prepared.invoke(code, Some((thunk, token))) },
+        );
+        word
+    }
+
     fn native_violation(&self, site: Site, message: &str) -> Box<Panic> {
         self.raise_boxed(
             site.module,
@@ -254,15 +267,17 @@ fn digest(args: &[Value]) -> String {
     for arg in args {
         match arg {
             Value::Str(value) => {
-                text.push_str(&format!("s{}:{};", value.as_str().len(), value.as_str()))
+                let _ = write!(text, "s{}:{};", value.as_str().len(), value.as_str());
             }
             Value::Bytes(bytes) => {
-                text.push_str(&format!("b{}:", bytes.len()));
+                let _ = write!(text, "b{}:", bytes.len());
                 text.extend(bytes.as_slice().iter().map(|byte| char::from(*byte)));
                 text.push(';');
             }
             Value::Struct { .. } | Value::Fn(_) | Value::Closure(_) => text.push_str("fn;"),
-            other => text.push_str(&format!("{other:?};")),
+            other => {
+                let _ = write!(text, "{other:?};");
+            }
         }
     }
     crate::sha256::sha256_hex(text.as_bytes())[..32].to_string()
