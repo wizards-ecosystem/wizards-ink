@@ -26,6 +26,10 @@ name = "memory_bench"
 path = "examples/memory_bench.rs"
 
 [[example]]
+name = "prelude_inventory"
+path = "examples/prelude_inventory.rs"
+
+[[example]]
 name = "text_bench"
 path = "examples/text_bench.rs"
 
