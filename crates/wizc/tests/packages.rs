@@ -1935,7 +1935,7 @@ fn ambient_project(scratch: &Scratch, library: &str, main: &str) -> PathBuf {
     let registry = scratch.path("registry");
     publish(scratch, &registry, "lib", "1.0.0", &[], &[("cfg", library)]);
     let root = project_with(scratch, &registry, &[("lib", "1.0.0")], main);
-    package::update(&request(), &root, false).expect("update");
+    package::update(&request(), &root, false, &[]).expect("update");
     root
 }
 
@@ -1998,7 +1998,7 @@ fn the_machine_fix_declares_ambient_and_the_root_then_needs_it_too() {
         &[("cfg", &patched)],
     );
     let root = project_with(&scratch, &registry, &[("lib", "1.1.0")], CALLS_REACH);
-    package::update(&request(), &root, false).expect("update");
+    package::update(&request(), &root, false, &[]).expect("update");
     let found = diagnostics_of(&root);
     let [needs] = found.as_slice() else {
         panic!("{found:?}");
