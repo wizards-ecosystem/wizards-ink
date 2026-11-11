@@ -290,22 +290,8 @@ enum Command {
     },
     /// Compare declaration authority with a replacement source that is never published
     AuthorityTransition {
-        file: PathBuf,
-        replacement: PathBuf,
-        /// One-based declaration-name line
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        before_line: u32,
-        /// One-based UTF-16 declaration-name column
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        before_column: u32,
-        /// One-based candidate declaration-name line
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        after_line: u32,
-        /// One-based UTF-16 candidate declaration-name column
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        after_column: u32,
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        transition: authority::Transition,
     },
     /// Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash
     Interface {
@@ -490,21 +476,7 @@ fn main() -> ExitCode {
             json,
         } => fix(compiler.profile(), file.as_deref(), check, json),
         Command::Effects { file, json } => effects(file.as_deref(), json),
-        Command::AuthorityTransition {
-            file,
-            replacement,
-            before_line,
-            before_column,
-            after_line,
-            after_column,
-            json,
-        } => authority_transition(
-            &file,
-            &replacement,
-            zero_based_at(before_line, before_column),
-            zero_based_at(after_line, after_column),
-            json,
-        ),
+        Command::AuthorityTransition { transition } => authority_transition(&transition),
         Command::Interface { file, json } => interface(file.as_deref(), json),
         Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json),
         Command::DiffCertificate { base, file, json } => diff_certificate(&base, &file, json),
@@ -570,13 +542,6 @@ fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
         },
     }
     ExitCode::FAILURE
-}
-
-fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
-    wizc::span::At {
-        line: line - 1,
-        column: column - 1,
-    }
 }
 
 // The input is handed over whole, so a frontend may read it from a thread of its own.

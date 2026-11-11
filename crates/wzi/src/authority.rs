@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use wizc::api::{
@@ -17,13 +17,39 @@ use super::{
 const CAPABILITY_ROW: &str = "      ";
 const TRANSITION_ROW: &str = "  ";
 
-pub(super) fn authority_transition(
-    file: &Path,
-    replacement: &Path,
-    before: wizc::span::At,
-    after: wizc::span::At,
+#[derive(clap::Args)]
+pub(super) struct Transition {
+    file: PathBuf,
+    replacement: PathBuf,
+    /// One-based declaration-name line
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    before_line: u32,
+    /// One-based UTF-16 declaration-name column
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    before_column: u32,
+    /// One-based candidate declaration-name line
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    after_line: u32,
+    /// One-based UTF-16 candidate declaration-name column
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    after_column: u32,
+    #[arg(long)]
     json: bool,
-) -> ExitCode {
+}
+
+fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
+    wizc::span::At {
+        line: line - 1,
+        column: column - 1,
+    }
+}
+
+pub(super) fn authority_transition(transition: &Transition) -> ExitCode {
+    let file = transition.file.as_path();
+    let replacement = transition.replacement.as_path();
+    let json = transition.json;
+    let before = zero_based_at(transition.before_line, transition.before_column);
+    let after = zero_based_at(transition.after_line, transition.after_column);
     let request = CompilerRequest::new(CompilerProfile::default());
     let format = Format::of(json);
     if file.is_dir() {
