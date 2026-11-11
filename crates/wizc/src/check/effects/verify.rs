@@ -265,7 +265,7 @@ fn is_wrapper_primitive(kind: world::Builtin) -> bool {
     )
 }
 
-fn has_hole(
+pub(super) fn has_hole(
     budget: &dyn Budget,
     tables: &ModuleTables,
     info: &world::FnInfo,
@@ -316,7 +316,7 @@ fn verify_function(
     })
 }
 
-fn discard_set(budget: &dyn Budget, set: EffectSet) -> Result<(), CompilerError> {
+pub(super) fn discard_set(budget: &dyn Budget, set: EffectSet) -> Result<(), CompilerError> {
     set.prepare_drop(&Controlled(budget))?;
     budget.poll()?;
     drop(set);
@@ -324,7 +324,7 @@ fn discard_set(budget: &dyn Budget, set: EffectSet) -> Result<(), CompilerError>
 }
 
 /// The authority in `ground` that no effect of `ceiling` covers.
-fn outside_ceiling(
+pub(super) fn outside_ceiling(
     budget: &dyn Budget,
     world: &World,
     ceiling: &EffectSet,
@@ -543,7 +543,7 @@ fn private_clause(
         .map(Some)
 }
 
-fn add_fixit(
+pub(super) fn add_fixit(
     budget: &dyn Budget,
     diagnostic: &mut Diagnostic,
     info: &world::FnInfo,

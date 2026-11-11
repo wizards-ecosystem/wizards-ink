@@ -31,6 +31,15 @@ const KIT: &str = include_str!("fixtures/packages/programs/kit.wzi");
 const CONFORMS_OWN_TYPE: &str = include_str!("fixtures/packages/programs/conforms_own_type.wzi");
 const CONFORMS_FOREIGN_TYPE: &str =
     include_str!("fixtures/packages/programs/conforms_foreign_type.wzi");
+const AMBIENT_REACH: &str = include_str!("fixtures/packages/programs/ambient_reach.wzi");
+const AMBIENT_DECLARED: &str = include_str!("fixtures/packages/programs/ambient_declared.wzi");
+const AMBIENT_THROUGH_PRIVATE: &str =
+    include_str!("fixtures/packages/programs/ambient_through_private.wzi");
+const AMBIENT_CAPABILITY: &str = include_str!("fixtures/packages/programs/ambient_capability.wzi");
+const CALLS_REACH: &str = include_str!("fixtures/packages/programs/calls_reach.wzi");
+const CALLS_DECLARED: &str = include_str!("fixtures/packages/programs/calls_declared.wzi");
+const CALLS_CAPABILITY: &str = include_str!("fixtures/packages/programs/calls_capability.wzi");
+const ROOT_REACH: &str = include_str!("fixtures/packages/programs/root_reach.wzi");
 
 const MATHX_1_0_0: &str = include_str!(
     "fixtures/packages/registry/artifacts/dda40bdb6520ad7966852d574be0bb3f032e146f306965bd279e5f65292f99d8/src/arith.wzi"
@@ -1910,4 +1919,172 @@ fn a_pin_the_registry_index_contradicts_is_refused_when_the_index_is_there() {
     std::fs::remove_dir_all(&world.registry).expect("registry gone");
     package::prepare(&request(), &project)
         .expect("with no index the lock's digest is the identity");
+}
+
+fn diagnostics_of(root: &Path) -> Vec<wizc::diagnostics::Diagnostic> {
+    let modules = load(root).expect("loads");
+    project::check_modules(&modules, 0)
+        .expect("checks")
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().cloned())
+        .collect()
+}
+
+fn ambient_project(scratch: &Scratch, library: &str, main: &str) -> PathBuf {
+    let registry = scratch.path("registry");
+    publish(scratch, &registry, "lib", "1.0.0", &[], &[("cfg", library)]);
+    let root = project_with(scratch, &registry, &[("lib", "1.0.0")], main);
+    package::update(&request(), &root, false).expect("update");
+    root
+}
+
+fn applied(source: &str, diagnostic: &wizc::diagnostics::Diagnostic) -> String {
+    let [.., fix] = diagnostic.fixits.as_slice() else {
+        panic!("{diagnostic:?}");
+    };
+    assert_eq!(
+        fix.applicability,
+        wizc::diagnostics::Applicability::MachineApplicable
+    );
+    wizc::diagnostics::apply(source, &fix.edits)
+        .expect("applies")
+        .expect("fits")
+}
+
+#[test]
+fn a_dependencys_pub_fn_that_reaches_ambient_authority_is_refused_with_both_fixes() {
+    let scratch = Scratch::new("ambient-refused");
+    let root = ambient_project(&scratch, AMBIENT_REACH, CALLS_REACH);
+    let found = diagnostics_of(&root);
+    let [error] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!(error.code, "ambient-across-boundary");
+    assert!(
+        error
+            .message
+            .contains("`present` reaches ambient authority (fs.read)"),
+        "{error:?}"
+    );
+    let [capability, declare] = error.fixits.as_slice() else {
+        panic!("{error:?}");
+    };
+    assert!(capability.message.contains("`fs.Dir`"), "{capability:?}");
+    assert!(capability.edits.is_empty());
+    assert_eq!(
+        declare.applicability,
+        wizc::diagnostics::Applicability::MachineApplicable
+    );
+    assert!(
+        declare.message.contains("uses ambient, fs.read"),
+        "{declare:?}"
+    );
+}
+
+#[test]
+fn the_machine_fix_declares_ambient_and_the_root_then_needs_it_too() {
+    let scratch = Scratch::new("ambient-fixed");
+    let root = ambient_project(&scratch, AMBIENT_REACH, CALLS_REACH);
+    let patched = applied(AMBIENT_REACH, &diagnostics_of(&root)[0]);
+    assert!(patched.contains("uses ambient, fs.read"), "{patched}");
+    let registry = scratch.path("registry");
+    publish(
+        &scratch,
+        &registry,
+        "lib",
+        "1.1.0",
+        &[],
+        &[("cfg", &patched)],
+    );
+    let root = project_with(&scratch, &registry, &[("lib", "1.1.0")], CALLS_REACH);
+    package::update(&request(), &root, false).expect("update");
+    let found = diagnostics_of(&root);
+    let [needs] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!(needs.code, "missing-effect");
+    assert!(
+        needs.message.contains("ambient"),
+        "ambient is nominal: {needs:?}"
+    );
+    let main = applied(CALLS_REACH, needs);
+    std::fs::write(root.join("src/main.wzi"), main).expect("rewrite");
+    assert_eq!(diagnostics_of(&root), []);
+}
+
+#[test]
+fn a_declared_ambient_is_accepted_and_the_roots_main_must_say_so() {
+    let scratch = Scratch::new("ambient-declared");
+    let root = ambient_project(&scratch, AMBIENT_DECLARED, CALLS_DECLARED);
+    assert_eq!(diagnostics_of(&root), []);
+    std::fs::write(root.join("src/main.wzi"), CALLS_REACH).expect("rewrite");
+    let found = diagnostics_of(&root);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, "missing-effect");
+    assert!(found[0].message.contains("ambient"), "{found:?}");
+}
+
+#[test]
+fn a_capability_taking_rewrite_checks_without_ambient() {
+    let scratch = Scratch::new("ambient-capability");
+    let root = ambient_project(&scratch, AMBIENT_CAPABILITY, CALLS_CAPABILITY);
+    assert_eq!(diagnostics_of(&root), []);
+}
+
+#[test]
+fn ambient_reached_through_a_private_callee_is_the_pub_fns_to_declare() {
+    let scratch = Scratch::new("ambient-private");
+    let root = ambient_project(&scratch, AMBIENT_THROUGH_PRIVATE, CALLS_REACH);
+    let found = diagnostics_of(&root);
+    let [error] = found.as_slice() else {
+        panic!("{found:?}");
+    };
+    assert_eq!(error.code, "ambient-across-boundary");
+    assert!(
+        error.message.contains("`present`"),
+        "the private `probe` is exempt: {error:?}"
+    );
+}
+
+#[test]
+fn the_root_package_may_reach_ambient_authority() {
+    let scratch = Scratch::new("ambient-root");
+    let root = project_with(&scratch, &scratch.path("registry"), &[], ROOT_REACH);
+    assert_eq!(diagnostics_of(&root), []);
+}
+
+#[test]
+fn the_ambient_check_stops_cleanly_under_a_budget_or_a_cancel() {
+    let scratch = Scratch::new("ambient-stops");
+    let root = ambient_project(&scratch, AMBIENT_REACH, CALLS_REACH);
+    let modules = load(&root).expect("loads");
+    let checked = |request: CompilerRequest| {
+        project::check_modules_with_request(&request, &wizc::RootDatabase::default(), &modules, 0)
+            .map(|checked| {
+                checked
+                    .module_tables()
+                    .iter()
+                    .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
+                    .collect::<Vec<_>>()
+            })
+    };
+    let whole = checked(request()).expect("checks");
+    assert_eq!(whole, ["ambient-across-boundary"]);
+    let cancelled = request();
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        code(&checked(cancelled).expect_err("stopped")),
+        "compiler-cancelled"
+    );
+    for work in (0..40).map(|step| step * step * step * 40) {
+        let limits = CompilerLimits {
+            work,
+            ..CompilerLimits::V1
+        };
+        match checked(CompilerRequest::new(limits.validate().expect("profile"))) {
+            Ok(found) => assert_eq!(found, whole, "work {work}"),
+            Err(error) => assert_eq!(code(&error), "compiler-budget-exceeded", "work {work}"),
+        }
+    }
 }

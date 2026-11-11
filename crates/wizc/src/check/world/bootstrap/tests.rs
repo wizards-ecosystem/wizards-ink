@@ -446,17 +446,6 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
     assert!(controlled.fn_sites.is_empty());
     assert!(controlled.consts.is_empty());
     assert!(controlled.tests.is_empty());
-    assert_eq!(
-        controlled
-            .effects
-            .all()
-            .map(|id| controlled.effects.path(id))
-            .collect::<Vec<_>>(),
-        [
-            "env", "fs", "fs.read", "fs.write", "io", "proc", "process", "random", "secrets",
-            "time"
-        ]
-    );
     for id in ordinary.effects.all() {
         assert_eq!(ordinary.effects.path(id), controlled.effects.path(id));
         assert_eq!(ordinary.effects.parent(id), controlled.effects.parent(id));

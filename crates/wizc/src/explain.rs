@@ -46,6 +46,42 @@ and a hand-written one are byte-identical.
 See docs/spec/05-functions.md and docs/design/effects.md.",
     ),
     (
+        "ambient-across-boundary",
+        "A `pub` function of a package other programs import reaches ambient authority:
+it calls a convenience form such as `fs.exists(path)`, which acts on the host
+directly, and its `uses` clause does not say `ambient`. Whoever imports the
+package can read the clause, so it must tell them.
+
+    pub fn present() -> Bool uses fs.read {       // error: reaches ambient authority
+        fs.exists(\"config.txt\")
+    }
+
+There are two ways out. Take the capability, so the caller decides what the
+function may touch:
+
+    pub fn present(dir: fs.Dir) -> Bool uses fs.read {
+        match dir.exists(\"config.txt\") {
+            Ok(found) => found
+            Err(_) => false
+        }
+    }
+
+Or declare `ambient`, and accept what that says in the manifest:
+
+    pub fn present() -> Bool uses ambient, fs.read {
+        fs.exists(\"config.txt\")
+    }
+
+`wzi fix` applies the second. `ambient` is nominal: a program that calls such
+a function gains `ambient` itself, restricted mode then needs `--allow
+ambient`, and `--deny-all` refuses it. The root package and private functions
+are exempt, and a `pub` function that reaches ambient authority through a
+private callee is covered.
+
+See docs/spec/13-effects.md and
+docs/decisions/0194-ambient-is-checked-where-a-package-boundary-is.md.",
+    ),
+    (
         "arity",
         "\
 A call has more arguments than the function has parameters, or fewer.

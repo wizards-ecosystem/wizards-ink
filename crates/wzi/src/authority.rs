@@ -299,6 +299,8 @@ fn render_manifest_category(
         request.work(1)?;
         let flag = if row.full_authority {
             " (full-authority equivalent)"
+        } else if row.effect == "ambient" {
+            " (red flag: reaches the host without a capability)"
         } else {
             ""
         };

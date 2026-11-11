@@ -1,0 +1,8 @@
+import std.fs
+
+pub fn present(dir: fs.Dir) -> Bool uses fs.read {
+    match dir.exists("config.txt") {
+        Ok(found) => found
+        Err(_) => false
+    }
+}

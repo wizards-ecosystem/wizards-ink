@@ -1,6 +1,7 @@
 //! Effects: the static labels a `uses` clause renders, and the pass that infers and checks them.
 //! Inference is set-based and rank-1: a function's effect is its ground set plus the parameters it forwards, and a function value that escapes must be authority-free.
 
+mod ambient;
 mod canonical;
 mod registry;
 mod report;
