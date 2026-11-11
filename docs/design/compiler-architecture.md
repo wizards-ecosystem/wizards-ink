@@ -38,7 +38,7 @@ side tables; WIR-M is the register `Program`/`Op` representation of
 leaves that representation for the VM, the portable image, or Cranelift. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
-and a WebAssembly input to WIR-L is [designed and not built](#wasm-is-designed-and-not-built).
+and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
 
 ### Standard sources
 
