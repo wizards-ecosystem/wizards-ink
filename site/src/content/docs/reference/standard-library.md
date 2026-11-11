@@ -1,11 +1,11 @@
 ---
 title: Standard library
-description: The prelude, the five host modules and the effect each one carries, std.json, and what the library does not contain yet.
+description: The prelude, the six host modules and the effect each one carries, std.json, std.crypto, and what the library does not contain yet.
 sidebar:
   order: 4
 ---
 
-The standard library today is a prelude, five host modules, the numeric modules `std.num` and `std.bytes`, and `std.json`. The prelude is available
+The standard library today is a prelude, six host modules, the numeric modules `std.num` and `std.bytes`, `std.json`, and `std.crypto`. The prelude is available
 without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option` and
 `Result`, strings, binary data (`Bytes`), numeric operations, ranges, channels, and the
 common helpers. The numeric operations cover `Int`, `Float`, the fixed-width integers
@@ -39,13 +39,14 @@ The host modules are imported with `import std.<module>`, which binds `<module>`
 effect its operations carry, which is what appears in a `uses` clause and in the
 `wzi capabilities` report:
 
-| Module       | What it provides                                                         | Effect                |
-| ------------ | ------------------------------------------------------------------------ | --------------------- |
-| `std.io`     | Standard output and standard error                                       | `io`                  |
-| `std.fs`     | File reads and writes as text or bytes, existence, and directory listing | `fs.read`, `fs.write` |
-| `std.env`    | Program arguments and environment variables                              | `env`                 |
-| `std.time`   | The clock and sleeping                                                   | `time`                |
-| `std.random` | Seedable random draws, replayable by the runner                          | `random`              |
+| Module        | What it provides                                                                         | Effect                |
+| ------------- | ---------------------------------------------------------------------------------------- | --------------------- |
+| `std.io`      | Standard output and standard error                                                       | `io`                  |
+| `std.fs`      | File reads and writes as text or bytes, existence, and directory listing                 | `fs.read`, `fs.write` |
+| `std.env`     | Program arguments and environment variables                                              | `env`                 |
+| `std.time`    | The clock and sleeping                                                                   | `time`                |
+| `std.random`  | Seedable random draws, replayable by the runner                                          | `random`              |
+| `std.secrets` | Tokens, keys and bounded integers from the host's secure source, held as `Secret` values | `secrets`             |
 
 Two modules hold the numeric operations most programs never call. They need no effect, and
 each call names the value as its first argument:
@@ -74,12 +75,23 @@ tuples, raw floats and maps with non-`String` keys have no encoding. Generic cod
 writes or reads a `T` bounds it with `T: json.Json`. The encodings, reading rules and
 errors are specified in [chapter 10 of the specification](../spec/10-traits/#derived-json).
 
+`std.secrets` mints and handles the opaque `Secret`, which shows as `<redacted>`, has no `==`
+and is zeroed when freed: `secrets.token(n)`, `secrets.bytes(n)` and `secrets.int(low, high)`
+carry the effect `secrets` and take a `secrets.Source` when they are handed one, while
+`secrets.wrap`, `secrets.equal` and `secrets.expose` carry none. Compare two secrets with
+`secrets.equal`, which reads both in full. [Chapter 13 of the
+specification](../spec/13-effects/#secrets) has the whole surface.
+
+`std.crypto` is written in Wizzy, needs no effect, and is imported with `import std.crypto`:
+`crypto.sha256(data)` and `crypto.hmac_sha256(key, data)` answer 32 bytes, and an incremental
+`crypto.Sha256` from `crypto.sha256_start()` takes `update(&hash, data)` and `finish(hash)`.
+The published SHA-256 and HMAC-SHA256 vectors are `test` blocks in the module.
+
 The exact signature of every prelude function and module operation, with its effect and
 behavior facts, is in the generated [prelude inventory](../spec/prelude-inventory/),
 which a test keeps equal to the compiler's own tables.
 
 Not in the library today: resource types such as file handles (`fs.read_text` and
 `fs.read_bytes` open and close in one call), networking, so no network byte I/O, HTTP,
-process control, package APIs, and a secure
-random source. Each arrives with its effect namespace at the milestone named on the
+process control, and package APIs. Each arrives with its effect namespace at the milestone named on the
 [roadmap](../../project/roadmap/).

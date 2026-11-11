@@ -33,13 +33,13 @@ carry effect rows (§Function types). The later piece is capability-value mockin
 ## The model
 
 An **effect** in source is a nominal authority kind running a function may exercise:
-`io`, `fs.read`, `fs.write`, `env`, `proc`, `time`, `random`, and, as designed and not yet
+`io`, `fs.read`, `fs.write`, `env`, `proc`, `time`, `random`, `secrets`, and, as designed and not yet
 declared, `net` and `ambient` ([authority.md](authority.md)). Authority is transitive: a function has the union of its
 own exercised kinds and those of everything it calls, including kinds reached through a
 handed capability. `random` is the replayable generator; the secure source is `std.secrets`
 under the sibling effect `secrets`, decided by
-[ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md) and landing at
-M2, so a manifest tells a replayable draw from a minted secret.
+[ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md), so a manifest tells a
+replayable draw from a minted secret.
 
 The compiler's full capture summary is larger. It retains nominal origin/provenance,
 higher-order capture variables, unknown/top, and `state`, `suspend`, `nondeterministic`,

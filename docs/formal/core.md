@@ -636,7 +636,7 @@ fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
 fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker)
-now | entropy | exit(code)
+now | entropy | secret-bytes(count) | exit(code)
 submit(op) | complete(block) | abandon(op)
 process-spawn(spec) | process-close(handle) | process-identity(child)
 process-liveness(id) | process-terminate(id)
@@ -658,7 +658,7 @@ operation is dropped. Simulation scripts completions per operation id from its w
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
 trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
-byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given. Replay requires byte-equal events and the recorded chosen task; the first
+byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given; the event for `secret-bytes` records the count and the mark `<redacted>`, never the octets. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
 divergence. The immutable declared limit `L` is part of simulation/replay input identity;
 a replay configured with a different limit is refused before execution, never retried or
@@ -700,12 +700,15 @@ does not serve is refused by name, never answered with a default.
 - random integer maps one entropy word into the checked inclusive bounds with
   `low + entropy mod (high - low + 1)`;
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
+- `secret-bytes(n)` answers exactly `n` octets for `0 <= n <= 1048576` and panics outside that
+  range; the simulation answers them from a stream of its own, independent of the entropy
+  and scheduler streams, and production from the host's secure source, never from a seed;
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
 `[P-CAP]` A capability is a value of a sealed nominal that only its minting function
 builds: `Caps`, `process.Runner`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
-`io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
+`secrets.Source`, `io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
 number, the rights `{read, write}` it was narrowed to, and the revoker identities between
 it and the root; handle and revoker numbers come from per-run counters, so replay is
 byte-equal. Every capability-taking primitive checks, in the same step as its driver
@@ -718,7 +721,7 @@ issues no request. The message of a `Denial` reads "the capability you hold does
 `operation`. `fs-lock` needs the write right. A narrowing that opens a handle (`fs-open-dir`) is one
 request and one trace event. A scoped bound is opened on the first narrowing under it and
 retained for the run: every later narrowing resolves beneath that handle, never the name
-again. `env.only`, `time.clock`, `random.source`, `io.console`,
+again. `env.only`, `time.clock`, `random.source`, `secrets.source`, `io.console`,
 `delegate`, `receive` and `revocable` issue none, and `revoke` issues `revoke(revoker)` the
 first time only. The driver answers `Escape` for a path that leaves its directory through
 a link and `Unsupported` where it cannot give beneath-resolution; both map to `Denied`
@@ -745,6 +748,23 @@ checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
 `m` succeeds. An entry that yields a panic or a resource limit `r` traps the guest, and the
 call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
 destructor once.
+
+`[P-SECRET]` A secret is a value of the sealed nominal `Secret`, which holds a sequence of
+octets and is `Copy` and `Transfer`, with no `Eq`, `Ord`, `Hash`, `Data` or `Json` bound.
+`secrets.token(n)` is the unpadded URL-safe base64 (RFC 4648 section 5) of the `n` octets
+`secret-bytes(n)` answers, `secrets.bytes(n)` holds them, and `secrets.int(low, high)` is
+the least `low + w mod (high - low + 1)` over the 64-bit little-endian words `w` of successive
+`secret-bytes(8)` replies that fall below the largest multiple of `high - low + 1` that
+fits in 2^64. `secrets.wrap` and `secrets.wrap_bytes` hold the octets of a `String` or
+`Bytes`; `secrets.expose` is `Ok` of the `String` those octets decode to and otherwise
+`Err(Utf8Error(at))` by the rule of `decode_utf8`; `secrets.expose_bytes` is the octets.
+`secrets.equal(a, b)` is true exactly when the octet sequences are equal, and the work it
+does is a function of the longer length only. A secret is shown as `<redacted>` by every
+rule that renders a value. `==`, `!=` and the other comparisons on a type that holds one
+are rejected, and the diagnostic of `==` names `secrets.equal`. Where the last reference to
+a secret ends, its octets become zero. A panic message, and so every text derived from it,
+replaces each occurrence of a remembered secret text, one of at least 12 octets that was
+wrapped from a `String` or exposed as one, with `<redacted>`.
 
 ---
 
@@ -1318,8 +1338,8 @@ propositions.
 ## 9. Deliberate boundary
 
 - Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
-  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` has no
-  rule yet, and the ambient primitives keep exercising nominal authority.
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`, and `secrets` has `[P-SECRET]`;
+  `net` has no rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait

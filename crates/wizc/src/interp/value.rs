@@ -2,6 +2,7 @@ mod bytes;
 mod cleanup;
 mod collections;
 mod render;
+mod secret;
 
 pub use super::heap::Heap;
 pub use super::key::MapKey;
@@ -15,6 +16,8 @@ pub(crate) use collections::{
 };
 pub(crate) use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
+pub use secret::ZeroedBytes;
+pub(crate) use secret::compare as compare_secrets;
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -497,9 +500,15 @@ pub enum Value {
     /// What `supervise` returns for a failed body.
     Fault(Heap<Fault>),
     Lease(std::rc::Rc<Lease>),
+    /// Bytes that show as `<redacted>` and are zeroed with their last reference.
+    Secret(Heap<ZeroedBytes>),
 }
 
 impl Value {
+    pub(crate) fn secret(bytes: Vec<u8>) -> Self {
+        Self::Secret(Heap::new(ZeroedBytes::new(bytes)))
+    }
+
     /// The value of an integer domain; `Int` stays [`Value::Int`].
     pub fn integer(value: FixedInt) -> Self {
         match value.kind() {
@@ -557,6 +566,7 @@ impl Value {
             Self::Task(task) => task.strong_count(),
             Self::Chan(channel) => channel.strong_count(),
             Self::Fault(fault) => fault.strong_count(),
+            Self::Secret(secret) => secret.strong_count(),
             Self::Int(_)
             | Self::Float(_)
             | Self::Fixed(_)
@@ -1361,6 +1371,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                     Value::Task(task) => task.drain_into(work),
                     Value::Chan(channel) => channel.drain_into(work),
                     Value::Fault(fault) => fault.drain_into(work),
+                    Value::Secret(secret) => secret.drain_into(work),
                     Value::Int(_)
                     | Value::Float(_)
                     | Value::Fixed(_)

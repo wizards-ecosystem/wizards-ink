@@ -35,9 +35,9 @@ const MARKDOWN_FOOTER: &str = "\n\
      property is the opposite of what a secret needs: the seed is the wall clock unless one\n\
      is given, and one observed output recovers every other. Never use it for a token, a\n\
      nonce, a key, or a password. The secure source is `std.secrets` under the sibling effect\n\
-     `secrets`, so a manifest tells the two apart (ADR-0139); it arrives with the standard\n\
-     library's outer ring (ROADMAP row G-134), and until it does, Wizzy has no way to make a\n\
-     secret.\n";
+     `secrets`, so a manifest tells the two apart (ADR-0139): its draws come from the host's\n\
+     secure source in production, replay only under simulation, and land in a `Secret` that\n\
+     renders as `<redacted>`.\n";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InventoryEntry {
@@ -352,6 +352,7 @@ fn push_type_entries(
         ("std.env", "Vars", "pub opaque type Vars"),
         ("std.time", "Clock", "pub opaque type Clock"),
         ("std.random", "Source", "pub opaque type Source"),
+        ("std.secrets", "Source", "pub opaque type Source"),
         ("std.io", "Console", "pub opaque type Console"),
     ] {
         budget.work(1)?;
@@ -575,6 +576,7 @@ fn type_signature(name: &str) -> &'static str {
         "Delegated" => "pub opaque type Delegated<C>",
         "Revoker" => "pub opaque resource type Revoker",
         "Enforcer" => "type Enforcer",
+        "Secret" => "pub opaque type Secret",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

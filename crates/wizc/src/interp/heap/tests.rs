@@ -320,3 +320,26 @@ fn interned_strings_use_the_immortal_count_without_rc_traffic() {
     assert_eq!(counters.releases, 0);
     assert_eq!(counters.live, 0);
 }
+
+#[test]
+fn a_secret_is_zeroed_in_its_cell_with_its_last_reference() {
+    use crate::interp::value::ZeroedBytes;
+
+    reset_counters();
+    let mut frame = FrameContext::new(1);
+    let secret = Heap::new(ZeroedBytes::new(vec![0xAB; 32]));
+    let (cell, buffer) = (secret.ptr, secret.as_slice().as_ptr());
+    let alias = secret.clone();
+    drop(secret);
+    // SAFETY: `alias` keeps the buffer allocated and unchanged.
+    let before = unsafe { std::slice::from_raw_parts(buffer, 32) };
+    assert_eq!(before, [0xAB; 32]);
+    drop(alias);
+    // SAFETY: the frame pool still owns the cell, so its buffer is allocated until `finish`.
+    let after = unsafe { std::slice::from_raw_parts(buffer, 32) };
+    assert_eq!(after, [0; 32]);
+    // SAFETY: the pooled cell is initialized and nothing else references it.
+    let emptied = unsafe { (*cell.as_ptr()).value.as_slice().is_empty() };
+    assert!(emptied);
+    frame.finish();
+}

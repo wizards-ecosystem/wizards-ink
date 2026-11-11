@@ -415,7 +415,7 @@ use the end event's site.
 | Cancellation or scope-failure checkpoint | Delivery was clear, deferred by cleanup, or delivered |
 | Crossing | A committed send, a spawned task's capture, or a task result moved or was copied to another task ([memory.md](memory.md#cost-model)) |
 | Copy-on-write separation | Shared storage was copied: by a write that found it shared, or by the VM reading a native-tier list or map that another value still shares, which converts it to the VM's representation. `elements` counts what the new storage received (values, map entries, set members, or bytes for `Bytes`); the site is the instruction that copied ([memory.md](memory.md#cost-model)) |
-| Host callback begin and end | A guest-facing I/O, filesystem, clock, process or entropy operation returned, returned an I/O error, or unwound with a panic |
+| Host callback begin and end | A guest-facing I/O, filesystem, clock, process, entropy or secret-draw operation returned, returned an I/O error, or unwound with a panic |
 | Native continuation transition | Compiled Wizzy code yielded, spawned, fell back, returned or failed |
 
 Host events identify the operation without retaining its arguments or results.

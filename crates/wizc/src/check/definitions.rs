@@ -184,6 +184,14 @@ impl WorldReuse<'_> {
                 .json_module
                 .map(|module| module.0 as usize)
                 != standard.json.map(|json| json + super::world::STD_MODULES)
+            || self
+                .checked
+                .world
+                .crypto_module
+                .map(|module| module.0 as usize)
+                != standard
+                    .crypto
+                    .map(|crypto| crypto + super::world::STD_MODULES)
             || self.checked.world.packages.as_ref() != standard.packages
         {
             return Ok(None);

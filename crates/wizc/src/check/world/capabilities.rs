@@ -16,6 +16,8 @@ pub const COMMAND: StructId = StructId(15);
 pub const CHILD: StructId = StructId(16);
 pub const PIPE: StructId = StructId(17);
 pub const IDENTITY: StructId = StructId(18);
+pub const SECRETS_SOURCE: StructId = StructId(19);
+pub const SECRET: StructId = StructId(20);
 pub const ENFORCER: EnumId = EnumId(6);
 pub const STDIO: EnumId = EnumId(7);
 pub const STATUS: EnumId = EnumId(8);
@@ -61,6 +63,15 @@ pub enum CapOp {
     IoPrint,
     IoEprint,
     IoReadLine,
+    SecretsSource,
+    SecretToken { source: bool },
+    SecretBytes { source: bool },
+    SecretInt { source: bool },
+    SecretWrap,
+    SecretWrapBytes,
+    SecretEqual,
+    SecretExpose,
+    SecretExposeBytes,
     Delegate,
     Receive,
     Revocable,
@@ -116,12 +127,21 @@ impl CapOp {
             | Self::ProcWait
             | Self::ProcLiveness
             | Self::ProcTerminate => &["process"],
+            Self::SecretToken { .. } | Self::SecretBytes { .. } | Self::SecretInt { .. } => {
+                &["secrets"]
+            }
             Self::FileRelease
             | Self::EnvVars
             | Self::EnvOnly
             | Self::TimeClock
             | Self::RandomSource
             | Self::IoConsole
+            | Self::SecretsSource
+            | Self::SecretWrap
+            | Self::SecretWrapBytes
+            | Self::SecretEqual
+            | Self::SecretExpose
+            | Self::SecretExposeBytes
             | Self::Delegate
             | Self::Receive
             | Self::Revocable
@@ -147,6 +167,12 @@ impl CapOp {
             | Self::TimeClock
             | Self::RandomSource
             | Self::IoConsole
+            | Self::SecretsSource
+            | Self::SecretWrap
+            | Self::SecretWrapBytes
+            | Self::SecretEqual
+            | Self::SecretExpose
+            | Self::SecretExposeBytes
             | Self::ProcRunner
             | Self::ProcIdentity => BuiltinBehavior::default(),
             Self::FileRelease
@@ -172,7 +198,11 @@ impl CapOp {
                 suspend: true,
                 ..BuiltinBehavior::default()
             },
-            Self::RandomInt | Self::RandomFloat => BuiltinBehavior {
+            Self::RandomInt
+            | Self::RandomFloat
+            | Self::SecretToken { .. }
+            | Self::SecretBytes { .. }
+            | Self::SecretInt { .. } => BuiltinBehavior {
                 state: true,
                 nondeterministic: true,
                 ..BuiltinBehavior::default()

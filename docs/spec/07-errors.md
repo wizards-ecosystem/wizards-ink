@@ -321,11 +321,9 @@ and `Transfer` and has no `Show`, `Eq`, `Ord` or `Hash`. Its methods are built i
 | `suppressed()` | the cleanup failures suppressed on it, as `List<Fault>` |
 | `propagate()` | `Never`: raises the retained failure again, with the `supervise` site added to its stack |
 
-`report()` carries no redaction yet: it renders exactly what the root prints, so a secret in a
-panic message or a path appears in it. The redaction
-[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) names waits on
-the report privacy rules of G-134, the hold on this row, so do not send `report()` out of the
-process until it lands.
+`message()`, `summary()`, `report()` and `site()` redact secret text: where a panic's text holds
+one that was wrapped into a `Secret` or exposed from one, they show `<redacted>`
+([chapter 13](13-effects.md#secrets)).
 
 To convert, match: `Err(fault) => Err(AppError.Internal(fault.summary()))`. To make
 `try` read, conform `Fault` to `ConvertsTo`, and `try supervise { ... }` converts on its own.

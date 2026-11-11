@@ -52,7 +52,7 @@ use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 use super::{
     CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, IDENTITY, LIVENESS, METADATA, PIPE,
-    PROCESS_ERROR, RUNNER, SOURCE, STATUS, STDIO, VARS,
+    PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOURCE, STATUS, STDIO, VARS,
 };
 
 const RANGE: StructId = StructId(0);
@@ -371,6 +371,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
         json_module: None,
+        crypto_module: None,
         packages: None,
         range: RANGE,
         caps: CAPS,
@@ -601,6 +602,26 @@ fn modules<M: Producer>(
                 ("Liveness", TypeDef::Enum(LIVENESS)),
                 ("Error", TypeDef::Enum(PROCESS_ERROR)),
             ],
+        )?,
+        module(
+            meter,
+            builtins,
+            "secrets",
+            &[
+                B::Cap(C::SecretsSource),
+                B::Cap(C::SecretToken { source: false }),
+                B::Cap(C::SecretToken { source: true }),
+                B::Cap(C::SecretBytes { source: false }),
+                B::Cap(C::SecretBytes { source: true }),
+                B::Cap(C::SecretInt { source: false }),
+                B::Cap(C::SecretInt { source: true }),
+                B::Cap(C::SecretWrap),
+                B::Cap(C::SecretWrapBytes),
+                B::Cap(C::SecretEqual),
+                B::Cap(C::SecretExpose),
+                B::Cap(C::SecretExposeBytes),
+            ],
+            &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
         )?
     ])
 }

@@ -271,6 +271,7 @@ fn check_loaded_with(
     let standard = check::StandardModules {
         prelude,
         json: standard_position(budget, modules, crate::standard::JSON.name)?,
+        crypto: standard_position(budget, modules, crate::standard::CRYPTO.name)?,
         packages: packages.as_ref(),
     };
     let result = match inference {

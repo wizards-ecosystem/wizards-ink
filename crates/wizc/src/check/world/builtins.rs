@@ -6,7 +6,7 @@ use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
 pub const STD_EFFECTS: &[&str] = &[
-    "env", "fs.read", "fs.write", "io", "proc", "process", "random", "time",
+    "env", "fs.read", "fs.write", "io", "proc", "process", "random", "secrets", "time",
 ];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
@@ -95,6 +95,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Delegated",
     "Revoker",
     "Enforcer",
+    "Secret",
 ];
 
 /// Interpreter dispatch tag: one per builtin implementation.

@@ -121,6 +121,10 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
             self.calls.push("entropy");
             17
         }
+        fn secret_bytes(&mut self, count: usize) -> std::io::Result<Vec<u8>> {
+            self.calls.push("secret_bytes");
+            self.simulation.secret_bytes(count)
+        }
         fn request_exit(&mut self, code: u8) {
             self.calls.push("exit");
             self.simulation.request_exit(code);

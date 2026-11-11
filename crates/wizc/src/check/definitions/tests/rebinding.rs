@@ -395,6 +395,7 @@ fn prelude_only(prelude: usize) -> crate::check::StandardModules<'static> {
     crate::check::StandardModules {
         prelude,
         json: None,
+        crypto: None,
         packages: None,
     }
 }

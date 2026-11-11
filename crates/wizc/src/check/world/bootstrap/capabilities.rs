@@ -6,12 +6,12 @@ use crate::check::world::materialize::{
 };
 use crate::check::world::{
     BuiltinSig, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, EnumInfo,
-    FILE, IDENTITY, LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SOURCE, STATUS,
-    STDIO, StructInfo, VARS,
+    FILE, IDENTITY, LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET,
+    SECRETS_SOURCE, SOURCE, STATUS, STDIO, StructInfo, VARS,
 };
 use crate::span::Span;
 
-use super::{FS_ERROR, OPTION, RESULT};
+use super::{FS_ERROR, OPTION, RESULT, UTF8_ERROR};
 
 const FS: u32 = 1;
 const ENV: u32 = 2;
@@ -19,6 +19,7 @@ const IO: u32 = 3;
 const TIME: u32 = 4;
 const RANDOM: u32 = 5;
 const PROCESS: u32 = 8;
+const SECRETS: u32 = 9;
 
 fn field<M: WorldProducer>(meter: &M, name: &str, ty: Ty) -> Result<(String, Ty), M::Error> {
     record(meter, || Ok((text(meter, name)?, ty)))
@@ -125,6 +126,15 @@ fn process_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
         meter,
         RESULT,
         sequence![meter; ok, nominal(meter, PROCESS_ERROR, sequence![meter; ], Ty::Enum)?],
+        Ty::Enum,
+    )
+}
+
+fn utf8_result<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
+    nominal(
+        meter,
+        RESULT,
+        sequence![meter; str_ty(meter)?, strukt(meter, UTF8_ERROR)?],
         Ty::Enum,
     )
 }
@@ -320,6 +330,22 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
                 field(meter, "start", int(meter)?)?,
                 field(meter, "token", str_ty(meter)?)?
             ]
+        )?,
+        nominal_struct(
+            meter,
+            SECRETS,
+            "Source",
+            "The right to mint secrets.",
+            VALUE,
+            sequence![meter; ]
+        )?,
+        nominal_struct(
+            meter,
+            SECRETS,
+            "Secret",
+            "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed.",
+            VALUE,
+            sequence![meter; ]
         )?
     ])
 }
@@ -501,6 +527,18 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "source", sequence![meter; caps(meter)?], strukt(meter, SOURCE)?, C::RandomSource)?,
         sig(meter, "int", sequence![meter; strukt(meter, SOURCE)?, int(meter)?, int(meter)?], int(meter)?, C::RandomInt)?,
         sig(meter, "float", sequence![meter; strukt(meter, SOURCE)?], leaf(meter, || Ty::Float)?, C::RandomFloat)?,
+        sig(meter, "source", sequence![meter; caps(meter)?], strukt(meter, SECRETS_SOURCE)?, C::SecretsSource)?,
+        sig(meter, "token", sequence![meter; int(meter)?], strukt(meter, SECRET)?, C::SecretToken { source: false })?,
+        sig(meter, "token", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?], strukt(meter, SECRET)?, C::SecretToken { source: true })?,
+        sig(meter, "bytes", sequence![meter; int(meter)?], strukt(meter, SECRET)?, C::SecretBytes { source: false })?,
+        sig(meter, "bytes", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?], strukt(meter, SECRET)?, C::SecretBytes { source: true })?,
+        sig(meter, "int", sequence![meter; int(meter)?, int(meter)?], int(meter)?, C::SecretInt { source: false })?,
+        sig(meter, "int", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?, int(meter)?], int(meter)?, C::SecretInt { source: true })?,
+        sig(meter, "wrap", sequence![meter; str_ty(meter)?], strukt(meter, SECRET)?, C::SecretWrap)?,
+        sig(meter, "wrap_bytes", sequence![meter; bytes(meter)?], strukt(meter, SECRET)?, C::SecretWrapBytes)?,
+        sig(meter, "equal", sequence![meter; strukt(meter, SECRET)?, strukt(meter, SECRET)?], boolean(meter)?, C::SecretEqual)?,
+        sig(meter, "expose", sequence![meter; strukt(meter, SECRET)?], utf8_result(meter)?, C::SecretExpose)?,
+        sig(meter, "expose_bytes", sequence![meter; strukt(meter, SECRET)?], bytes(meter)?, C::SecretExposeBytes)?,
         sig(meter, "console", sequence![meter; caps(meter)?], strukt(meter, CONSOLE)?, C::IoConsole)?,
         sig(meter, "print", sequence![meter; strukt(meter, CONSOLE)?, str_ty(meter)?], unit(meter)?, C::IoPrint)?,
         sig(meter, "eprint", sequence![meter; strukt(meter, CONSOLE)?, str_ty(meter)?], unit(meter)?, C::IoEprint)?,
@@ -515,6 +553,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "delegate", sequence![meter; strukt(meter, SOURCE)?], delegated(meter, strukt(meter, SOURCE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, CONSOLE)?], delegated(meter, strukt(meter, CONSOLE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, RUNNER)?], delegated(meter, strukt(meter, RUNNER)?)?, C::Delegate)?,
+        sig(meter, "delegate", sequence![meter; strukt(meter, SECRETS_SOURCE)?], delegated(meter, strukt(meter, SECRETS_SOURCE)?)?, C::Delegate)?,
         sig(meter, "receive", sequence![meter; delegated(meter, caps(meter)?)?], caps(meter)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, DIR)?)?], strukt(meter, DIR)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, VARS)?)?], strukt(meter, VARS)?, C::Receive)?,
@@ -534,7 +573,8 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_type(meter, LIVENESS)?, C::ProcLiveness)?,
         sig(meter, "terminate", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, unit(meter)?)?, C::ProcTerminate)?,
         sig(meter, "%release", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?
+        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?,
+        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?
     ];
     Ok(())
 }

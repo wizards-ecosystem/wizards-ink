@@ -301,6 +301,11 @@ can supply it: a project file named `std.json.wzi` is an ordinary module, and an
 path that starts with `std.` never names one. Its interface and codecs are described in
 [chapter 10](10-traits.md#derived-json).
 
+`std.secrets` is built into the compiler and declares `secrets`; `std.crypto` is a standard
+module written in Wizzy the way `std.json` is, with no effect: `sha256`, `hmac_sha256` and an
+incremental `Sha256`, whose published vectors are `test` blocks in the module
+([chapter 13](13-effects.md#secrets)).
+
 `std.http`, `std.net`, `std.process` are later; their sketches live in
 [examples/future/](../../examples/future/), and each arrives together with its effect
 namespace.

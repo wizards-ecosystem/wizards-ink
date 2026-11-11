@@ -292,6 +292,8 @@ pub trait RuntimeDriver {
     fn abandon(&mut self, op: OpId);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
     fn entropy(&mut self) -> u64;
+    /// `count` bytes of secret-grade randomness; the trace names the count and never the bytes.
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>>;
     fn request_exit(&mut self, code: u8);
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
     fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
@@ -551,6 +553,13 @@ impl RuntimeDriver for ProductionDriver<'_> {
         value
     }
 
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; count];
+        let result = fill_secret(&mut bytes).map(|()| bytes);
+        self.event(secret_event(count, &result));
+        result
+    }
+
     fn request_exit(&mut self, code: u8) {
         self.exits.push(code);
         self.event(format!("proc.exit:{code}=>Ok"));
@@ -600,6 +609,7 @@ pub struct SimulationDriver {
     scripted: scripted::State,
     admission_refused: bool,
     entropy_rng: u64,
+    secrets_rng: u64,
     schedule_rng: u64,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
@@ -647,6 +657,7 @@ impl SimulationDriver {
             scripted: scripted::State::default(),
             admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
+            secrets_rng: seed ^ SECRETS_STREAM,
             schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
             trace: Vec::new(),
             exits: Vec::new(),
@@ -1243,6 +1254,16 @@ impl RuntimeDriver for SimulationDriver {
         value
     }
 
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(count + 7);
+        while bytes.len() < count {
+            bytes.extend(next_random(&mut self.secrets_rng).to_le_bytes());
+        }
+        bytes.truncate(count);
+        self.event(secret_event(count, &Ok(())));
+        Ok(bytes)
+    }
+
     fn request_exit(&mut self, code: u8) {
         self.exits.push(code);
         self.event(format!("proc.exit:{code}=>Ok"));
@@ -1376,6 +1397,29 @@ fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
             format!("directory entry name is not valid Unicode: {name:?}"),
         )
     })
+}
+
+/// The simulated secrets stream's offset from the seed, independent of the replayable and scheduling streams.
+const SECRETS_STREAM: u64 = 0x8CB9_2BA7_2F3D_8DD7;
+
+fn secret_event<T>(count: usize, result: &io::Result<T>) -> String {
+    match result {
+        Ok(_) => format!("secrets.bytes:{count}=><redacted>"),
+        Err(error) => format!("secrets.bytes:{count}=>Err({:?})", error.kind()),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn fill_secret(bytes: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(bytes).map_err(|error| io::Error::other(error.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+fn fill_secret(_bytes: &mut [u8]) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this host has no secure random source",
+    ))
 }
 
 fn next_random(state: &mut u64) -> u64 {

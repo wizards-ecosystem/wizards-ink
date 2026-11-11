@@ -202,6 +202,80 @@ fn is_escape(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied && error.raw_os_error().is_none()
 }
 
+/// Writes `contents` to a new file only its owner can open, through the `fs.create_private` request a program makes, so owner-only has one implementation and one `Unsupported` outcome ([ADR-0139]).
+pub fn publish_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let (Some(parent), Some(leaf)) = (
+        parent.to_str(),
+        path.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a private file needs a UTF-8 path",
+        ));
+    };
+    let mut files = HostFiles::default();
+    let published = write_private(&mut files, parent, leaf, contents);
+    files.release_directories();
+    published
+}
+
+fn write_private(
+    files: &mut HostFiles,
+    parent: &str,
+    leaf: &str,
+    contents: &[u8],
+) -> io::Result<()> {
+    let handle = |outcome: FsOutcome| match outcome {
+        Ok(FsReply::Handle(handle)) => Ok(handle),
+        Ok(_) => unreachable!("opening answers a handle"),
+        Err(failure) => Err(failure_error(failure)),
+    };
+    let dir = handle(files.handle(&FsRequest::OpenDir {
+        parent: None,
+        path: parent.to_string(),
+        bounds: Vec::new(),
+    }))?;
+    let file = handle(files.handle(&FsRequest::CreatePrivate {
+        dir,
+        path: leaf.to_string(),
+    }))?;
+    let mut written = 0;
+    let result = loop {
+        if written == contents.len() {
+            break files.handle(&FsRequest::Sync { file }).map(|_| ());
+        }
+        match files.handle(&FsRequest::Write {
+            file,
+            bytes: contents[written..].to_vec(),
+        }) {
+            Ok(FsReply::Count(count)) => written += count as usize,
+            Ok(_) => unreachable!("writing answers a count"),
+            Err(failure) => break Err(failure),
+        }
+    };
+    let _ = files.handle(&FsRequest::Close { handle: file });
+    if result.is_err() {
+        let _ = files.handle(&FsRequest::Remove {
+            dir,
+            path: leaf.to_string(),
+            all: false,
+        });
+    }
+    result.map_err(failure_error)
+}
+
+fn failure_error(failure: FsFailure) -> io::Error {
+    match failure {
+        FsFailure::Io(error) => error,
+        FsFailure::Escape(message) => io::Error::new(io::ErrorKind::PermissionDenied, message),
+        FsFailure::Unsupported(what) => io::Error::new(io::ErrorKind::Unsupported, what),
+    }
+}
+
 /// A path text a directory capability may name: relative, with no `..`.
 pub fn lexically_beneath(path: &str) -> bool {
     let path = Path::new(path);

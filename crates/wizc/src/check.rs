@@ -420,6 +420,7 @@ pub enum CaptureSource {
 pub(super) struct StandardModules<'packages> {
     pub(super) prelude: usize,
     pub(super) json: Option<usize>,
+    pub(super) crypto: Option<usize>,
     pub(super) packages: Option<&'packages Arc<crate::package::Packages>>,
 }
 
@@ -1082,6 +1083,14 @@ fn declare_modules(
                 .map_err(|_| budget.overflow_error())
         })
         .transpose()?;
+    world.crypto_module = standard
+        .crypto
+        .map(|crypto| {
+            u32::try_from(crypto + world::STD_MODULES)
+                .map(ModuleId)
+                .map_err(|_| budget.overflow_error())
+        })
+        .transpose()?;
     world.packages = standard.packages.cloned();
     let mut slots = ModuleSlots::new(budget)?;
     register_modules(budget, &mut world, modules, &mut slots)?;
@@ -1219,6 +1228,7 @@ fn check_program_with_prelude(
     let standard = StandardModules {
         prelude: prelude_index,
         json: None,
+        crypto: None,
         packages: None,
     };
     let result = check_all(budget, all.as_slice(), entry, standard, None);
