@@ -79,6 +79,16 @@ pub struct Trust {
     /// `name:sha256` of every declared tool, sorted.
     pub tools: Vec<String>,
     pub outputs: String,
+    pub libraries: Vec<TrustedLibrary>,
+}
+
+/// A native library a step built, as `wzi run` hands it to the launch: the name a binding loads, the target it was built for, its sha256 and its project-relative path.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct TrustedLibrary {
+    pub library: String,
+    pub triple: String,
+    pub sha256: String,
+    pub path: String,
 }
 
 impl LockedPackage {
@@ -191,18 +201,31 @@ impl Lock {
             });
         }
         for row in &self.trust {
+            let mut entries = vec![
+                text("step", &row.step),
+                text("plugin", &row.plugin),
+                text("artifact", &row.artifact),
+                text("inputs", &row.inputs),
+                Entry::new("tools", list(&row.tools)),
+                text("outputs", &row.outputs),
+            ];
+            if !row.libraries.is_empty() {
+                let held = row.libraries.iter().map(|library| {
+                    let fields = vec![
+                        text("library", &library.library),
+                        text("triple", &library.triple),
+                        text("sha256", &library.sha256),
+                        text("path", &library.path),
+                    ];
+                    (Pos::default(), Value::Inline(fields))
+                });
+                entries.push(Entry::new("libraries", Value::Array(held.collect())));
+            }
             doc.sections.push(Section {
                 name: "trust".to_string(),
                 array: true,
                 pos: Pos::default(),
-                entries: vec![
-                    text("step", &row.step),
-                    text("plugin", &row.plugin),
-                    text("artifact", &row.artifact),
-                    text("inputs", &row.inputs),
-                    Entry::new("tools", list(&row.tools)),
-                    text("outputs", &row.outputs),
-                ],
+                entries,
             });
         }
         emit(&doc)
@@ -481,7 +504,15 @@ fn read_trust(
         "[[trust]]",
         section.pos,
         &section.entries,
-        &["step", "plugin", "artifact", "inputs", "tools", "outputs"],
+        &[
+            "step",
+            "plugin",
+            "artifact",
+            "inputs",
+            "tools",
+            "outputs",
+            "libraries",
+        ],
     )?;
     let digest = |key: &str| -> Result<String, CompilerError> {
         let (value, at) = row.require_string(key)?;
@@ -514,7 +545,56 @@ fn read_trust(
         inputs: digest("inputs")?,
         tools: held,
         outputs: digest("outputs")?,
+        libraries: read_libraries(request, path, &row)?,
     })
+}
+
+fn read_libraries(
+    request: &CompilerRequest,
+    path: &str,
+    row: &Fields<'_>,
+) -> Result<Vec<TrustedLibrary>, CompilerError> {
+    let Some(entry) = row.entry("libraries") else {
+        return Ok(Vec::new());
+    };
+    let Value::Array(items) = &entry.value else {
+        return Err(row.invalid(entry.value_pos, format_args!("`libraries` is an array")));
+    };
+    let mut held: Vec<TrustedLibrary> = Vec::with_capacity(items.len());
+    for (at, item) in items {
+        request.work(1)?;
+        let Value::Inline(entries) = item else {
+            return Err(row.invalid(*at, format_args!("a library is an inline table")));
+        };
+        let fields = Fields::new(
+            request,
+            path,
+            LOCK_CODES,
+            "a library",
+            *at,
+            entries,
+            &["library", "triple", "sha256", "path"],
+        )?;
+        let (sha256, sha_at) = fields.require_string("sha256")?;
+        let (library_path, path_at) = fields.require_string("path")?;
+        if !is_digest(sha256) {
+            return Err(fields.invalid(sha_at, format_args!("`{sha256}` is not a digest")));
+        }
+        if let Some(why) = super::build::path_problem(library_path, false) {
+            return Err(fields.invalid(path_at, format_args!("`{library_path}`: {why}")));
+        }
+        let library = TrustedLibrary {
+            library: fields.require_string("library")?.0.to_string(),
+            triple: fields.require_string("triple")?.0.to_string(),
+            sha256: sha256.to_string(),
+            path: library_path.to_string(),
+        };
+        if held.last().is_some_and(|last| last >= &library) {
+            return Err(fields.invalid(*at, format_args!("libraries are out of order or repeated")));
+        }
+        held.push(library);
+    }
+    Ok(held)
 }
 
 fn inline_string(

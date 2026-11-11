@@ -1,0 +1,116 @@
+// A build plugin: it compiles the C sources `native/*.build.json` names into one shared library with the declared tool `cc`.
+// `cc` is an external program that runs with this host's authority; the trust row pins its sha256 and nothing else confines it.
+
+import std.env
+import std.fs
+import std.json
+import std.process
+
+struct Build {
+    output: String
+    sources: List<String>
+    flags: List<String>
+}
+
+fn denied(what: String, error: fs.Error) -> String {
+    "{what}: {error}"
+}
+
+fn describe(work: fs.Dir) -> Result<Build, String> uses fs.read {
+    let names = match work.list_dir("native") {
+        Ok(names) => names.filter(fn(name: String) -> Bool { name.ends_with(".build.json") }).sorted()
+        Err(error) => return Err(denied("cannot list native/", error))
+    }
+    if names.len() != 1 {
+        return Err("native/ holds {names.len()} *.build.json files and a step builds one library")
+    }
+    let path = "native/{names[0]}"
+    match work.read_text(path) {
+        Ok(text) => match json.parse(text) {
+            Ok(parsed) => Ok(parsed)
+            Err(error) => Err("{path}: {error}")
+        }
+        Err(error) => Err(denied(path, error))
+    }
+}
+
+fn c_files(work: fs.Dir, directories: List<String>) -> Result<List<String>, String> uses fs.read {
+    var files = []
+    for directory in directories {
+        match work.list_dir(directory) {
+            Ok(names) => {
+                for name in names.filter(fn(name: String) -> Bool { name.ends_with(".c") }).sorted() {
+                    files.push("{directory}/{name}")
+                }
+            }
+            Err(error) => return Err(denied("cannot list {directory}", error))
+        }
+    }
+    Ok(files)
+}
+
+fn compile(runner: process.Runner, path: String, build: Build, files: List<String>) -> Result<(), String> uses process {
+    var argv = ["cc", "-shared", "-fPIC", "-w"]
+    for flag in build.flags {
+        argv.push(flag)
+    }
+    for file in files {
+        argv.push(file)
+    }
+    argv.push("-o")
+    argv.push(build.output)
+    let command = process.Command(
+        exe: "cc",
+        argv: argv,
+        cwd: ".",
+        env: [("PATH", path)],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Null,
+        stderr: process.Stdio.Piped
+    )
+    var child = match process.spawn(runner, command) {
+        Ok(child) => child
+        Err(error) => return Err("cannot start cc: {error}")
+    }
+    var diagnostics = ""
+    match process.take_stderr(&child) {
+        Some(pipe) => {
+            var stderr = pipe
+            loop {
+                match process.read(&stderr, 65536) {
+                    Ok(chunk) => {
+                        if chunk.len() == 0 {
+                            break
+                        }
+                        match chunk.decode_utf8() {
+                            Ok(text) => diagnostics = "{diagnostics}{text}"
+                            Err(_) => diagnostics = "{diagnostics}<output that is not UTF-8>"
+                        }
+                    }
+                    Err(error) => return Err("cannot read cc's output: {error}")
+                }
+            }
+            close(stderr)
+        }
+        None => {}
+    }
+    match process.wait(child) {
+        Ok(process.Status.Exited(0)) => Ok(())
+        Ok(status) => Err("cc ended with {status}\n{diagnostics}")
+        Err(error) => Err("cannot wait for cc: {error}")
+    }
+}
+
+pub fn main(caps: Caps) -> Result<(), String> uses fs, env, process {
+    let work = match fs.read_write(caps, ".") {
+        Ok(dir) => dir
+        Err(error) => return Err(denied("cannot open the staging directory", error))
+    }
+    let build = try describe(work)
+    let files = try c_files(work, build.sources)
+    let path = match env.vars(caps).get("PATH") {
+        Some(path) => path
+        None => return Err("PATH is not set, and cc finds its assembler and linker through it")
+    }
+    compile(process.runner(caps), path, build, files)
+}

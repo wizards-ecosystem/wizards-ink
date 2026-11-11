@@ -370,10 +370,11 @@ impl<'stdout> ProductionDriver<'stdout> {
         }
     }
 
-    /// Scoped file grants name directories below `base` instead of below the working directory.
+    /// Scoped file grants and a child's relative working directory name directories below `base` instead of below the working directory.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub fn below(mut self, base: std::path::PathBuf) -> Self {
+        self.host.below(base.clone());
         self.files = files::HostFiles::below(base);
         self
     }

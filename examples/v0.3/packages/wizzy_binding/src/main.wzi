@@ -1,0 +1,121 @@
+// A build plugin: it renders every `native/*.json` contract description as a `pub binding` in `src/<binding>_binding.wzi`.
+// The description writes every clause of the contract; nothing is read from a C header.
+
+import std.fs
+import std.json
+
+struct Resource {
+    name: String
+    cleanup: String
+}
+
+struct Function {
+    signature: String
+    symbol: String
+    returns: String
+    blocking: String
+    callbacks: String
+    cleanup: String
+    uses: String?
+}
+
+struct Description {
+    binding: String
+    library: String
+    imports: List<String>
+    trust: String
+    affinity: String
+    twin: String
+    error: String
+    resources: List<Resource>?
+    functions: List<Function>
+}
+
+fn cleanup_clause(name: String) -> String {
+    if name == "none" { name } else { "\"{name}\"" }
+}
+
+fn render_function(function: Function) -> List<String> {
+    var lines = [
+        "    fn {function.signature}",
+        "        symbol \"{function.symbol}\"",
+        "        returns {function.returns}",
+        "        blocking {function.blocking}",
+        "        callbacks {function.callbacks}",
+        "        reentrancy none",
+        "        cleanup {cleanup_clause(function.cleanup)}"
+    ]
+    match function.uses {
+        Some(row) => lines.push("        uses {row}")
+        None => {}
+    }
+    lines
+}
+
+fn render(description: Description) -> String {
+    var lines = []
+    for line in description.imports {
+        lines.push("import {line}")
+    }
+    lines.push("")
+    lines.push("pub binding {description.binding} from \"{description.library}\" {{")
+    lines.push("    abi c")
+    lines.push("    trust {description.trust}")
+    lines.push("    affinity {description.affinity}")
+    lines.push("    twin {description.twin}")
+    lines.push("    error {description.error}")
+    match description.resources {
+        Some(resources) => {
+            for resource in resources {
+                lines.push("    resource {resource.name} cleanup \"{resource.cleanup}\"")
+            }
+        }
+        None => {}
+    }
+    for function in description.functions {
+        lines.push("")
+        for line in render_function(function) {
+            lines.push(line)
+        }
+    }
+    lines.push("}}")
+    "{lines.join("\n")}\n"
+}
+
+fn denied(what: String, error: fs.Error) -> String {
+    "{what}: {error}"
+}
+
+fn descriptions(work: fs.Dir) -> Result<List<String>, String> uses fs.read {
+    match work.list_dir("native") {
+        Ok(names) => Ok(names.filter(fn(name: String) -> Bool { name.ends_with(".json") }).sorted())
+        Err(error) => Err(denied("cannot list native/", error))
+    }
+}
+
+fn describe(work: fs.Dir, name: String) -> Result<Description, String> uses fs.read {
+    let path = "native/{name}"
+    match work.read_text(path) {
+        Ok(text) => match json.parse(text) {
+            Ok(parsed) => Ok(parsed)
+            Err(error) => Err("{path}: {error}")
+        }
+        Err(error) => Err(denied(path, error))
+    }
+}
+
+pub fn main(caps: Caps) -> Result<(), String> uses fs {
+    let work = match fs.read_write(caps, ".") {
+        Ok(dir) => dir
+        Err(error) => return Err(denied("cannot open the staging directory", error))
+    }
+    for name in try descriptions(work) {
+        let description = try describe(work, name)
+        let path = "src/{description.binding}_binding.wzi"
+        match work.write_text(path, render(description)) {
+            Ok(_) => {}
+            Err(error) => return Err(denied("cannot write {path}", error))
+        }
+    }
+    Ok(())
+}

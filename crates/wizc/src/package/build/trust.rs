@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::foreign::native::libraries::host_triple;
+use crate::sha256::sha256_hex;
 
 use super::super::activation::member_of;
 use super::super::digest::tree_digest;
-use super::super::lock::{Lock, Trust};
+use super::super::lock::{Lock, Trust, TrustedLibrary};
 use super::super::operations::TOOLCHAIN;
 use super::super::resolution::{Member, Resolution};
 use super::super::store::{self, Files, Project};
@@ -142,6 +144,31 @@ fn placed_outputs(
     Ok(Some(files))
 }
 
+/// The native libraries a step declares, hashed from the files it produced and named for this target.
+fn libraries_of(step: &BuildStep, files: &Files) -> Vec<TrustedLibrary> {
+    let triple = host_triple();
+    step.libraries
+        .iter()
+        .filter_map(|(library, path)| {
+            let (_, content) = files.iter().find(|(held, _)| held == path)?;
+            Some(TrustedLibrary {
+                library: library.clone(),
+                triple: triple.clone(),
+                sha256: sha256_hex(content),
+                path: path.clone(),
+            })
+        })
+        .collect()
+}
+
+/// What a library row binds apart from the target it was built for, which a launch on another target refuses by itself.
+fn library_keys(libraries: &[TrustedLibrary]) -> Vec<(&str, &str, &str)> {
+    libraries
+        .iter()
+        .map(|row| (row.library.as_str(), row.sha256.as_str(), row.path.as_str()))
+        .collect()
+}
+
 struct Facts {
     inputs: Files,
     inputs_digest: String,
@@ -211,9 +238,14 @@ pub(in super::super) fn verify_trust(
         if row.tools != found.tools {
             return Err(missing("these tools"));
         }
-        let placed = placed_outputs(request, project, step)?;
-        if placed.is_none_or(|files| tree_digest(&files) != row.outputs) {
+        let Some(placed) = placed_outputs(request, project, step)? else {
             return Err(missing("the outputs in the tree"));
+        };
+        if tree_digest(&placed) != row.outputs {
+            return Err(missing("the outputs in the tree"));
+        }
+        if library_keys(&row.libraries) != library_keys(&libraries_of(step, &placed)) {
+            return Err(missing("the libraries in the tree"));
         }
     }
     Ok(())
@@ -242,6 +274,7 @@ pub(in super::super) fn trust(
                 inputs: found.inputs_digest,
                 tools: found.tools,
                 outputs: tree_digest(&outputs),
+                libraries: libraries_of(build, &outputs),
             },
             outputs,
             key: found.key,

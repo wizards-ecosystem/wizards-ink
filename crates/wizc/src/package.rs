@@ -35,12 +35,14 @@ pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Entry, Pos, Section, Value, emit};
 pub use graph::{Loaded, Member, PackageScope, Packages};
 pub(crate) use graph::{owner_of, qualify};
-pub use lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance, Trust};
+pub use lock::{
+    Acknowledgment, Lock, LockSource, LockedPackage, Provenance, Trust, TrustedLibrary,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
     Audited, Description, Locks, Outcome, Published, TrustedStep, acknowledge, add, audit,
-    describe, load_graph, prepare, program_identity, publish, publish_signed, raise, trust,
-    update, yank,
+    describe, launch_sources, load_graph, prepare, program_identity, publish, publish_signed,
+    raise, trust, update, yank,
 };
 pub use policy::{Disposition, Fact, Policy};
 #[cfg(not(target_family = "wasm"))]

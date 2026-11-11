@@ -175,6 +175,7 @@ pub struct HostIo {
     timers: Vec<(Instant, OpId)>,
     ready: VecDeque<Completion>,
     os: os::Os,
+    base: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for HostIo {
@@ -184,6 +185,11 @@ impl std::fmt::Debug for HostIo {
 }
 
 impl HostIo {
+    /// A child's relative working directory names a directory below `base`.
+    pub fn below(&mut self, base: std::path::PathBuf) {
+        self.base = Some(base);
+    }
+
     pub fn submit(&mut self, op: &HostOp) -> OpId {
         self.next_op += 1;
         let id = OpId(self.next_op);
@@ -240,7 +246,15 @@ impl HostIo {
 
     pub fn process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
-            ProcRequest::Spawn(spec) => self.os.spawn(spec).map(ProcReply::Spawned),
+            ProcRequest::Spawn(spec) => {
+                let mut placed = spec.clone();
+                if let Some(base) = &self.base
+                    && std::path::Path::new(&spec.cwd).is_relative()
+                {
+                    placed.cwd = base.join(&spec.cwd).to_string_lossy().into_owned();
+                }
+                self.os.spawn(&placed).map(ProcReply::Spawned)
+            }
             ProcRequest::Close { handle } => {
                 self.os.close(*handle);
                 Ok(ProcReply::Done)
