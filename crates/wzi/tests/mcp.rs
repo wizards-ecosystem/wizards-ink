@@ -137,8 +137,7 @@ fn required_arguments(
     let mut arguments = serde_json::Map::new();
     for key in required {
         let value = match key {
-            "file" => serde_json::json!(file),
-            "base" => serde_json::json!(file),
+            "file" | "base" => serde_json::json!(file),
             "previous" => serde_json::json!("1.0.0"),
             "proposed" => serde_json::json!("1.0.1"),
             "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
