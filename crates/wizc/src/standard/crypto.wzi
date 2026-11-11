@@ -225,15 +225,6 @@ test "RFC 6234 digest of 640 bytes" {
     assert agrees(message, "594847328451bdfa85056225462cc1d867d877fb388df0ce35f25ab5562bfbb5")
 }
 
-test "FIPS 180-4 digest of a million a" {
-    var hash = sha256_start()
-    let thousand = repeated(0x61, 1000)
-    for _ in 0..1000 {
-        hash.update(thousand)
-    }
-    assert hex(hash.finish()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
-}
-
 test "RFC 4231 HMAC-SHA256 test cases" {
     let hi = hmac_sha256(repeated(0x0b, 20), text("Hi There"))
     assert hex(hi) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"

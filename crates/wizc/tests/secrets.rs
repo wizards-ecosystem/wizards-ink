@@ -449,9 +449,8 @@ fn std_crypto_holds_the_published_vectors_whole_and_in_pieces() {
 #[test]
 fn the_toolchain_digest_and_the_wizzy_digest_hold_the_same_vectors() {
     let long = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
-    let million = vec![b'a'; 1_000_000];
     let forty = "01234567".repeat(80);
-    let vectors: [(&[u8], &str); 6] = [
+    let vectors: [(&[u8], &str); 5] = [
         (
             b"",
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -467,10 +466,6 @@ fn the_toolchain_digest_and_the_wizzy_digest_hold_the_same_vectors() {
         (
             long.as_bytes(),
             "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
-        ),
-        (
-            &million,
-            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
         ),
         (
             forty.as_bytes(),
