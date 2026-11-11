@@ -14,6 +14,38 @@ pub(super) fn limited(work: u64, storage: u64) -> crate::compiler_control::Compi
     )
 }
 
+pub(super) fn exact_boundary(
+    operation: impl Fn(&dyn crate::compiler_control::budget::Budget) -> Result<(), CompilerError>,
+) {
+    let measured = crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerProfile::default(),
+    );
+    operation(&measured).unwrap();
+    let crate::compiler_control::CompilerUsage { work, storage, .. } = measured.usage();
+    operation(&limited(work, storage)).unwrap();
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
+        assert!(matches!(
+            operation(&limited(work, storage)),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+}
+
+pub(super) fn retirement_boundary(
+    operation: impl Fn(&crate::compiler_control::CompilerControl) -> Result<u64, CompilerError>,
+) {
+    let measured = crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerProfile::default(),
+    );
+    let work = operation(&measured).unwrap();
+    assert_eq!(measured.usage().work, work);
+    assert_eq!(operation(&limited(work, 0)), Ok(work));
+    assert!(matches!(
+        operation(&limited(work - 1, 0)),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+}
+
 fn std_effects() -> Effects {
     let mut effects = Effects::default();
     effects.declare("io");

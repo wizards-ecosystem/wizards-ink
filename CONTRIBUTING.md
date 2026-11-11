@@ -65,7 +65,7 @@ run is its evidence.
 | Tier | When | What | Takes |
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
-| Commit | Every commit | `cargo fmt --all -- --check`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
+| Commit | Every commit | `cargo fmt --all -- --check`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm`; a changed fixture runs only the test files that include it, `README.md`, `STATUS.md` and `docs/` changes run the documentation tests, and the whole populations in `native_agreement` and `core_oracle` run at the merge tier only | Minutes |
 | Merge | Once, before a lane's work merges to `main` | What the changed tracked paths need: the full suite below for a source change or any path no class names; the site workflow's blocking steps for a documentation or site change, with the documentation tests when the full suite does not run; the script tests, the lane check and the agent reference check every time | Minutes for a scoped run, about an hour for the full suite |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, which runs the scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
 
@@ -87,7 +87,7 @@ the code paths that compile only without the native backend. For a source change
 tests with their evidence restored from its tag, the lane check, the release `wzi` build, the site's example verification, and the
 [documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
-packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
+packaging, WebAssembly compilation, dependency advisory checks, and CLI
 acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
 The test matrix names this member `linux-x64`. Windows and macOS tests and coverage use
