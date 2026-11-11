@@ -2282,11 +2282,21 @@ fn capabilities_tell_a_client_from_a_server_and_net_rolls_up_both() {
     assert_eq!(effects(client), ["net.connect"]);
     assert_eq!(effects(server), ["net.listen"]);
     let rolled = effects(both);
-    assert!(rolled.iter().all(|effect| effect.starts_with("net")), "{rolled:?}");
-    write_main(&root, &client.replace("uses net.connect", "uses net.listen"));
+    assert!(
+        rolled.iter().all(|effect| effect.starts_with("net")),
+        "{rolled:?}"
+    );
+    write_main(
+        &root,
+        &client.replace("uses net.connect", "uses net.listen"),
+    );
     let refused = wzi(&root, &["check"]);
     assert!(!refused.status.success());
-    assert!(combined_output(&refused).contains("net.connect"), "{}", combined_output(&refused));
+    assert!(
+        combined_output(&refused).contains("net.connect"),
+        "{}",
+        combined_output(&refused)
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -2301,7 +2311,8 @@ impl Drop for Reaped {
 
 fn get(port: &str, target: &str) -> String {
     use std::io::{Read as _, Write as _};
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
+    let mut stream =
+        std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(60)))
         .unwrap();
@@ -2316,7 +2327,8 @@ fn get(port: &str, target: &str) -> String {
 #[test]
 fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
     use std::io::BufRead as _;
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/http_service.wzi");
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/http_service.wzi");
     let source = std::fs::read_to_string(example).unwrap();
     assert!(source.contains("port: 8080"));
     let root = project("http-service");
@@ -2325,7 +2337,14 @@ fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
     let mut service = Reaped(
         Command::new(env!("CARGO_BIN_EXE_wzi"))
             .current_dir(&root)
-            .args(["run", "src/service.wzi", "--allow", "io", "--allow", "net.listen:127.0.0.1:0"])
+            .args([
+                "run",
+                "src/service.wzi",
+                "--allow",
+                "io",
+                "--allow",
+                "net.listen:127.0.0.1:0",
+            ])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap(),
@@ -2337,13 +2356,25 @@ fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
         let _ = std::io::BufReader::new(stdout).read_line(&mut line);
         let _ = sender.send(line);
     });
-    let line = heard.recv_timeout(std::time::Duration::from_secs(120)).expect("the service says where it listens");
-    let port = line.trim().strip_prefix("listening on :").expect(&line).to_string();
+    let line = heard
+        .recv_timeout(std::time::Duration::from_secs(120))
+        .expect("the service says where it listens");
+    let port = line
+        .trim()
+        .strip_prefix("listening on :")
+        .expect(&line)
+        .to_string();
     let greet = get(&port, "/greet?name=Ada");
     assert!(greet.starts_with("HTTP/1.1 200 OK\r\n"), "{greet}");
-    assert!(greet.ends_with(r#"{"name":"Ada","message":"Hello, Ada!"}"#), "{greet}");
+    assert!(
+        greet.ends_with(r#"{"name":"Ada","message":"Hello, Ada!"}"#),
+        "{greet}"
+    );
     let health = get(&port, "/health");
-    assert!(health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("\r\n\r\nup"), "{health}");
+    assert!(
+        health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("\r\n\r\nup"),
+        "{health}"
+    );
     assert!(get(&port, "/elsewhere").starts_with("HTTP/1.1 404 Not Found\r\n"));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }

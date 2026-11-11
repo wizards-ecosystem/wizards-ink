@@ -49,12 +49,12 @@ use super::functions::FunctionSet;
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
-use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 use super::{
     BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS,
     METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
     STDIO, VARS,
 };
+use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);

@@ -23,15 +23,17 @@ fn health(_req: http.Request) -> http.Response {
     http.ok("up")
 }
 
+fn route(req: http.Request) -> http.Response {
+    match req.path() {
+        "/greet" => greet(req)
+        "/health" => health(req)
+        _ => http.not_found()
+    }
+}
+
 fn main(caps: Caps) uses io, net.listen {
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(caps, net.Bind(host: host, port: 8080)).unwrap()
     print("listening on :{net.local_port(listener)}")
-    http.serve(listener, fn(req) {
-        match req.path() {
-            "/greet" => greet(req)
-            "/health" => health(req)
-            _ => http.not_found()
-        }
-    })
+    http.serve(listener, route)
 }

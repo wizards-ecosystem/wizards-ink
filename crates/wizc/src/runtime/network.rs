@@ -100,10 +100,7 @@ impl std::error::Error for GrantDenied {}
 
 impl GrantDenied {
     pub fn error(required: String, granted: String) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            Self { required, granted },
-        )
+        io::Error::new(io::ErrorKind::PermissionDenied, Self { required, granted })
     }
 
     pub fn of(error: &io::Error) -> Option<&Self> {
@@ -250,10 +247,7 @@ impl ScriptedNetwork {
                 ));
             }
             if server.port == 0 {
-                return Err(format!(
-                    "scripted server `{}` needs a port",
-                    server.address
-                ));
+                return Err(format!("scripted server `{}` needs a port", server.address));
             }
             check_chunks(&server.response, server.delay_ms, &server.address)?;
         }

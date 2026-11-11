@@ -125,10 +125,7 @@ impl Net {
                         let found = (host.as_str(), *port)
                             .to_socket_addrs()
                             .map_err(|error| {
-                                io::Error::new(
-                                    io::ErrorKind::NotFound,
-                                    format!("{host}: {error}"),
-                                )
+                                io::Error::new(io::ErrorKind::NotFound, format!("{host}: {error}"))
                             })?
                             .next();
                         found.ok_or_else(|| {
@@ -153,7 +150,8 @@ impl Net {
                 Ok(NetReply::Done)
             }
             NetRequest::Close { handle } => {
-                self.pending.retain(|pending| pending.handle() != Some(*handle));
+                self.pending
+                    .retain(|pending| pending.handle() != Some(*handle));
                 self.sockets.remove(handle);
                 self.listeners.remove(handle);
                 Ok(NetReply::Done)
@@ -225,10 +223,7 @@ impl Net {
     }
 
     #[cfg(unix)]
-    pub(super) fn watch<'net>(
-        &'net self,
-        watched: &mut Vec<rustix::event::PollFd<'net>>,
-    ) {
+    pub(super) fn watch<'net>(&'net self, watched: &mut Vec<rustix::event::PollFd<'net>>) {
         use rustix::event::{PollFd, PollFlags};
         for pending in &self.pending {
             match pending {

@@ -105,7 +105,8 @@ impl Table {
                 && [PIPE, CHILD, LISTENER, SOCKET]
                     .iter()
                     .any(|resource| index == resource.0 as usize))
-                || (index == SECRET.0 as usize && matches!(self.wanted, Trait::Transfer | Trait::Show))
+                || (index == SECRET.0 as usize
+                    && matches!(self.wanted, Trait::Transfer | Trait::Show))
             {
                 return Formula::new(false, meter);
             }

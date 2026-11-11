@@ -1572,6 +1572,14 @@ const CAP_BUILDS_NOTHING: &[&str] = &[
     "IoPrint",
     "IoEprint",
     "Revoke",
+    "PipeRelease",
+    "ChildRelease",
+    "ProcTakeStdin",
+    "ProcTakeStdout",
+    "ProcTakeStderr",
+    "ListenerRelease",
+    "SocketRelease",
+    "NetLocalPort",
 ];
 
 #[test]

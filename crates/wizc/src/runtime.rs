@@ -15,8 +15,8 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 
 use files::{FsFailure, FsOutcome, FsRequest};
 use host::{Completion, HostIo, HostOp, OpId, ProcOutcome, ProcRequest, render_proc};
-pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
 use network::render_net;
+pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
 pub use scripted::ScriptedProcess;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -561,11 +561,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn network(&mut self, request: NetRequest) -> NetOutcome {
         let outcome = self.host.network(&request);
-        self.event(format!(
-            "{}=>{}",
-            request.operation(),
-            render_net(&outcome)
-        ));
+        self.event(format!("{}=>{}", request.operation(), render_net(&outcome)));
         outcome
     }
 

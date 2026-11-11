@@ -5,10 +5,10 @@ use crate::interp::Panic;
 use crate::runtime::files::FsRequest;
 use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use crate::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
-use crate::runtime::{NetRequest, ScriptedNetwork};
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
+use crate::runtime::{NetRequest, ScriptedNetwork};
 
 use super::{
     CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,

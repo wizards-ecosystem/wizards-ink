@@ -51,10 +51,15 @@ impl SimulationDriver {
                 let port = self.simulated_net.listeners.get(listener).copied();
                 let found = self.next_client(port);
                 if let Some(index) = found {
-                    self.simulated_net.taken.resize(self.network.clients.len(), false);
+                    self.simulated_net
+                        .taken
+                        .resize(self.network.clients.len(), false);
                     self.simulated_net.taken[index] = true;
                 }
-                (found.map_or(0, |index| self.network.clients[index].delay_ms), found)
+                (
+                    found.map_or(0, |index| self.network.clients[index].delay_ms),
+                    found,
+                )
             }
             HostOp::Recv { socket, .. } | HostOp::Send { socket, .. } => (
                 self.simulated_net
@@ -77,10 +82,19 @@ impl SimulationDriver {
 
     fn next_client(&self, port: Option<u16>) -> Option<usize> {
         let port = port?;
-        self.network.clients.iter().enumerate().position(|(index, client)| {
-            (client.port == 0 || client.port == port)
-                && !self.simulated_net.taken.get(index).copied().unwrap_or(false)
-        })
+        self.network
+            .clients
+            .iter()
+            .enumerate()
+            .position(|(index, client)| {
+                (client.port == 0 || client.port == port)
+                    && !self
+                        .simulated_net
+                        .taken
+                        .get(index)
+                        .copied()
+                        .unwrap_or(false)
+            })
     }
 
     fn resolve_host(&mut self, host: &str) -> io::Result<Vec<IpAddr>> {
@@ -92,8 +106,14 @@ impl SimulationDriver {
             .names
             .iter()
             .find(|entry| entry.name == host)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host}: no such name")))?;
-        let count = self.simulated_net.resolutions.entry(host.to_string()).or_default();
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, format!("{host}: no such name"))
+            })?;
+        let count = self
+            .simulated_net
+            .resolutions
+            .entry(host.to_string())
+            .or_default();
         let answer = &entry.answers[(*count).min(entry.answers.len() - 1)];
         *count += 1;
         Ok(answer
@@ -108,7 +128,10 @@ impl SimulationDriver {
             .transcripts
             .push((peer.to_string(), Vec::new()));
         let stream = Stream {
-            incoming: chunks.iter().map(|chunk| chunk.as_bytes().to_vec()).collect(),
+            incoming: chunks
+                .iter()
+                .map(|chunk| chunk.as_bytes().to_vec())
+                .collect(),
             delay_ms,
             transcript: self.simulated_net.transcripts.len() - 1,
         };
@@ -122,7 +145,11 @@ impl SimulationDriver {
             network::admit(host, *address)?;
         }
         for address in candidates {
-            let reached = self.simulated_net.reached.entry((address, port)).or_default();
+            let reached = self
+                .simulated_net
+                .reached
+                .entry((address, port))
+                .or_default();
             let nth = *reached;
             *reached += 1;
             let entries: Vec<usize> = self
@@ -130,9 +157,7 @@ impl SimulationDriver {
                 .servers
                 .iter()
                 .enumerate()
-                .filter(|(_, server)| {
-                    server.port == port && server.address.parse() == Ok(address)
-                })
+                .filter(|(_, server)| server.port == port && server.address.parse() == Ok(address))
                 .map(|(index, _)| index)
                 .collect();
             let Some(&index) = entries.get(nth.min(entries.len().saturating_sub(1))) else {
@@ -224,7 +249,12 @@ impl SimulationDriver {
                 } else {
                     *port
                 };
-                if self.simulated_net.listeners.values().any(|bound| *bound == port) {
+                if self
+                    .simulated_net
+                    .listeners
+                    .values()
+                    .any(|bound| *bound == port)
+                {
                     return Err(io::Error::new(
                         io::ErrorKind::AddrInUse,
                         format!("port {port} is in use"),

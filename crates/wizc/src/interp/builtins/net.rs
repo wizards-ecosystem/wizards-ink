@@ -186,7 +186,10 @@ impl dyn Host + '_ {
         let mut limits = Vec::new();
         for right in [CONNECT, LISTEN] {
             let effect = right_effect(right);
-            if !granted.iter().any(|grant| *grant == effect || *grant == "net") {
+            if !granted
+                .iter()
+                .any(|grant| *grant == effect || *grant == "net")
+            {
                 continue;
             }
             held |= right;
@@ -288,7 +291,10 @@ impl dyn Host + '_ {
         let Some(port) = port_of(requested) else {
             return self.net_invalid(format!("{requested} is not a port"));
         };
-        match self.driver().network(NetRequest::Listen { host: name, port }) {
+        match self
+            .driver()
+            .network(NetRequest::Listen { host: name, port })
+        {
             Ok(NetReply::Listening { listener, port }) => self.ok_value(structure(
                 LISTENER,
                 vec![Value::Int(listener as i64), Value::Int(i64::from(port))],

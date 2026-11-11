@@ -11,7 +11,9 @@ use wizc::check::Checked;
 use wizc::execution::ExecutionProfile;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::network::admit;
-use wizc::runtime::{EffectEvent, ProductionDriver, RuntimeDriver, ScheduleStrategy, SimulationDriver};
+use wizc::runtime::{
+    EffectEvent, ProductionDriver, RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver,
+};
 use wizc::vm::fault_matrix::{MatrixOptions, MatrixRequest, SimulationWorld};
 use wizc::{interp, vm};
 
@@ -143,7 +145,9 @@ fn host(source: &str, flags: &[String]) -> Run {
 
 fn connect(port: &str) -> TcpStream {
     let stream = TcpStream::connect(("127.0.0.1", port.trim().parse().unwrap())).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
     stream
 }
 
@@ -208,7 +212,11 @@ fn a_listener_on_port_zero_reports_its_port_and_each_connection_moves_into_a_tas
     assert_eq!(run.stdout.matches("served 8").count(), 2, "{}", run.stdout);
     assert!(!run.stdout.contains("oversized"));
     assert_eq!(run.leaked, 0);
-    assert_eq!(run.count("net.close:#"), 3, "two sockets and the listener close once each");
+    assert_eq!(
+        run.count("net.close:#"),
+        3,
+        "two sockets and the listener close once each"
+    );
 }
 
 #[test]
@@ -249,7 +257,11 @@ fn main(caps: Caps) uses io, net.listen {
     assert!(received.iter().all(|byte| *byte == b'A'));
     let run = running.finish();
     assert_eq!(run.failure, None);
-    let line = run.stdout.lines().find(|line| line.starts_with("wrote ")).unwrap();
+    let line = run
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("wrote "))
+        .unwrap();
     let calls: usize = line.rsplit(' ').next().unwrap().parse().unwrap();
     assert!(calls > 1, "{line}: one write took it all");
     assert_eq!(run.leaked, 0);
@@ -260,7 +272,9 @@ fn silent_peer() -> (String, JoinHandle<bool>) {
     let port = listener.local_addr().unwrap().port().to_string();
     let handle = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
         let mut byte = [0; 1];
         stream.read(&mut byte).is_ok_and(|count| count == 0)
     });
@@ -296,7 +310,9 @@ fn cancellation_during_a_parked_read_abandons_it_and_closes_the_socket() {
     let (port, peer) = silent_peer();
     let run = host(&READER.replace("PORT", &port), &[]);
     assert!(
-        run.failure.as_deref().is_some_and(|failure| failure.contains("boom")),
+        run.failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("boom")),
         "{:?}",
         run.failure
     );
@@ -335,7 +351,9 @@ fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal
     let named = "    let named = net.host(caps, \"localhost\").unwrap()
     attempt(\"name\", named, PORT)
 ";
-    let source = LOCALHOST.replace("NAMED", named).replace("PORT", &port.to_string());
+    let source = LOCALHOST
+        .replace("NAMED", named)
+        .replace("PORT", &port.to_string());
     let run = host(&source, &[]);
     assert_eq!(run.failure, None);
     let lines: Vec<&str> = run.stdout.lines().collect();
@@ -353,7 +371,9 @@ fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal
 fn a_scoped_grant_admits_the_literal_endpoint_and_refuses_every_other_port_and_name() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let source = LOCALHOST.replace("NAMED", "").replace("PORT", &port.to_string());
+    let source = LOCALHOST
+        .replace("NAMED", "")
+        .replace("PORT", &port.to_string());
     let flags = ["io".to_string(), format!("net.connect:127.0.0.1:{port}")];
     let run = host(&source, &flags);
     assert_eq!(run.failure, None);
@@ -374,9 +394,15 @@ fn main(caps: Caps) uses io, net.connect {
     }
 }
 "#;
-    let refused = host(named, &["io".to_string(), "net.connect:127.0.0.1".to_string()]);
-    assert_eq!(refused.stdout, "denied net:example.com
-");
+    let refused = host(
+        named,
+        &["io".to_string(), "net.connect:127.0.0.1".to_string()],
+    );
+    assert_eq!(
+        refused.stdout,
+        "denied net:example.com
+"
+    );
 }
 
 fn world(json: &str) -> SimulationWorld {
@@ -447,13 +473,20 @@ literal: internal
 revoked: denied net.connect
 "
     );
-    assert_eq!(driver.network_transcripts().len(), 2, "the denied name opened nothing");
+    assert_eq!(
+        driver.network_transcripts().len(),
+        2,
+        "the denied name opened nothing"
+    );
     assert_eq!(driver.open_process_handles(), 0);
 }
 
 #[test]
 fn a_name_grant_stops_at_the_name_and_a_revoked_host_is_denied_without_asking_the_world() {
-    let flags = ["io".to_string(), "net.connect:api.example.com:80".to_string()];
+    let flags = [
+        "io".to_string(),
+        "net.connect:api.example.com:80".to_string(),
+    ];
     let (driver, outcome) = simulate(&VISIT.replace("LITERAL", ""), &world(REBINDING), &flags);
     assert_eq!(outcome.failure, None);
     let lines: Vec<&str> = driver.stdout.lines().collect();
@@ -482,7 +515,10 @@ fn names(answers: &str) -> String {
 }
 
 fn reply(head: &str, body: &str) -> String {
-    format!("HTTP/1.1 {head}\\r\\ncontent-length: {}\\r\\n\\r\\n{body}", body.len())
+    format!(
+        "HTTP/1.1 {head}\\r\\ncontent-length: {}\\r\\n\\r\\n{body}",
+        body.len()
+    )
 }
 
 fn get_via(json: &str, scheme: &str) -> (SimulationDriver, String) {
@@ -496,7 +532,9 @@ fn get_via(json: &str, scheme: &str) -> (SimulationDriver, String) {
 fn endpoint(entries: &[String]) -> String {
     let servers: Vec<String> = entries
         .iter()
-        .map(|entry| format!(r#"{{"address": "93.184.216.34", "port": 80, "response": ["{entry}"]}}"#))
+        .map(|entry| {
+            format!(r#"{{"address": "93.184.216.34", "port": 80, "response": ["{entry}"]}}"#)
+        })
         .collect();
     format!(
         r#"{{"network": {{{}, "servers": [{}]}}}}"#,
@@ -507,7 +545,10 @@ fn endpoint(entries: &[String]) -> String {
 
 #[test]
 fn a_redirect_goes_back_through_the_endpoint_and_the_request_is_well_formed() {
-    let world = endpoint(&[reply("302 Found\\r\\nlocation: /v1/next", ""), reply("200 OK", "hello")]);
+    let world = endpoint(&[
+        reply("302 Found\\r\\nlocation: /v1/next", ""),
+        reply("200 OK", "hello"),
+    ]);
     let (driver, stdout) = get_via(&world, "http");
     assert_eq!(stdout, "body hello\n");
     let sent: Vec<String> = driver
@@ -516,7 +557,10 @@ fn a_redirect_goes_back_through_the_endpoint_and_the_request_is_well_formed() {
         .map(|(_, bytes)| String::from_utf8(bytes.clone()).unwrap())
         .collect();
     assert_eq!(sent.len(), 2);
-    assert!(sent[0].starts_with("GET /v1/start HTTP/1.1\r\nhost: api.example.com\r\n"), "{sent:?}");
+    assert!(
+        sent[0].starts_with("GET /v1/start HTTP/1.1\r\nhost: api.example.com\r\n"),
+        "{sent:?}"
+    );
     assert!(sent[1].starts_with("GET /v1/next HTTP/1.1\r\n"), "{sent:?}");
     assert_eq!(driver.open_process_handles(), 0);
 }
@@ -553,7 +597,11 @@ fn a_redirect_is_rechecked_against_the_address_the_name_resolves_to_by_then() {
     let (driver, stdout) = get_via(&world, "http");
     assert!(stdout.starts_with("error denied: "), "{stdout}");
     assert!(stdout.contains("127.0.0.1"), "{stdout}");
-    assert_eq!(driver.network_transcripts().len(), 1, "the loopback server was never reached");
+    assert_eq!(
+        driver.network_transcripts().len(),
+        1,
+        "the loopback server was never reached"
+    );
 }
 
 #[test]
@@ -582,8 +630,19 @@ const SERVICE_WORLD: &str = r#"{
 #[test]
 fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     let (driver, outcome) = simulate(SERVICE, &world(SERVICE_WORLD), &[]);
-    assert!(outcome.failure.as_deref().is_some_and(|f| f.contains("every task is blocked")), "{:?}", outcome.failure);
-    assert!(driver.stdout.starts_with("listening on :8080"), "{}", driver.stdout);
+    assert!(
+        outcome
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("every task is blocked")),
+        "{:?}",
+        outcome.failure
+    );
+    assert!(
+        driver.stdout.starts_with("listening on :8080"),
+        "{}",
+        driver.stdout
+    );
     let answers: Vec<String> = driver
         .network_transcripts()
         .iter()
@@ -592,11 +651,19 @@ fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     assert_eq!(answers.len(), 5);
     assert!(answers[0].starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(answers[0].contains("content-type: application/json"));
-    assert!(answers[0].ends_with(r#"{"name":"Ada L","message":"Hello, Ada L!"}"#), "{}", answers[0]);
+    assert!(
+        answers[0].ends_with(r#"{"name":"Ada L","message":"Hello, Ada L!"}"#),
+        "{}",
+        answers[0]
+    );
     assert!(answers[1].starts_with("HTTP/1.1 200 OK\r\n") && answers[1].ends_with("up"));
     assert!(answers[2].starts_with("HTTP/1.1 404 Not Found\r\n"));
     assert!(answers[3].starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(answers[4].starts_with("HTTP/1.1 400 Bad Request\r\n"), "{}", answers[4]);
+    assert!(
+        answers[4].starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "{}",
+        answers[4]
+    );
 }
 
 #[test]
@@ -635,10 +702,16 @@ fn main(caps: Caps) uses net.listen {
 }
 
 #[test]
-fn cancellation_during_resolution_abandons_the_connect_and_leaks_nothing() {
-    let world = world(
+fn cancellation_during_resolution_or_connect_abandons_the_attempt_and_leaks_nothing() {
+    let slow_name = world(
         r#"{"network": {
             "names": [{"name": "slow.example.com", "answers": [["93.184.216.34"]], "delayMs": 5000}],
+            "servers": [{"address": "93.184.216.34", "port": 80, "response": ["late"]}]
+        }}"#,
+    );
+    let slow_connect = world(
+        r#"{"network": {
+            "names": [{"name": "slow.example.com", "answers": [["93.184.216.34"]]}],
             "servers": [{"address": "93.184.216.34", "port": 80, "response": ["late"]}]
         }}"#,
     );
@@ -667,12 +740,35 @@ fn main(caps: Caps) uses io, net.connect {
     }
 }
 "#;
-    let (driver, outcome) = simulate(source, &world, &[]);
-    assert!(outcome.failure.as_deref().is_some_and(|f| f.contains("boom")), "{:?}", outcome.failure);
-    assert!(!driver.stdout.contains("unexpected"));
-    assert_eq!(driver.open_process_handles(), 0);
-    assert_eq!(driver.outstanding_operations(), 0);
-    assert!(driver.network_transcripts().is_empty());
+    for (world, delayed) in [(&slow_name, false), (&slow_connect, true)] {
+        let (modules, checked) = checked(source);
+        let units = units(&modules);
+        let launch = launch(&checked, &[]);
+        let mut driver = world.driver(11, ExecutionProfile::default());
+        driver.strategy = ScheduleStrategy::Fifo;
+        if delayed {
+            driver.script_fault(ScriptedFault::delay("net.connect", 1, 5000));
+        }
+        let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+        assert!(
+            outcome
+                .failure
+                .as_deref()
+                .is_some_and(|f| f.contains("boom")),
+            "{:?}",
+            outcome.failure
+        );
+        assert!(!driver.stdout.contains("unexpected"));
+        assert_eq!(driver.open_process_handles(), 0);
+        assert_eq!(driver.outstanding_operations(), 0);
+        assert!(driver.network_transcripts().is_empty());
+        assert!(
+            driver
+                .effect_trace()
+                .iter()
+                .any(|event| event.operation.as_str().starts_with("host.abandon:#"))
+        );
+    }
 }
 
 #[test]
@@ -752,7 +848,11 @@ fn the_fault_matrix_reaches_listen_connect_accept_and_read() {
             .unwrap()
             .report
             .unwrap();
-        assert!(report.baseline.facts.failure.is_none(), "{:?}", report.baseline.facts);
+        assert!(
+            report.baseline.facts.failure.is_none(),
+            "{:?}",
+            report.baseline.facts
+        );
         for case in &report.cases {
             let target = case.target.as_ref().unwrap();
             assert!(case.complete, "{:?}", case.incomplete_reasons);
@@ -761,7 +861,9 @@ fn the_fault_matrix_reaches_listen_connect_accept_and_read() {
     }
     for prefix in ["net.listen:", "net.connect:", "net.accept:", "net.read:"] {
         assert!(
-            reached.iter().any(|operation| operation.starts_with(prefix)),
+            reached
+                .iter()
+                .any(|operation| operation.starts_with(prefix)),
             "{prefix} was not reached: {reached:?}"
         );
     }
@@ -788,9 +890,17 @@ fn only_an_address_a_grant_spelled_by_name_never_reaches_an_internal_network() {
         "::ffff:127.0.0.1",
         "::ffff:10.0.0.1",
     ] {
-        assert!(admit("example.com", address(internal)).is_err(), "{internal}");
+        assert!(
+            admit("example.com", address(internal)).is_err(),
+            "{internal}"
+        );
     }
-    for public in ["93.184.216.34", "8.8.8.8", "2606:4700::1111", "::ffff:8.8.8.8"] {
+    for public in [
+        "93.184.216.34",
+        "8.8.8.8",
+        "2606:4700::1111",
+        "::ffff:8.8.8.8",
+    ] {
         assert!(admit("example.com", address(public)).is_ok(), "{public}");
     }
     assert!(admit("127.0.0.1", address("127.0.0.1")).is_ok());
