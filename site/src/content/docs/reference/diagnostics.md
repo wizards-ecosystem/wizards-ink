@@ -48,6 +48,17 @@ transaction that is checked before any file is written; a fix that might be wron
 shown and left to you. Semantic rename and the edits an editor negotiates through
 `wzi lsp` use the same transaction.
 
+## Ambient authority across a package boundary
+
+`ambient-across-boundary` is an error on a `pub` function of a dependency that reaches
+ambient authority, such as `fs.exists(path)`, without `ambient` in its `uses` clause. It
+names the effect reached and offers two fixes: take the capability the module mints
+(`fs.Dir` for the filesystem), which is text, or declare `ambient`, which `wzi fix`
+applies. The root package and private functions are exempt, and a `pub` function is
+covered when a private callee reaches the authority. A program that calls a function
+declaring `ambient` needs `--allow ambient` in restricted mode, and `--deny-all` refuses
+it. See `wzi explain ambient-across-boundary`.
+
 ## Explanations
 
 `wzi explain <code>` prints a longer explanation of a diagnostic code with an example,
