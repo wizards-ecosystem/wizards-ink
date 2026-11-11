@@ -617,9 +617,6 @@ class Fixture:
             "git": "git",
             "rustup": [sys.executable, str(self.rustup)],
             "environment": os.environ,
-            "fetch_timeout_seconds": 10,
-            "build_timeout_seconds": 10,
-            "run_timeout_seconds": 10,
         }
         arguments.update(overrides)
         return run_handoff_gate(
@@ -1499,9 +1496,6 @@ class HandoffGateTests(unittest.TestCase):
                 fixture.remote,
                 REF,
                 rustup=[sys.executable, str(fixture.rustup)],
-                fetch_timeout_seconds=10,
-                build_timeout_seconds=10,
-                run_timeout_seconds=10,
             )
             self.assertEqual(report["status"], "fail")
             self.assertIn("not requested revision", report["failure"])
@@ -1712,6 +1706,25 @@ class ControlledProcessTests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(GateFailure, "required cleanup"):
                 _require_completed(result, "brief-descendant")
+
+    @unittest.skipUnless(os.name == "nt", "job objects are Windows only")
+    def test_job_is_empty_once_every_listed_process_has_exited(self):
+        with temporary_directory() as directory:
+            for index in range(25):
+                process, job = os_handoff_gate._start_windows_job_process(
+                    [sys.executable, "-c", "pass"],
+                    directory,
+                    os.environ,
+                    subprocess.DEVNULL,
+                    subprocess.DEVNULL,
+                    Path(directory) / f"release-{index}",
+                )
+                try:
+                    process.wait()
+                    self.assertTrue(job.wait_until_empty(10))
+                    self.assertEqual(job.active_processes(), 0)
+                finally:
+                    job.close()
 
     def test_descendant_survives_an_exited_intermediate_but_is_still_rejected(self):
         with temporary_directory() as directory:

@@ -339,6 +339,9 @@ class _WindowsJob:
     query_limited = 0x1000
     synchronize = 0x00100000
     wait_timeout = 0x102
+    active_process_zero = 4
+    associate_completion_port = 7
+    wait_timeout_error = 258
 
     def __init__(self):
         if os.name != "nt":
@@ -393,6 +396,12 @@ class _WindowsJob:
                 ("total_processes", wintypes.DWORD),
                 ("active_processes", wintypes.DWORD),
                 ("total_terminated_processes", wintypes.DWORD),
+            )
+
+        class AssociateCompletionPort(ctypes.Structure):
+            _fields_ = (
+                ("completion_key", ctypes.c_void_p),
+                ("completion_port", wintypes.HANDLE),
             )
 
         class ProcessIdList(ctypes.Structure):
@@ -450,9 +459,43 @@ class _WindowsJob:
         )
         set_information.restype = wintypes.BOOL
 
+        create_port = kernel32.CreateIoCompletionPort
+        create_port.argtypes = (
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.c_size_t,
+            wintypes.DWORD,
+        )
+        create_port.restype = wintypes.HANDLE
+        self._dequeue = kernel32.GetQueuedCompletionStatus
+        self._dequeue.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.POINTER(ctypes.c_void_p),
+            wintypes.DWORD,
+        )
+        self._dequeue.restype = wintypes.BOOL
+
+        self._port = None
         self._handle = create(None, None)
         if not self._handle:
             self._raise_last_error("CreateJobObjectW")
+        self._port = create_port(wintypes.HANDLE(-1), None, 0, 1)
+        if not self._port:
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "CreateIoCompletionPort failed")
+        association = AssociateCompletionPort(None, self._port)
+        if not set_information(
+            self._handle,
+            self.associate_completion_port,
+            ctypes.byref(association),
+            ctypes.sizeof(association),
+        ):
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "SetInformationJobObject failed")
         limits = ExtendedLimitInformation()
         limits.basic.limit_flags = self.kill_on_close
         if not set_information(
@@ -492,6 +535,29 @@ class _WindowsJob:
             self._raise_last_error("QueryInformationJobObject")
         return accounting.active_processes
 
+    def wait_until_empty(self, timeout_seconds):
+        if self.active_processes() == 0:
+            return True
+        ctypes = self._ctypes
+        message = ctypes.c_uint32()
+        key = ctypes.c_size_t()
+        overlapped = ctypes.c_void_p()
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            if not self._dequeue(
+                self._port,
+                ctypes.byref(message),
+                ctypes.byref(key),
+                ctypes.byref(overlapped),
+                remaining,
+            ):
+                if ctypes.get_last_error() == self.wait_timeout_error:
+                    return self.active_processes() == 0
+                self._raise_last_error("GetQueuedCompletionStatus")
+            if message.value == self.active_process_zero and self.active_processes() == 0:
+                return True
+
     def live_processes(self):
         if self.active_processes() == 0:
             return []
@@ -505,8 +571,9 @@ class _WindowsJob:
         for process_id in listing.process_ids[: listing.listed]:
             process = self._open_process(self.query_limited | self.synchronize, False, process_id)
             if not process:
-                if ctypes.get_last_error() != 87:
-                    live.append({"pid": process_id, "image": None})
+                error = ctypes.get_last_error()
+                if error != 87:
+                    live.append({"pid": process_id, "image": None, "open_error": error})
                 continue
             try:
                 if self._wait(process, 0) == self.wait_timeout:
@@ -528,6 +595,10 @@ class _WindowsJob:
             self._raise_last_error("TerminateJobObject")
 
     def close(self):
+        port = getattr(self, "_port", None)
+        self._port = None
+        if port:
+            self._close_handle(port)
         if getattr(self, "_handle", None):
             handle = self._handle
             self._handle = None
@@ -584,26 +655,17 @@ def _start_windows_job_process(argv, cwd, environment, stdout, stderr, release):
         raise
 
 
-def _wait_for_empty_windows_job(job, timeout):
-    deadline = time.monotonic() + timeout
-    while job.active_processes() != 0:
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.01)
-    return True
-
-
 def _stop_windows_job(process, job, grace_seconds):
     try:
         os.kill(process.pid, signal.CTRL_BREAK_EVENT)
     except (OSError, ProcessLookupError):
         pass
-    if _wait_for_empty_windows_job(job, grace_seconds):
+    if job.wait_until_empty(grace_seconds):
         if process.poll() is None:
             process.wait()
         return False
     job.terminate()
-    if not _wait_for_empty_windows_job(job, 10):
+    if not job.wait_until_empty(10):
         raise OSError("Windows job did not terminate within ten seconds")
     if process.poll() is None:
         process.wait(timeout=10)
@@ -723,6 +785,7 @@ def run_controlled(
     cleanup_required = False
     forced_cleanup = False
     live_processes = []
+    job_active = 0
     stdout_state = {}
     stderr_state = {}
     try:
@@ -773,7 +836,14 @@ def run_controlled(
                 forced_cleanup = _stop_process_tree(
                     process, termination_grace_seconds, windows_job
                 )
-            elif os.name != "nt" and _process_group_exists(process.pid):
+            elif windows_job is not None:
+                if not windows_job.wait_until_empty(termination_grace_seconds):
+                    cleanup_required = True
+                    live_processes = windows_job.live_processes()
+                    forced_cleanup = _stop_process_tree(
+                        process, termination_grace_seconds, windows_job
+                    )
+            elif _process_group_exists(process.pid):
                 cleanup_required = True
                 forced_cleanup = _stop_process_tree(process, termination_grace_seconds)
         stdout_thread.join(timeout=termination_grace_seconds + 10)
@@ -833,11 +903,14 @@ def run_controlled(
     finally:
         if windows_job is not None:
             try:
-                if windows_job.active_processes() != 0:
+                active = windows_job.active_processes()
+                if active != 0:
                     cleanup_required = True
+                    job_active = active
+                    live_processes = live_processes or windows_job.live_processes()
                     windows_job.terminate()
                     forced_cleanup = True
-                    if not _wait_for_empty_windows_job(windows_job, 10):
+                    if not windows_job.wait_until_empty(10):
                         raise OSError("Windows job did not close within ten seconds")
             except OSError as error:
                 detail = f"{type(error).__name__}: {error}"
@@ -875,6 +948,7 @@ def run_controlled(
         "control_error": control_error,
         "exit_code": process.returncode if process is not None else None,
         "forced_process_tree_cleanup": forced_cleanup,
+        "job_active_processes": job_active,
         "live_processes": live_processes,
         "process_tree_cleanup_required": cleanup_required,
         "seconds": round(time.monotonic() - started, 3),
@@ -890,10 +964,25 @@ def run_controlled(
     }
 
 
-def _require_success(run, label):
+def _require_success(run, label, stderr=b""):
     _require_completed(run, label)
     if run["exit_code"] != 0:
-        raise GateFailure(f"{label} exited with status {run['exit_code']}")
+        tail = stderr[-400:].decode("utf-8", "replace").strip()
+        raise GateFailure(
+            f"{label} exited with status {run['exit_code']}" + (f": {tail}" if tail else "")
+        )
+
+
+def _describe_live(live_processes, job_active):
+    parts = []
+    if job_active:
+        parts.append(f"job reported {job_active} active")
+    for item in live_processes:
+        part = f"pid {item['pid']} image {item['image']}"
+        if item.get("open_error") is not None:
+            part += f" OpenProcess error {item['open_error']}"
+        parts.append(part)
+    return ": " + "; ".join(parts) if parts else ""
 
 
 def _require_completed(run, label):
@@ -911,7 +1000,10 @@ def _require_completed(run, label):
                 f"{label} {stream} capture failed: {run[stream]['stream_error']}"
             )
     if run["process_tree_cleanup_required"]:
-        raise GateFailure(f"{label} left a process tree that required cleanup")
+        raise GateFailure(
+            f"{label} left a process tree that required cleanup"
+            + _describe_live(run["live_processes"], run.get("job_active_processes", 0))
+        )
     if run["forced_process_tree_cleanup"]:
         raise GateFailure(f"{label} left a process tree that required forced cleanup")
 
@@ -1726,9 +1818,10 @@ def run_handoff_gate(
         run["stdout"]["path"] = stdout_path.relative_to(output).as_posix()
         run["stderr"]["path"] = stderr_path.relative_to(output).as_posix()
         report["runs"].append(run)
+        stderr = stderr_path.read_bytes()
         if require_success:
-            _require_success(run, label)
-        return run, stdout_path.read_bytes(), stderr_path.read_bytes()
+            _require_success(run, label, stderr)
+        return run, stdout_path.read_bytes(), stderr
 
     try:
         check_ref, _, _ = execute(
