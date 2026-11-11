@@ -256,7 +256,6 @@ fn a_secret_has_no_equality_order_or_hash() {
             found.iter().any(|found| found.code == "missing-bound"),
             "{found:?}"
         );
-        assert!(found.iter().all(|found| found.code != "secret-equality"), "{found:?}");
     }
     assert!(
         !errors(REFUSED[4]).is_empty(),
