@@ -1,4 +1,5 @@
-use crate::authority::{Allowance, Launch};
+use crate::authority::audit::audited;
+use crate::authority::{Allowance, AuditLog, Launch};
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome, TestRun, render_panic};
 
@@ -52,7 +53,23 @@ pub fn run_tests_with_profile(
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
-    run_tests_launched(checked, units, seed, filter, profile, &Allowance::default())
+    run_tests_launched(
+        checked,
+        units,
+        seed,
+        filter,
+        profile,
+        &Allowance::default(),
+        None,
+    )
+}
+
+fn begin_block(audit: Option<&mut AuditLog>, checked: &Checked, index: usize, launch: &Launch) {
+    if let Some(log) = audit {
+        let test = &checked.world.tests[index];
+        log.block(&test.name);
+        log.minted(launch, test.module);
+    }
 }
 
 pub fn run_tests_launched(
@@ -62,6 +79,7 @@ pub fn run_tests_launched(
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
     allowance: &Allowance,
+    mut audit: Option<&mut AuditLog>,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
     let program = compile(checked, units)?;
     let mut tests = Vec::new();
@@ -71,13 +89,15 @@ pub fn run_tests_launched(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let prepared = {
-            Vm::new_with_profile(&program, checked, &mut driver, profile).map(|mut vm| {
-                vm.call_test_launched(index, &Launch::for_test(checked, index, allowance))
+        let launch = Launch::for_test(checked, index, allowance);
+        begin_block(audit.as_deref_mut(), checked, index, &launch);
+        let prepared = audited(&mut driver, audit.as_deref_mut(), |driver| {
+            Vm::new_with_profile(&program, checked, driver, profile).map(|mut vm| {
+                vm.call_test_launched(index, &launch)
                     .err()
                     .map(|failure| *failure)
             })
-        };
+        });
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = prepared?;
@@ -102,9 +122,11 @@ pub fn run_tests_observed(
         profile,
         matrix,
         &Allowance::default(),
+        None,
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "one launch's inputs")]
 pub fn run_tests_observed_launched(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -113,6 +135,7 @@ pub fn run_tests_observed_launched(
     profile: crate::execution::ExecutionProfile,
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
     allowance: &Allowance,
+    mut audit: Option<&mut AuditLog>,
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
@@ -128,21 +151,23 @@ pub fn run_tests_observed_launched(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let (failure_detail, report) = {
-            let mut vm = Vm::new_with_profile(&program, checked, &mut driver, profile)
+        let launch = Launch::for_test(checked, index, allowance);
+        begin_block(audit.as_deref_mut(), checked, index, &launch);
+        let (failure_detail, report) = audited(&mut driver, audit.as_deref_mut(), |driver| {
+            let mut vm = Vm::new_with_profile(&program, checked, driver, profile)
                 .map_err(|error| error.to_string())?;
             vm.enable_coverage()?;
             let failure = vm
-                .call_test_launched(index, &Launch::for_test(checked, index, allowance))
+                .call_test_launched(index, &launch)
                 .err()
                 .map(|failure| *failure);
-            (
+            Ok::<_, String>((
                 failure,
                 vm.take_coverage(units)
                     .map_err(|error| error.to_string())?
                     .expect("enabled coverage"),
-            )
-        };
+            ))
+        })?;
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         coverage.merge(report);

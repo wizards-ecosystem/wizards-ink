@@ -628,8 +628,11 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);
     }
-    fn delegated(&mut self) {
-        self.inner.delegated();
+    fn capability(&mut self, event: crate::authority::audit::CapabilityEvent) {
+        self.inner.capability(event);
+    }
+    fn through(&mut self, capability: &'static str) {
+        self.inner.through(capability);
     }
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)

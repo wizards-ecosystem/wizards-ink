@@ -9,6 +9,9 @@ use crate::check::effects::{EffectSet, FnEffects};
 use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
+pub mod audit;
+pub use audit::{AuditDriver, AuditLog, AuditReport, Enforcer};
+
 /// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
 const FULL_AUTHORITY: &[&str] = &["process"];
 
@@ -95,6 +98,15 @@ impl Allowance {
             effects: Some(effects),
             scoped,
         })
+    }
+
+    /// Open when no flag narrowed the launch; restricted when any `--allow` or `--deny-all` did ([ADR-0187]).
+    pub fn mode(&self) -> audit::Mode {
+        if self.effects.is_none() {
+            audit::Mode::Open
+        } else {
+            audit::Mode::Restricted
+        }
     }
 
     /// Whether an effect is inside what was granted; `--allow fs` covers `fs.read`.

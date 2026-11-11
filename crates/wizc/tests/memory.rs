@@ -85,6 +85,18 @@ impl wizc::runtime::RuntimeDriver for StopAt<'_> {
     fn secret_bytes(&mut self, count: usize) -> std::io::Result<Vec<u8>> {
         self.inner.secret_bytes(count)
     }
+    fn loads_native(&self) -> bool {
+        self.inner.loads_native()
+    }
+    fn native(&mut self, call: &str, digest: &str) -> std::io::Result<wizc::runtime::NativeAnswer> {
+        self.inner.native(call, digest)
+    }
+    fn capability(&mut self, event: wizc::authority::audit::CapabilityEvent) {
+        self.inner.capability(event);
+    }
+    fn through(&mut self, capability: &'static str) {
+        self.inner.through(capability);
+    }
     fn request_exit(&mut self, code: u8) {
         self.inner.request_exit(code);
     }

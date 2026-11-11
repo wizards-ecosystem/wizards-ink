@@ -1,3 +1,4 @@
+use crate::authority::Enforcer;
 use std::io;
 
 use crate::check::types::ModuleId;
@@ -11,7 +12,7 @@ use crate::runtime::host::{
 };
 use crate::span::Span;
 
-use super::capabilities::{Denial, Enforcer, field, int, items, structure, text};
+use super::capabilities::{Denial, field, int, items, structure, text};
 use super::{BuiltinArgs, BuiltinFailure, BuiltinSuccess, Host, Outcome, RawOutcome};
 
 const DENIED: u32 = 4;
@@ -232,6 +233,7 @@ impl dyn Host + '_ {
                 PROCESS_ERROR,
                 DENIED,
                 Denial {
+                    capability: "process.Runner",
                     operation: format!("process.spawn {exe:?}"),
                     required: format!("process:{exe}"),
                     granted: if held.is_empty() {

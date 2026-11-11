@@ -135,6 +135,21 @@ A flag is a filter, never a shape: `--allow fs` on a program that reads grants `
 and leaves no `fs` for a later `fs.write` to be derived from, and running with no flags is
 a launch like any other rather than an absent one.
 
+**Host modes are the flags, and an audit is a report.** A launch is *open* with no `--allow`
+and no `--deny-all`, and *restricted* with any of them, whole-effect or scoped; there is no
+`--deny <effect>`, since `--allow` and `--deny-all` already select between refusal and one
+canonical grant
+([ADR-0187](../decisions/0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md)).
+`--audit <path>` composes with either mode on `wzi run`, `wzi test` and `wzi repl`. It wraps
+the driver in one that records each admission and writes `AuditReport { mode, root, events,
+summary, static }` to a new file when the run ends, normally or by panic, `exit`, a resource
+limit or cancellation. `root` is what the launch minted, `static` is the manifest of layer 4
+for the same program, and an event is one of `minted`, `attenuated`, `delegated`, `received`,
+`revoked`, `exercised` or `denied`, carrying the effect, capability, operation, module, the
+boundary it happened at (`package` or `task` today) and the `enforcer` that held the line. A
+`denied` event carries ADR-0184's `Denial`. The report type lives in `wizc::authority`, so any
+surface shares its shape. An audit changes what is observed and never what is permitted.
+
 A scoped grant is `--allow fs.read:./data` (or `fs.write:`, `fs:`, `env:NAME[,NAME]`); an
 effect with nothing to narrow (`io`, `time`, `random`, `proc`, `secrets`) takes no target (`process` takes an executable) and
 a target on one is refused. The launch stores the bound as text on the root entry and

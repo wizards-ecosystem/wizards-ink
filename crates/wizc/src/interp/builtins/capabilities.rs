@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::authority::Enforcer;
+use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{
     CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
@@ -77,20 +79,16 @@ impl CapabilityState {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Enforcer {
-    HostEnforcement,
-    Unsupported,
-}
-
-#[derive(Clone, Copy)]
 struct Held {
     needs: i64,
     rights: i64,
+    capability: &'static str,
 }
 
 impl Held {
     fn outside(self, operation: &str, path: &str, enforcer: Enforcer) -> Denial {
         Denial {
+            capability: self.capability,
             operation: format!("{operation} {path:?}"),
             required: rights_text(self.needs),
             granted: format!("{} beneath its directory", rights_text(self.rights)),
@@ -100,6 +98,7 @@ impl Held {
 }
 
 pub(super) struct Denial {
+    pub(super) capability: &'static str,
     pub(super) operation: String,
     pub(super) required: String,
     pub(super) granted: String,
@@ -158,7 +157,80 @@ fn rights_text(rights: i64) -> String {
     .to_string()
 }
 
+fn capability_name(value: &Value) -> &'static str {
+    let Value::Struct { id, .. } = value else {
+        unreachable!("a checked capability argument")
+    };
+    match *id {
+        DIR => "fs.Dir",
+        FILE => "fs.File",
+        VARS => "env.Vars",
+        CLOCK => "time.Clock",
+        SOURCE => "random.Source",
+        CONSOLE => "io.Console",
+        _ => "Caps",
+    }
+}
+
+fn capability_effect(value: &Value) -> String {
+    let Value::Struct { id, .. } = value else {
+        unreachable!("a checked capability argument")
+    };
+    match *id {
+        DIR | FILE => rights_text(int(field(value, 1))),
+        VARS => "env".to_string(),
+        CLOCK => "time".to_string(),
+        SOURCE => "random".to_string(),
+        CONSOLE => "io".to_string(),
+        _ => items(field(value, 0))
+            .iter()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
 impl dyn Host + '_ {
+    fn read_through_console(&mut self) -> std::io::Result<Option<String>> {
+        self.driver().through("io.Console");
+        self.driver().read_line()
+    }
+
+    fn audit(&mut self, event: CapabilityEvent) {
+        self.driver().capability(event);
+    }
+
+    fn language_checked(&mut self, kind: EventKind, value: &Value, operation: &str) {
+        let event = CapabilityEvent {
+            kind,
+            effect: capability_effect(value),
+            capability: capability_name(value),
+            from: None,
+            target: None,
+            operation: operation.to_string(),
+            enforcer: Enforcer::LanguageCheck,
+        };
+        self.audit(event);
+    }
+
+    fn minted_from_root(
+        &mut self,
+        capability: &'static str,
+        effect: &str,
+        target: Option<String>,
+        operation: &str,
+    ) {
+        self.audit(CapabilityEvent {
+            kind: EventKind::Attenuated,
+            effect: effect.to_string(),
+            capability,
+            from: Some("Caps"),
+            target,
+            operation: operation.to_string(),
+            enforcer: Enforcer::HostEnforcement,
+        });
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm per capability operation")]
     pub(super) fn capability_builtin(
         &mut self,
@@ -203,9 +275,43 @@ impl dyn Host + '_ {
                 let _ = self.driver().fs(FsRequest::Close { handle });
                 plain(Value::unit())
             }
-            C::EnvVars => plain(Self::env_vars(args)),
-            C::EnvOnly => plain(Self::env_only(args)),
+            C::EnvVars => {
+                let vars = Self::env_vars(args);
+                let target = Some(
+                    items(field(&vars, 0))
+                        .iter()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+                self.minted_from_root(
+                    "env.Vars",
+                    "env",
+                    target.filter(|names| !names.is_empty()),
+                    "env.vars",
+                );
+                plain(vars)
+            }
+            C::EnvOnly => {
+                let vars = Self::env_only(args);
+                let names = items(field(&vars, 0))
+                    .iter()
+                    .map(text)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: "env".to_string(),
+                    capability: "env.Vars",
+                    from: Some("env.Vars"),
+                    target: Some(names),
+                    operation: "env.only".to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                });
+                plain(vars)
+            }
             C::EnvGet => {
+                self.driver().through("env.Vars");
                 let name = args.text(1);
                 let value = if visible(&args[0], name.as_ref()) {
                     self.driver().env_var(name.as_ref())
@@ -215,6 +321,7 @@ impl dyn Host + '_ {
                 plain(self.option_value(value.map(Value::str)))
             }
             C::EnvNames => {
+                self.driver().through("env.Vars");
                 let names = self
                     .driver()
                     .env_names(&|name| visible(&args[0], name))
@@ -225,9 +332,16 @@ impl dyn Host + '_ {
                     names.into_iter().map(Value::str).collect(),
                 )))
             }
-            C::TimeClock => plain(structure(CLOCK, Vec::new())),
-            C::TimeNow => plain(Value::Int(self.driver().now_ms())),
+            C::TimeClock => {
+                self.minted_from_root("time.Clock", "time", None, "time.clock");
+                plain(structure(CLOCK, Vec::new()))
+            }
+            C::TimeNow => {
+                self.driver().through("time.Clock");
+                plain(Value::Int(self.driver().now_ms()))
+            }
             C::TimeSleep => {
+                self.driver().through("time.Clock");
                 let millis = args.int(1);
                 if millis < 0 {
                     return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
@@ -239,9 +353,18 @@ impl dyn Host + '_ {
                 .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
                 plain(Value::unit())
             }
-            C::RandomSource => plain(structure(SOURCE, Vec::new())),
-            C::RandomInt => self.random_between(args.int(1), args.int(2), module, span),
-            C::RandomFloat => plain(self.random_unit()),
+            C::RandomSource => {
+                self.minted_from_root("random.Source", "random", None, "random.source");
+                plain(structure(SOURCE, Vec::new()))
+            }
+            C::RandomInt => {
+                self.driver().through("random.Source");
+                self.random_between(args.int(1), args.int(2), module, span)
+            }
+            C::RandomFloat => {
+                self.driver().through("random.Source");
+                plain(self.random_unit())
+            }
             C::SecretsSource
             | C::SecretToken { .. }
             | C::SecretBytes { .. }
@@ -251,8 +374,12 @@ impl dyn Host + '_ {
             | C::SecretEqual
             | C::SecretExpose
             | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
-            C::IoConsole => plain(structure(CONSOLE, Vec::new())),
+            C::IoConsole => {
+                self.minted_from_root("io.Console", "io", None, "io.console");
+                plain(structure(CONSOLE, Vec::new()))
+            }
             C::IoPrint => {
+                self.driver().through("io.Console");
                 let line = format!("{}\n", args.text(1));
                 self.driver().stdout(&line).map_err(|error| {
                     self.panic_at(module, span, format!("stdout failed: {error}"))
@@ -260,13 +387,14 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             C::IoEprint => {
+                self.driver().through("io.Console");
                 let text = args.text(1);
                 self.driver().stderr(text).map_err(|error| {
                     self.panic_at(module, span, format!("stderr failed: {error}"))
                 })?;
                 plain(Value::unit())
             }
-            C::IoReadLine => match self.driver().read_line() {
+            C::IoReadLine => match self.read_through_console() {
                 Ok(None) => plain(self.none_value()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
@@ -285,11 +413,25 @@ impl dyn Host + '_ {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
             C::Delegate => {
-                self.driver().delegated();
+                self.language_checked(EventKind::Delegated, &args[0], "delegate");
                 plain(structure(DELEGATED, vec![args.swap_remove(0)]))
             }
-            C::Receive => plain(field(&args[0], 0).clone()),
+            C::Receive => {
+                let received = field(&args[0], 0).clone();
+                self.language_checked(EventKind::Received, &received, "receive");
+                plain(received)
+            }
             C::Revocable => {
+                let name = capability_name(&args[0]);
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: capability_effect(&args[0]),
+                    capability: name,
+                    from: Some(name),
+                    target: None,
+                    operation: "revocable".to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                });
                 let id = self.capability_state().issue();
                 let Value::Struct { id: kind, fields } = &args[0] else {
                     unreachable!("a checked directory argument")
@@ -321,19 +463,26 @@ impl dyn Host + '_ {
     fn enforcer(enforcer: Enforcer) -> Value {
         Value::Enum {
             id: ENFORCER,
-            variant: match enforcer {
-                Enforcer::HostEnforcement => 1,
-                Enforcer::Unsupported => 4,
-            },
+            variant: enforcer.variant(),
             payload: Heap::new(Vec::new()),
         }
     }
 
-    fn denied(&self, denial: Denial) -> Value {
-        self.denial_value(self.world().fs_error, 3, denial)
+    fn denied(&mut self, denial: Denial) -> Value {
+        let error = self.world().fs_error;
+        self.denial_value(error, 3, denial)
     }
 
-    pub(super) fn denial_value(&self, error: EnumId, variant: u32, denial: Denial) -> Value {
+    pub(super) fn denial_value(&mut self, error: EnumId, variant: u32, denial: Denial) -> Value {
+        self.audit(CapabilityEvent {
+            kind: EventKind::Denied,
+            effect: denial.required.clone(),
+            capability: denial.capability,
+            from: None,
+            target: None,
+            operation: denial.operation.clone(),
+            enforcer: denial.enforcer,
+        });
         let denial = structure(
             DENIAL,
             vec![
@@ -361,6 +510,7 @@ impl dyn Host + '_ {
             (rights_text(needs & !rights), rights_text(rights))
         };
         Err(self.denied(Denial {
+            capability: capability_name(held),
             operation: operation.to_string(),
             required,
             granted,
@@ -368,20 +518,21 @@ impl dyn Host + '_ {
         }))
     }
 
-    fn beneath(&self, operation: &str, path: &str, held: Held) -> Result<(), Value> {
+    fn beneath(&mut self, operation: &str, path: &str, held: Held) -> Result<(), Value> {
         if files::lexically_beneath(path) {
             return Ok(());
         }
         Err(self.denied(held.outside(operation, path, Enforcer::HostEnforcement)))
     }
 
-    fn failed(&self, operation: &str, path: &str, held: Held, failure: FsFailure) -> Value {
+    fn failed(&mut self, operation: &str, path: &str, held: Held, failure: FsFailure) -> Value {
         match failure {
             FsFailure::Io(error) => self.err_value(self.fs_error(&error, path)),
             FsFailure::Escape(_) => {
                 self.denied(held.outside(operation, path, Enforcer::HostEnforcement))
             }
             FsFailure::Unsupported(what) => self.denied(Denial {
+                capability: held.capability,
                 operation: format!("{operation} {path:?}"),
                 required: rights_text(held.needs),
                 granted: format!("nothing on this host: {what}"),
@@ -410,6 +561,7 @@ impl dyn Host + '_ {
             let held_rights = Held {
                 needs: wanted,
                 rights: int(field(held, 1)),
+                capability: "fs.Dir",
             };
             if let Err(denial) = self.beneath(operation, &path, held_rights) {
                 return denial;
@@ -430,6 +582,7 @@ impl dyn Host + '_ {
                     .filter(|effect| granted.contains(effect))
                     .collect::<Vec<_>>();
                 return self.denied(Denial {
+                    capability: "fs.Dir",
                     operation: operation.to_string(),
                     required: effect.to_string(),
                     granted: if held.is_empty() {
@@ -462,6 +615,7 @@ impl dyn Host + '_ {
                 let reads = bound("fs.read");
                 if !bounds.is_empty() && !reads.is_empty() && bounds != reads {
                     return self.denied(Denial {
+                        capability: "fs.Dir",
                         operation: operation.to_string(),
                         required: "fs.read and fs.write within one directory".to_string(),
                         granted: format!("fs.read within {reads:?}, fs.write within {bounds:?}"),
@@ -474,6 +628,7 @@ impl dyn Host + '_ {
             }
             (None, bounds, rights, Value::List(WzList::new(Vec::new())))
         };
+        let from = if parent.is_some() { "fs.Dir" } else { "Caps" };
         let request = FsRequest::OpenDir {
             parent,
             path: path.clone(),
@@ -481,6 +636,15 @@ impl dyn Host + '_ {
         };
         match self.driver().fs(request) {
             Ok(FsReply::Handle(handle)) => {
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: rights_text(rights),
+                    capability: "fs.Dir",
+                    from: Some(from),
+                    target: Some(path.clone()),
+                    operation: operation.to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                });
                 let released = Rc::clone(&self.capability_state().released);
                 self.ok_value(structure(
                     DIR,
@@ -498,6 +662,7 @@ impl dyn Host + '_ {
                 Held {
                     needs: wanted,
                     rights,
+                    capability: "fs.Dir",
                 },
                 failure,
             ),
@@ -533,6 +698,7 @@ impl dyn Host + '_ {
         let held_rights = Held {
             needs,
             rights: int(field(held, 1)),
+            capability: "fs.Dir",
         };
         let path = args.text(1).to_string();
         let mut paths = vec![path.as_str()];
@@ -687,6 +853,7 @@ impl dyn Host + '_ {
                 Held {
                     needs,
                     rights: int(field(held, 1)),
+                    capability: "fs.File",
                 },
                 failure,
             ),

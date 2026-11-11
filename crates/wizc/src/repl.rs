@@ -7,7 +7,9 @@ use std::io::Write;
 
 use crate::RootDatabase;
 use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
-use crate::authority::{Allowance, AllowanceError, Withheld};
+use crate::authority::{
+    Allowance, AllowanceError, AuditDriver, AuditLog, AuditReport, Launch, Withheld,
+};
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
@@ -42,6 +44,7 @@ pub struct Repl {
     allowance: Allowance,
     profile: ExecutionProfile,
     last_failure: Option<Panic>,
+    audit: Option<AuditLog>,
 }
 
 impl Repl {
@@ -61,7 +64,27 @@ impl Repl {
             allowance: Allowance::default(),
             profile,
             last_failure: None,
+            audit: None,
         }
+    }
+
+    /// Records every admission of the session, for `audit_report` at its end.
+    #[must_use]
+    pub fn audited(mut self) -> Self {
+        self.audit = Some(AuditLog::new(self.allowance.mode(), &[]));
+        self
+    }
+
+    /// The session's report: its events so far beside the manifest of the program it has built.
+    pub fn audit_report(&mut self) -> Result<Option<AuditReport>, CompilerError> {
+        if self.audit.is_none() {
+            return Ok(None);
+        }
+        let source = self.source()?;
+        let module = crate::project::analyze_source("main", "main.wzi", source)?;
+        let session = crate::api::Session::from_modules(vec![module], 0)?;
+        let manifest = crate::authority::manifest(&session)?;
+        Ok(self.audit.take().map(|log| log.report(manifest)))
     }
 
     /// A session that may do only what `--allow` granted; the empty session knows every effect.
@@ -341,7 +364,17 @@ impl Repl {
         };
 
         let transcript = Transcript::default();
-        let outcome = match self.resume_session(&program, &checked, main, from, &transcript) {
+        let mut audit = self.audit.take();
+        if let Some(log) = audit.as_mut() {
+            log.learn(&units);
+            if let Ok(launch) = Launch::authorize(&checked, &self.allowance) {
+                log.minted(&launch, checked.entry);
+            }
+        }
+        let resumed =
+            self.resume_session(&program, &checked, main, from, &transcript, audit.as_mut());
+        self.audit = audit;
+        let outcome = match resumed {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.statements.truncate(kept_statements);
@@ -526,6 +559,7 @@ impl Repl {
         main: FnId,
         from: usize,
         transcript: &Transcript,
+        audit: Option<&mut AuditLog>,
     ) -> Result<Result<MainState, Box<Panic>>, ExecutionError> {
         let (mut stdout, mut stderr) = (transcript, transcript);
         let mut driver = crate::runtime::ProductionDriver::new(
@@ -535,7 +569,15 @@ impl Repl {
             &mut stderr,
         );
         // Hydration gives the entry its own runtime cells: a failed one leaves the session as it was.
-        let outcome = match vm::Vm::new_with_profile(program, checked, &mut driver, self.profile) {
+        let mut audited;
+        let observed: &mut dyn crate::runtime::RuntimeDriver = match audit {
+            Some(log) => {
+                audited = AuditDriver::new(&mut driver, log);
+                &mut audited
+            }
+            None => &mut driver,
+        };
+        let outcome = match vm::Vm::new_with_profile(program, checked, observed, self.profile) {
             Ok(mut machine) => Ok(machine.resume_main(main, from, &self.state)),
             Err(error) => Err(error),
         };
@@ -959,7 +1001,7 @@ pub fn incomplete(text: &str) -> Result<bool, CompilerError> {
 }
 
 pub fn run(
-    mut repl: Repl,
+    repl: &mut Repl,
     input: &mut dyn std::io::BufRead,
     output: &mut dyn Write,
 ) -> std::io::Result<()> {

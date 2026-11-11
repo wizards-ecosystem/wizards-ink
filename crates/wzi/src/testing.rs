@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use wizc::authority::AuditLog;
 use wizc::check::Checked;
 use wizc::execution::ExecutionProfile;
 use wizc::interp;
@@ -11,8 +12,8 @@ use wizc::vm::fault_matrix::{
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
 
 use super::{
-    Analyzed, ExecutionArgs, Failure, Format, allowance_error, analyze, exit_code, fail, plural,
-    rendered_diagnostics, units,
+    Analyzed, ExecutionArgs, Failure, Format, allowance_error, analyze, analyze_with_manifest,
+    audit, exit_code, fail, plural, rendered_diagnostics, units,
 };
 
 #[derive(clap::Args)]
@@ -30,6 +31,9 @@ pub(super) struct TestRun {
     /// Grant nothing at all
     #[arg(long)]
     deny_all: bool,
+    /// Write a run report of the authority the tests used to this new file, aggregated per test block
+    #[arg(long, conflicts_with = "fault_matrix")]
+    audit: Option<PathBuf>,
     /// Run only the tests whose name contains this
     #[arg(long)]
     filter: Option<String>,
@@ -83,9 +87,17 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let profile = run.execution.profile()?;
     let filter = run.filter.as_deref();
     let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
-    let analyzed = match analyze(run.file.as_deref(), Format::of(run.json)) {
-        Ok(analyzed) => analyzed,
-        Err(code) => return Ok(code),
+    let format = Format::of(run.json);
+    let (analyzed, manifest) = if run.audit.is_some() {
+        match analyze_with_manifest(run.file.as_deref(), format) {
+            Ok((analyzed, manifest)) => (analyzed, Some(manifest)),
+            Err(code) => return Ok(code),
+        }
+    } else {
+        match analyze(run.file.as_deref(), format) {
+            Ok(analyzed) => (analyzed, None),
+            Err(code) => return Ok(code),
+        }
     };
     if report_refusing_diagnostics(&analyzed, run.json)? {
         return Ok(ExitCode::FAILURE);
@@ -111,6 +123,10 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     if !run.json {
         println!("running {running} test{}", plural(running));
     }
+    let mut log = run
+        .audit
+        .as_ref()
+        .map(|_| AuditLog::new(allowance.mode(), &units));
     let observations = if run.coverage || run.fault_matrix {
         let matrix = run.fault_matrix.then_some((&world, matrix_options));
         let observed = wizc::vm::run_tests_observed_launched(
@@ -121,6 +137,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
             profile,
             matrix,
             &allowance,
+            log.as_mut(),
         )
         .map_err(execution_preparation)?;
         Some(observed)
@@ -136,6 +153,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
             filter,
             profile,
             &allowance,
+            log.as_mut(),
         )
         .map_err(|error| execution_preparation(error.to_string()))?,
     };
@@ -153,6 +171,9 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         if let Some(observed) = &observations {
             print_observations(observed, &analyzed.checked, &units, seed);
         }
+    }
+    if let (Some(path), Some(log), Some(manifest)) = (&run.audit, log, manifest) {
+        audit::write(path, &log.report(manifest))?;
     }
     Ok(exit_code(outcome.failed() == 0 && complete))
 }
