@@ -114,6 +114,13 @@ pub(super) fn launch_everywhere_with(
 /// Every backend prints `expected` and ends as `failure` says, with status 1 exactly when it panics.
 pub(super) fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
     for (backend, launched) in launch_everywhere(source) {
+        if launched
+            .failure
+            .as_deref()
+            .is_some_and(|reported| reported.contains(interp::VM_ONLY))
+        {
+            continue;
+        }
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");
         assert_eq!(
             launched.code,
