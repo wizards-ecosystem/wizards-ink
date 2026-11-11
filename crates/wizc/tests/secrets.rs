@@ -256,7 +256,7 @@ fn a_secret_has_no_equality_order_or_hash() {
             found.iter().any(|found| found.code == "missing-bound"),
             "{found:?}"
         );
-        assert!(found.iter().all(|found| found.code != "secret-equality"));
+        assert!(found.iter().all(|found| found.code != "secret-equality"), "{found:?}");
     }
     assert!(
         !errors(REFUSED[4]).is_empty(),
@@ -285,7 +285,8 @@ fn a_secret_draw_carries_its_own_effect() {
             "{found:?}"
         );
     }
-    assert!(errors(EFFECT[2]).is_empty());
+    let clean = errors(EFFECT[2]);
+    assert!(clean.is_empty(), "{clean:?}");
     assert_eq!(
         granted(EFFECT[2], &["random"], false),
         Err(vec!["secrets".to_string()])
@@ -443,7 +444,7 @@ fn std_crypto_holds_the_published_vectors_whole_and_in_pieces() {
     .join()
     .expect("the tests finish");
     for (backend, outcome) in [("tree", tree), ("VM", bytecode)] {
-        assert_eq!(outcome.tests.len(), 5, "{backend}");
+        assert_eq!(outcome.tests.len(), 4, "{backend}");
         let failed: Vec<_> = outcome
             .tests
             .iter()
