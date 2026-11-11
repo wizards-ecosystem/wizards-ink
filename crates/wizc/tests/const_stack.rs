@@ -263,7 +263,13 @@ fn on_small_stack(name: &str, exercise: fn()) {
     }
 
     let output = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", name, "--include-ignored", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            name,
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "1")
         .output()
         .expect("constant stack subprocess");

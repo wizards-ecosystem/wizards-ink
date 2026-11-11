@@ -589,10 +589,7 @@ fn temporary_checked_retirement_is_exact_and_one_under() {
         }
     );
 
-    for (work, storage) in [
-        (work - 1, storage),
-        (work, storage - 1),
-    ] {
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let checked = published_with_execution(&construction, &module);
         let identity = Arc::downgrade(checked.execution_identity());

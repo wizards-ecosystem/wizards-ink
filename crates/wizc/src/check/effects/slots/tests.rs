@@ -187,7 +187,9 @@ fn resource_refusals_leave_slot_entries_unchanged() {
 
     let added = additional_param();
     let measured = CompilerControl::new(CompilerProfile::default());
-    slots_with(KEY, &found).absorb_in(&measured, KEY, &added).unwrap();
+    slots_with(KEY, &found)
+        .absorb_in(&measured, KEY, &added)
+        .unwrap();
     let CompilerUsage { work, storage, .. } = measured.usage();
     for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
         let mut slots = slots_with(KEY, &found);
