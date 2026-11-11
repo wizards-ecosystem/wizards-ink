@@ -10,7 +10,7 @@ pub const STD_EFFECTS: &[&str] = &[
 ];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 9;
+pub const STD_MODULES: usize = 10;
 
 /// The compiler-owned enums, which lead `World::enums`.
 pub const PRELUDE_ENUMS: usize = 11;
