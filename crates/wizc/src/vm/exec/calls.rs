@@ -108,13 +108,13 @@ impl Vm<'_> {
                 let kind = self.checked.world.builtin(id).kind;
                 let retain = self.retained_call_args(frame, callee, start, count, writebacks);
                 let mut args = self.collect(base, start, count, scheduling(kind));
+                let target = DeliveryTarget {
+                    frame,
+                    base,
+                    dst,
+                    site,
+                };
                 if let Some(wait) = wait_kind(kind) {
-                    let target = DeliveryTarget {
-                        frame,
-                        base,
-                        dst,
-                        site,
-                    };
                     return self.host_call(
                         wait,
                         &mut args,
@@ -126,12 +126,6 @@ impl Vm<'_> {
                     );
                 }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
-                    let target = DeliveryTarget {
-                        frame,
-                        base,
-                        dst,
-                        site,
-                    };
                     return self.finish_concurrency(outcome, args, target, start, count);
                 }
                 let called = self.run_builtin(kind, args, retain.as_slice(), site);

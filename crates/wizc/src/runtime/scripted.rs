@@ -12,7 +12,7 @@ const TOKEN: &str = "sim";
 const FIRST_PID: i64 = 1000;
 
 /// One child the world scripts: what it writes, how it ends, and how long each of its completions takes.
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ScriptedProcess {
     pub exe: String,
@@ -22,20 +22,6 @@ pub struct ScriptedProcess {
     pub signal: Option<i64>,
     pub pid: i64,
     pub delay_ms: u64,
-}
-
-impl Default for ScriptedProcess {
-    fn default() -> Self {
-        Self {
-            exe: String::new(),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-            code: 0,
-            signal: None,
-            pid: 0,
-            delay_ms: 0,
-        }
-    }
 }
 
 impl ScriptedProcess {
@@ -253,6 +239,7 @@ impl SimulationDriver {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per process request")]
     pub(super) fn sim_process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => {
