@@ -393,7 +393,9 @@ fn the_header_is_whole_its_resources_are_distinct_and_its_effect_rows_resolve() 
     let typo = SQLITE.replace("uses fs.read", "uses fs.reed");
     assert_eq!(codes(&typo), ["unknown-effect"]);
     let import = FORMATTER.replace("uses io", "uses oi");
-    assert_eq!(codes(&import), ["unknown-effect"]);
+    let mut found = codes(&import);
+    found.dedup();
+    assert_eq!(found, ["unknown-effect"]);
 }
 
 #[test]

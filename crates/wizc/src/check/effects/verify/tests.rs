@@ -891,7 +891,16 @@ fn option_consumption_precedes_diagnostic_publication() {
     for exercised in [&[][..], &["io"][..]] {
         let (world, analysis, mut tables, storage) = clause_fixture(exercised);
         let success = FaultBudget::new();
-        clauses(&success, &world, &analysis, &mut tables, &storage, false).unwrap();
+        clauses(
+            &success,
+            &world,
+            &[],
+            &analysis,
+            &mut tables,
+            &storage,
+            false,
+        )
+        .unwrap();
         let polls = success.polls.get();
         assert_eq!(
             tables[0].diagnostics.len(),
@@ -914,7 +923,15 @@ fn option_consumption_precedes_diagnostic_publication() {
             let budget = FaultBudget::new();
             budget.stop_at_poll(consumer_poll, stop);
             assert_stopped_call(&budget, stop, || {
-                clauses(&budget, &world, &analysis, &mut tables, &storage, false)
+                clauses(
+                    &budget,
+                    &world,
+                    &[],
+                    &analysis,
+                    &mut tables,
+                    &storage,
+                    false,
+                )
             });
             assert!(tables[0].diagnostics.is_empty());
             assert_eq!(storage[0].diagnostic_capacity(), 0);

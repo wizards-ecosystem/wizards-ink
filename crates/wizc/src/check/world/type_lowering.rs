@@ -817,6 +817,13 @@ impl World {
             names: self,
             params: scope.generics,
         };
+        let bound_to_task = wanted == Trait::Transfer
+            && matches!(arg, Ty::Struct(id, _) if self.struct_info(*id).task_bound);
+        let reason = if bound_to_task {
+            ": a component's instance or resource stays on the task that created it (ADR-0196)"
+        } else {
+            ""
+        };
         with_display_in(arg, &named, budget, |shown| {
             retire::diagnostic(
                 budget,
@@ -824,7 +831,7 @@ impl World {
                 "missing-bound",
                 span,
                 format_args!(
-                    "`{shown}` must {} here: `{owner}` needs it, but it does not",
+                    "`{shown}` must {} here: `{owner}` needs it, but it does not{reason}",
                     wanted.requirement()
                 ),
             )

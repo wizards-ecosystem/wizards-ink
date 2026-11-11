@@ -387,6 +387,9 @@ regenerated and reviewed.
 | `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
+| `prelude` | `component_call` | `fn component_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
+| `prelude` | `component_close` | `fn component_close<resource T>(T) -> ()` | primitive | none | state, nonportable |
+| `prelude` | `component_instantiate` | `fn component_instantiate<resource T>(T) -> Int` | primitive | none | state, nonportable |
 | `prelude` | `concat` | `fn concat(Bytes, Bytes) -> Bytes` | primitive | none | none |
 | `prelude` | `concat` | `fn concat<resource T>(List<T>, List<T>) -> List<T>` | primitive | none | none |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none |

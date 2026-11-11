@@ -623,7 +623,7 @@ value to that declaration.
 | --- | --- |
 | `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
 | `wzi build --wasm` | Core WebAssembly module whose imports are exactly the `TargetDriver` requests ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Format decided, not built: there is no code generator before G-109 and no Bedrock revision is bound (2026-11-09). |
-| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
 | `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
 | `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)). The capability diff it will show is planned, not built. |
