@@ -1330,6 +1330,38 @@ fn a_sarif_uri_encodes_every_reserved_character() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn a_restricted_launch_that_grants_process_warns_before_main() {
+    let root = project("unconfined-child");
+    let main = root.join("src/main.wzi");
+    std::fs::write(
+        &main,
+        "import std.process
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let cmd = process.Command(exe: \"x\", argv: [], cwd: \".\", env: [], stdin: process.Stdio.Null, stdout: process.Stdio.Null, stderr: process.Stdio.Null)
+    let _ = process.spawn(runner, cmd)
+    print(\"ran\")
+}
+",
+    )
+    .expect("write");
+    let restricted = wzi(&root, &["run", "--allow", "io", "--allow", "process"]);
+    assert!(
+        restricted.status.success(),
+        "{}",
+        combined_output(&restricted)
+    );
+    let stderr = String::from_utf8_lossy(&restricted.stderr);
+    assert!(stderr.starts_with("warning[unconfined-child]"), "{stderr}");
+    assert!(String::from_utf8_lossy(&restricted.stdout).contains("ran"));
+    let open = wzi(&root, &["run"]);
+    assert!(open.status.success(), "{}", combined_output(&open));
+    assert!(!combined_output(&open).contains("unconfined-child"));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 /// Tested on the binary because the failure that matters is a flag parsed and not applied.
 #[test]
 fn a_program_cannot_do_what_it_was_not_allowed() {

@@ -42,7 +42,12 @@ pub(super) fn run(
         Err(error) => return fail(Format::Human, error),
     }
     let launch = match permitted(&analyzed, allow, deny_all) {
-        Ok(launch) => launch,
+        Ok((launch, restricted)) => {
+            if restricted && launch.grants("process") {
+                eprintln!("{UNCONFINED_CHILD}");
+            }
+            launch
+        }
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::FAILURE;
@@ -151,15 +156,21 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
 }
 
 /// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]).
-fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
+fn permitted(
+    analyzed: &Analyzed,
+    allow: &[String],
+    deny_all: bool,
+) -> Result<(Launch, bool), String> {
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
         .map_err(|error| allowance_error(&error))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
-        Ok(launch) => Ok(launch),
+        Ok(launch) => Ok((launch, allowance.is_restricted())),
         Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
     }
 }
+
+const UNCONFINED_CHILD: &str = "warning[unconfined-child]: this launch grants `process`, and a child process runs with this host's authority; none of the other grants confine it";
 
 fn report_outcome(
     analyzed: &Analyzed,

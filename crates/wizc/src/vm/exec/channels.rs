@@ -55,8 +55,9 @@ impl Vm<'_> {
         match self.task_mut(self.current).resume.take() {
             Some(TaskResume::ChannelSent(_)) => owned.clear(),
             Some(TaskResume::ChannelReceived(_, Some(value))) => owned.push(value),
-            Some(TaskResume::ChannelReceived(_, None)) | None => {}
+            Some(TaskResume::ChannelReceived(_, None) | TaskResume::Host(_)) | None => {}
         }
+        self.task_mut(self.current).pending_op = None;
         self.finish_delivery(target, owned, None, Some(panic), CallOwnership::Synthetic)
     }
 

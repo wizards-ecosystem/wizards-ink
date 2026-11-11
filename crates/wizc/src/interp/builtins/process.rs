@@ -1,0 +1,403 @@
+use std::io;
+
+use crate::check::types::ModuleId;
+use crate::check::world::{
+    Builtin, CHILD, CapOp, IDENTITY, LIVENESS, PIPE, PROCESS_ERROR, RUNNER, STATUS,
+};
+use crate::interp::Panic;
+use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::runtime::host::{
+    ExitStatus, HostOp, Identity, Liveness, ProcReply, ProcRequest, Reply, SpawnSpec, Stdio,
+};
+use crate::span::Span;
+
+use super::capabilities::{Denial, Enforcer, field, int, items, structure, text};
+use super::{BuiltinArgs, BuiltinFailure, BuiltinSuccess, Host, Outcome, RawOutcome};
+
+const DENIED: u32 = 4;
+
+/// A builtin that parks its task on a host operation instead of returning at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaitKind {
+    Sleep { at: usize },
+    Read,
+    Write,
+    Wait,
+}
+
+pub fn wait_kind(kind: Builtin) -> Option<WaitKind> {
+    match kind {
+        Builtin::TimeSleepMs => Some(WaitKind::Sleep { at: 0 }),
+        Builtin::Cap(CapOp::TimeSleep) => Some(WaitKind::Sleep { at: 1 }),
+        Builtin::Cap(CapOp::ProcRead) => Some(WaitKind::Read),
+        Builtin::Cap(CapOp::ProcWrite) => Some(WaitKind::Write),
+        Builtin::Cap(CapOp::ProcWait) => Some(WaitKind::Wait),
+        _ => None,
+    }
+}
+
+/// What a parking call does first: submit an operation, or finish with a result the host need not produce.
+#[derive(Debug)]
+pub enum Prepared {
+    Submit(HostOp),
+    Done(io::Result<Reply>),
+}
+
+fn stdio(value: &Value) -> Stdio {
+    let Value::Enum { variant, .. } = value else {
+        unreachable!("a checked process.Stdio")
+    };
+    match variant {
+        0 => Stdio::Inherit,
+        1 => Stdio::Piped,
+        _ => Stdio::Null,
+    }
+}
+
+fn status(exit: ExitStatus) -> Value {
+    let (variant, code) = match exit {
+        ExitStatus::Exited(code) => (0, code),
+        ExitStatus::Signaled(signal) => (1, signal),
+    };
+    Value::Enum {
+        id: STATUS,
+        variant,
+        payload: Heap::new(vec![Value::Int(code)]),
+    }
+}
+
+fn pipe(handle: i64) -> Value {
+    structure(PIPE, vec![Value::Int(handle)])
+}
+
+impl dyn Host + '_ {
+    fn process_error(&self, error: &io::Error, what: &str) -> Value {
+        let (variant, detail) = match error.kind() {
+            io::ErrorKind::NotFound => (0, what.to_string()),
+            io::ErrorKind::PermissionDenied => (1, what.to_string()),
+            _ => (2, format!("{what}: {error}")),
+        };
+        self.err_value(Value::Enum {
+            id: PROCESS_ERROR,
+            variant,
+            payload: Heap::new(vec![Value::str(detail)]),
+        })
+    }
+
+    fn close_handle(&mut self, handle: i64) {
+        if handle != 0 {
+            let _ = self.driver().process(ProcRequest::Close {
+                handle: handle as u64,
+            });
+        }
+    }
+
+    pub(super) fn process_builtin(
+        &mut self,
+        op: CapOp,
+        args: &mut BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        use CapOp as C;
+        let plain = |value: Value| Ok((value, None));
+        match op {
+            C::ProcRunner => plain(Self::runner(args)),
+            C::ProcSpawn => plain(self.spawn(args)),
+            C::ProcTakeStdin | C::ProcTakeStdout | C::ProcTakeStderr => {
+                let at = match op {
+                    C::ProcTakeStdin => 1,
+                    C::ProcTakeStdout => 2,
+                    _ => 3,
+                };
+                let Value::Struct { id, fields } = &args[0] else {
+                    unreachable!("a checked process.Child")
+                };
+                let handle = int(&fields[at]);
+                if handle == 0 {
+                    return Ok((self.none_value(), Some(args.swap_remove(0))));
+                }
+                let mut kept = fields.iter().cloned().collect::<Vec<_>>();
+                kept[at] = Value::Int(0);
+                let child = structure(*id, kept);
+                args.swap_remove(0);
+                Ok((self.some_value(pipe(handle)), Some(child)))
+            }
+            C::ProcIdentity => {
+                let child = int(field(&args[0], 0)) as u64;
+                match self.driver().process(ProcRequest::Identity { child }) {
+                    Ok(ProcReply::Identity(id)) => plain(structure(
+                        IDENTITY,
+                        vec![
+                            Value::Int(id.pid),
+                            Value::Int(id.start),
+                            Value::str(id.token),
+                        ],
+                    )),
+                    Ok(_) => unreachable!("an identity request answers an identity"),
+                    Err(error) => Err(self.panic_at(
+                        module,
+                        span,
+                        format!("process identity failed: {error}"),
+                    )),
+                }
+            }
+            C::ProcLiveness | C::ProcTerminate => {
+                let id = Identity {
+                    pid: int(field(&args[1], 0)),
+                    start: int(field(&args[1], 1)),
+                    token: text(field(&args[1], 2)).to_string(),
+                };
+                if matches!(op, C::ProcLiveness) {
+                    let liveness = match self.driver().process(ProcRequest::Liveness { id }) {
+                        Ok(ProcReply::Liveness(found)) => found,
+                        Ok(_) => unreachable!("a liveness request answers a liveness"),
+                        Err(error) => {
+                            return Err(self.panic_at(
+                                module,
+                                span,
+                                format!("process liveness failed: {error}"),
+                            ));
+                        }
+                    };
+                    plain(Value::Enum {
+                        id: LIVENESS,
+                        variant: match liveness {
+                            Liveness::Live => 0,
+                            Liveness::Gone => 1,
+                            Liveness::Mismatched => 2,
+                            Liveness::Unavailable => 3,
+                        },
+                        payload: Heap::new(Vec::new()),
+                    })
+                } else {
+                    plain(match self.driver().process(ProcRequest::Terminate { id }) {
+                        Ok(_) => self.ok_value(Value::unit()),
+                        Err(error) => self.process_error(&error, "terminate"),
+                    })
+                }
+            }
+            C::PipeRelease => {
+                self.close_handle(int(field(&args[0], 0)));
+                plain(Value::unit())
+            }
+            C::ChildRelease => {
+                let Value::Struct { fields, .. } = &args[0] else {
+                    unreachable!("a checked process.Child")
+                };
+                let handles: Vec<i64> = fields.iter().map(int).collect();
+                for handle in handles {
+                    self.close_handle(handle);
+                }
+                plain(Value::unit())
+            }
+            _ => unreachable!("a process operation"),
+        }
+    }
+
+    fn runner(args: &BuiltinArgs) -> Value {
+        let granted = items(field(&args[0], 0))
+            .iter()
+            .any(|e| text(e) == "process");
+        let exes: Vec<Value> = items(field(&args[0], 1))
+            .iter()
+            .filter_map(|entry| {
+                let Value::Tuple(pair) = entry else {
+                    return None;
+                };
+                (text(&pair[0]) == "process").then(|| Value::str(text(&pair[1])))
+            })
+            .collect();
+        let restricted = !granted || !exes.is_empty();
+        structure(
+            RUNNER,
+            vec![Value::List(WzList::new(exes)), Value::Bool(restricted)],
+        )
+    }
+
+    fn spawn(&mut self, args: &BuiltinArgs) -> Value {
+        let runner = &args[0];
+        let command = &args[1];
+        let exe = text(field(command, 0)).to_string();
+        let Value::Bool(restricted) = field(runner, 1) else {
+            unreachable!("a checked process.Runner")
+        };
+        let exes: Vec<&str> = items(field(runner, 0)).iter().map(text).collect();
+        if *restricted && !exes.contains(&exe.as_str()) {
+            let held = exes
+                .iter()
+                .map(|exe| format!("process:{exe}"))
+                .collect::<Vec<_>>();
+            return self.denial_value(
+                PROCESS_ERROR,
+                DENIED,
+                Denial {
+                    operation: format!("process.spawn {exe:?}"),
+                    required: format!("process:{exe}"),
+                    granted: if held.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        held.join(", ")
+                    },
+                    enforcer: Enforcer::HostEnforcement,
+                },
+            );
+        }
+        let pairs = |value: &Value| -> Vec<(String, String)> {
+            items(value)
+                .iter()
+                .map(|entry| {
+                    let Value::Tuple(pair) = entry else {
+                        unreachable!("a checked (String, String)")
+                    };
+                    (text(&pair[0]).to_string(), text(&pair[1]).to_string())
+                })
+                .collect()
+        };
+        let spec = SpawnSpec {
+            exe: exe.clone(),
+            argv: items(field(command, 1))
+                .iter()
+                .map(|a| text(a).to_string())
+                .collect(),
+            cwd: text(field(command, 2)).to_string(),
+            env: pairs(field(command, 3)),
+            stdin: stdio(field(command, 4)),
+            stdout: stdio(field(command, 5)),
+            stderr: stdio(field(command, 6)),
+        };
+        match self.driver().process(ProcRequest::Spawn(spec)) {
+            Ok(ProcReply::Spawned(spawned)) => {
+                let handle =
+                    |found: Option<u64>| Value::Int(found.map_or(0, |handle| handle as i64));
+                self.ok_value(structure(
+                    CHILD,
+                    vec![
+                        Value::Int(spawned.child as i64),
+                        handle(spawned.stdin),
+                        handle(spawned.stdout),
+                        handle(spawned.stderr),
+                    ],
+                ))
+            }
+            Ok(_) => unreachable!("a spawn request answers a spawn"),
+            Err(error) => self.process_error(&error, &exe),
+        }
+    }
+
+    /// Checks a parking call's arguments and chooses its first step; the caller submits and parks.
+    pub fn begin_wait(
+        &mut self,
+        kind: WaitKind,
+        args: &[Value],
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Prepared, Box<Panic>> {
+        Ok(match kind {
+            WaitKind::Sleep { at } => {
+                let Value::Int(ms) = args[at] else {
+                    unreachable!("a checked Int duration")
+                };
+                if ms < 0 {
+                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
+                }
+                Prepared::Submit(HostOp::Sleep { ms: ms as u64 })
+            }
+            WaitKind::Read => {
+                let Value::Int(max) = args[1] else {
+                    unreachable!("a checked Int length")
+                };
+                if max < 1 {
+                    return Err(self.panic_at(module, span, "process.read needs max >= 1"));
+                }
+                Prepared::Submit(HostOp::Read {
+                    pipe: int(field(&args[0], 0)) as u64,
+                    max: max as u64,
+                })
+            }
+            WaitKind::Write => {
+                let Value::Bytes(bytes) = &args[1] else {
+                    unreachable!("a checked Bytes argument")
+                };
+                if bytes.as_slice().is_empty() {
+                    return Ok(Prepared::Done(Ok(Reply::Count(0))));
+                }
+                Prepared::Submit(HostOp::Write {
+                    pipe: int(field(&args[0], 0)) as u64,
+                    bytes: bytes.as_slice().to_vec(),
+                })
+            }
+            WaitKind::Wait => Prepared::Submit(HostOp::Wait {
+                child: int(field(&args[0], 0)) as u64,
+            }),
+        })
+    }
+
+    /// Turns a parking call's result into the builtin's outcome, as `builtin` does for one that never parked.
+    pub fn end_wait(
+        &mut self,
+        kind: WaitKind,
+        args: Vec<Value>,
+        retain: &[bool],
+        result: io::Result<Reply>,
+        module: ModuleId,
+        span: Span,
+    ) -> Outcome {
+        self.driver()
+            .observation_site(Some(crate::runtime::observations::SourceSite {
+                module: module.0,
+                span,
+                body: None,
+                pc: None,
+            }));
+        let mut owned = BuiltinArgs::new(args, retain);
+        let outcome = match self.waited(kind, &mut owned, result, module, span) {
+            Ok((value, writeback)) => Ok(BuiltinSuccess {
+                value,
+                writeback,
+                owned: owned.retained(retain),
+            }),
+            Err(panic) => Err(BuiltinFailure {
+                panic,
+                owned: owned.retained(retain),
+            }),
+        };
+        self.driver().observation_site(None);
+        outcome
+    }
+
+    fn waited(
+        &mut self,
+        kind: WaitKind,
+        args: &mut BuiltinArgs,
+        result: io::Result<Reply>,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        Ok(match (kind, result) {
+            (WaitKind::Sleep { .. }, Ok(_)) => (Value::unit(), None),
+            (WaitKind::Sleep { .. }, Err(error)) => {
+                return Err(self.panic_at(module, span, format!("sleep failed: {error}")));
+            }
+            (WaitKind::Read, Ok(Reply::Bytes(bytes))) => (
+                self.ok_value(Value::Bytes(WzBytes::new(bytes))),
+                Some(args.swap_remove(0)),
+            ),
+            (WaitKind::Read, Err(error)) => (
+                self.process_error(&error, "read"),
+                Some(args.swap_remove(0)),
+            ),
+            (WaitKind::Write, Ok(Reply::Count(count))) => (
+                self.ok_value(Value::Int(count as i64)),
+                Some(args.swap_remove(0)),
+            ),
+            (WaitKind::Write, Err(error)) => (
+                self.process_error(&error, "write"),
+                Some(args.swap_remove(0)),
+            ),
+            (WaitKind::Wait, Ok(Reply::Exit(exit))) => (self.ok_value(status(exit)), None),
+            (WaitKind::Wait, Err(error)) => (self.process_error(&error, "wait"), None),
+            (kind, Ok(reply)) => unreachable!("{kind:?} cannot complete with {reply:?}"),
+        })
+    }
+}

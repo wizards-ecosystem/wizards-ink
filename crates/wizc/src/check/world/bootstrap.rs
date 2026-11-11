@@ -50,7 +50,10 @@ use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
-use super::{CLOCK, CONSOLE, CapOp, DIR, FILE, METADATA, SECRETS_SOURCE, SOURCE, VARS};
+use super::{
+    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, IDENTITY, LIVENESS, METADATA, PIPE,
+    PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOURCE, STATUS, STDIO, VARS,
+};
 
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);
@@ -592,6 +595,35 @@ fn modules<M: Producer>(
                 B::Cap(C::SecretExposeBytes),
             ],
             &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "process",
+            &[
+                B::Cap(C::ProcRunner),
+                B::Cap(C::ProcSpawn),
+                B::Cap(C::ProcTakeStdin),
+                B::Cap(C::ProcTakeStdout),
+                B::Cap(C::ProcTakeStderr),
+                B::Cap(C::ProcRead),
+                B::Cap(C::ProcWrite),
+                B::Cap(C::ProcWait),
+                B::Cap(C::ProcIdentity),
+                B::Cap(C::ProcLiveness),
+                B::Cap(C::ProcTerminate),
+            ],
+            &[
+                ("Runner", TypeDef::Struct(RUNNER)),
+                ("Command", TypeDef::Struct(COMMAND)),
+                ("Child", TypeDef::Struct(CHILD)),
+                ("Pipe", TypeDef::Struct(PIPE)),
+                ("Identity", TypeDef::Struct(IDENTITY)),
+                ("Stdio", TypeDef::Enum(STDIO)),
+                ("Status", TypeDef::Enum(STATUS)),
+                ("Liveness", TypeDef::Enum(LIVENESS)),
+                ("Error", TypeDef::Enum(PROCESS_ERROR)),
+            ],
         )?
     ])
 }

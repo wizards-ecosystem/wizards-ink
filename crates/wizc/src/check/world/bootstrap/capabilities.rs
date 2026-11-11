@@ -1,12 +1,13 @@
 use crate::check::traits::TraitSet;
-use crate::check::types::{ModuleId, StructId, Ty};
+use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::check::world::builtins::Builtin;
 use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, record, signature, text, text_record, tuple, unary,
 };
 use crate::check::world::{
-    BuiltinSig, CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, EnumInfo, FILE, METADATA,
-    REVOKER, SECRET, SECRETS_SOURCE, SOURCE, StructInfo, VARS,
+    BuiltinSig, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, EnumInfo,
+    FILE, IDENTITY, LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET,
+    SECRETS_SOURCE, SOURCE, STATUS, STDIO, StructInfo, VARS,
 };
 use crate::span::Span;
 
@@ -18,6 +19,7 @@ const IO: u32 = 3;
 const TIME: u32 = 4;
 const RANDOM: u32 = 5;
 const SECRETS: u32 = 8;
+const PROCESS: u32 = 9;
 
 fn field<M: WorldProducer>(meter: &M, name: &str, ty: Ty) -> Result<(String, Ty), M::Error> {
     record(meter, || Ok((text(meter, name)?, ty)))
@@ -126,6 +128,19 @@ fn utf8_result<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
         sequence![meter; str_ty(meter)?, strukt(meter, UTF8_ERROR)?],
         Ty::Enum,
     )
+}
+
+fn process_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
+    nominal(
+        meter,
+        RESULT,
+        sequence![meter; ok, nominal(meter, PROCESS_ERROR, sequence![meter; ], Ty::Enum)?],
+        Ty::Enum,
+    )
+}
+
+fn process_type<M: WorldProducer>(meter: &M, id: EnumId) -> Result<Ty, M::Error> {
+    nominal(meter, id, sequence![meter; ], Ty::Enum)
 }
 
 fn fs_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
@@ -263,6 +278,158 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed.",
             VALUE,
             sequence![meter; ]
+        )?,
+        nominal_struct(
+            meter,
+            PROCESS,
+            "Runner",
+            "The right to start child processes, with every executable it may start or none for any.",
+            VALUE,
+            sequence![
+                meter;
+                field(meter, "exes", list_of(meter, str_ty(meter)?)?)?,
+                field(meter, "restricted", boolean(meter)?)?
+            ]
+        )?,
+        nominal_struct(
+            meter,
+            PROCESS,
+            "Command",
+            "What to start: the executable, the argument vector, the working directory, the whole environment and the three streams.",
+            RECORD,
+            sequence![
+                meter;
+                field(meter, "exe", str_ty(meter)?)?,
+                field(meter, "argv", list_of(meter, str_ty(meter)?)?)?,
+                field(meter, "cwd", str_ty(meter)?)?,
+                field(
+                    meter,
+                    "env",
+                    list_of(meter, tuple(meter, sequence![meter; str_ty(meter)?, str_ty(meter)?])?)?
+                )?,
+                field(meter, "stdin", nominal(meter, STDIO, sequence![meter; ], Ty::Enum)?)?,
+                field(meter, "stdout", nominal(meter, STDIO, sequence![meter; ], Ty::Enum)?)?,
+                field(meter, "stderr", nominal(meter, STDIO, sequence![meter; ], Ty::Enum)?)?
+            ]
+        )?,
+        nominal_struct(
+            meter,
+            PROCESS,
+            "Child",
+            "A running child process; closing it ends it and everything it started.",
+            RESOURCE,
+            sequence![
+                meter;
+                field(meter, "handle", int(meter)?)?,
+                field(meter, "stdin", int(meter)?)?,
+                field(meter, "stdout", int(meter)?)?,
+                field(meter, "stderr", int(meter)?)?
+            ]
+        )?,
+        nominal_struct(
+            meter,
+            PROCESS,
+            "Pipe",
+            "One end of a child's stream, closed exactly once.",
+            RESOURCE,
+            sequence![meter; field(meter, "handle", int(meter)?)?]
+        )?,
+        nominal_struct(
+            meter,
+            PROCESS,
+            "Identity",
+            "A child named by its process number, its start time and a platform token, so a reused number is not mistaken for it.",
+            RECORD,
+            sequence![
+                meter;
+                field(meter, "pid", int(meter)?)?,
+                field(meter, "start", int(meter)?)?,
+                field(meter, "token", str_ty(meter)?)?
+            ]
+        )?
+    ])
+}
+
+fn variant<M: WorldProducer>(
+    meter: &M,
+    name: &str,
+    payload: Vec<Ty>,
+) -> Result<(String, Vec<Ty>), M::Error> {
+    record(meter, || Ok((text(meter, name)?, payload)))
+}
+
+fn process_enum<M: WorldProducer>(
+    meter: &M,
+    name: &str,
+    docs: &str,
+    variants: Vec<(String, Vec<Ty>)>,
+) -> Result<EnumInfo, M::Error> {
+    record(meter, || {
+        Ok(EnumInfo {
+            module: ModuleId(PROCESS),
+            name: text(meter, name)?,
+            name_span: Span::new(0, 0),
+            docs: text(meter, docs)?,
+            generics: 0,
+            generic_names: sequence![meter; ],
+            bounds: sequence![meter; ],
+            span: Span::new(0, 0),
+            variants,
+            labels: sequence![meter; ],
+            public: true,
+            opaque: false,
+        })
+    })
+}
+
+pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>, M::Error> {
+    Ok(sequence![
+        meter;
+        process_enum(
+            meter,
+            "Stdio",
+            "What a child does with one of its streams.",
+            sequence![
+                meter;
+                variant(meter, "Inherit", sequence![meter; ])?,
+                variant(meter, "Piped", sequence![meter; ])?,
+                variant(meter, "Null", sequence![meter; ])?
+            ]
+        )?,
+        process_enum(
+            meter,
+            "Status",
+            "How a child ended: with an exit code or by a signal.",
+            sequence![
+                meter;
+                variant(meter, "Exited", sequence![meter; int(meter)?])?,
+                variant(meter, "Signaled", sequence![meter; int(meter)?])?
+            ]
+        )?,
+        process_enum(
+            meter,
+            "Liveness",
+            "Whether the process an identity names is still that process.",
+            sequence![
+                meter;
+                variant(meter, "Live", sequence![meter; ])?,
+                variant(meter, "Gone", sequence![meter; ])?,
+                variant(meter, "Mismatched", sequence![meter; ])?,
+                variant(meter, "Unavailable", sequence![meter; ])?
+            ]
+        )?,
+        process_enum(
+            meter,
+            "Error",
+            "Why a process call did not work.",
+            sequence![
+                meter;
+                variant(meter, "NotFound", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "PermissionDenied", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "Other", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "Failed", sequence![meter; int(meter)?])?,
+                denied_variant(meter)?
+            ]
         )?
     ])
 }
@@ -386,13 +553,28 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "delegate", sequence![meter; strukt(meter, SOURCE)?], delegated(meter, strukt(meter, SOURCE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, CONSOLE)?], delegated(meter, strukt(meter, CONSOLE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, SECRETS_SOURCE)?], delegated(meter, strukt(meter, SECRETS_SOURCE)?)?, C::Delegate)?,
+        sig(meter, "delegate", sequence![meter; strukt(meter, RUNNER)?], delegated(meter, strukt(meter, RUNNER)?)?, C::Delegate)?,
         sig(meter, "receive", sequence![meter; delegated(meter, caps(meter)?)?], caps(meter)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, DIR)?)?], strukt(meter, DIR)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, VARS)?)?], strukt(meter, VARS)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CLOCK)?)?], strukt(meter, CLOCK)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SOURCE)?)?], strukt(meter, SOURCE)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CONSOLE)?)?], strukt(meter, CONSOLE)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?
+        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?,
+        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, RUNNER)?)?], strukt(meter, RUNNER)?, C::Receive)?,
+        sig(meter, "runner", sequence![meter; caps(meter)?], strukt(meter, RUNNER)?, C::ProcRunner)?,
+        sig(meter, "spawn", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, COMMAND)?], process_result(meter, strukt(meter, CHILD)?)?, C::ProcSpawn)?,
+        sig(meter, "take_stdin", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdin)?,
+        sig(meter, "take_stdout", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdout)?,
+        sig(meter, "take_stderr", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStderr)?,
+        sig(meter, "read", sequence![meter; strukt(meter, PIPE)?, int(meter)?], process_result(meter, bytes(meter)?)?, C::ProcRead)?,
+        sig(meter, "write", sequence![meter; strukt(meter, PIPE)?, bytes(meter)?], process_result(meter, int(meter)?)?, C::ProcWrite)?,
+        sig(meter, "wait", sequence![meter; strukt(meter, CHILD)?], process_result(meter, process_type(meter, STATUS)?)?, C::ProcWait)?,
+        sig(meter, "identity", sequence![meter; strukt(meter, CHILD)?], strukt(meter, IDENTITY)?, C::ProcIdentity)?,
+        sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_type(meter, LIVENESS)?, C::ProcLiveness)?,
+        sig(meter, "terminate", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, unit(meter)?)?, C::ProcTerminate)?,
+        sig(meter, "%release", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
+        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?
     ];
     Ok(())
 }

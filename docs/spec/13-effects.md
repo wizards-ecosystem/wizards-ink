@@ -263,6 +263,23 @@ separates the directions only for a function's own `uses` ceiling: the interface
 changed signature, rows included, as `breaking`, and the authority-transition query reports it as unassessed
 ([tooling](../design/tooling.md#interface-queries)).
 
+## Child processes
+
+`std.process` declares the top-level effect `process`: `process.spawn`, and the parking calls
+`process.read`, `process.write` and `process.wait`, carry it, and so do `liveness` and
+`terminate`. `proc` stays termination only and is carried by `exit`; `--allow process` does not grant
+`proc` or the reverse. `process` is full-authority equivalent in a manifest, `exit` is not. The
+scoped grant `--allow process:<executable>` bounds the executable `process.runner` lets
+`process.spawn` start, compared as written; any other executable is `Denied`. A child runs with
+the host's authority: a restricted launch that grants `process` prints `warning[unconfined-child]`
+on stderr before `main` runs and proceeds
+([ADR-0186](../decisions/0186-a-child-process-runs-with-host-authority-and-the-launch-says-so.md)).
+
+A call that waits on the host (`process.read`, `process.write`, `process.wait`, `sleep_ms`) parks
+only its task; the scheduler runs the others and the driver reports the completion
+([ADR-0185](../decisions/0185-a-host-wait-is-a-completion-the-driver-reports.md),
+[design/concurrency.md](../design/concurrency.md#host-waits)).
+
 ## A component's authority is its handed callables
 
 A call into a [component](15-foreign-boundaries.md#instantiating-a-component) can run any callable

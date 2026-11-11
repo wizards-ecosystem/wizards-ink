@@ -435,8 +435,8 @@ fn carries(ty: &Ty, capability: &dyn Fn(&Ty) -> bool) -> bool {
 #[test]
 fn no_path_leads_from_an_absent_capability_to_an_effect() {
     use wizc::check::world::{
-        Builtin, CLOCK, CONSOLE, CapOp, DELEGATED, DIR, FILE, REVOKER, SECRETS_SOURCE, SOURCE,
-        VARS, builtin_effects,
+        Builtin, CHILD, CLOCK, CONSOLE, CapOp, DELEGATED, DIR, FILE, PIPE, REVOKER, RUNNER,
+        SECRETS_SOURCE, SOURCE, VARS, builtin_effects,
     };
 
     let world = wizc::check::world::World::new();
@@ -453,6 +453,9 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
                     CONSOLE,
                     DELEGATED,
                     REVOKER,
+                    RUNNER,
+                    CHILD,
+                    PIPE,
                 ]
                 .contains(id)
         }
@@ -538,8 +541,13 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             "receive",
             "receive",
             "revocable",
+            "runner",
             "source",
             "source",
+            "spawn",
+            "take_stderr",
+            "take_stdin",
+            "take_stdout",
             "vars",
         ]
     );

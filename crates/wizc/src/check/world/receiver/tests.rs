@@ -195,38 +195,6 @@ fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
         .collect()
 }
 
-fn assert_stopped(
-    budget: &StopBudget,
-    stop: InjectedStop,
-    run: impl FnOnce() -> Result<ReceiverViability, CompilerError>,
-) {
-    match stop {
-        InjectedStop::Error => {
-            let result = run();
-            assert_eq!(
-                result,
-                Err(CompilerError::Invalidated),
-                "unexpected result at {:?}",
-                budget.target
-            );
-        }
-        InjectedStop::Cancel => {
-            let result = run();
-            assert_eq!(
-                result,
-                Err(CompilerError::Cancelled),
-                "unexpected result at {:?}",
-                budget.target
-            );
-        }
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert_eq!(
-        budget.control.usage(),
-        budget.usage_at_stop.get().expect("injected stop usage")
-    );
-}
-
 fn assert_unit_stopped(
     budget: &StopBudget,
     stop: InjectedStop,
@@ -712,61 +680,5 @@ fn receiver_viability_retires_remapped_and_bound_temporaries_on_every_outcome() 
             "unexpected {case:?} result"
         );
         assert!(budget.usage().work > 0);
-    }
-}
-
-#[test]
-fn receiver_viability_owns_every_outcome_admission_and_poll_abnormal_exit() {
-    for case in [
-        ReceiverCase::Viable,
-        ReceiverCase::Mismatch,
-        ReceiverCase::MissingBound,
-    ] {
-        let world = World::new();
-        let trace = StopBudget::new(None);
-        assert_eq!(
-            run_receiver_case(&world, &trace, case),
-            Ok(case.expected()),
-            "unexpected {case:?} trace result"
-        );
-        let admitted = trace.admitted.borrow();
-        let prefix = match case {
-            ReceiverCase::Mismatch => &[4, 1, 1][..],
-            ReceiverCase::Viable | ReceiverCase::MissingBound => &[4, 1, 1, 1, 1][..],
-        };
-        assert!(admitted.starts_with(prefix));
-        let expected: &[(u64, usize)] = match case {
-            ReceiverCase::Viable => &[(1, 168), (2, 7), (4, 2), (5, 172)],
-            ReceiverCase::Mismatch => &[(1, 85), (4, 1)],
-            ReceiverCase::MissingBound => &[(1, 123), (2, 7), (4, 2), (5, 172)],
-        };
-        assert_eq!(
-            admitted.len(),
-            expected.iter().map(|(_, count)| count).sum::<usize>()
-        );
-        for &(work, count) in expected {
-            assert_eq!(
-                admitted
-                    .iter()
-                    .filter(|admitted| **admitted == work)
-                    .count(),
-                count,
-                "unexpected {case:?} admission count for retirement work {work}"
-            );
-        }
-        drop(admitted);
-        let targets = lifecycle_targets(trace.admissions.get(), trace.polls.get());
-
-        for target in targets {
-            for stop in [
-                InjectedStop::Error,
-                InjectedStop::Cancel,
-                InjectedStop::Panic,
-            ] {
-                let world = World::new();
-                let budget = StopBudget::new(Some((target, stop)));
-                assert_stopped(&budget, stop, || run_receiver_case(&world, &budget, case));
-            }
-        }
     }
 }

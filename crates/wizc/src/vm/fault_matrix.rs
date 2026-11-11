@@ -85,6 +85,7 @@ pub struct SimulationWorld {
     #[serde(deserialize_with = "unique_text_map")]
     pub env: BTreeMap<String, String>,
     pub args: Vec<String>,
+    pub processes: Vec<crate::runtime::ScriptedProcess>,
     pub now_ms: i64,
 }
 
@@ -246,6 +247,9 @@ impl SimulationWorld {
                 )));
             }
         }
+        for process in &self.processes {
+            process.validate().map_err(WorldError::Invalid)?;
+        }
         if self
             .env
             .iter()
@@ -271,6 +275,7 @@ impl SimulationWorld {
         driver.stdin = self.stdin.clone().into();
         driver.env.clone_from(&self.env);
         driver.args.clone_from(&self.args);
+        driver.scripts.clone_from(&self.processes);
         driver.now_ms = self.now_ms;
     }
 }
@@ -885,6 +890,23 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     for argument in &world.args {
         copy.args.push(bounds::text(argument)?);
     }
+    bounds::reserve(&mut copy.processes, world.processes.len())?;
+    for process in &world.processes {
+        let chunks = |source: &[String]| -> Result<Vec<String>, AggregateReason> {
+            let mut copied = Vec::new();
+            bounds::reserve(&mut copied, source.len())?;
+            for chunk in source {
+                copied.push(bounds::text(chunk)?);
+            }
+            Ok(copied)
+        };
+        copy.processes.push(crate::runtime::ScriptedProcess {
+            exe: bounds::text(&process.exe)?,
+            stdout: chunks(&process.stdout)?,
+            stderr: chunks(&process.stderr)?,
+            ..process.clone()
+        });
+    }
     copy.now_ms = world.now_ms;
     Ok(copy)
 }
@@ -1072,11 +1094,7 @@ fn inject(
     target: Option<&crate::runtime::HostOccurrence>,
 ) -> Result<(), String> {
     if let Some(target) = target {
-        driver.script_fault(crate::runtime::ScriptedFault::at_host_occurrence(
-            target,
-            std::io::ErrorKind::PermissionDenied,
-            "deterministic single host fault",
-        )?);
+        driver.script_fault(crate::runtime::ScriptedFault::for_occurrence(target)?);
     }
     Ok(())
 }
@@ -1333,6 +1351,8 @@ fn copy_target(
             call: bounds::text(call)?,
             digest: bounds::text(digest)?,
         },
+        HostRequest::Op(op) => HostRequest::Op(bounds::host_op(op)?),
+        HostRequest::Process(request) => HostRequest::Process(bounds::proc_request(request)?),
     };
     Ok(crate::runtime::HostOccurrence {
         index: target.index,

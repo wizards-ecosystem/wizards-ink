@@ -259,13 +259,18 @@ fn inferred_directories_and_missing_parents_match_host_boundaries() {
     assert_eq!(driver.files["/work/nested/a"], b"value");
 }
 
+fn sleep(driver: &mut SimulationDriver, ms: u64) {
+    driver.submit(crate::runtime::host::HostOp::Sleep { ms });
+    assert_eq!(driver.complete(true).len(), 1);
+}
+
 #[test]
 fn injection_snapshots_capture_mutable_stdin_and_clock_before_the_failure() {
     let world =
         SimulationWorld::from_json(r#"{"stdin":["first","remaining"],"nowMs":17}"#).unwrap();
     let mut driver = world.driver(1, ExecutionProfile::default());
     driver.read_line().unwrap();
-    driver.sleep_ms(5);
+    sleep(&mut driver, 5);
     driver.script_fault(ScriptedFault::new(
         "stdin.read_line",
         1,
@@ -275,7 +280,7 @@ fn injection_snapshots_capture_mutable_stdin_and_clock_before_the_failure() {
     assert!(driver.read_line().is_err());
     assert_eq!(driver.fault_stdin().unwrap(), ["remaining"]);
     assert_eq!(driver.fault_now_ms(), Some(22));
-    driver.sleep_ms(3);
+    sleep(&mut driver, 3);
     assert_eq!(driver.read_line().unwrap().as_deref(), Some("remaining"));
     assert_eq!(driver.now_ms, 25);
     assert!(driver.stdin.is_empty());

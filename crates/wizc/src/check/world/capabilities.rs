@@ -13,7 +13,16 @@ pub const DELEGATED: StructId = StructId(12);
 pub const REVOKER: StructId = StructId(13);
 pub const SECRETS_SOURCE: StructId = StructId(14);
 pub const SECRET: StructId = StructId(15);
+pub const RUNNER: StructId = StructId(16);
+pub const COMMAND: StructId = StructId(17);
+pub const CHILD: StructId = StructId(18);
+pub const PIPE: StructId = StructId(19);
+pub const IDENTITY: StructId = StructId(20);
 pub const ENFORCER: EnumId = EnumId(6);
+pub const STDIO: EnumId = EnumId(7);
+pub const STATUS: EnumId = EnumId(8);
+pub const LIVENESS: EnumId = EnumId(9);
+pub const PROCESS_ERROR: EnumId = EnumId(10);
 
 /// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +77,19 @@ pub enum CapOp {
     Revocable,
     Revoke,
     TestRoot,
+    ProcRunner,
+    ProcSpawn,
+    ProcTakeStdin,
+    ProcTakeStdout,
+    ProcTakeStderr,
+    ProcRead,
+    ProcWrite,
+    ProcWait,
+    ProcIdentity,
+    ProcLiveness,
+    ProcTerminate,
+    PipeRelease,
+    ChildRelease,
 }
 
 impl CapOp {
@@ -102,6 +124,12 @@ impl CapOp {
             Self::SecretToken { .. } | Self::SecretBytes { .. } | Self::SecretInt { .. } => {
                 &["secrets"]
             }
+            Self::ProcSpawn
+            | Self::ProcRead
+            | Self::ProcWrite
+            | Self::ProcWait
+            | Self::ProcLiveness
+            | Self::ProcTerminate => &["process"],
             Self::FileRelease
             | Self::EnvVars
             | Self::EnvOnly
@@ -118,7 +146,14 @@ impl CapOp {
             | Self::Receive
             | Self::Revocable
             | Self::Revoke
-            | Self::TestRoot => &[],
+            | Self::TestRoot
+            | Self::ProcRunner
+            | Self::ProcTakeStdin
+            | Self::ProcTakeStdout
+            | Self::ProcTakeStderr
+            | Self::ProcIdentity
+            | Self::PipeRelease
+            | Self::ChildRelease => &[],
         }
     }
 
@@ -137,8 +172,15 @@ impl CapOp {
             | Self::SecretWrapBytes
             | Self::SecretEqual
             | Self::SecretExpose
-            | Self::SecretExposeBytes => BuiltinBehavior::default(),
+            | Self::SecretExposeBytes
+            | Self::ProcRunner
+            | Self::ProcIdentity => BuiltinBehavior::default(),
             Self::FileRelease
+            | Self::PipeRelease
+            | Self::ChildRelease
+            | Self::ProcTakeStdin
+            | Self::ProcTakeStdout
+            | Self::ProcTakeStderr
             | Self::Revocable
             | Self::Revoke
             | Self::TimeNow
@@ -147,7 +189,11 @@ impl CapOp {
                 state: true,
                 ..BuiltinBehavior::default()
             },
-            Self::TimeSleep | Self::IoReadLine => BuiltinBehavior {
+            Self::TimeSleep
+            | Self::IoReadLine
+            | Self::ProcRead
+            | Self::ProcWrite
+            | Self::ProcWait => BuiltinBehavior {
                 state: true,
                 suspend: true,
                 ..BuiltinBehavior::default()
@@ -170,13 +216,36 @@ impl CapOp {
     }
 
     pub(super) fn first_read(self) -> bool {
-        matches!(self, Self::FileRelease | Self::Revoke)
+        matches!(
+            self,
+            Self::FileRelease
+                | Self::Revoke
+                | Self::PipeRelease
+                | Self::ChildRelease
+                | Self::ProcIdentity
+        )
     }
 
     pub(super) fn first_inout(self) -> bool {
         matches!(
             self,
-            Self::FileRead | Self::FileWrite | Self::FileSync | Self::TryLock
+            Self::FileRead
+                | Self::FileWrite
+                | Self::FileSync
+                | Self::TryLock
+                | Self::ProcTakeStdin
+                | Self::ProcTakeStdout
+                | Self::ProcTakeStderr
+                | Self::ProcRead
+                | Self::ProcWrite
+        )
+    }
+
+    /// Whether the call parks the task on a host operation and runs again when it completes.
+    pub fn parks(self) -> bool {
+        matches!(
+            self,
+            Self::TimeSleep | Self::ProcRead | Self::ProcWrite | Self::ProcWait
         )
     }
 }

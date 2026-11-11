@@ -1,0 +1,384 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustix::time::Timespec;
+
+use super::{
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
+    Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+};
+use crate::runtime::files::Handle;
+
+const TICK: Duration = Duration::from_millis(5);
+
+#[derive(Default)]
+pub(super) struct Os {
+    next: Handle,
+    pipes: BTreeMap<Handle, OwnedFd>,
+    children: BTreeMap<Handle, Process>,
+    pending: Vec<Pending>,
+}
+
+struct Process {
+    child: Child,
+    pid: Pid,
+    exit_fd: Option<OwnedFd>,
+}
+
+enum Pending {
+    Read {
+        op: OpId,
+        pipe: Handle,
+        buffer: Vec<u8>,
+    },
+    Write {
+        op: OpId,
+        pipe: Handle,
+        bytes: Vec<u8>,
+    },
+    Wait {
+        op: OpId,
+        child: Handle,
+    },
+}
+
+impl Pending {
+    fn op(&self) -> OpId {
+        match self {
+            Self::Read { op, .. } | Self::Write { op, .. } | Self::Wait { op, .. } => *op,
+        }
+    }
+
+    fn handle(&self) -> Handle {
+        match self {
+            Self::Read { pipe, .. } | Self::Write { pipe, .. } => *pipe,
+            Self::Wait { child, .. } => *child,
+        }
+    }
+}
+
+fn stdio(mode: Stdio) -> std::process::Stdio {
+    match mode {
+        Stdio::Inherit => std::process::Stdio::inherit(),
+        Stdio::Piped => std::process::Stdio::piped(),
+        Stdio::Null => std::process::Stdio::null(),
+    }
+}
+
+fn nonblocking(fd: OwnedFd) -> io::Result<OwnedFd> {
+    let flags = fcntl_getfl(&fd)?;
+    fcntl_setfl(&fd, flags | OFlags::NONBLOCK)?;
+    Ok(fd)
+}
+
+fn exit_status(status: std::process::ExitStatus) -> ExitStatus {
+    match (status.code(), status.signal()) {
+        (Some(code), _) => ExitStatus::Exited(i64::from(code)),
+        (None, Some(signal)) => ExitStatus::Signaled(i64::from(signal)),
+        (None, None) => ExitStatus::Exited(-1),
+    }
+}
+
+fn gone(handle: Handle) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+}
+
+impl Os {
+    pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
+        let mut command = Command::new(resolve_executable(&spec.exe)?);
+        if let Some((name, rest)) = spec.argv.split_first() {
+            command.arg0(name).args(rest);
+        }
+        command
+            .current_dir(&spec.cwd)
+            .env_clear()
+            .envs(spec.env.iter().map(|(name, value)| (name, value)))
+            .stdin(stdio(spec.stdin))
+            .stdout(stdio(spec.stdout))
+            .stderr(stdio(spec.stderr))
+            .process_group(0);
+        #[cfg(target_os = "linux")]
+        // SAFETY: the hook runs between fork and exec and makes one prctl system call.
+        unsafe {
+            command.pre_exec(|| {
+                rustix::process::set_parent_process_death_signal(Some(Signal::KILL))
+                    .map_err(io::Error::from)
+            });
+        }
+        let mut child = command.spawn()?;
+        let pid = i32::try_from(child.id())
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| io::Error::other("the child's process id is out of range"))?;
+        let streams = [
+            child.stdin.take().map(OwnedFd::from),
+            child.stdout.take().map(OwnedFd::from),
+            child.stderr.take().map(OwnedFd::from),
+        ];
+        let mut handles = [None; 3];
+        let mut failure = None;
+        for (index, stream) in streams.into_iter().enumerate() {
+            match stream.map(nonblocking).transpose() {
+                Ok(fd) => handles[index] = fd.map(|fd| self.adopt_pipe(fd)),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(error) = failure {
+            for handle in handles.into_iter().flatten() {
+                self.pipes.remove(&handle);
+            }
+            reap(child, pid);
+            return Err(error);
+        }
+        let mut spawned = Spawned {
+            child: 0,
+            stdin: handles[0],
+            stdout: handles[1],
+            stderr: handles[2],
+        };
+        self.next += 1;
+        spawned.child = self.next;
+        self.children.insert(
+            spawned.child,
+            Process {
+                child,
+                pid,
+                exit_fd: exit_fd(pid),
+            },
+        );
+        Ok(spawned)
+    }
+
+    fn adopt_pipe(&mut self, fd: OwnedFd) -> Handle {
+        self.next += 1;
+        self.pipes.insert(self.next, fd);
+        self.next
+    }
+
+    pub(super) fn close(&mut self, handle: Handle) {
+        self.pending.retain(|pending| pending.handle() != handle);
+        self.pipes.remove(&handle);
+        if let Some(process) = self.children.remove(&handle) {
+            reap(process.child, process.pid);
+        }
+    }
+
+    pub(super) fn start(&mut self, op: OpId, request: &HostOp) -> io::Result<Option<Reply>> {
+        let pending = match request {
+            HostOp::Read { pipe, max } => {
+                self.pipes.get(pipe).ok_or_else(|| gone(*pipe))?;
+                Pending::Read {
+                    op,
+                    pipe: *pipe,
+                    buffer: vec![0; (*max).min(READ_CHUNK) as usize],
+                }
+            }
+            HostOp::Write { pipe, bytes } => {
+                self.pipes.get(pipe).ok_or_else(|| gone(*pipe))?;
+                Pending::Write {
+                    op,
+                    pipe: *pipe,
+                    bytes: bytes.clone(),
+                }
+            }
+            HostOp::Wait { child } => {
+                self.children.get(child).ok_or_else(|| gone(*child))?;
+                Pending::Wait { op, child: *child }
+            }
+            HostOp::Sleep { .. } => unreachable!("timers belong to the engine"),
+        };
+        self.pending.push(pending);
+        Ok(None)
+    }
+
+    pub(super) fn abandon(&mut self, op: OpId) {
+        self.pending.retain(|pending| pending.op() != op);
+    }
+
+    pub(super) fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(super) fn open_handles(&self) -> usize {
+        self.pipes.len() + self.children.len()
+    }
+
+    pub(super) fn poll(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
+        let mut done = Vec::new();
+        self.attempt(&mut done);
+        if !done.is_empty() || (self.pending.is_empty() && timeout.is_none()) {
+            return done;
+        }
+        let ticking = self.pending.iter().any(|pending| match pending {
+            Pending::Wait { child, .. } => self.children[child].exit_fd.is_none(),
+            _ => false,
+        });
+        let timeout = match (timeout, ticking) {
+            (Some(wait), true) => Some(wait.min(TICK)),
+            (None, true) => Some(TICK),
+            (wait, false) => wait,
+        };
+        let limit = timeout.map(|wait| Timespec {
+            tv_sec: wait.as_secs().try_into().unwrap_or(i64::MAX),
+            tv_nsec: i64::from(wait.subsec_nanos()),
+        });
+        let mut watched: Vec<PollFd<'_>> = Vec::new();
+        for pending in &self.pending {
+            match pending {
+                Pending::Read { pipe, .. } => {
+                    watched.push(PollFd::new(&self.pipes[pipe], PollFlags::IN));
+                }
+                Pending::Write { pipe, .. } => {
+                    watched.push(PollFd::new(&self.pipes[pipe], PollFlags::OUT));
+                }
+                Pending::Wait { child, .. } => {
+                    if let Some(fd) = &self.children[child].exit_fd {
+                        watched.push(PollFd::new(fd, PollFlags::IN));
+                    }
+                }
+            }
+        }
+        let _ = poll(&mut watched, limit.as_ref());
+        drop(watched);
+        self.attempt(&mut done);
+        done
+    }
+
+    fn attempt(&mut self, done: &mut Vec<Completion>) {
+        let pending = std::mem::take(&mut self.pending);
+        for mut item in pending {
+            let outcome = match &mut item {
+                Pending::Read { pipe, buffer, .. } => match self.pipes.get(pipe) {
+                    None => Some(Err(gone(*pipe))),
+                    Some(fd) => match rustix::io::read(fd, &mut *buffer) {
+                        Ok(count) => Some(Ok(Reply::Bytes(buffer[..count].to_vec()))),
+                        Err(Errno::AGAIN | Errno::INTR) => None,
+                        Err(error) => Some(Err(error.into())),
+                    },
+                },
+                Pending::Write { pipe, bytes, .. } => match self.pipes.get(pipe) {
+                    None => Some(Err(gone(*pipe))),
+                    Some(fd) => match rustix::io::write(fd, bytes) {
+                        Ok(count) => Some(Ok(Reply::Count(count as u64))),
+                        Err(Errno::AGAIN | Errno::INTR) => None,
+                        Err(error) => Some(Err(error.into())),
+                    },
+                },
+                Pending::Wait { child, .. } => match self.children.get_mut(child) {
+                    None => Some(Err(gone(*child))),
+                    Some(process) => match process.child.try_wait() {
+                        Ok(Some(found)) => Some(Ok(Reply::Exit(exit_status(found)))),
+                        Ok(None) => None,
+                        Err(error) => Some(Err(error)),
+                    },
+                },
+            };
+            match outcome {
+                Some(result) => done.push(Completion {
+                    op: item.op(),
+                    result,
+                }),
+                None => self.pending.push(item),
+            }
+        }
+    }
+
+    pub(super) fn identity(&mut self, child: Handle) -> io::Result<Identity> {
+        let process = self.children.get(&child).ok_or_else(|| gone(child))?;
+        let pid = process.pid.as_raw_nonzero().get();
+        Ok(Identity {
+            pid: i64::from(pid),
+            ..start_of(pid).unwrap_or(Identity {
+                pid: 0,
+                start: 0,
+                token: UNAVAILABLE.to_string(),
+            })
+        })
+    }
+
+    pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
+        if id.token == UNAVAILABLE {
+            return Liveness::Unavailable;
+        }
+        let Ok(pid) = i32::try_from(id.pid) else {
+            return Liveness::Gone;
+        };
+        match start_of(pid) {
+            Some(found) if found.token == id.token && found.start == id.start => Liveness::Live,
+            Some(_) => Liveness::Mismatched,
+            None if cfg!(target_os = "linux") => Liveness::Gone,
+            None => Liveness::Unavailable,
+        }
+    }
+
+    pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
+        let pid = i32::try_from(id.pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a process id"))?;
+        kill_process(pid, Signal::TERM).map_err(io::Error::from)
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.pending.clear();
+        self.pipes.clear();
+        for (_, process) in std::mem::take(&mut self.children) {
+            reap(process.child, process.pid);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exit_fd(pid: Pid) -> Option<OwnedFd> {
+    rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn exit_fd(_: Pid) -> Option<OwnedFd> {
+    None
+}
+
+/// The process's start time and boot, which together name it across pid reuse; `None` when it is gone or a zombie.
+#[cfg(target_os = "linux")]
+fn start_of(pid: i32) -> Option<Identity> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = stat
+        .get(stat.rfind(')')? + 1..)?
+        .split_whitespace()
+        .collect();
+    if fields.first() == Some(&"Z") || fields.first() == Some(&"X") {
+        return None;
+    }
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(Identity {
+        pid: i64::from(pid),
+        start: fields.get(19)?.parse().ok()?,
+        token: boot.trim().to_string(),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_of(_: i32) -> Option<Identity> {
+    None
+}
+
+/// Terminates the child's process group, escalates to a kill after the grace, and reaps the leader.
+fn reap(mut child: Child, pid: Pid) {
+    let _ = kill_process_group(pid, Signal::TERM);
+    let deadline = Instant::now() + TERMINATE_GRACE;
+    while Instant::now() < deadline && !matches!(child.try_wait(), Ok(Some(_))) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = kill_process_group(pid, Signal::KILL);
+    let _ = child.wait();
+}

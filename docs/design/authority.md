@@ -136,7 +136,7 @@ and leaves no `fs` for a later `fs.write` to be derived from, and running with n
 a launch like any other rather than an absent one.
 
 A scoped grant is `--allow fs.read:./data` (or `fs.write:`, `fs:`, `env:NAME[,NAME]`); an
-effect with nothing to narrow (`io`, `time`, `random`, `proc`, `secrets`) takes no target and
+effect with nothing to narrow (`io`, `time`, `random`, `proc`, `secrets`) takes no target (`process` takes an executable) and
 a target on one is refused. The launch stores the bound as text on the root entry and
 touches no host state; `fs.read_only(caps, path)` is `Denied` for a path outside the bound,
 and the first narrowing opens the bound once and the requested path through it. The run keeps
@@ -235,13 +235,13 @@ best-effort and never sound. Since effects are capability capture sets at the co
 tracking can graduate scopes to soundness-backed claims: the future manifest-soundness
 theorem in [formal.md](formal.md).
 
-**Escape hatches are top-of-lattice.** Anything reaching `proc.spawn`, `opaque-native` code
+**Escape hatches are top-of-lattice.** Anything reaching `process` (spawning), `opaque-native` code
 ([ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md)), or dynamic code loading
 reports as **⊤ full-authority-equivalent**, never as a peer of
 `fs.read`; the NDSS 2025 Deno study (`cited` in
 [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)) found that gap in Deno's permissions.
 Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks
-a `proc` requirement "full-authority equivalent"; the audit entry needs the package system.
+a `process` requirement "full-authority equivalent"; the audit entry needs the package system.
 
 Scopes and the install-time diff below are not built. The package system they need exists
 ([chapter 14](../spec/14-packages.md)); the diff over it does not.
@@ -255,7 +255,7 @@ this is the designed prompt:
 $ wzi add image-tools
 image-tools 2.1, changes since approved 2.0:
 + fs.write        NEW
-+ proc.spawn      NEW  ⚠ full-authority equivalent
++ process         NEW  ⚠ full-authority equivalent
 Approve? [y/N]
 ```
 

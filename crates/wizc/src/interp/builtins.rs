@@ -3,8 +3,10 @@
 mod bytes;
 mod capabilities;
 mod secrets;
+mod process;
 
 pub use capabilities::CapabilityState;
+pub use process::{Prepared, WaitKind, wait_kind};
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -810,7 +812,11 @@ impl dyn Host + '_ {
                 if millis < 0 {
                     return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
                 }
-                self.driver().sleep_ms(millis as u64);
+                crate::runtime::block_on(
+                    self.driver(),
+                    crate::runtime::host::HostOp::Sleep { ms: millis as u64 },
+                )
+                .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
                 plain(Value::unit())
             }
             B::RandomInt => self.random_int(args, module, span),

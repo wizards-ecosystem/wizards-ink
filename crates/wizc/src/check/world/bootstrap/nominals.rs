@@ -22,7 +22,7 @@ pub(super) fn nominals<M: WorldProducer>(
     let capabilities = super::capabilities::structs(meter)?;
     meter.grow(&mut structs, &mut storage.structs, capabilities.len())?;
     structs.extend(capabilities);
-    let enums = sequence![
+    let mut enums = sequence![
         meter,
         &mut storage.enums;
         option(meter)?,
@@ -33,6 +33,9 @@ pub(super) fn nominals<M: WorldProducer>(
         fault_kind(meter)?,
         super::capabilities::enforcer(meter)?
     ];
+    let process = super::capabilities::process_enums(meter)?;
+    meter.grow(&mut enums, &mut storage.enums, process.len())?;
+    enums.extend(process);
     meter.poll()?;
     Ok((structs, enums))
 }

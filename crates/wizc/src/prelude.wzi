@@ -10,6 +10,20 @@ pub fn close(file: fs.File) {
     }
 }
 
+pub fn close(pipe: process.Pipe) {
+    release(pipe)
+    match pipe {
+        process.Pipe(..) => {}
+    }
+}
+
+pub fn close(child: process.Child) {
+    release(child)
+    match child {
+        process.Child(..) => {}
+    }
+}
+
 pub fn close(revoker: Revoker) {
     revoke(revoker)
     match revoker {

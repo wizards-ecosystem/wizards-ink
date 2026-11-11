@@ -25,8 +25,9 @@ pub use builtins::{
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
 pub use capabilities::{
-    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SECRET,
-    SECRETS_SOURCE, SOURCE, VARS,
+    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, IDENTITY,
+    LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOURCE,
+    STATUS, STDIO, VARS,
 };
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{

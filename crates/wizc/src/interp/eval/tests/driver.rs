@@ -82,8 +82,23 @@ impl RuntimeDriver for FinishSpy<'_> {
         self.inner.now_ms()
     }
 
-    fn sleep_ms(&mut self, ms: u64) {
-        self.inner.sleep_ms(ms);
+    fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
+        self.inner.submit(op)
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<crate::runtime::host::Completion> {
+        self.inner.complete(block)
+    }
+
+    fn abandon(&mut self, op: crate::runtime::host::OpId) {
+        self.inner.abandon(op);
+    }
+
+    fn process(
+        &mut self,
+        request: crate::runtime::host::ProcRequest,
+    ) -> crate::runtime::host::ProcOutcome {
+        self.inner.process(request)
     }
 
     fn entropy(&mut self) -> u64 {
