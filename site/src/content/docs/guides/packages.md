@@ -101,6 +101,49 @@ registries, checking each against its digest, so a fresh checkout builds from th
 registry alone. The cache is re-hashed whenever a project loads, and a changed file is
 `artifact-mismatch`. `.wzi/` is local state: keep it out of version control.
 
+## See what an install changes
+
+`wzi add` and `wzi update` print what the install changes in six facts of every package before they
+write the lock. For the package above:
+
+```text
+mathx 0.1.0 (new)  required by: app -> mathx
+  declared   none
+  inferred   none
+  native     none
+  build      none
+  provenance +registry main  WARN
+  artifacts  +tree eac51252...
+unchanged permissions never imply benign behavior
+```
+
+A first install shows all six facts. An upgrade shows only what changed, `+` for what a fact gained and
+`-` for what it lost, and the path of packages from your direct dependency (`required by: app -> a -> b`)
+says why a transitive package is there. A change that only removes authority is always accepted.
+
+The root `wzi.toml` chooses what each fact does with a `[policy]` table. `allow` applies a change, `warn`
+(the default for `declared`, `inferred`, `native` and `provenance`) marks it `WARN`, and `deny` refuses it:
+
+```toml
+[policy]
+inferred = "deny"
+artifacts = "allow"
+```
+
+A refused install writes nothing and lists the command that accepts each change:
+
+```text
+error: policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:
+  wzi audit --acknowledge image_tools@2.1.0 inferred 7d2c...e0
+```
+
+Running it records an `[[acknowledgment]]` in `wzi.lock` for that version and that value of the fact, so a
+version that gains more authority needs a new one. In a terminal, `wzi add` and `wzi update` ask instead;
+`--non-interactive` never asks, and a CI job never does, so the accepted lines stay in the repository you
+review. `wzi audit` prints the same report for the whole lock and exits 1 while a `deny` is unacknowledged;
+it also lists locked versions that were yanked and refuses a lock whose recorded facts are not what the
+packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
+
 ## Program identity
 
 `wzi capabilities --json` reports a `dependencies` section that names every package in the
@@ -131,8 +174,8 @@ error: lockfile-stale: wzi.lock: mathx 1.2.0 is required but 0.1.0 is locked: ru
 ```
 
 `wzi update` resolves again and rewrites the lock. `wzi update <name>` raises that dependency's
-minimum to `--version`, or to the latest in the same major, and edits `wzi.toml` to say so. Only `wzi add` and `wzi update`
-write the lock.
+minimum to `--version`, or to the latest in the same major, and edits `wzi.toml` to say so. Only `wzi add`, `wzi update` and
+`wzi audit --acknowledge` write the lock.
 
 Resolution takes, for each package, the greatest minimum any requirement names: if one dependency
 needs `mathx` 1.0.0 and another needs 1.1.0, the build holds 1.1.0, whatever newer versions exist.
@@ -164,6 +207,8 @@ in the registry. `--undo` allows the version again.
 | `registry-busy`                            | Another publish or yank holds the package's index entry                                           |
 | `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's                                                  |
 | `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
+| `policy-denied`                            | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
+| `unassessable-authority`                   | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the
 [CLI reference](../../reference/cli/) lists the commands.

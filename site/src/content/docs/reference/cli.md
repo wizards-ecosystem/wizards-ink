@@ -21,10 +21,11 @@ rest take the whole project.
 | `build`                | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.                           |
 | `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
 | `new`                  | Scaffold a project: `wzi.toml`, `src/`, `tests/`, and the agent instruction files.                                                                                    |
-| `add`                  | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock`. `--version` sets the minimum, `--registry` names where it is published.                  |
-| `update`               | Resolve `wzi.toml` again and rewrite `wzi.lock`; `update <name>` raises that dependency to `--version`, or to the latest its registry has in the same major.          |
+| `add`                  | Require a dependency, pin the resolved build in `wzi.lock` and show its six-fact diff. `--version` sets the minimum; `--non-interactive` never prompts.               |
+| `update`               | Resolve again and rewrite `wzi.lock`, showing the diff; `update <name>` raises that dependency to `--version`, or to the latest in its major.                         |
 | `publish`              | Publish this package to a directory registry (`--registry <dir>`): its files first, the index entry last.                                                             |
 | `yank`                 | Stop new resolutions from choosing a published version (`--registry <dir>`); a version already locked still builds. `--undo` allows it again.                         |
+| `audit`                | Show the six facts of every locked package under `[policy]`. `--json` for data; `--acknowledge <package@version> <fact> <digest>` records a reviewed change.          |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                               |
 | `effects`              | Print the effect tree: what every function can do, with `--json` rows carrying each function's inferred `fip` clause.                                                 |
 | `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                               |
@@ -42,8 +43,7 @@ rest take the whole project.
 | `mcp`                  | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                               |
 | `fmt`                  | Write, or with `--check` report, the one canonical source style. There are no style options.                                                                          |
 
-There is no `audit`, package-install, native-output, component-output, or
-Wasm-output command. CI type-checks the compiler itself for a Wasm target and generates no code; that
+There is no native-output, component-output, or Wasm-output command. CI type-checks the compiler itself for a Wasm target and generates no code; that
 is not a Wasm backend for Wizzy programs.
 
 `check` writes compiler diagnostics to stdout because they are its report. Other commands

@@ -190,6 +190,25 @@ impl Session {
         Self::open_project_from_sources_policy(request, root, sources, true)
     }
 
+    /// Opens a project with a resolved package graph standing in for its lock, so a dependency can be read before it is locked.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn open_project_staged_with_request(
+        request: &CompilerRequest,
+        root: &Path,
+        graph: &crate::package::Loaded,
+    ) -> Result<Self, CompilerError> {
+        request.poll()?;
+        let role = project::check_path_role_with_request(request, root)?;
+        let mut inputs = DatabaseModules::new(request, role);
+        let (modules, entry) = project::load_project_staged_with_analyzer(
+            request,
+            root,
+            graph,
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
+        )?;
+        Self::assemble_loaded_database(request, inputs, modules, entry, true)
+    }
+
     /// Opens a project through a retained source-directory capability.
     #[cfg(not(target_family = "wasm"))]
     pub fn open_project_confined_from_sources(

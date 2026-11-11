@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::activation::{self, Graph};
-use super::digest::tree_digest;
+use super::activation::{self, Graph, Reach};
+use super::assess::assess;
+use super::diff::{Report, fact_digest, package_diff, standing};
+use super::digest::{is_digest, tree_digest};
 use super::graph::{Loaded, Member};
-use super::lock::{Lock, LockSource};
+use super::lock::{Acknowledgment, Lock, LockSource};
+use super::policy::Fact;
 use super::registry::{self, Registry};
 use super::resolution::{Online, Resolution, from_lock, resolve, stale};
 use super::schema::{
@@ -122,14 +125,12 @@ fn check_graph_shadows(
     Ok(())
 }
 
-/// The package project at `project`, re-resolved offline from its lock; `None` when it has no package file.
-pub fn load_graph(
+/// The build list a project's lock pins, re-resolved offline; the lock itself is `None` for a project with no dependencies and no lock.
+fn locked_resolution(
     request: &CompilerRequest,
     project: &Project,
-) -> Result<Option<Loaded>, CompilerError> {
-    let Some(root) = read_root(request, project)? else {
-        return Ok(None);
-    };
+    root: &PackageFile,
+) -> Result<(Resolution, Option<(Lock, String)>), CompilerError> {
     let held = read_lock(request, project)?;
     let resolution = match &held {
         None if root.dependencies.is_empty() => Resolution {
@@ -141,10 +142,22 @@ pub fn load_graph(
                 "the package has dependencies and no `{LOCK_FILE}`"
             )));
         }
-        Some((lock, _)) => from_lock(request, project, &root, lock)?,
+        Some((lock, _)) => from_lock(request, project, root, lock)?,
     };
     check_graph_shadows(request, project, &resolution)?;
-    let graph = activation::build(&resolution, Target::host());
+    Ok((resolution, held))
+}
+
+/// The package project at `project`, re-resolved offline from its lock; `None` when it has no package file.
+pub fn load_graph(
+    request: &CompilerRequest,
+    project: &Project,
+) -> Result<Option<Loaded>, CompilerError> {
+    let Some(root) = read_root(request, project)? else {
+        return Ok(None);
+    };
+    let (resolution, held) = locked_resolution(request, project, &root)?;
+    let graph = activation::build(&resolution, Reach::Host(Target::host()));
     finish(
         &resolution,
         &graph,
@@ -153,7 +166,7 @@ pub fn load_graph(
     .map(Some)
 }
 
-fn finish(
+pub(super) fn finish(
     resolution: &Resolution,
     graph: &Graph,
     lock_digest: Option<String>,
@@ -438,6 +451,14 @@ fn with_dependency(
 pub struct Locks {
     pub members: Vec<(String, Version)>,
     pub changed: bool,
+    pub report: Report,
+}
+
+/// What an install did: it locked, or a `deny` policy stopped it before anything was written.
+#[derive(Debug)]
+pub enum Outcome {
+    Locked(Locks),
+    Denied(Report),
 }
 
 fn write_atomic(project: &Project, name: &str, text: &str) -> Result<(), CompilerError> {
@@ -459,7 +480,8 @@ fn lock_project(
     root: &PackageFile,
     rewrite: bool,
     offline: bool,
-) -> Result<Locks, CompilerError> {
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
     let previous = read_lock(request, project)?;
     let mut online = Online::new(
         project,
@@ -469,7 +491,22 @@ fn lock_project(
     );
     let resolution = resolve(request, &mut online)?;
     check_graph_shadows(request, project, &resolution)?;
-    let lock = resolution.lock(TOOLCHAIN);
+    let facts = assess(request, project, &resolution)?;
+    let mut held = previous
+        .as_ref()
+        .map(|(lock, _)| lock.acknowledgments.clone())
+        .unwrap_or_default();
+    held.extend_from_slice(acknowledged);
+    let mut lock = resolution.lock(TOOLCHAIN, &facts, held);
+    let before = previous.as_ref().map_or_else(
+        || Lock::new(TOOLCHAIN, &root.name, Vec::new(), Vec::new()),
+        |(lock, _)| lock.clone(),
+    );
+    let report = package_diff(&before, &lock, &resolution.direct(), &root.policy);
+    if !report.denied().is_empty() {
+        return Ok(Outcome::Denied(report));
+    }
+    lock.acknowledgments = standing(&lock);
     request.poll()?;
     let mut changed = rewrite;
     if rewrite {
@@ -480,14 +517,15 @@ fn lock_project(
         write_atomic(project, LOCK_FILE, &emitted)?;
         changed = true;
     }
-    Ok(Locks {
+    Ok(Outcome::Locked(Locks {
         members: resolution
             .members
             .iter()
             .map(|member| (member.identity.name.clone(), member.version))
             .collect(),
         changed,
-    })
+        report,
+    }))
 }
 
 fn root_text(
@@ -511,10 +549,19 @@ pub fn update(
     request: &CompilerRequest,
     root: &Path,
     offline: bool,
-) -> Result<Locks, CompilerError> {
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
-    lock_project(request, &project, &text, &file, false, offline)
+    lock_project(
+        request,
+        &project,
+        &text,
+        &file,
+        false,
+        offline,
+        acknowledged,
+    )
 }
 
 /// Require `key` at `version` (or the latest the registry has), then lock.
@@ -525,7 +572,8 @@ pub fn add(
     version: Option<Version>,
     registry: Option<&str>,
     offline: bool,
-) -> Result<Locks, CompilerError> {
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
     if let Err(reason) = super::schema::valid_name(key) {
@@ -579,7 +627,15 @@ pub fn add(
     };
     let edited = with_dependency(request, &text, &file, key, version, Some(&registry_name))?;
     let edited_file = parse_package_file(request, PACKAGE_FILE, &edited, true)?;
-    lock_project(request, &project, &edited, &edited_file, true, offline)
+    lock_project(
+        request,
+        &project,
+        &edited,
+        &edited_file,
+        true,
+        offline,
+        acknowledged,
+    )
 }
 
 fn latest(
@@ -630,7 +686,8 @@ pub fn raise(
     key: &str,
     version: Option<Version>,
     offline: bool,
-) -> Result<Locks, CompilerError> {
+    acknowledged: &[Acknowledgment],
+) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
     let (_, file) = root_text(request, &project)?;
     let Some(dependency) = file
@@ -654,7 +711,15 @@ pub fn raise(
         ));
     };
     let registry = registry.clone();
-    add(request, root, key, version, Some(&registry), offline)
+    add(
+        request,
+        root,
+        key,
+        version,
+        Some(&registry),
+        offline,
+        acknowledged,
+    )
 }
 
 #[derive(Debug)]
@@ -689,4 +754,129 @@ pub fn yank(
 ) -> Result<bool, CompilerError> {
     let opened = Registry::open_ambient(request, registry)?;
     registry::yank(request, &opened, name, version, !undo)
+}
+
+/// The six facts of every locked package under the root's policy, as a first install would show them.
+#[derive(Debug, serde::Serialize)]
+pub struct Audited {
+    pub identity: String,
+    pub report: Report,
+}
+
+pub fn audit(request: &CompilerRequest, root: &Path) -> Result<Audited, CompilerError> {
+    let project = Project::ambient(root)?;
+    let (_, file) = root_text(request, &project)?;
+    let (resolution, held) = locked_resolution(request, &project, &file)?;
+    let lock = held.as_ref().map_or_else(
+        || Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new()),
+        |(lock, _)| lock.clone(),
+    );
+    let facts = assess(request, &project, &resolution)?;
+    for (member, found) in resolution.members.iter().zip(&facts) {
+        let row = lock
+            .packages
+            .iter()
+            .find(|row| row.name == member.identity.name && row.version == member.version);
+        let agrees = row.is_some_and(|row| {
+            row.declared == found.declared
+                && row.inferred == found.inferred
+                && row.native == found.native
+        });
+        if !agrees {
+            return Err(stale(format_args!(
+                "the facts it records for {} {} are not what its source declares and exercises",
+                member.identity.name, member.version
+            )));
+        }
+    }
+    let graph = activation::build(&resolution, Reach::Host(Target::host()));
+    let loaded = finish(
+        &resolution,
+        &graph,
+        held.map(|(_, text)| sha256_hex(text.as_bytes())),
+    )?;
+    let empty = Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new());
+    Ok(Audited {
+        identity: program_identity(request, &project, &loaded)?,
+        report: package_diff(&empty, &lock, &resolution.direct(), &file.policy),
+    })
+}
+
+impl Acknowledgment {
+    /// The row `wzi audit --acknowledge package@version fact digest` names.
+    pub fn parse(package: &str, fact: &str, digest: &str) -> Result<Self, CompilerError> {
+        let invalid = |why: String| {
+            refuse(
+                "invalid-acknowledgment",
+                LOCK_FILE,
+                None,
+                format_args!("{why}"),
+            )
+        };
+        let (name, version) = package
+            .split_once('@')
+            .and_then(|(name, version)| Some((name, Version::parse(version)?)))
+            .ok_or_else(|| invalid(format!("`{package}` is not `package@major.minor.patch`")))?;
+        super::schema::valid_name(name)
+            .map_err(|reason| invalid(format!("`{name}` is not a package name: {reason}")))?;
+        let fact = Fact::parse(fact).ok_or_else(|| {
+            invalid(format!(
+                "`{fact}` is not a fact an acknowledgment covers: write `declared`, `inferred`, `native`, `provenance` or `artifacts`"
+            ))
+        })?;
+        if !is_digest(digest) {
+            return Err(invalid(format!("`{digest}` is not a fact digest")));
+        }
+        Ok(Self {
+            package: name.to_string(),
+            version,
+            fact,
+            digest: digest.to_string(),
+        })
+    }
+}
+
+/// Records `row` in the lock, replacing the file whole; a stopped call leaves the old lock.
+pub fn acknowledge(
+    request: &CompilerRequest,
+    root: &Path,
+    row: Acknowledgment,
+) -> Result<bool, CompilerError> {
+    let project = Project::ambient(root)?;
+    let (_, file) = root_text(request, &project)?;
+    let held = read_lock(request, &project)?;
+    let lock = held.as_ref().map_or_else(
+        || Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new()),
+        |(lock, _)| lock.clone(),
+    );
+    if let Some(package) = lock
+        .packages
+        .iter()
+        .find(|package| package.name == row.package && package.version == row.version)
+        && fact_digest(package, row.fact) != row.digest
+    {
+        return Err(refuse(
+            "acknowledgment-mismatch",
+            LOCK_FILE,
+            None,
+            format_args!(
+                "{} {} holds {} as {}, not {}",
+                row.package,
+                row.version,
+                row.fact.name(),
+                fact_digest(package, row.fact),
+                row.digest
+            ),
+        ));
+    }
+    let mut acknowledgments = lock.acknowledgments.clone();
+    acknowledgments.push(row);
+    let updated = Lock::new(&lock.toolchain, &lock.root, lock.packages, acknowledgments);
+    let emitted = updated.emit();
+    if held.as_ref().map(|(_, text)| text.as_str()) == Some(emitted.as_str()) {
+        return Ok(false);
+    }
+    request.poll()?;
+    write_atomic(&project, LOCK_FILE, &emitted)?;
+    Ok(true)
 }

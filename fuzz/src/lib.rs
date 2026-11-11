@@ -274,9 +274,15 @@ pub fn check_package_resolution(data: &[u8]) {
             version: *chosen_version,
             source: LockSource::Registry(id.registry.clone()),
             tree: wizc::sha256::sha256_hex(format!("{} {chosen_version}", id.name).as_bytes()),
+            dependencies: Vec::new(),
+            declared: Vec::new(),
+            inferred: Vec::new(),
+            native: Vec::new(),
+            plugins: Vec::new(),
+            yanked: false,
         })
         .collect();
-    let lock = Lock::new("0.0.1", "root", rows);
+    let lock = Lock::new("0.0.1", "root", rows, Vec::new());
     let text = lock.emit();
     let request = CompilerRequest::new(CompilerProfile::default());
     let parsed = Lock::parse(&request, "wzi.lock", &text).expect("an emitted lock parses");

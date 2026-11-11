@@ -3,7 +3,9 @@ use std::path::Path;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::lock::{Lock, LockSource, LockedPackage};
+use super::activation::member_of;
+use super::assess::Facts;
+use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage};
 use super::registry::{Registry, Row};
 use super::resolve::{Disagreement, Identity, Need, reachable, select, verify};
 use super::schema::{PackageFile, Requirement, Version, confusable_key, parse_package_file};
@@ -23,6 +25,7 @@ pub(super) struct Member {
     pub version: Version,
     pub tree: String,
     pub path: Option<String>,
+    pub yanked: bool,
     pub file: PackageFile,
     pub files: Files,
 }
@@ -55,20 +58,65 @@ pub(super) struct Resolution {
 }
 
 impl Resolution {
-    pub(super) fn lock(&self, toolchain: &str) -> Lock {
+    /// The lock for this build list; `facts` holds each member's, in member order.
+    pub(super) fn lock(
+        &self,
+        toolchain: &str,
+        facts: &[Facts],
+        acknowledgments: Vec<Acknowledgment>,
+    ) -> Lock {
         Lock::new(
             toolchain,
             &self.root.name,
             self.members
                 .iter()
-                .map(|member| LockedPackage {
+                .zip(facts)
+                .map(|(member, facts)| LockedPackage {
                     name: member.identity.name.clone(),
                     version: member.version,
                     source: member.source(),
                     tree: member.tree.clone(),
+                    dependencies: self.dependencies(member),
+                    declared: facts.declared.clone(),
+                    inferred: facts.inferred.clone(),
+                    native: facts.native.clone(),
+                    plugins: Vec::new(),
+                    yanked: member.yanked,
                 })
                 .collect(),
+            acknowledgments,
         )
+    }
+
+    fn name_of(&self, at: usize) -> String {
+        format!(
+            "{}@{}",
+            self.members[at].identity.name, self.members[at].version
+        )
+    }
+
+    /// The members `member` imports, as `name@version`, sorted.
+    pub(super) fn dependencies(&self, member: &Member) -> Vec<String> {
+        let mut named: Vec<String> = self
+            .edges(&member.file)
+            .into_iter()
+            .map(|(_, at)| self.name_of(at))
+            .collect();
+        named.sort();
+        named
+    }
+
+    /// The members the root imports directly, as `name@version`, sorted.
+    pub(super) fn direct(&self) -> Vec<String> {
+        let mut named: Vec<String> = self
+            .root
+            .dependencies
+            .iter()
+            .filter_map(|dependency| member_of(self, dependency))
+            .map(|at| self.name_of(at))
+            .collect();
+        named.sort();
+        named
     }
 
     pub(super) fn find(&self, identity: &Identity) -> Option<usize> {
@@ -318,6 +366,7 @@ impl<'run> Online<'run> {
                 version,
                 tree: fetched.tree,
                 path: Some(relative),
+                yanked: false,
                 file: fetched.file,
                 files: fetched.files,
             });
@@ -374,6 +423,7 @@ impl<'run> Online<'run> {
             version,
             tree: row.tree,
             path: None,
+            yanked: row.yanked,
             file,
             files,
         })
@@ -477,6 +527,7 @@ pub(super) fn from_lock(
             version: row.version,
             tree: fetched.tree,
             path,
+            yanked: row.yanked,
             file: fetched.file,
             files: fetched.files,
         });
@@ -519,7 +570,25 @@ pub(super) fn from_lock(
         members,
     };
     check(request, &resolution)?;
+    check_recorded_imports(&resolution, lock)?;
     Ok(resolution)
+}
+
+fn check_recorded_imports(resolution: &Resolution, lock: &Lock) -> Result<(), CompilerError> {
+    for row in &lock.packages {
+        let recorded = resolution
+            .members
+            .iter()
+            .find(|member| member.identity.name == row.name && member.version == row.version)
+            .map(|member| resolution.dependencies(member));
+        if recorded.as_ref() != Some(&row.dependencies) {
+            return Err(stale(format_args!(
+                "the imports it records for {} {} are not the package's own",
+                row.name, row.version
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn describe(disagreement: &Disagreement) -> String {

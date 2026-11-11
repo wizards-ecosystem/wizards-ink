@@ -55,6 +55,21 @@ const TEXTUTIL_1_2_0: &str = include_str!(
 );
 const APP_MAIN: &str = include_str!("fixtures/packages/app/src/main.wzi");
 
+fn locked(outcome: package::Outcome) -> package::Locks {
+    match outcome {
+        package::Outcome::Locked(locks) => locks,
+        package::Outcome::Denied(report) => panic!("the policy denied: {report:?}"),
+    }
+}
+
+fn update(
+    request: &CompilerRequest,
+    root: &Path,
+    offline: bool,
+) -> Result<package::Locks, CompilerError> {
+    package::update(request, root, offline, &[]).map(locked)
+}
+
 fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerProfile::default())
 }
@@ -612,7 +627,7 @@ fn a_project_resolves_locks_loads_and_names_dependency_modules_by_package() {
     let world = world("flow");
     let lock = std::fs::read_to_string(world.app.join("wzi.lock")).expect("lock");
     std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
-    let locks = package::update(&request(), &world.app, false).expect("update resolves and pins");
+    let locks = update(&request(), &world.app, false).expect("update resolves and pins");
     assert_eq!(
         locks.members,
         vec![
@@ -661,7 +676,7 @@ fn the_lock_is_the_same_bytes_whatever_order_the_requirements_come_in() {
     package::prepare(&request(), &Project::ambient(&world.app).expect("project")).expect("cache");
     load(&world.app).expect("a reordered package file is still fresh");
     std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
-    package::update(&request(), &world.app, false).expect("update");
+    update(&request(), &world.app, false).expect("update");
     assert_eq!(
         std::fs::read_to_string(world.app.join("wzi.lock")).unwrap(),
         original
@@ -671,7 +686,7 @@ fn the_lock_is_the_same_bytes_whatever_order_the_requirements_come_in() {
 #[test]
 fn a_lock_that_disagrees_with_the_package_file_is_stale_and_names_the_fix() {
     let world = world("stale");
-    package::update(&request(), &world.app, false).expect("update");
+    update(&request(), &world.app, false).expect("update");
     let original = std::fs::read_to_string(world.app.join("wzi.toml")).expect("file");
     std::fs::write(
         world.app.join("wzi.toml"),
@@ -687,7 +702,7 @@ fn a_lock_that_disagrees_with_the_package_file_is_stale_and_names_the_fix() {
     std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
     let error = load(&world.app).expect_err("no lock");
     assert_eq!(code(&error), "lockfile-stale");
-    package::update(&request(), &world.app, false).expect("update pins the new requirement");
+    update(&request(), &world.app, false).expect("update pins the new requirement");
     load(&world.app).expect("fresh again");
     let lock = Lock::parse(
         &request(),
@@ -806,7 +821,7 @@ fn a_resolution_stopped_midway_leaves_no_cache_entry() {
     std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
     let cancelled = request();
     assert!(cancelled.cancel_handle().cancel());
-    let error = package::update(&cancelled, &world.app, false).expect_err("cancelled");
+    let error = update(&cancelled, &world.app, false).expect_err("cancelled");
     assert_eq!(code(&error), "compiler-cancelled");
     assert!(!world.app.join("wzi.lock").exists());
     cache_entries_are_whole(&world.app);
@@ -817,7 +832,7 @@ fn a_resolution_stopped_midway_leaves_no_cache_entry() {
             ..CompilerLimits::V1
         };
         let request = CompilerRequest::new(limits.validate().expect("profile"));
-        match package::update(&request, &world.app, false) {
+        match update(&request, &world.app, false) {
             Ok(_) => {}
             Err(error) => {
                 stopped_at_least_once = true;
@@ -827,7 +842,7 @@ fn a_resolution_stopped_midway_leaves_no_cache_entry() {
         cache_entries_are_whole(&world.app);
     }
     assert!(stopped_at_least_once);
-    package::update(&request(), &world.app, false).expect("an unbounded request finishes");
+    update(&request(), &world.app, false).expect("an unbounded request finishes");
     load(&world.app).expect("loads");
 }
 
@@ -839,8 +854,8 @@ fn the_build_list_counts_against_the_program_limits() {
         ..CompilerLimits::V1
     };
     let request = CompilerRequest::new(limits.validate().expect("profile"));
-    let error = package::update(&request, &world.app, false)
-        .expect_err("three packages are over two modules");
+    let error =
+        update(&request, &world.app, false).expect_err("three packages are over two modules");
     assert_eq!(code(&error), "compiler-program-limit");
 }
 
@@ -852,18 +867,18 @@ fn registries_refuse_what_the_resolver_must_not_introduce() {
     let main = MAIN_X;
     let root = project_with(&scratch, &registry, &[("mathx", "1.9.0")], main);
     assert_eq!(
-        code(&package::update(&request(), &root, false).expect_err("unknown")),
+        code(&update(&request(), &root, false).expect_err("unknown")),
         "unknown-version"
     );
     refused_under_every_stop(&root, "unknown-version");
     let root = project_with(&scratch, &registry, &[("mathx", "1.3.0")], main);
     assert_eq!(
-        code(&package::update(&request(), &root, false).expect_err("yanked")),
+        code(&update(&request(), &root, false).expect_err("yanked")),
         "yanked-version"
     );
     refused_under_every_stop(&root, "yanked-version");
     let root = project_with(&scratch, &registry, &[("mathx", "1.2.0")], main);
-    let locks = package::update(&request(), &root, false).expect("a published version");
+    let locks = update(&request(), &root, false).expect("a published version");
     assert_eq!(
         locks.members,
         vec![("mathx".to_string(), Version::parse("1.2.0").unwrap())]
@@ -879,13 +894,14 @@ fn registries_refuse_what_the_resolver_must_not_introduce() {
         .unwrap()
     );
     load(&root).expect("a locked version that was yanked since still builds");
-    package::update(&request(), &root, false).expect("and a re-lock keeps it");
+    update(&request(), &root, false).expect("and a re-lock keeps it");
     let error = package::raise(
         &request(),
         &root,
         "mathx",
         Some(Version::parse("1.3.0").unwrap()),
         false,
+        &[],
     )
     .expect_err("yanked");
     assert_eq!(code(&error), "yanked-version");
@@ -937,7 +953,7 @@ fn a_package_graph_with_a_cycle_or_a_shadow_is_refused() {
     );
     let main = MAIN_X;
     let root = project_with(&scratch, &registry, &[("left", "1.0.0")], main);
-    let error = package::update(&request(), &root, false).expect_err("cycle");
+    let error = update(&request(), &root, false).expect_err("cycle");
     assert_eq!(code(&error), "dependency-cycle");
     assert!(
         error.to_string().contains("left -> right -> left"),
@@ -956,12 +972,12 @@ fn a_package_graph_with_a_cycle_or_a_shadow_is_refused() {
     let root = project_with(&scratch, &registry, &[("mathx", "1.0.0")], main);
     std::fs::write(root.join("src/mathx.wzi"), source).expect("module");
     assert_eq!(
-        code(&package::update(&request(), &root, false).expect_err("shadow")),
+        code(&update(&request(), &root, false).expect_err("shadow")),
         "dependency-shadows-module"
     );
     refused_under_every_stop(&root, "dependency-shadows-module");
     std::fs::remove_file(root.join("src/mathx.wzi")).expect("remove");
-    package::update(&request(), &root, false).expect("without the shadowing module it resolves");
+    update(&request(), &root, false).expect("without the shadowing module it resolves");
 }
 
 #[test]
@@ -981,7 +997,7 @@ fn an_artifact_must_be_the_package_the_index_says_it_is() {
     let main = MAIN_X;
     let root = project_with(&scratch, &registry, &[("alias", "1.0.0")], main);
     assert_eq!(
-        code(&package::update(&request(), &root, false).expect_err("alias")),
+        code(&update(&request(), &root, false).expect_err("alias")),
         "package-identity-mismatch"
     );
     refused_under_every_stop(&root, "package-identity-mismatch");
@@ -1112,7 +1128,7 @@ fn every_undeclared_import_is_a_diagnostic_and_the_editor_sees_it() {
     let registry = scratch.path("registry");
     copy_tree(&Path::new(FIXTURES).join("registry"), &registry);
     let root = project_with(&scratch, &registry, &[("shapes", "1.0.0")], MAIN_X);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     let mut session = wizc::api::Session::open_project(&root).expect("opens");
     let clean = |session: &wizc::api::Session| -> Vec<&'static str> {
         session
@@ -1141,7 +1157,7 @@ fn imports_resolve_to_this_package_then_a_declared_dependency_and_nothing_else()
     let shapes_only = &[("shapes", "1.0.0")];
     let reaches_a_transitive = REACHES_TRANSITIVE;
     let root = project_with(&scratch, &registry, shapes_only, reaches_a_transitive);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     let modules = load(&root).expect("the module loads, since shapes needs it");
     let diagnostics = import_diagnostics(&modules);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
@@ -1155,7 +1171,7 @@ fn imports_resolve_to_this_package_then_a_declared_dependency_and_nothing_else()
 
     let own_shadow = SHARES_A_STEM;
     let root = project_with(&scratch, &registry, shapes_only, own_shadow);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     std::fs::write(root.join("src/area.wzi"), OWN_AREA).expect("own module");
     let modules =
         load(&root).expect("a module of this package may share a dependency module's stem");
@@ -1166,7 +1182,7 @@ fn imports_resolve_to_this_package_then_a_declared_dependency_and_nothing_else()
 
     let unknown = UNKNOWN_MODULE;
     let root = project_with(&scratch, &registry, shapes_only, unknown);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     let modules = load(&root).expect("loads");
     let checked = project::check_modules(&modules, 0).expect("checks");
     let codes: Vec<_> = checked
@@ -1187,7 +1203,7 @@ fn a_dependency_loads_its_src_directory_only() {
     std::fs::write(dir.join("tests/extra.wzi"), EXTRA_TEST).unwrap();
     package::publish(&request(), &dir, &registry).expect("published");
     let root = project_with(&scratch, &registry, &[("lib", "1.0.0")], USES_ONE);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     let modules = load(&root).expect("loads");
     assert_eq!(module_names(&modules), ["main", "lib.one"]);
     let checked = project::check_modules(&modules, 0).expect("checks");
@@ -1210,7 +1226,7 @@ fn a_conformance_belongs_to_the_package_that_owns_its_type_or_its_interface() {
     publish(&scratch, &registry, "lib", "1.0.0", &[], &[("kit", lib)]);
     let own_type = CONFORMS_OWN_TYPE;
     let root = project_with(&scratch, &registry, &[("lib", "1.0.0")], own_type);
-    package::update(&request(), &root, false).expect("update");
+    update(&request(), &root, false).expect("update");
     let codes = |root: &Path| -> Vec<&'static str> {
         let modules = load(root).expect("loads");
         project::check_modules(&modules, 0)
@@ -1250,7 +1266,7 @@ fn program_limits_count_the_modules_of_every_package() {
 
 fn refused_under_every_stop(root: &Path, expected: &str) {
     let refused = |request: CompilerRequest| {
-        let error = package::update(&request, root, false).expect_err("the project is refused");
+        let error = update(&request, root, false).expect_err("the project is refused");
         cache_entries_are_whole(root);
         code(&error)
     };
@@ -1318,7 +1334,7 @@ fn a_lock_whose_direct_minimum_is_below_what_a_dependency_needs_holds_up_offline
     )
     .expect("write");
     std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
-    let locks = package::update(&request(), &world.app, false).expect("update");
+    let locks = update(&request(), &world.app, false).expect("update");
     assert!(locks.changed);
     assert!(
         read_lock(&world.app)
@@ -1392,7 +1408,7 @@ fn a_superseded_version_is_read_for_its_requirements_but_never_judged_or_cached(
         ],
         MAIN_X,
     );
-    let locks = package::update(&request(), &root, false)
+    let locks = update(&request(), &root, false)
         .expect("a yanked or unknown version that another requirement supersedes is not refused");
     let names: Vec<_> = locks
         .members
@@ -1546,8 +1562,8 @@ fn a_held_index_lock_stops_a_writer_and_every_exit_releases_it() {
 fn offline_add_and_update_read_no_registry() {
     let world = world("offline");
     for result in [
-        package::update(&request(), &world.app, true),
-        package::add(&request(), &world.app, "mathx", None, None, true),
+        update(&request(), &world.app, true),
+        package::add(&request(), &world.app, "mathx", None, None, true, &[]).map(locked),
         package::add(
             &request(),
             &world.app,
@@ -1555,7 +1571,9 @@ fn offline_add_and_update_read_no_registry() {
             Some(Version::parse("1.0.0").unwrap()),
             None,
             true,
-        ),
+            &[],
+        )
+        .map(locked),
     ] {
         assert_eq!(code(&result.expect_err("offline")), "not-cached");
     }
@@ -1647,7 +1665,7 @@ fn a_dependencys_package_file_is_read_as_utf8_or_refused() {
     )
     .expect("row");
     let root = project_with(&scratch, &registry, &[("zeta", "1.0.0")], MAIN_X);
-    let error = package::update(&request(), &root, false).expect_err("not UTF-8");
+    let error = update(&request(), &root, false).expect_err("not UTF-8");
     assert_eq!(code(&error), "invalid-package-file");
 }
 
@@ -1663,7 +1681,8 @@ fn adding_a_name_that_is_a_path_dependency_refuses_and_names_both_forms() {
         "[dependencies]\nlocal = { path = \"../local\" }\n\n[registries]",
     );
     std::fs::write(root.join("wzi.toml"), &edited).expect("write");
-    let error = package::add(&request(), &root, "local", None, None, false).expect_err("refused");
+    let error =
+        package::add(&request(), &root, "local", None, None, false, &[]).expect_err("refused");
     assert_eq!(code(&error), "dependency-form-conflict");
     let message = error.to_string();
     assert!(
@@ -1737,7 +1756,7 @@ fn two_majors_of_one_package_coexist_under_their_importers() {
         &[("old", "1.0.0"), ("fresh", "1.0.0")],
         main,
     );
-    let locks = package::update(&request(), &root, false).expect("two majors resolve");
+    let locks = update(&request(), &root, false).expect("two majors resolve");
     let names: Vec<_> = locks
         .members
         .iter()

@@ -5,6 +5,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::fields::{Fields, PACKAGE_FILE_CODES};
 use super::file::{Entry, Pos, Value};
+use super::policy::Policy;
 use super::{parse_doc, refuse};
 
 pub const DEFAULT_REGISTRY: &str = "main";
@@ -111,6 +112,7 @@ pub struct PackageFile {
     pub version: Version,
     pub dependencies: Vec<Dependency>,
     pub registries: Vec<Registry>,
+    pub policy: Policy,
 }
 
 /// Why `name` cannot name a package: the scaffold identifier rule, never `std`.
@@ -158,20 +160,22 @@ pub fn parse_package_file(
         &doc.root,
         &[],
     )?;
-    let (mut package, mut dependencies, mut registries) = (None, None, None);
+    let (mut package, mut dependencies, mut registries, mut policy) = (None, None, None, None);
     for section in &doc.sections {
         request.work(1)?;
         let slot = match (section.name.as_str(), section.array) {
             ("package", false) => &mut package,
             ("dependencies", false) => &mut dependencies,
             ("registries", false) if root => &mut registries,
-            ("registries", false) => {
+            ("policy", false) if root => &mut policy,
+            ("registries" | "policy", false) => {
                 return Err(refuse(
                     "root-only-table",
                     path,
                     Some(section.pos),
                     format_args!(
-                        "`[registries]` belongs to the root package: a dependency's package file cannot name registries"
+                        "`[{}]` belongs to the root package: a dependency's package file cannot set it",
+                        section.name
                     ),
                 ));
             }
@@ -181,7 +185,7 @@ pub fn parse_package_file(
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]` and `[registries]`",
+                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]` and `[policy]`",
                         section.name
                     ),
                 ));
@@ -227,11 +231,16 @@ pub fn parse_package_file(
         Some(section) => read_registries(request, path, section.pos, &section.entries)?,
         None => Vec::new(),
     };
+    let policy = match policy {
+        Some(section) => Policy::read(request, path, section.pos, &section.entries)?,
+        None => Policy::default(),
+    };
     Ok(PackageFile {
         name: name.to_string(),
         version,
         dependencies,
         registries,
+        policy,
     })
 }
 

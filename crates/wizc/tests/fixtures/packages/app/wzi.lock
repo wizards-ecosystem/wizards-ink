@@ -7,15 +7,27 @@ name = "mathx"
 version = "1.1.0"
 source = "registry:main"
 tree = "01572f94e301405ddd760ae2fdb1b00b695b56fe485fba137292a7eb7df50b1e"
+dependencies = []
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []
 
 [[package]]
 name = "shapes"
 version = "1.0.0"
 source = "registry:main"
 tree = "0c799c9ec3a6d1bdc956fbe3728dae7329cc7204450f9ec64d746c3441e8fdfc"
+dependencies = ["mathx@1.1.0"]
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []
 
 [[package]]
 name = "textutil"
 version = "1.2.0"
 source = "registry:main"
 tree = "898cced49a63f482a39f82c04979eb671e752e47d3226efec116d470b522fa11"
+dependencies = ["mathx@1.1.0"]
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []

@@ -1,9 +1,10 @@
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::package::{self, Description, Locks, Project, Version};
+use wizc::package::{self, Acknowledgment, Description, Locks, Outcome, Project, Report, Version};
 
 use super::{Failure, Format, fail, fail_request};
 
@@ -19,6 +20,9 @@ pub(super) enum Package {
         /// The registry in `[registries]` that publishes it [default: main]
         #[arg(long)]
         registry: Option<String>,
+        /// Never ask: a change the policy denies exits 1 and lists the commands that accept it
+        #[arg(long)]
+        non_interactive: bool,
     },
     /// Resolve `wzi.toml` again and rewrite `wzi.lock`; a name raises that dependency's minimum
     Update {
@@ -27,6 +31,9 @@ pub(super) enum Package {
         /// The minimum to raise it to [default: the latest the registry has]
         #[arg(long, requires = "name")]
         version: Option<String>,
+        /// Never ask: a change the policy denies exits 1 and lists the commands that accept it
+        #[arg(long)]
+        non_interactive: bool,
     },
     /// Publish this package to a directory registry
     Publish {
@@ -44,6 +51,18 @@ pub(super) enum Package {
         #[arg(long)]
         undo: bool,
     },
+    /// Show the six facts of every locked package under the project's policy
+    Audit {
+        #[arg(long)]
+        json: bool,
+        /// Record a reviewed change in `wzi.lock` instead of auditing
+        #[arg(
+            long,
+            num_args = 3,
+            value_names = ["PACKAGE@VERSION", "FACT", "DIGEST"]
+        )]
+        acknowledge: Option<Vec<String>>,
+    },
 }
 
 impl Package {
@@ -53,8 +72,18 @@ impl Package {
                 name,
                 version,
                 registry,
-            } => add(&name, version.as_deref(), registry.as_deref()),
-            Self::Update { name, version } => update(name.as_deref(), version.as_deref()),
+                non_interactive,
+            } => add(
+                &name,
+                version.as_deref(),
+                registry.as_deref(),
+                non_interactive,
+            ),
+            Self::Update {
+                name,
+                version,
+                non_interactive,
+            } => update(name.as_deref(), version.as_deref(), non_interactive),
             Self::Publish { registry } => publish(&registry),
             Self::Yank {
                 name,
@@ -62,6 +91,7 @@ impl Package {
                 registry,
                 undo,
             } => yank(&name, &version, &registry, undo),
+            Self::Audit { json, acknowledge } => audit(json, acknowledge.as_deref()),
         }
     }
 }
@@ -125,6 +155,7 @@ fn version(text: &str) -> Result<Version, Failure> {
 }
 
 fn locked(outcome: &Locks) {
+    print!("{}", outcome.report.render());
     let noun = if outcome.members.len() == 1 {
         "package"
     } else {
@@ -142,6 +173,44 @@ fn locked(outcome: &Locks) {
     for (name, version) in &outcome.members {
         println!("  {name} {version}");
     }
+}
+
+fn refused(report: &Report) -> Failure {
+    Failure::Message {
+        code: "policy-denied",
+        message: format!(
+            "policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:\n  {}",
+            report.commands().join("\n  ")
+        ),
+    }
+}
+
+fn confirm(
+    report: &Report,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> Result<Vec<Acknowledgment>, Failure> {
+    let mut rows = Vec::new();
+    for (change, delta) in report.denied() {
+        let _ = write!(
+            output,
+            "acknowledge {} {} {}? [y/N] ",
+            change.package,
+            change.version,
+            delta.fact.name()
+        );
+        let _ = output.flush();
+        let mut answer = String::new();
+        if input.read_line(&mut answer).is_err() || !answer.trim().eq_ignore_ascii_case("y") {
+            return Err(refused(report));
+        }
+        rows.push(Acknowledgment::parse(
+            &format!("{}@{}", change.package, change.version),
+            delta.fact.name(),
+            &delta.digest,
+        )?);
+    }
+    Ok(rows)
 }
 
 fn with_request<T>(
@@ -162,33 +231,105 @@ fn with_request<T>(
     }
 }
 
-fn add(name: &str, requested: Option<&str>, registry: Option<&str>) -> ExitCode {
+fn lock(
+    non_interactive: bool,
+    run: impl Fn(&CompilerRequest, &[Acknowledgment]) -> Result<Outcome, CompilerError>,
+) -> ExitCode {
     with_request(
         |request| {
-            let requested = requested.map(version).transpose()?;
-            Ok(package::add(
-                request,
-                Path::new("."),
-                name,
-                requested,
-                registry,
-                offline(),
-            )?)
+            let mut accepted = Vec::new();
+            loop {
+                match run(request, &accepted)? {
+                    Outcome::Locked(outcome) => return Ok(outcome),
+                    Outcome::Denied(report) => {
+                        print!("{}", report.render());
+                        if non_interactive
+                            || !accepted.is_empty()
+                            || !std::io::stdin().is_terminal()
+                        {
+                            return Err(refused(&report));
+                        }
+                        accepted = confirm(&report, std::io::stdin().lock(), std::io::stderr())?;
+                    }
+                }
+            }
         },
         |outcome| locked(&outcome),
     )
 }
 
-fn update(name: Option<&str>, requested: Option<&str>) -> ExitCode {
+fn add(
+    name: &str,
+    requested: Option<&str>,
+    registry: Option<&str>,
+    non_interactive: bool,
+) -> ExitCode {
+    let requested = match requested.map(version).transpose() {
+        Ok(requested) => requested,
+        Err(failure) => return fail(Format::Human, failure),
+    };
+    lock(non_interactive, |request, accepted| {
+        package::add(
+            request,
+            Path::new("."),
+            name,
+            requested,
+            registry,
+            offline(),
+            accepted,
+        )
+    })
+}
+
+fn update(name: Option<&str>, requested: Option<&str>, non_interactive: bool) -> ExitCode {
+    let requested = match requested.map(version).transpose() {
+        Ok(requested) => requested,
+        Err(failure) => return fail(Format::Human, failure),
+    };
+    lock(non_interactive, |request, accepted| match name {
+        Some(name) => package::raise(
+            request,
+            Path::new("."),
+            name,
+            requested,
+            offline(),
+            accepted,
+        ),
+        None => package::update(request, Path::new("."), offline(), accepted),
+    })
+}
+
+fn audit(json: bool, acknowledge: Option<&[String]>) -> ExitCode {
     with_request(
         |request| {
-            let requested = requested.map(version).transpose()?;
-            Ok(match name {
-                Some(name) => package::raise(request, Path::new("."), name, requested, offline())?,
-                None => package::update(request, Path::new("."), offline())?,
-            })
+            if let Some([package, fact, digest]) = acknowledge {
+                let row = Acknowledgment::parse(package, fact, digest)?;
+                let said = if package::acknowledge(request, Path::new("."), row)? {
+                    "acknowledged"
+                } else {
+                    "already acknowledged:"
+                };
+                return Ok(format!("{said} {package} {fact}"));
+            }
+            prepare(request, None)?;
+            let audited = package::audit(request, Path::new("."))?;
+            let shown = if json {
+                serde_json::to_string_pretty(&audited).expect("an audit serializes")
+            } else {
+                format!(
+                    "{}program identity {}",
+                    audited.report.render(),
+                    audited.identity
+                )
+            };
+            if audited.report.denied().is_empty() {
+                Ok(shown)
+            } else {
+                println!("{shown}");
+                Err(refused(&audited.report))
+            }
         },
-        |outcome| locked(&outcome),
+        |shown| println!("{shown}"),
     )
 }
 
@@ -226,4 +367,61 @@ fn yank(name: &str, requested: &str, registry: &Path, undo: bool) -> ExitCode {
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use wizc::package::{Change, Delta, Disposition, Fact};
+
+    use super::*;
+
+    fn denied() -> Report {
+        Report {
+            root: "app".to_string(),
+            changes: vec![Change {
+                package: "kit".to_string(),
+                version: "1.0.0".to_string(),
+                previous: None,
+                via: vec!["kit".to_string()],
+                deltas: vec![Delta {
+                    fact: Fact::Inferred,
+                    added: vec!["io".to_string()],
+                    removed: Vec::new(),
+                    digest: "ab".repeat(32),
+                    disposition: Disposition::Deny,
+                    acknowledged: false,
+                }],
+            }],
+            yanked: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_answer_of_y_records_the_row_and_anything_else_refuses() {
+        let mut asked = Vec::new();
+        let rows = confirm(
+            &denied(),
+            "y
+"
+            .as_bytes(),
+            &mut asked,
+        )
+        .unwrap_or_else(|_| panic!("a yes accepts"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].digest, "ab".repeat(32));
+        assert!(
+            String::from_utf8(asked)
+                .unwrap()
+                .contains("kit 1.0.0 inferred? [y/N]")
+        );
+        for answer in [
+            "n
+", "
+", "",
+        ] {
+            let refusal = confirm(&denied(), answer.as_bytes(), Vec::new())
+                .expect_err("anything but y refuses");
+            assert_eq!(refusal.code(), "policy-denied");
+        }
+    }
 }
