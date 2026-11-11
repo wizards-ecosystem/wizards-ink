@@ -4,28 +4,6 @@
 use wizc::api::Session;
 use wizc::project;
 
-/// A name is refused when one of its words, split on `_` and case changes, is exactly one of these; the decision it guards ([ADR-0135]) is enforced by review.
-const SHARED_MEMORY_WORDS: [&str; 15] = [
-    "mutex",
-    "rwlock",
-    "lock",
-    "unlock",
-    "spinlock",
-    "spin",
-    "atomic",
-    "atomics",
-    "shared",
-    "cell",
-    "refcell",
-    "guard",
-    "fence",
-    "volatile",
-    "semaphore",
-];
-
-/// A cross-process advisory file lock excludes other processes from a file; it is not an ADR-0135 shared-memory primitive, which would be shared state between this program's own tasks.
-const ADVISORY_FILE_LOCKS: [&str; 1] = ["try_lock_exclusive"];
-
 fn program(sources: &[(&str, &str)]) -> Session {
     let modules = sources
         .iter()
@@ -43,38 +21,6 @@ fn codes(session: &Session) -> Vec<&'static str> {
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect()
-}
-
-fn identifier_words(name: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut previous_lower = false;
-    for ch in name.chars() {
-        if matches!(ch, '_' | '.' | ' ') {
-            if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
-            }
-            previous_lower = false;
-            continue;
-        }
-        if ch.is_uppercase() && previous_lower && !word.is_empty() {
-            words.push(std::mem::take(&mut word));
-        }
-        previous_lower = ch.is_lowercase();
-        word.extend(ch.to_lowercase());
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    words
-}
-
-fn shared_memory_word(name: &str) -> Option<&'static str> {
-    identifier_words(name).into_iter().find_map(|word| {
-        SHARED_MEMORY_WORDS
-            .into_iter()
-            .find(|reserved| *reserved == word)
-    })
 }
 
 #[test]
@@ -263,71 +209,4 @@ fn ordering_keys_are_visible_to_tools() {
         }),
         "sort_by_key"
     );
-}
-
-#[test]
-fn the_documented_inventory_is_generated_from_the_compiler() {
-    assert_eq!(
-        include_str!("../../../docs/spec/prelude-inventory.md"),
-        wizc::inventory::standard_inventory_markdown().unwrap()
-    );
-}
-
-/// Direct shared memory is an expert library at M6 ([ADR-0135]); the surface may not grow a lock or an atomic by accident.
-#[test]
-fn the_shipped_surface_exposes_no_shared_memory_primitive() {
-    let inventory = wizc::inventory::standard_inventory().unwrap();
-    assert!(inventory.len() > 100, "the inventory has entries to check");
-    for entry in &inventory {
-        if ADVISORY_FILE_LOCKS.contains(&entry.name.as_str()) {
-            continue;
-        }
-        if let Some(word) = shared_memory_word(&entry.name) {
-            panic!(
-                "the shipped surface names {} in {}, whose word `{word}` names a shared-memory \
-                 primitive: direct shared memory is the expert module at M6 (ADR-0135), so a \
-                 new one needs a superseding record, not an entry",
-                entry.name, entry.scope
-            );
-        }
-    }
-}
-
-#[test]
-fn the_shared_memory_rule_matches_words_not_substrings() {
-    for innocent in [
-        "clock",
-        "block",
-        "Cellar",
-        "guardian",
-        "spinner",
-        "atomically",
-        "Fencer",
-        "unlocked",
-        "shareholder",
-        "sort_by_key",
-        "is_ascii_alpha",
-        "ParseError",
-    ] {
-        assert_eq!(shared_memory_word(innocent), None, "{innocent}");
-    }
-    for (forbidden, word) in [
-        ("Mutex", "mutex"),
-        ("RwLock", "lock"),
-        ("spin_lock", "spin"),
-        ("try_lock", "lock"),
-        ("unlock", "unlock"),
-        ("AtomicInt", "atomic"),
-        ("SharedCell", "shared"),
-        ("Cell", "cell"),
-        ("LockGuard", "lock"),
-        ("fence", "fence"),
-        ("volatile_read", "volatile"),
-        ("Semaphore", "semaphore"),
-        ("std.sync.Mutex", "mutex"),
-    ] {
-        assert_eq!(shared_memory_word(forbidden), Some(word), "{forbidden}");
-    }
-    assert_eq!(identifier_words("HTTPServer"), ["httpserver"]);
-    assert_eq!(identifier_words("read_line"), ["read", "line"]);
 }

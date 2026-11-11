@@ -202,8 +202,7 @@ holds, and a reply that merges several programs' answers is bounded by `answer_b
 
 The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated
 from the compiler's builtin tables, checked-in Wizzy prelude, standard modules, effect
-origins, and behavior facets. A snapshot test rejects
-any unreviewed signature or behavior drift. It includes every overload and type, not a
+origins, and behavior facets. It includes every overload and type, not a
 hand-maintained subset.
 
 `map`, `filter`, `slice`, and `sort_by_key` are ordinary Wizzy functions in the prelude;

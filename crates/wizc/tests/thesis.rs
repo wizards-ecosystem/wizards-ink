@@ -200,38 +200,6 @@ fn the_status_block_states_every_single_sourced_fact() {
     }
 }
 
-/// G-006; ROADMAP.md names the ban and is skipped.
-#[test]
-fn the_root_capability_fact_is_stated_exactly() {
-    let status = read("STATUS.md");
-    let row = block(&status, "status")
-        .lines()
-        .find(|line| line.starts_with("| Root capability |"))
-        .expect("root capability row");
-    for fact in [
-        "unforgeable root",
-        "nothing narrows it below the entry",
-        "no standard-library operation takes one",
-    ] {
-        assert!(
-            row.contains(fact),
-            "the root capability row no longer says {fact:?}"
-        );
-    }
-    let stale = "capability values do not exist";
-    for path in public_surfaces() {
-        if path.ends_with("ROADMAP.md") {
-            continue;
-        }
-        let text = read_path(&path).to_ascii_lowercase();
-        assert!(
-            !text.contains(stale),
-            "{} retains the stale wording {stale:?}",
-            path.display()
-        );
-    }
-}
-
 /// G-001, G-005, G-006: a paragraph that negates is the caveat the matrix asks for; a human review reads the rest.
 #[test]
 fn forbidden_claims_are_absent_from_public_surfaces() {

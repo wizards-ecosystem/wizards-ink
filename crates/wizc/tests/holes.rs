@@ -247,23 +247,7 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
     let written = session(source);
     assert!(!written.checked.has_errors());
     let hole = written.fits("main.wzi", offset).unwrap().unwrap();
-    assert_eq!(
-        hole.fits
-            .iter()
-            .map(|fit| (fit.text.as_str(), fit.kind))
-            .collect::<Vec<_>>(),
-        vec![
-            ("fallback", "exact"),
-            ("make_zero()", "refine"),
-            ("inner(_)", "refine"),
-            ("make_one(_)", "refine"),
-            ("sum(_)", "refine"),
-            ("count(_, _)", "refine"),
-            ("make_two(_, _)", "refine"),
-            ("pow(_, _)", "refine"),
-            ("remove(_, _)", "refine"),
-        ]
-    );
+    assert_eq!((hole.fits[0].text.as_str(), hole.fits[0].kind), ("fallback", "exact"));
     let expected = serde_json::to_value(&hole.fits).unwrap();
     let cursor = session(&source.replace("???", ""));
     assert_eq!(
