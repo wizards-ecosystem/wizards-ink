@@ -43,7 +43,9 @@ without a fixture, fails the test.
 | An interrupt ends the program as `exit(130)` after cleanup | `signal_interrupt` | defined | defined | defined (unexecuted) |
 | A terminate cancels the root after cleanup | `signal_terminate` | defined | defined | defined (unexecuted) |
 
-A cell marked `unexecuted` has not run on its target: the matrix runs wherever
+The Windows and macOS cells are unexecuted: nothing has run the matrix on those hosts, and each
+entry there is a prediction from the host code until someone runs `cargo test -p wizc --test
+host_matrix` on that host. A cell marked `unexecuted` has not run on its target: the matrix runs wherever
 `cargo test --all-targets` runs, the CI test matrix adds Windows and macOS runners once the
 repository is public, and until a cell has run on its target its entry is a prediction from the
 host code, not a result.
@@ -88,12 +90,15 @@ Signals are the one request the host makes of the program, so they are mapped on
 | SIGTERM, CTRL_BREAK | `Terminate` | cancellation of the root task: the root unwinds and runs its cleanup, and the run reports `task cancelled` and exits with status 1 |
 | SIGPIPE | none | ignored: a write to a pipe with no reader returns an error |
 
-`wzi run` installs the handlers. The scheduler asks the driver for a signal once per turn and a
-blocked wait wakes at least every 50 ms to look for one, so a program parked on a sleep or a pipe
-still ends. A second interrupt before the first has been taken ends the process at once with
-status 130, which is the way out of a program that never reaches a scheduler turn. Every other
-console event, such as a close or a logoff, keeps the host's default. The tree-walking
-interpreter has no host waits and does not take signals.
+`wzi run` installs the handlers. The scheduler asks the driver for a signal once per turn. A
+delivered signal is also a wake source of the host wait: on Unix the handler writes a self-pipe that
+the blocked `poll(2)` watches with the other descriptors, and on Windows the console handler posts a
+packet to the completion port the wait dequeues from. A blocked wait therefore returns at once and
+nothing wakes on a timer, so a program parked on a sleep or a pipe still ends. A second interrupt
+before the first has been taken ends the process at once with status 130, which is the way out of a
+program that never reaches a scheduler turn. Every other console event, such as a close or a logoff,
+keeps the host's default. The tree-walking interpreter has no host waits, installs no handlers and
+never consults a pending signal.
 
 The simulation world scripts signals in its `signals` field as pairs such as
 `[100, "interrupt"]`, a virtual time in milliseconds and a driver signal; a blocked wait advances

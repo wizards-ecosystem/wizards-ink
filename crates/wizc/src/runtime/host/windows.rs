@@ -64,6 +64,14 @@ pub(super) struct Os {
     waits: Vec<(OpId, Handle)>,
 }
 
+impl Drop for Os {
+    fn drop(&mut self) {
+        if let Some(port) = &self.port {
+            super::signals::clear_wake_port(raw(port) as isize);
+        }
+    }
+}
+
 struct Process {
     process: OwnedHandle,
     job: OwnedHandle,
@@ -258,6 +266,7 @@ impl Os {
             self.port = Some(owned(unsafe {
                 CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1)
             })?);
+            super::signals::set_wake_port(raw(self.port.as_ref().expect("just created")) as isize);
         }
         Ok(raw(self.port.as_ref().expect("the port was just created")))
     }
@@ -582,7 +591,10 @@ impl Os {
         } else {
             Some(Duration::ZERO)
         };
-        let Some(port) = self.port.as_ref().map(raw) else {
+        if self.port.is_none() && wait.is_none() {
+            return done;
+        }
+        let Ok(port) = self.port() else {
             if let Some(wait) = wait {
                 std::thread::sleep(wait);
             }
@@ -604,7 +616,7 @@ impl Os {
         };
         if dequeued != 0 {
             for entry in &entries[..removed as usize] {
-                if entry.lpCompletionKey & JOB_KEY == 0
+                if entry.lpCompletionKey & (JOB_KEY | super::signals::WAKE_KEY) == 0
                     && let Some(inflight) = self.inflight.remove(&(entry.lpOverlapped as usize))
                     && let Some(completion) = finish(&inflight)
                 {

@@ -12,7 +12,7 @@ use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::files::HostPath;
-use wizc::runtime::host::{HostSignal, signals};
+use wizc::runtime::host::{HostOp, HostSignal, signals};
 use wizc::runtime::{
     ProductionDriver, RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver,
 };
@@ -420,6 +420,23 @@ fn the_handlers_route_the_signals_by_name_and_ignore_sigpipe() {
     assert_eq!(signals::take(), None);
 }
 
+fn a_blocked_wait_wakes_on_a_delivered_signal() {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
+    let op = driver.submit(HostOp::Sleep { ms: 600_000 });
+    let sender = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(300));
+        signals::deliver(HostSignal::Terminate);
+    });
+    let started = Instant::now();
+    assert!(driver.complete(true).is_empty());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(driver.signal(), Some(HostSignal::Terminate));
+    driver.abandon(op);
+    sender.join().unwrap();
+}
+
 fn a_second_interrupt_ends_the_process_at_once() {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .env(MODE, "interrupt-twice")
@@ -460,6 +477,10 @@ fn main() -> ExitCode {
         (
             "the_handlers_route_the_signals_by_name_and_ignore_sigpipe",
             the_handlers_route_the_signals_by_name_and_ignore_sigpipe,
+        ),
+        (
+            "a_blocked_wait_wakes_on_a_delivered_signal",
+            a_blocked_wait_wakes_on_a_delivered_signal,
         ),
         (
             "a_second_interrupt_ends_the_process_at_once",

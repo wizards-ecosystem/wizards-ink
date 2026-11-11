@@ -23,8 +23,6 @@ pub(super) const READ_CHUNK: u64 = 1 << 20;
 /// The token of an identity whose host cannot tell when a process started.
 pub(super) const UNAVAILABLE: &str = "unavailable";
 pub const TERMINATE_GRACE: Duration = Duration::from_millis(500);
-/// A blocked wait wakes this often to see a signal that arrived meanwhile.
-const SIGNAL_TICK: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize)]
 #[serde(transparent)]
@@ -246,15 +244,15 @@ impl HostIo {
                 return done;
             }
             let wait = if !done.is_empty() || !block {
-                Duration::ZERO
+                Some(Duration::ZERO)
             } else if let Some((at, _)) = self.timers.first() {
-                at.saturating_duration_since(now).min(SIGNAL_TICK)
+                Some(at.saturating_duration_since(now))
             } else if self.os.pending() == 0 {
                 return done;
             } else {
-                SIGNAL_TICK
+                None
             };
-            done.extend(self.os.poll(Some(wait)));
+            done.extend(self.os.poll(wait));
             if !done.is_empty() || !block {
                 return done;
             }

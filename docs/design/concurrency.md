@@ -234,8 +234,9 @@ kill after 500 ms where the platform has the distinction, and reaps descendants.
 
 The same turn asks the driver for a host signal. An interrupt (SIGINT, CTRL_C) cancels the root
 and makes it end as `exit(130)` does; a terminate (SIGTERM, CTRL_BREAK) cancels the root. Both
-unwind through the root's cleanup like any cancellation, and a blocked `complete(true)` wakes
-every 50 ms to see one ([host semantics](host-semantics.md#signals)).
+unwind through the root's cleanup like any cancellation, and a delivered signal wakes a blocked
+`complete(true)` through the same descriptor set or completion port as a host completion
+([host semantics](host-semantics.md#signals)).
 
 ## Schedule independence is an M6 decision
 
