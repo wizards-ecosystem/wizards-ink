@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };

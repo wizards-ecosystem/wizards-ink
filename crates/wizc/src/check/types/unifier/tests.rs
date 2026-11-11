@@ -13,8 +13,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Controlled;
 use crate::check::types::*;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,

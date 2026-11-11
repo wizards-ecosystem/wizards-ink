@@ -1,5 +1,5 @@
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 #[test]
 fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {

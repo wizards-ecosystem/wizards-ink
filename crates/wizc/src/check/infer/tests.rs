@@ -8,8 +8,8 @@ use crate::check::traits::Trait;
 use crate::check::types::MAX_TYPE_NODES;
 use crate::check::world::UfcsCandidates;
 use crate::check::{ArgSource, CallRes, IndexKind, InoutMode, InoutSource, PatRes};
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::obligations::Demand;

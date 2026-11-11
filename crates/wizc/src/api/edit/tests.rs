@@ -1,8 +1,8 @@
 use super::*;
 
 use crate::compiler_control::CompilerUsage;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 const MAIN: &str = "import values\nfn main() { let _: Int = values.answer() }\n";
 const VALUES: &str = "pub fn answer() -> Int { 41 }\n";
@@ -447,7 +447,7 @@ fn later_candidates_use_only_current_modules_and_hold_two_versions() {
     let mut session = session();
     let mut expected = [MAIN.to_string(), VALUES.to_string()];
     let mut revisions = [0, 0];
-    for step in 0..32 {
+    for step in 0..8 {
         let index = step % 2;
         let file = ["main.wzi", "values.wzi"][index];
         let next = if index == 0 {

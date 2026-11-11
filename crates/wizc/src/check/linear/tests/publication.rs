@@ -1,5 +1,5 @@
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 #[test]
 fn closure_body_publication_is_total_and_rejects_partial_metadata() {

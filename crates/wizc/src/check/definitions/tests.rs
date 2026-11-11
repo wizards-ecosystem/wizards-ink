@@ -9,8 +9,8 @@ use super::*;
 
 use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
     LOGICAL_SLOT_BYTES,

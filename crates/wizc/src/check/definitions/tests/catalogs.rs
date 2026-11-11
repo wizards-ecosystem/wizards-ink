@@ -1,5 +1,5 @@
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 use std::fmt::Write;
 

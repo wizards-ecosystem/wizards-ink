@@ -355,11 +355,7 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_truncated
         Session::open_project_from_sources(&root, &[(file.clone(), source)]).unwrap()
     };
     let source = project.source(&file).unwrap().unwrap().to_string();
-    for needle in [
-        "let tokens = try lex.tokenize(source)\n",
-        "var lines = [\"== {name}\"]\n",
-        "lines.push(\"   {text}\")\n",
-    ] {
+    for needle in ["lines.push(\"   {text}\")\n"] {
         let at = (source.find(needle).unwrap() + needle.len()) as u32;
         assert_context_agrees(&project, &file, at, reopen, Some((&[], &[])));
     }

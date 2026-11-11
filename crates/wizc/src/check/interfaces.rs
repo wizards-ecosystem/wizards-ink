@@ -8,8 +8,8 @@ use crate::check::types::{ConformanceId, StructId, Ty};
 use crate::check::world::{Evidence, Head};
 use crate::check::{CallTarget, CaptureSource, Checked};
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
 };

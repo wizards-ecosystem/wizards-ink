@@ -7,8 +7,8 @@ use crate::check::world::ValueDef;
 use crate::check::world::tests::AdmissionBudget;
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::CancelAtBudget;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
 

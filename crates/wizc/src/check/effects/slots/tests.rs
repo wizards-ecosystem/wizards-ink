@@ -10,8 +10,8 @@ use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerUsage};
 
 const KEY: SlotKey = (Some(ExprId(3)), 2);

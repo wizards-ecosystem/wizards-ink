@@ -5,8 +5,8 @@ use crate::check::traits;
 use crate::check::traits::Trait;
 use crate::check::types::materialize::Ordinary;
 use crate::check::world::EnumInfo;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 const USER: ModuleId = ModuleId(STD_MODULES as u32);

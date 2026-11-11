@@ -1,7 +1,7 @@
 use crate::check::interfaces::{StopBudget, check_named_body};
 use crate::check::types::Row;
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerProfile};
 use crate::project;
 

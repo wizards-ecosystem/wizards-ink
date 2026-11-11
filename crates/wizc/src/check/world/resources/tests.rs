@@ -7,8 +7,8 @@ use crate::check::types::materialize::Ordinary;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::tests::AdmissionBudget;
 use crate::check::world::{EnumInfo, StructInfo};
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 

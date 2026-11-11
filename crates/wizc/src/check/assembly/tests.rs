@@ -1,8 +1,8 @@
 use super::*;
 
 use crate::check::definitions::{SourceModule, components::Projection, outline::Catalog};
-use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project;
 
