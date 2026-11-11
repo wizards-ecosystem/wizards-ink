@@ -262,6 +262,16 @@ one side and supplied by the other, so any change to it breaks one of them. The 
 does not yet classify such a change between two versions: its authority-transition query
 reports a changed signature as unassessed.
 
+## A component's authority is its handed callables
+
+A call into a [component](15-foreign-boundaries.md#instantiating-a-component) can run any callable
+its instance was handed, so the wrappers of its exports, its resources and `instantiate` exercise
+the union of the declared imports' `uses` rows and a caller needs that authority. Each
+callable handed over is held to the row of its import (`fn(String) uses io`), and one that may
+suspend is refused where it is handed over. What the guest's own instructions can do is not
+an effect: the boundary gives it nothing else to call, and the class is `component-enforced`
+(`wzi capabilities` prints it).
+
 ## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed

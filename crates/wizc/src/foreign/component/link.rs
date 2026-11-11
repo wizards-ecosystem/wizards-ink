@@ -1,0 +1,207 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+
+use wasmtime::component::{Component, Linker, Val};
+use wasmtime::{Engine, Store};
+
+use crate::interp::Panic;
+
+use crate::foreign::declaration::{Declaration, kebab};
+
+use super::world::Resolved;
+
+const GUEST_STACK: usize = 8 << 20;
+
+/// What a store carries: the way an import reaches the program that called into the guest.
+#[derive(Default, Debug)]
+pub struct Link {
+    bridge: Option<Bridge>,
+}
+
+#[derive(Debug)]
+struct Bridge {
+    requests: Sender<Message>,
+    replies: Receiver<Reply>,
+}
+
+enum Message {
+    Import(usize, Vec<Val>),
+    Done,
+}
+
+enum Reply {
+    Values(Vec<Val>),
+    Abort,
+}
+
+/// The import a program-side callable failed, which the guest sees as the end of its call.
+#[derive(Debug)]
+struct Aborted;
+
+impl std::fmt::Display for Aborted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("an import failed in the program")
+    }
+}
+
+impl std::error::Error for Aborted {}
+
+pub struct Prepared {
+    pub declaration: std::sync::Arc<Declaration>,
+    pub component: Component,
+    pub linker: Linker<Link>,
+    pub resolved: Resolved,
+}
+
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Prepared")
+            .field("component", &self.declaration.name)
+            .finish_non_exhaustive()
+    }
+}
+
+pub fn engine() -> Result<Engine, String> {
+    Engine::new(&wasmtime::Config::new()).map_err(|error| error.to_string())
+}
+
+pub fn prepare(
+    engine: &Engine,
+    declaration: std::sync::Arc<Declaration>,
+    bytes: &[u8],
+) -> Result<Prepared, super::Failure> {
+    super::scan::refuse_async(bytes).map_err(super::Failure::Refused)?;
+    let component = Component::new(engine, bytes).map_err(|error| super::Failure::Artifact {
+        code: "component-invalid",
+        message: format!(
+            "the artifact of component `{}` is not a valid component: {error}",
+            declaration.name
+        ),
+    })?;
+    let resolved =
+        super::world::resolve(&declaration, &component, engine).map_err(super::Failure::Refused)?;
+    let mut linker = Linker::<Link>::new(engine);
+    for (index, import) in declaration.imports.iter().enumerate() {
+        linker
+            .root()
+            .func_new(&kebab(&import.name), move |mut cx, _ty, params, results| {
+                let bridge = cx
+                    .data_mut()
+                    .bridge
+                    .as_ref()
+                    .ok_or_else(|| wasmtime::Error::msg("an import ran outside a call"))?;
+                bridge
+                    .requests
+                    .send(Message::Import(index, params.to_vec()))
+                    .map_err(|_| wasmtime::Error::new(Aborted))?;
+                match bridge.replies.recv() {
+                    Ok(Reply::Values(values)) => {
+                        for (slot, value) in results.iter_mut().zip(values) {
+                            *slot = value;
+                        }
+                        Ok(())
+                    }
+                    Ok(Reply::Abort) | Err(_) => Err(wasmtime::Error::new(Aborted)),
+                }
+            })
+            .map_err(|error| super::Failure::Artifact {
+                code: "component-invalid",
+                message: error.to_string(),
+            })?;
+    }
+    Ok(Prepared {
+        declaration,
+        component,
+        linker,
+        resolved,
+    })
+}
+
+pub type Serve<'serve> = dyn FnMut(usize, Vec<Val>) -> Result<Vec<Val>, Box<Panic>> + 'serve;
+
+#[derive(Debug)]
+pub enum Driven<R> {
+    Done(R),
+    Trapped { code: String, message: String },
+    Raised(Box<Panic>),
+}
+
+/// Runs `work` on the guest's own thread while this one answers its imports, so the callable behind an import runs on the program's machine and the guest runs on a stack of its own.
+pub fn drive<R: Send>(
+    store: &mut Store<Link>,
+    serve: &mut Serve<'_>,
+    work: impl FnOnce(&mut Store<Link>) -> wasmtime::Result<R> + Send,
+) -> Driven<R> {
+    let (requests, incoming) = channel();
+    let (answer, replies) = channel();
+    store.data_mut().bridge = Some(Bridge {
+        requests: requests.clone(),
+        replies,
+    });
+    let mut raised = None;
+    let finished = thread::scope(|scope| {
+        let guest = thread::Builder::new()
+            .stack_size(GUEST_STACK)
+            .spawn_scoped(scope, || {
+                let result = catch_unwind(AssertUnwindSafe(|| work(&mut *store)));
+                let _ = requests.send(Message::Done);
+                result
+            })
+            .map_err(|error| error.to_string())?;
+        while let Ok(Message::Import(index, params)) = incoming.recv() {
+            let reply = match serve(index, params) {
+                Ok(values) => Reply::Values(values),
+                Err(carrier) => {
+                    raised = Some(carrier);
+                    Reply::Abort
+                }
+            };
+            if answer.send(reply).is_err() {
+                break;
+            }
+        }
+        guest
+            .join()
+            .map_err(|_| "the guest thread was lost".to_string())
+    });
+    store.data_mut().bridge = None;
+    if let Some(carrier) = raised {
+        return Driven::Raised(carrier);
+    }
+    match finished {
+        Ok(Ok(Ok(value))) => Driven::Done(value),
+        Ok(Ok(Err(error))) => Driven::Trapped {
+            code: error
+                .downcast_ref::<wasmtime::Trap>()
+                .map_or_else(|| "host-error".to_string(), |trap| trap_code(*trap)),
+            message: error.to_string(),
+        },
+        Ok(Err(_)) => Driven::Trapped {
+            code: "host-error".to_string(),
+            message: "the component runtime failed".to_string(),
+        },
+        Err(message) => Driven::Trapped {
+            code: "host-error".to_string(),
+            message,
+        },
+    }
+}
+
+fn trap_code(trap: wasmtime::Trap) -> String {
+    format!("{trap:?}")
+        .chars()
+        .enumerate()
+        .fold(String::new(), |mut text, (index, character)| {
+            if character.is_ascii_uppercase() {
+                if index > 0 {
+                    text.push('-');
+                }
+                text.push(character.to_ascii_lowercase());
+            } else {
+                text.push(character);
+            }
+            text
+        })
+}

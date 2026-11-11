@@ -559,7 +559,7 @@ value to that declaration.
 | --- | --- |
 | `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
 | `wzi build --wasm` | Component Model module. Planned, not built. |
-| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
 | `wzi add <pkg>` | Add dependency with capability-diff approval. Planned, not built. |
 | `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |

@@ -49,6 +49,8 @@ pub struct Module {
     pub import_edges: u64,
     /// The JSON codecs derived after the written items ([ADR-0159]).
     pub derived: Option<Derived>,
+    /// The generated source of each component declaration, and the name that declaration is shown at.
+    pub wrapped: Vec<(Span, Span)>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
@@ -76,6 +78,13 @@ impl Module {
             .is_some_and(|derived| span.start >= derived.text.start)
     }
 
+    /// Whether `span` is in a component declaration's generated wrappers, whose clauses the compiler wrote.
+    pub fn is_wrapped_span(&self, span: Span) -> bool {
+        self.wrapped
+            .iter()
+            .any(|(text, _)| text.start <= span.start && span.end <= text.end)
+    }
+
     /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
     pub fn shown_span(&self, span: Span) -> Span {
         let Some(derived) = &self.derived else {
@@ -83,6 +92,13 @@ impl Module {
         };
         if span.start < derived.text.start {
             return span;
+        }
+        if let Some((_, declaration)) = self
+            .wrapped
+            .iter()
+            .find(|(text, _)| text.start <= span.start && span.end <= text.end)
+        {
+            return *declaration;
         }
         for item in self.derived_items() {
             let Item::Conform(block) = item else {

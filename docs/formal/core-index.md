@@ -96,7 +96,7 @@ neither a general proof nor final M1 qualification.
 | `S-MARK` | unknown recovery | `crates/wizc/tests/holes.rs`, `crates/wizc/tests/resilience.rs` |
 | `S-CONFORM` | conformance well-formedness | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs`, `crates/wizc/tests/fixtures/embedded/programs/interfaces/a_try_converts_across_modules_and_import_aliases-01.wzi` |
 | `S-BINDING` | native binding well-formedness | `crates/wizc/tests/foreign_spine.rs` |
-| `S-COMPONENT` | component well-formedness | `crates/wizc/tests/foreign_spine.rs` |
+| `S-COMPONENT` | component well-formedness and wrappers | `crates/wizc/tests/foreign_spine.rs`, `crates/wizc/tests/component.rs` |
 | `S-ENTAIL` | interface bound entailment | `crates/wizc/tests/traits.rs`, `crates/wizc/src/check/interfaces.rs` |
 | `S-DERIVE` | derived JSON conformances | `crates/wizc/tests/traits.rs`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-14.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_part_without_an_encoding_is_named-15.wzi`, `crates/wizc/tests/fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi` |
 | `S-FREE` | lexical captures | `crates/wizc/tests/effects.rs`, `crates/wizc/tests/concurrency.rs` |
@@ -107,6 +107,7 @@ neither a general proof nor final M1 qualification.
 | `P-BYTES` | byte primitives and value semantics | `crates/wizc/tests/bytes.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/bytes_mean_the_same_on_every_backend-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/a_write_separates_only_shared_storage-02.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/large_slices_are_windows_that_report_what_they_retain-01.wzi`, `crates/wizc/tests/fixtures/embedded/programs/bytes/out_of_range_bytes_trap_alike-02.wzi` |
 | `P-DRIVER` | runtime-driver requests/replay | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/call_depth_children.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-02.wzi` |
 | `P-HOST` | guest host-result mapping | `crates/wizc/tests/determinism.rs`, `crates/wizc/tests/termination.rs`, `crates/wizc/tests/fixtures/embedded/programs/bytes/byte_files_round_trip_and_fail_like_text_files-01.wzi` |
+| `P-COMPONENT` | component instantiation, calls and traps | `crates/wizc/tests/component.rs`, `crates/wizc/src/vm/exec/tests/component.rs` |
 | `E-PROGRAM` | items/modules/generics | `crates/wizc/tests/project.rs`, `crates/wizc/tests/check.rs`, `crates/wizc/tests/imports.rs`, `crates/wizc/tests/fixtures/embedded/programs/imports/an_implicit_binding_answers_every_query_like_a_written_one-01.wzi` |
 | `E-TYPE` | type elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/fixtures/embedded/programs/effects/stored_function_types_carry_their_rows-01.wzi` |
 | `E-PATTERN` | pattern elaboration | `crates/wizc/tests/check.rs`, `crates/wizc/tests/vm.rs`, `crates/wizc/tests/fixtures/embedded/programs/vm/labeled_variants_agree-02.wzi` |

@@ -804,6 +804,9 @@ impl dyn Host + '_ {
             B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
+            B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
+                Err(self.panic_at(module, span, crate::interp::COMPONENT_VM_ONLY))
+            }
             B::RandomFloat => {
                 // 53 bits of mantissa, the widest draw that stays exact in f64.
                 let bits = self.driver().entropy() >> 11;

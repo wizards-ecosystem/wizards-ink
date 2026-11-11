@@ -508,7 +508,11 @@ error. `b` introduces no value, type or effect.
 `package:namespace/world`, distinct member names, and signatures whose types are numbers,
 `Bool`, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and its own resources. A
 function type in a signature is `unsupported-boundary` with the reason `import-kind`, and any
-other type is the reason `shape`. The item introduces no value, type or effect.
+other type is the reason `shape`. The item introduces the wrappers of its declaration: a
+struct and a value of its name, a linear instance, one function per declared function whose
+first parameter is the instance, a linear resource with a `close` and its methods for each
+declared resource, and `instantiate`, which takes one callable per import held to that import's
+row. It introduces no effect.
 
 ### 2.3 Total auxiliary functions
 
@@ -635,6 +639,22 @@ silently reconfigured.
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
+
+`[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
+each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock
+and then checks its world. It yields a fresh instance `m` whose store holds `g_1 ... g_n` and
+nothing else when the artifact imports exactly `i_1 ... i_n`, exports exactly the declared
+functions and methods at their declared canonical ABI types, and uses no asynchronous option;
+otherwise it panics before any guest instruction runs, as `component-import-denied`,
+`component-world-mismatch`, `component-digest-mismatch`, `component-unlocked` or
+`unsupported-boundary`. A call `f(m, vs)` converts `vs` by the canonical ABI, consuming each
+`own` and lending each `borrow` for the call, runs the guest, answers every import call
+`i_k(ws)` by an `[R-DIRTY]` entry of `g_k`, and yields the converted result. A call is not a
+checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
+`component-trap`, drops the store of `m`, closes the resources `m` owns, and no later call of
+`m` succeeds. An entry that yields a panic or a resource limit `r` traps the guest, and the
+call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
+destructor once.
 
 ---
 

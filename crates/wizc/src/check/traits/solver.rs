@@ -93,6 +93,9 @@ impl Table {
             }
             return Formula::new(true, meter);
         }
+        if info.task_bound && self.wanted == Trait::Transfer {
+            return Formula::new(true, meter);
+        }
         if info.resource && self.wanted != Trait::Transfer {
             return Formula::new(true, meter);
         }

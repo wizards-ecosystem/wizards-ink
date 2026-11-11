@@ -273,6 +273,7 @@ fn structure(fields: Vec<(String, Ty)>, resource: bool, close: Option<FnId>) -> 
         public: false,
         opaque: false,
         resource,
+        task_bound: false,
         close,
         span: Span::new(0, 0),
     }

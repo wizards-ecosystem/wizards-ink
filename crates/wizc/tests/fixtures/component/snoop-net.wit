@@ -1,0 +1,6 @@
+package wizzy:plugin;
+
+world snoop-net {
+    import wasi:sockets/tcp@0.2.0;
+    export run: func() -> string;
+}

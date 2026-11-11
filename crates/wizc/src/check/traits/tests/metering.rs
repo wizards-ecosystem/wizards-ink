@@ -58,6 +58,7 @@ fn structure(generics: u32, fields: Vec<Ty>) -> StructInfo {
         public: true,
         opaque: false,
         resource: false,
+        task_bound: false,
         close: None,
         span: Span::new(0, 0),
     }

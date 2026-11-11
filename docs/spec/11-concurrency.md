@@ -145,6 +145,11 @@ Cancellation is **level-triggered**: it is delivered at every suspension point *
 every fuel check, so a task in an authority-free computational loop that never blocks is still
 cancelled. Nothing a cancelled task could do can discard the cancellation.
 
+A foreign call is not a checkpoint: a call into a [component](15-foreign-boundaries.md#instantiating-a-component),
+and every callable it enters, runs to completion on its task, and a cancellation requested
+during it is delivered at the next checkpoint after it returns. A component's trap is a failure
+of the calling task like any other and cancels its siblings the same way.
+
 Because the VM advances one task transition at a time, the first child failure is the one
 the scope propagates. A later failure can arise only from shielded cleanup and is attached
 as a suppressed reason, so there is no error-group value to aggregate. A

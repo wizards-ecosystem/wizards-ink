@@ -174,6 +174,9 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "receive",
     "close",
     "exit",
+    "component_instantiate",
+    "component_call",
+    "component_close",
 ];
 
 const NUM_BUILTINS: [Builtin; 15] = [

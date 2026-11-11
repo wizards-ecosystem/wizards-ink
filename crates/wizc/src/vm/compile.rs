@@ -470,6 +470,8 @@ fn new_compiler<'checked>(
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
+            #[cfg(not(target_family = "wasm"))]
+            components: component_sites(units),
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
@@ -481,6 +483,29 @@ fn new_compiler<'checked>(
         defaults: HashMap::new(),
         lexical_fns: HashMap::new(),
     })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> {
+    let mut sites = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        for (item, def) in unit.ast.items.iter().enumerate() {
+            let crate::ast::Item::Foreign(def) = def else {
+                continue;
+            };
+            if let Some(declaration) = crate::foreign::declaration::Declaration::read(def, unit.ast)
+            {
+                sites.push(super::code::ComponentSite {
+                    module: crate::check::types::ModuleId(
+                        (index + crate::check::world::STD_MODULES) as u32,
+                    ),
+                    item: item as u32,
+                    declaration: std::sync::Arc::new(declaration),
+                });
+            }
+        }
+    }
+    sites
 }
 
 fn enum_variant_arities(checked: &Checked) -> Result<Vec<Vec<u32>>, ExecutionError> {

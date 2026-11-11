@@ -291,6 +291,44 @@
         "shape": "nonempty-source-with-zero-profile"
       }
     ],
+    "component_imports": [
+      {
+        "encoding": "byte-choices",
+        "origins": [
+          "fuzz/fuzz_targets/component_imports.rs"
+        ],
+        "path": "denied-filesystem.bin",
+        "sha256": "cccf6121efa5d90e210d86739af2f778c4fe50194cd39e4994d16c51393c5b8d",
+        "shape": "denied-wasi-import"
+      },
+      {
+        "encoding": "byte-choices",
+        "origins": [
+          "fuzz/fuzz_targets/component_imports.rs"
+        ],
+        "path": "exact.bin",
+        "sha256": "b7dd5d3d381f6976747c2484f23c96776d19d68be031cbe2d41d75bc029493ee",
+        "shape": "declared-world"
+      },
+      {
+        "encoding": "byte-choices",
+        "origins": [
+          "fuzz/fuzz_targets/component_imports.rs"
+        ],
+        "path": "missing-export.bin",
+        "sha256": "9dec3d780618fdf2096090894e4e177b39ac0ec96060ad903402409f65bc76bb",
+        "shape": "missing-export"
+      },
+      {
+        "encoding": "byte-choices",
+        "origins": [
+          "fuzz/fuzz_targets/component_imports.rs"
+        ],
+        "path": "undeclared-log.bin",
+        "sha256": "89e54931541ad02b0fea03f7e45e21f01244a2dce81c970da88985a68b32bed9",
+        "shape": "undeclared-import"
+      }
+    ],
     "formatter_idempotence": [
       {
         "encoding": "lossy-utf8-source",
