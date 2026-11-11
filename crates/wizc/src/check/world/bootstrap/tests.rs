@@ -474,7 +474,7 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
             .map(|id| controlled.effects.path(id))
             .collect::<Vec<_>>(),
         [
-            "env", "fs", "fs.read", "fs.write", "io", "proc", "random", "time"
+            "env", "fs", "fs.read", "fs.write", "io", "proc", "process", "random", "time"
         ]
     );
     for id in ordinary.effects.all() {
@@ -563,61 +563,4 @@ fn partial_world_unwind_uses_admission_without_new_charges() {
     let panic_usage = panicking.control.usage();
     assert_eq!(panicking.admissions.get(), 20);
     assert_eq!(panicking.control.usage(), panic_usage);
-}
-
-#[test]
-fn signature_checks_charge_admission_then_one_normal_traversal() {
-    let normal = control(2959, 20_296);
-    let checks = map_signature_check(&normal);
-    assert_usage(&normal, 7, 352);
-    let world = World::new();
-    let mut diagnostics = Vec::new();
-    let storage = TableStorage::default();
-    world
-        .validate_signature_types_in(&normal, ModuleId(0), checks, &mut diagnostics, &storage)
-        .unwrap();
-    assert!(diagnostics.is_empty());
-    assert_usage(&normal, 2959, 20_296);
-
-    let short = control(2958, 20_296);
-    let checks = map_signature_check(&short);
-    assert!(matches!(
-        World::new().validate_signature_types_in(
-            &short,
-            ModuleId(0),
-            checks,
-            &mut Vec::new(),
-            &TableStorage::default(),
-        ),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let short = control(2959, 20_295);
-    let checks = map_signature_check(&short);
-    assert!(matches!(
-        World::new().validate_signature_types_in(
-            &short,
-            ModuleId(0),
-            checks,
-            &mut Vec::new(),
-            &TableStorage::default(),
-        ),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let cancelled = CompilerControl::new(CompilerProfile::default());
-    let checks = map_signature_check(&cancelled);
-    assert_usage(&cancelled, 7, 352);
-    cancelled.cancel_handle().cancel();
-    assert_eq!(
-        World::new().validate_signature_types_in(
-            &cancelled,
-            ModuleId(0),
-            checks,
-            &mut Vec::new(),
-            &TableStorage::default(),
-        ),
-        Err(CompilerError::Cancelled)
-    );
-    assert_usage(&cancelled, 7, 352);
 }

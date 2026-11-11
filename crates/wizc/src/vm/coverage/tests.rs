@@ -179,6 +179,7 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
     assert!(driver.fs_exists("anything"));
     assert_eq!(driver.now_ms(), 0);
     driver.submit(crate::runtime::host::HostOp::Sleep { ms: 5 });
+    assert_eq!(driver.complete(true).len(), 1);
     assert_eq!(driver.now_ms(), 5);
     assert_eq!(driver.entropy(), 17);
     driver.request_exit(2);

@@ -435,14 +435,19 @@ fn carries(ty: &Ty, capability: &dyn Fn(&Ty) -> bool) -> bool {
 #[test]
 fn no_path_leads_from_an_absent_capability_to_an_effect() {
     use wizc::check::world::{
-        Builtin, CLOCK, CONSOLE, DELEGATED, DIR, FILE, REVOKER, SOURCE, VARS, builtin_effects,
+        Builtin, CHILD, CLOCK, CONSOLE, DELEGATED, DIR, FILE, PIPE, REVOKER, RUNNER, SOURCE, VARS,
+        builtin_effects,
     };
 
     let world = wizc::check::world::World::new();
     let capability = |ty: &Ty| match ty {
         Ty::Struct(id, _) => {
             *id == world.caps
-                || [DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER].contains(id)
+                || [
+                    DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER, RUNNER, CHILD,
+                    PIPE,
+                ]
+                .contains(id)
         }
         _ => false,
     };
@@ -504,6 +509,7 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             "delegate",
             "delegate",
             "delegate",
+            "delegate",
             "only",
             "open_append",
             "open_read",
@@ -518,8 +524,14 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             "receive",
             "receive",
             "receive",
+            "receive",
             "revocable",
+            "runner",
             "source",
+            "spawn",
+            "take_stderr",
+            "take_stdin",
+            "take_stdout",
             "vars",
         ]
     );
