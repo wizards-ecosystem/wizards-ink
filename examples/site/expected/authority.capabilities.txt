@@ -90,7 +90,7 @@ calling its public API can:
       Evidence: proved
       Forwards: none
       Cleanup forwards: none
-    <prelude>.to_set at <prelude>:82:8 [1584..1590]
+    <prelude>.reversed at <prelude>:86:8 [1632..1640]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -98,7 +98,47 @@ calling its public API can:
       Evidence: proved
       Forwards: none
       Cleanup forwards: none
-    <prelude>.map at <prelude>:90:8 [1709..1712]
+    <prelude>.map at <prelude>:90:8 [1705..1708]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Evidence: proved
+      Forwards: f
+      Cleanup forwards: U
+    <prelude>.pow at <prelude>:98:8 [1861..1864]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Evidence: proved
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.remove at <prelude>:117:8 [2261..2267]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Evidence: proved
+      Forwards: none
+      Cleanup forwards: T
+    <prelude>.to_list at <prelude>:130:8 [2590..2597]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Evidence: proved
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.to_set at <prelude>:138:8 [2730..2736]
+      Inferred authority: none
+      Declared authority: not declared
+      Reserved headroom: none
+      Behavior: none
+      Evidence: proved
+      Forwards: none
+      Cleanup forwards: none
+    <prelude>.map at <prelude>:146:8 [2855..2858]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -106,7 +146,7 @@ calling its public API can:
       Evidence: proved
       Forwards: f
       Cleanup forwards: T
-    <prelude>.sort_by_key at <prelude>:97:8 [1848..1859]
+    <prelude>.sort_by_key at <prelude>:153:8 [2994..3005]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -114,7 +154,7 @@ calling its public API can:
       Evidence: proved
       Forwards: key
       Cleanup forwards: none
-    <prelude>.inner at <prelude>:113:8 [2227..2232]
+    <prelude>.inner at <prelude>:169:8 [3373..3378]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -122,7 +162,7 @@ calling its public API can:
       Evidence: proved
       Forwards: none
       Cleanup forwards: none
-    <prelude>.filled at <prelude>:119:8 [2326..2332]
+    <prelude>.filled at <prelude>:175:8 [3472..3478]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -130,7 +170,7 @@ calling its public API can:
       Evidence: proved
       Forwards: none
       Cleanup forwards: none
-    <prelude>.insert_if_absent at <prelude>:127:8 [2467..2483]
+    <prelude>.insert_if_absent at <prelude>:183:8 [3613..3629]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -138,7 +178,7 @@ calling its public API can:
       Evidence: proved
       Forwards: none
       Cleanup forwards: none
-    <prelude>.pop_front_while at <prelude>:133:8 [2623..2638]
+    <prelude>.pop_front_while at <prelude>:189:8 [3769..3784]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -146,7 +186,7 @@ calling its public API can:
       Evidence: proved
       Forwards: removed
       Cleanup forwards: none
-    <prelude>.pop_back_while at <prelude>:142:8 [2842..2856]
+    <prelude>.pop_back_while at <prelude>:198:8 [3988..4002]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
@@ -154,7 +194,7 @@ calling its public API can:
       Evidence: proved
       Forwards: removed
       Cleanup forwards: none
-    <prelude>.restart at <prelude>:167:8 [3509..3516]
+    <prelude>.restart at <prelude>:223:8 [4655..4662]
       Inferred authority: none
       Declared authority: not declared
       Reserved headroom: none
