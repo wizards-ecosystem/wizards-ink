@@ -221,23 +221,24 @@ fn a_panicking_map_callback_stops_the_walk() {
 }
 
 #[test]
-fn pow_traps_on_overflow_and_refuses_a_negative_exponent() {
+fn pow_traps_on_overflow() {
     panics(
         include_str!("fixtures/embedded/programs/stride/pow_traps_on_overflow-01.wzi"),
-        "4611686018427387904\n",
+        "4611686018427387904
+",
         "overflow",
     );
-    panics(
-        include_str!("fixtures/embedded/programs/stride/pow_refuses_a_negative_exponent-01.wzi"),
-        "",
-        "pow exponent -1 is negative",
-    );
-    panics(
-        include_str!(
-            "fixtures/embedded/programs/stride/checked_pow_refuses_a_negative_exponent-01.wzi"
-        ),
-        "",
-        "pow exponent -1 is negative",
+}
+
+#[test]
+fn pow_refuses_a_negative_exponent_as_a_type_error() {
+    let found = diagnostics(include_str!(
+        "fixtures/embedded/programs/stride/pow_refuses_a_negative_exponent-01.wzi"
+    ));
+    assert_eq!(
+        found.iter().filter(|(code, _)| *code == "type-mismatch").count(),
+        2,
+        "{found:?}"
     );
 }
 

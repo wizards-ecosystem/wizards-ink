@@ -305,7 +305,7 @@ impl IntOp {
         count: Option<i64>,
     ) -> Result<Option<FixedInt>, IntFault> {
         let right = || right.expect("a binary operation's right operand");
-        let exponent = || u64::try_from(count.expect("an exponent")).expect("a checked exponent");
+        let exponent = || u64::try_from(right().bits()).expect("a Uint32 exponent");
         Ok(match (family, self) {
             (Family::Checked, Self::Add) => left.checked_add(right()),
             (Family::Checked, Self::Sub) => left.checked_sub(right()),

@@ -579,7 +579,7 @@ and these family definitions:
 - `reversed(r)` is `stride(r)`, and `pow(b, n)` is the product of `n` copies of `b` by the
   trapping `Int` multiplication (`1` for `n = 0`); `checked_pow` answers `None` where that
   product leaves `Int`, `num.wrapping_pow` answers it modulo the width and
-  `num.saturating_pow` at the nearer bound, and all four panic when `n < 0`;
+  `num.saturating_pow` at the nearer bound, with `n` a `Uint32`;
 - collection primitives operate on the insertion-ordered sequences in `[G-VALUE]` with
   the bounds, return types, ownership transfer, and out-of-range behavior in
   [spec/03](../spec/03-types.md);

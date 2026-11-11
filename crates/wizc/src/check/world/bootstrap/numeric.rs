@@ -79,7 +79,8 @@ fn integer_operations<M: WorldProducer>(
                 }
                 let params = match op {
                     IntOp::Neg | IntOp::Abs => types(meter, &[value])?,
-                    IntOp::Shl | IntOp::Shr | IntOp::Pow => types(meter, &[value, count])?,
+                    IntOp::Shl | IntOp::Shr => types(meter, &[value, count])?,
+                    IntOp::Pow => types(meter, &[value, Target::Int(IntKind::U32)])?,
                     _ => types(meter, &[value, value])?,
                 };
                 let return_type = match family {

@@ -289,7 +289,7 @@ regenerated and reviewed.
 | `prelude` | `checked_neg` | `fn checked_neg(Int16) -> Option<Int16>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int32) -> Option<Int32>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int8) -> Option<Int8>` | primitive | none | none |
-| `prelude` | `checked_pow` | `fn checked_pow(Int, Int) -> Option<Int>` | primitive | none | none |
+| `prelude` | `checked_pow` | `fn checked_pow(Int, Uint32) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Float, Float) -> Option<Float>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int, Int) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int128, Int128) -> Option<Int128>` | primitive | none | none |
@@ -486,7 +486,7 @@ regenerated and reviewed.
 | `prelude` | `pop_back_while` | `fn pop_back_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `pop_front` | `fn pop_front<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop_front_while` | `fn pop_front_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
-| `prelude` | `pow` | `fn pow(Int, Int) -> Int` | Wizzy | none | none |
+| `prelude` | `pow` | `fn pow(Int, Uint32) -> Int` | Wizzy | none | none |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state |
 | `prelude` | `propagate` | `fn propagate(Fault) -> Never` | primitive | none | none |
 | `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none |
@@ -686,7 +686,7 @@ regenerated and reviewed.
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int8) -> Int8` | primitive | none | none |
-| `std.num` | `saturating_pow` | `fn saturating_pow(Int, Int) -> Int` | primitive | none | none |
+| `std.num` | `saturating_pow` | `fn saturating_pow(Int, Uint32) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int16, Int16) -> Int16` | primitive | none | none |
@@ -736,7 +736,7 @@ regenerated and reviewed.
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int8) -> Int8` | primitive | none | none |
-| `std.num` | `wrapping_pow` | `fn wrapping_pow(Int, Int) -> Int` | primitive | none | none |
+| `std.num` | `wrapping_pow` | `fn wrapping_pow(Int, Uint32) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int16, Int16) -> Int16` | primitive | none | none |

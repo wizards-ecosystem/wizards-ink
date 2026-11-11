@@ -109,10 +109,7 @@ pub fn map<resource U>(window: Range, f: fn(Int) -> U) -> List<U> {
     out
 }
 
-pub fn pow(base: Int, exponent: Int) -> Int {
-    if exponent < 0 {
-        panic("pow exponent {exponent} is negative")
-    }
+pub fn pow(base: Int, exponent: Uint32) -> Int {
     var result = 1
     var factor = base
     var left = exponent
