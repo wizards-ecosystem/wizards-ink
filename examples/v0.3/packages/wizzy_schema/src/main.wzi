@@ -45,7 +45,7 @@ fn record(work: fs.Dir, name: String) -> Result<Record, String> uses fs.read {
     }
 }
 
-pub fn main(caps: Caps) -> Result<(), String> uses fs.read, fs.write {
+pub fn main(caps: Caps) -> Result<(), String> uses fs {
     let work = match fs.read_write(caps, ".") {
         Ok(dir) => dir
         Err(error) => return Err(denied("cannot open the staging directory", error))
@@ -54,7 +54,8 @@ pub fn main(caps: Caps) -> Result<(), String> uses fs.read, fs.write {
     for name in try schemas(work) {
         rendered.push(render(try record(work, name)))
     }
-    let text = rendered.join("\n\n") + "\n"
+    let body = rendered.join("\n\n")
+    let text = "{body}\n"
     match work.mkdir_all("src/generated") {
         Ok(_) => {}
         Err(error) => return Err(denied("cannot create src/generated", error))
