@@ -430,6 +430,34 @@ struct InlineString {
     len: u8,
 }
 
+/// A driver directory handle, handed back to the driver when its last reference drops.
+pub struct Lease {
+    handle: u64,
+    released: std::rc::Rc<RefCell<Vec<u64>>>,
+}
+
+impl Lease {
+    pub fn new(handle: u64, released: std::rc::Rc<RefCell<Vec<u64>>>) -> Self {
+        Self { handle, released }
+    }
+
+    pub fn handle(&self) -> u64 {
+        self.handle
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.released.borrow_mut().push(self.handle);
+    }
+}
+
+impl fmt::Debug for Lease {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "#{}", self.handle)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Int(i64),
@@ -468,6 +496,7 @@ pub enum Value {
     Chan(Heap<RefCell<ChanState>>),
     /// What `supervise` returns for a failed body.
     Fault(Heap<Fault>),
+    Lease(std::rc::Rc<Lease>),
 }
 
 impl Value {
@@ -536,6 +565,7 @@ impl Value {
             | Self::Unit
             | Self::Fn(_)
             | Self::Builtin(_)
+            | Self::Lease(_)
             | Self::StructCtor(_)
             | Self::VariantCtor(_, _) => return Crossing::Copy,
         };
@@ -1316,7 +1346,7 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 }
                 drained += 1;
                 match value {
-                    Value::Str(_) | Value::Bytes(_) => {}
+                    Value::Str(_) | Value::Bytes(_) | Value::Lease(_) => {}
                     Value::Tuple(values)
                     | Value::Heap(values)
                     | Value::Struct { fields: values, .. }

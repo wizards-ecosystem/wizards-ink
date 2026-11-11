@@ -344,14 +344,21 @@ fn push_type_entries(
         )?;
         rows.push(budget, entry)?;
     }
-    let entry = effect_free_entry(
-        budget,
-        "std.fs",
-        "Error",
-        Cow::Borrowed("type Error"),
-        "type",
-    )?;
-    rows.push(budget, entry)
+    for (scope, name, signature) in [
+        ("std.fs", "Error", "type Error"),
+        ("std.fs", "Dir", "pub opaque type Dir"),
+        ("std.fs", "File", "pub opaque resource type File"),
+        ("std.fs", "Metadata", "type Metadata"),
+        ("std.env", "Vars", "pub opaque type Vars"),
+        ("std.time", "Clock", "pub opaque type Clock"),
+        ("std.random", "Source", "pub opaque type Source"),
+        ("std.io", "Console", "pub opaque type Console"),
+    ] {
+        budget.work(1)?;
+        let entry = effect_free_entry(budget, scope, name, Cow::Borrowed(signature), "type")?;
+        rows.push(budget, entry)?;
+    }
+    Ok(())
 }
 
 fn push_builtin_entries(
@@ -564,6 +571,10 @@ fn type_signature(name: &str) -> &'static str {
         "Channel" => "type Channel<T: Transfer>",
         "Caps" => "pub opaque type Caps",
         "Fault" => "pub opaque type Fault",
+        "Denial" => "type Denial",
+        "Delegated" => "pub opaque type Delegated<C>",
+        "Revoker" => "pub opaque resource type Revoker",
+        "Enforcer" => "type Enforcer",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

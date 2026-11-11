@@ -227,7 +227,17 @@ let ch: Channel<Int> = channel(capacity)
 `channel(n)` makes a channel that buffers `n` messages. The type argument comes from
 context, which is why the annotation above is written. Its payload must satisfy `Transfer`:
 a channel cannot own a function, task, channel, or capability, or a value containing one,
-and a resource it carries moves through it.
+and a resource it carries moves through it. A capability crosses only inside `Delegated<C>`
+(`spawn work(delegate(dir))`): a capability named in a `spawn`, or any value holding one outside
+`Delegated` (an `Option`, a tuple, a collection, a struct field), is `capability-crossing`.
+So is a function value that may hold one. A spawned task may capture a function value only when
+its type has an empty effect row, or when it is bound once with `let` to a closure literal that
+captures no capability and no such function value. A parameter, a `var`, a field, or a closure
+that captures one of those has unknown provenance and is refused. A channel cannot carry a
+function value at all, so a send needs no separate rule.
+A `supervise` body follows the same rule for a capability it names, which crosses only inside
+`Delegated<C>`; it may hold a function value of any provenance, because it runs inside its
+owner's extent.
 
 | Operation | Meaning |
 | --- | --- |

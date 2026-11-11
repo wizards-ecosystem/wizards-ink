@@ -271,6 +271,7 @@ impl<'budget> Walk<'budget> {
                     self.in_restart = restarted;
                 }
                 Frame::SuperviseBody(thunk, restart) => {
+                    self.supervised = Some(thunk);
                     let spawned = std::mem::replace(&mut self.in_spawn, true);
                     let restarted = std::mem::replace(&mut self.in_restart, restart);
                     work.push(|| Frame::Spawn(spawned, restarted))?;

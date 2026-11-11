@@ -67,9 +67,10 @@ error: this program uses fs.read, which you did not allow
   = help: add --allow fs.read, or drop the flags to grant everything it declares
 ```
 
-A grant narrowed to one path or host, such as `--allow fs.read:/tmp`, is refused too:
-narrowing an effect to a target is an attenuation of the root capability, and nothing
-attenuates the root yet.
+A grant narrowed to one path, such as `--allow fs.read:/tmp`, launches and bounds what the
+root capability can narrow to: `fs.read_only(caps, path)` is `Denied` outside `/tmp`. An effect
+with nothing to narrow takes no target: `--allow time:now` is refused as "`time` takes no
+target".
 
 ## What the check does and does not do
 

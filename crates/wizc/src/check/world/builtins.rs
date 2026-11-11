@@ -1,4 +1,6 @@
 use crate::check::traits::Trait;
+
+use super::capabilities::CapOp;
 use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
@@ -9,7 +11,7 @@ pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "
 pub const STD_MODULES: usize = 8;
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 6;
+pub const PRELUDE_ENUMS: usize = 7;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
@@ -45,6 +47,10 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Channel",
     "Range",
     "Caps",
+    "Denial",
+    "Delegated",
+    "Revoker",
+    "Enforcer",
     "Never",
 ];
 
@@ -83,6 +89,10 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Channel",
     "Caps",
     "Fault",
+    "Denial",
+    "Delegated",
+    "Revoker",
+    "Enforcer",
 ];
 
 /// Interpreter dispatch tag: one per builtin implementation.
@@ -229,6 +239,7 @@ pub enum Builtin {
     FaultRestarts,
     FaultSuppressed,
     FaultPropagate,
+    Cap(CapOp),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -265,6 +276,9 @@ pub(super) fn is_reserved_type_name<M: Materializer>(
 /// The queries whose receiver may hold a resource read it in place.
 pub(crate) fn builtin_first_read(kind: Builtin) -> bool {
     use Builtin as B;
+    if let B::Cap(op) = kind {
+        return op.first_read();
+    }
     matches!(
         kind,
         B::ListLen
@@ -286,6 +300,7 @@ pub(crate) fn builtin_first_read(kind: Builtin) -> bool {
 pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
     use Builtin as B;
     match kind {
+        B::Cap(op) => op.first_inout(),
         B::ListPush
         | B::ListPop
         | B::ListSwap
@@ -440,6 +455,17 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         B::Convert { checked, .. } => checked,
         B::Integer(family, _) => family == Family::Checked,
         B::BytesNumber(operation, ..) => operation != crate::bytes::Operation::Write,
+        B::Cap(op) => !matches!(
+            op,
+            CapOp::FileRelease
+                | CapOp::TimeNow
+                | CapOp::TimeSleep
+                | CapOp::RandomInt
+                | CapOp::RandomFloat
+                | CapOp::IoPrint
+                | CapOp::IoEprint
+                | CapOp::Revoke
+        ),
         B::Panic
         | B::Sqrt
         | B::AbsInt
@@ -603,6 +629,17 @@ pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
 }
 
 pub(super) fn is_std_builtin(kind: Builtin) -> bool {
+    if let Builtin::Cap(op) = kind {
+        return !matches!(
+            op,
+            CapOp::Delegate
+                | CapOp::Receive
+                | CapOp::Revocable
+                | CapOp::Revoke
+                | CapOp::FileRelease
+                | CapOp::TestRoot
+        );
+    }
     matches!(
         kind,
         Builtin::FsReadText
@@ -667,6 +704,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
     };
 
     match kind {
+        B::Cap(op) => driver(op.effects(), op.behavior()),
         B::Print | B::IoEprint => driver(&["io"], state),
         B::FsReadText | B::FsReadBytes | B::FsExists | B::FsListDir => {
             driver(&["fs.read"], state_nonportable)

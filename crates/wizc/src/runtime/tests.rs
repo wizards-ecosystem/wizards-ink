@@ -299,3 +299,34 @@ fn ending_before_the_recording_reports_the_first_missing_event() {
             .is_some_and(|message| message.contains("event 1"))
     );
 }
+
+#[test]
+fn every_write_request_traces_its_length_and_never_its_content() {
+    let root = std::env::temp_dir().join(format!("wizzy-write-trace-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (text, bytes) = (root.join("t").to_str().unwrap().to_string(), root.join("b"));
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut production = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
+    production.fs_write_text(&text, "S3CRET").unwrap();
+    production
+        .fs_write_bytes(bytes.to_str().unwrap(), b"S3CRET")
+        .unwrap();
+    let mut simulated = SimulationDriver::new(1);
+    simulated.fs_write_text("/t", "S3CRET").unwrap();
+    simulated.fs_write_bytes("/b", b"S3CRET").unwrap();
+    for trace in [production.effect_trace(), simulated.effect_trace()] {
+        let operations: Vec<_> = trace.iter().map(|event| event.operation.as_str()).collect();
+        assert!(
+            operations
+                .iter()
+                .all(|operation| operation.contains("6 bytes=>Ok"))
+        );
+        assert!(
+            operations
+                .iter()
+                .all(|operation| { !operation.contains("S3CRET") && !operation.contains("53 33") })
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

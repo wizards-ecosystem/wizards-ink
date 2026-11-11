@@ -1,0 +1,9 @@
+fn read_it(dir: fs.Dir) -> Int uses fs.read {
+    var file = fs.open_read(dir, "in.txt").unwrap()
+    fs.read(&file, 4).unwrap().len()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    print("{read_it(dir)}")
+}

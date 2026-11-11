@@ -1,0 +1,9 @@
+import std.fs
+
+fn run(action: fn() -> Bool uses fs.read) -> Bool uses fs.read {
+    action()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print("{run(fn() { fs.exists("/") })}")
+}

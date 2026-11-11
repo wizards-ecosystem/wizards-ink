@@ -305,7 +305,7 @@ without impersonating another module's authority or requiring a compiler change.
 - **A user-declared effect cannot be performed.** `effect ai` declares the name and a
   `pub` signature may reserve it, but effects reach a function through *primitives*, and
   every primitive today is a compiler builtin (`print` carries `io`, `fs.read_text`
-  carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a private function
+  carries `fs.read`, and the capability forms take a `fs.Dir`, `time.Clock` and the like). Nothing in Wizzy source can introduce `ai`, so a private function
   claiming it is `unperformable-effect`, distinct from `dead-effect`, because no body
   can reach it and dropping the clause would undo what the author meant.
 
@@ -317,7 +317,8 @@ without impersonating another module's authority or requiring a compiler change.
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
   capability-passing program into the running corpus, and `examples/future/ai.wzi`, which
   declares `effect ai` and hands a capability to a client.
-- **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
-  [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
+- **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` left the design:
+  an opaque `time.Clock` cannot be user-constructed, and the simulation driver is the
+  substitute ([design/effects.md](../design/effects.md)).
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
   [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.

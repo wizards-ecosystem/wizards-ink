@@ -795,14 +795,27 @@ impl World {
         query: ReceiverQuery<'_>,
     ) -> Result<UfcsCandidates, CompilerError> {
         budget.lookup(query.name.len() as u64)?;
-        let set = match self.prelude_values.get(query.name) {
-            Some(ValueDef::Builtins(set)) => set.as_slice(),
-            _ => &[],
+        let mut set: Vec<BuiltinId> = match self.prelude_values.get(query.name) {
+            Some(ValueDef::Builtins(set)) => set.clone(),
+            _ => Vec::new(),
         };
+        if query.scope == ReceiverCandidateScope::Dot
+            && let Some(home) = self.receiver_home_module(query.receiver)
+        {
+            budget.lookup(query.name.len() as u64)?;
+            if let Some(ValueDef::Builtins(own)) = self.module(home).values.get(query.name) {
+                for id in own {
+                    budget.work(1)?;
+                    if !set.contains(id) {
+                        set.push(*id);
+                    }
+                }
+            }
+        }
         self.builtin_candidates_in(
             budget,
             query.module,
-            set,
+            &set,
             query.receiver,
             query.caller_bounds,
         )

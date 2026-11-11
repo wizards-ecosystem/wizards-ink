@@ -1,5 +1,6 @@
 mod bootstrap;
 mod builtins;
+mod capabilities;
 mod conformances;
 mod declarations;
 mod derived;
@@ -23,6 +24,9 @@ pub use builtins::{
     builtin_effects, builtin_normal_cleanup_params, builtin_value_cleanup_params,
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
+pub use capabilities::{
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
+};
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
@@ -306,6 +310,9 @@ impl World {
             "Caps" => Some(self.caps),
             "Utf8Error" => Some(self.utf8_error),
             "Fault" => Some(self.fault),
+            "Denial" => Some(DENIAL),
+            "Delegated" => Some(DELEGATED),
+            "Revoker" => Some(REVOKER),
             _ => None,
         }
     }

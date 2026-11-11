@@ -1,6 +1,8 @@
 use crate::check::traits::TraitSet;
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
+use crate::check::world::materialize::{
+    WorldProducer, leaf, record, text, text_record, tuple, unary,
+};
 use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::span::Span;
@@ -9,7 +11,7 @@ pub(super) fn nominals<M: WorldProducer>(
     meter: &M,
     storage: &mut WorldStorage,
 ) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {
-    let structs = sequence![
+    let mut structs = sequence![
         meter,
         &mut storage.structs;
         range(meter)?,
@@ -17,6 +19,9 @@ pub(super) fn nominals<M: WorldProducer>(
         utf8_error(meter)?,
         fault(meter)?
     ];
+    let capabilities = super::capabilities::structs(meter)?;
+    meter.grow(&mut structs, &mut storage.structs, capabilities.len())?;
+    structs.extend(capabilities);
     let enums = sequence![
         meter,
         &mut storage.enums;
@@ -25,7 +30,8 @@ pub(super) fn nominals<M: WorldProducer>(
         parse_error(meter)?,
         fs_error(meter)?,
         desc(meter)?,
-        fault_kind(meter)?
+        fault_kind(meter)?,
+        super::capabilities::enforcer(meter)?
     ];
     meter.poll()?;
     Ok((structs, enums))
@@ -80,6 +86,26 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
                         (
                             text(meter, "granted")?,
                             unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?
+                        )
+                    )
+                )?,
+                record(
+                    meter,
+                    || Ok(
+                        (
+                            text(meter, "bounds")?,
+                            unary(
+                                meter,
+                                tuple(
+                                    meter,
+                                    sequence![
+                                        meter;
+                                        leaf(meter, || Ty::Str)?,
+                                        leaf(meter, || Ty::Str)?
+                                    ]
+                                )?,
+                                Ty::List
+                            )?
                         )
                     )
                 )?
@@ -310,7 +336,8 @@ fn fs_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
                     || Ok(
                         (text(meter, "Other")?, sequence![meter; leaf(meter, || Ty::Str)?])
                     )
-                )?
+                )?,
+                super::capabilities::denied_variant(meter)?
             ],
             labels: sequence![meter; ],
             public: true,

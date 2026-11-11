@@ -626,6 +626,12 @@ stdout(text) | stderr(text) | stdin
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
+fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
+fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
+fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
+fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
+fs-rename(dir, from, to) | fs-close(handle)
+env-vars | revoke(revoker)
 now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
@@ -633,7 +639,8 @@ choose(runnable-task-ids, event)
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
-trace event. Replay requires byte-equal events and the recorded chosen task; the first
+trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
+byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
 divergence. The immutable declared limit `L` is part of simulation/replay input identity;
 a replay configured with a different limit is refused before execution, never retried or
@@ -673,6 +680,33 @@ does not serve is refused by name, never answered with a default.
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
+`[P-CAP]` A capability is a value of a sealed nominal that only its minting function
+builds: `Caps`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
+`io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
+number, the rights `{read, write}` it was narrowed to, and the revoker identities between
+it and the root; handle and revoker numbers come from per-run counters, so replay is
+byte-equal. Every capability-taking primitive checks, in the same step as its driver
+request and with no suspension between them, that (1) the value holds the right the
+primitive needs, (2) no revoker on its chain is closed, and (3) a path argument is relative
+and has no `..` and, on Windows, names no device (`CON`, `NUL`, `com1`, with or without an
+extension); a failed check answers `Err(Denied(operation, required, granted, enforcer))` and
+issues no request. The message of a `Denial` reads "the capability you hold does not include
+`required`; it holds `granted`", where `required` is a right (`fs.read`) and a path goes in
+`operation`. `fs-lock` needs the write right. A narrowing that opens a handle (`fs-open-dir`) is one
+request and one trace event. A scoped bound is opened on the first narrowing under it and
+retained for the run: every later narrowing resolves beneath that handle, never the name
+again. `env.only`, `time.clock`, `random.source`, `io.console`,
+`delegate`, `receive` and `revocable` issue none, and `revoke` issues `revoke(revoker)` the
+first time only. The driver answers `Escape` for a path that leaves its directory through
+a link and `Unsupported` where it cannot give beneath-resolution; both map to `Denied`
+with the enforcers `HostEnforcement` and `Unsupported`. A file read returns at most `max`
+octets and the empty sequence at end of file; a write answers the count accepted. Closing a
+file issues `fs-close` once. A directory handle is reference-counted: the driver releases it,
+with no request and no trace event, when the last copy of the value drops. `fs-create-private`
+creates a file only its owner can open: mode 0600 on Unix, and on Windows a protected
+DACL of one entry for the caller, set at creation; a host that cannot do that answers
+`Unsupported`. `env-vars` lists, and traces, only the names the capability may see.
+
 ---
 
 ## 4. Total surface elaboration
@@ -683,6 +717,15 @@ node becomes `mark(expected-type, retained-children)`, and a hole `mark(t, [])` 
 type `t` its use gave it, `Never` in every part nothing gave; a successful checked node has
 exactly one row below. Recovery children are checked but never make a rejected program
 executable.
+
+`[E-ROOT]` `fn main(caps: Caps)` receives the root a launch made from the entry's ground
+effects and the launch flags: the effects as a sorted set, and one `(effect, target)` bound
+per scoped grant that no unscoped grant covers. A `test "name" (caps: Caps)` block
+elaborates to `let caps: Caps = <root of this block>` before its body, where the root is
+made the same way from the block's own ground effects; the form with no parameter is
+unchanged and no other expression makes a `Caps`. A launch whose scoped grant covers an effect
+that the entry (or the block) also reaches through an ambient primitive is refused before
+the entry runs: the scoped bound limits a capability, and an ambient form carries none.
 
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
@@ -1235,8 +1278,9 @@ propositions.
 
 ## 9. Deliberate boundary
 
-- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` when that
-  runtime lands; current ambient primitives already exercise nominal authority.
+- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` and `process` have no
+  rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait

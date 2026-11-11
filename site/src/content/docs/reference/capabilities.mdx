@@ -79,19 +79,23 @@ check decides what the root stands for. The record is
 
 ## What does not exist
 
-- Attenuation: `caps.fs.read_only(path)` and `caps.net.host(name)` are unwritten.
-- Capability-taking standard-library operations, so no primitive asks for the root.
-- Narrowing by path, host, or resource instance. A scoped grant such as
-  `--allow fs.read:/data` is refused rather than honored.
+- Attenuation of `net` and `process`: neither is a declared effect yet. `fs`, `env`,
+  `time`, `random` and `io` narrow through `fs.read_only(caps, path)`, `env.vars(caps)`,
+  `time.clock(caps)`, `random.source(caps)` and `io.console(caps)`.
+- Narrowing by host or resource instance. A scoped grant such as `--allow net:api.example.com`
+  is refused as an unknown effect; `--allow fs.read:/data` and `--allow env:HOME` bound what
+  the root may narrow to.
 - Installed-package manifests, dependency approval state, or authority diffs.
 - A portable capability ABI: portable bytecode v1 refuses a `main(caps: Caps)` entry
   rather than encoding it.
 - An operating-system sandbox.
 
-Holding the root is not yet an enforcement mechanism. No standard-library operation asks
-for it, so a program that ignores its `caps` parameter reaches the same host surface as one
-that uses it, and authority below the entry is still ambient. What the root provides today
-is a starting point that attenuation can build on and that no program can forge.
+Holding the root is not an enforcement mechanism on its own: the ambient forms
+(`fs.read_text(path)`) still reach the host, so a program that ignores its `caps` parameter
+reaches the same surface as one that uses it. A scoped grant is the exception: a launch
+with `--allow fs.read:./data` refuses a program that also reads through `fs.read_text(path)`,
+because the bound limits a capability and an ambient form carries none. A collaborator handed only a narrowed value,
+such as an `fs.Dir`, holds exactly that and no root to widen it with.
 
 Those missing pieces are the v0.3 package and authority exit gate. Before making a
 security claim, read the [authority design](../../concepts/authority/), ADR-0123, and

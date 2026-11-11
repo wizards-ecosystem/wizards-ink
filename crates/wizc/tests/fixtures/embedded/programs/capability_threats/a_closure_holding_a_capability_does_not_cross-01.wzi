@@ -1,0 +1,13 @@
+import std.fs
+
+fn run(work: fn() -> Int uses fs.read) -> Int uses fs.read {
+    work()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, ".").unwrap()
+    scope {
+        let task = spawn run(fn() -> Int { dir.list_dir(".").unwrap().len() })
+        print("{task.join()}")
+    }
+}

@@ -1,0 +1,5 @@
+the reader stays inside: HostEnforcement
+the reader needs fs.write and holds fs.read
+the worker stays inside: HostEnforcement
+before revoking: readable, found false
+after revoking: denied, it holds nothing: it was revoked

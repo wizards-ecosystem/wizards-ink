@@ -353,14 +353,18 @@ impl<'budget> Walk<'budget> {
         })
     }
 
-    /// What a call through a bound may do: its ceiling, supplied, and every behavior, because the implementation is the type argument's.
+    /// What a call through a bound may do: its ceiling, supplied, and every behavior, because the implementation is the type argument's. Its authority may be ambient.
     pub(super) fn requirement_summary(
         &self,
         interface: InterfaceId,
         requirement: u32,
     ) -> Result<FnEffects, CompilerError> {
         let info = &self.world.interface_info(interface).requirements[requirement as usize];
-        let found = self.supplied_summary(info.declared_effects.iter())?;
+        let mut found = self.supplied_summary(info.declared_effects.iter())?;
+        for effect in found.ground.iter() {
+            self.budget.work(1)?;
+            found.ambient.insert_in(self.budget, effect)?;
+        }
         self.budget.poll()?;
         Ok(found)
     }
@@ -400,6 +404,9 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
+                if !matches!(kind, world::Builtin::Cap(_)) {
+                    found.ambient.insert_in(self.budget, effect)?;
+                }
                 found.origins.insert_in(
                     self.budget,
                     CaptureOrigin {
@@ -669,6 +676,9 @@ impl<'budget> Walk<'budget> {
         ) {
             self.effects.absorb_evidence_in(self.budget, found)?;
         }
+        self.effects
+            .ambient
+            .extend_in(self.budget, &found.ambient)?;
         let row = self.flow_row(expr, position)?;
         let stored = match &row {
             Some(Row::Uses(allowed)) => {

@@ -378,7 +378,11 @@ enum Cont {
         value: ExprId,
         span: Span,
     },
-    Discard(Span),
+    /// An expression statement: it drops only its own result, though a `try` statement shares its span with the plan for its early exit.
+    Discard {
+        span: Span,
+        expr: ExprId,
+    },
     AssignPlace {
         op: Option<BinOp>,
         value: ExprId,
@@ -876,7 +880,19 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 value: initializer,
                 span,
             } => self.resume_let(pattern, initializer, span, value),
-            Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
+            Cont::Discard { span, expr } => {
+                let result = self.frame_tables().linear_temp(expr);
+                let drops = self
+                    .frame_tables()
+                    .drops(span)
+                    .into_iter()
+                    .flatten()
+                    .filter(|drop| Some(drop.slot) == result)
+                    .cloned()
+                    .map(OwnedDrop::from)
+                    .collect();
+                self.start_drops(drops, span, AfterCleanup::Value(Value::unit()))
+            }
             Cont::AssignValue {
                 place,
                 source,

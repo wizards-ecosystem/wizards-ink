@@ -23,6 +23,9 @@ const SHARED_MEMORY_WORDS: [&str; 15] = [
     "semaphore",
 ];
 
+/// A cross-process advisory file lock excludes other processes from a file; it is not an ADR-0135 shared-memory primitive, which would be shared state between this program's own tasks.
+const ADVISORY_FILE_LOCKS: [&str; 1] = ["try_lock_exclusive"];
+
 fn program(sources: &[(&str, &str)]) -> Session {
     let modules = sources
         .iter()
@@ -276,6 +279,9 @@ fn the_shipped_surface_exposes_no_shared_memory_primitive() {
     let inventory = wizc::inventory::standard_inventory().unwrap();
     assert!(inventory.len() > 100, "the inventory has entries to check");
     for entry in &inventory {
+        if ADVISORY_FILE_LOCKS.contains(&entry.name.as_str()) {
+            continue;
+        }
         if let Some(word) = shared_memory_word(&entry.name) {
             panic!(
                 "the shipped surface names {} in {}, whose word `{word}` names a shared-memory \

@@ -354,10 +354,10 @@ fn register_after_naming(
 #[test]
 fn empty_module_admission_has_an_exact_publication_boundary() {
     for (work, storage, success) in [
-        (162, 2404, true),
-        (163, 2405, true),
-        (161, 2404, false),
-        (162, 2403, false),
+        (407, 4564, true),
+        (408, 4565, true),
+        (406, 4564, false),
+        (407, 4563, false),
     ] {
         let mut world = World::new();
         let initial = world.modules.len();
@@ -376,7 +376,7 @@ fn empty_module_admission_has_an_exact_publication_boundary() {
             let id = result.unwrap();
             assert_eq!(id, ModuleId(initial as u32));
             assert_eq!(world.modules[id.0 as usize].name, "m");
-            usage(&control, 162, 2404);
+            usage(&control, 407, 4564);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(world.modules.len(), initial);
@@ -387,16 +387,16 @@ fn empty_module_admission_has_an_exact_publication_boundary() {
 
 #[test]
 fn function_sites_pay_for_their_complete_portable_key() {
-    for (site, work) in [(ast::ItemId::Item(0), 246), (ast::ItemId::Main, 233)] {
+    for (site, work) in [(ast::ItemId::Item(0), 491), (ast::ItemId::Main, 478)] {
         let mut module = functions(&["f"]);
         let ast::Item::Fn(def) = &mut module.items[0] else {
             unreachable!()
         };
         def.site = site;
         for (limit_work, storage, success) in [
-            (work, 3664, true),
-            (work - 1, 3664, false),
-            (work, 3663, false),
+            (work, 5824, true),
+            (work - 1, 5824, false),
+            (work, 5823, false),
         ] {
             let mut world = World::new();
             let initial = world.modules.len();
@@ -415,7 +415,7 @@ fn function_sites_pay_for_their_complete_portable_key() {
                 };
                 assert_eq!(&**set, &[FnId(0)]);
                 assert!(diagnostics.is_empty());
-                usage(&control, work, 3664);
+                usage(&control, work, 5824);
             } else {
                 assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
                 assert_eq!(world.modules.len(), initial);
@@ -428,7 +428,7 @@ fn function_sites_pay_for_their_complete_portable_key() {
 #[test]
 fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
     let module = functions(&["f", "g", "f", "f", "f", "f"]);
-    for (work, storage, success) in [(658, 8252, true), (657, 8252, false), (658, 8251, false)] {
+    for (work, storage, success) in [(903, 10412, true), (902, 10412, false), (903, 10411, false)] {
         let mut world = World::new();
         let initial = world.modules.len();
         let control = control(work, storage);
@@ -460,7 +460,7 @@ fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
                 ["f", "g", "f", "f", "f", "f"]
             );
             assert!(diagnostics.is_empty());
-            usage(&control, 658, 8252);
+            usage(&control, 903, 10412);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(world.modules.len(), initial);
@@ -535,8 +535,8 @@ fn last_admission_cancellation_and_panic_leave_the_whole_registration_unpublishe
         )
         .unwrap();
     assert_eq!(counted_world.modules.len(), module_id.0 as usize + 1);
-    assert_eq!(counted_world.structs.len(), 5);
-    assert_eq!(counted_world.enums.len(), 7);
+    assert_eq!(counted_world.structs.len(), 15);
+    assert_eq!(counted_world.enums.len(), 8);
     assert_eq!(counted_world.fns.len(), 1);
     assert_eq!(counted_world.consts.len(), 1);
     assert_eq!(counted_world.tests.len(), 1);

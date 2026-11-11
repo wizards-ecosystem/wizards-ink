@@ -1,0 +1,13 @@
+import std.fs
+
+fn count(dir: fs.Dir) -> Int uses fs.read {
+    dir.list_dir(".").unwrap().len()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, ".").unwrap()
+    match supervise { count(dir) } {
+        Ok(n) => print("{n}")
+        Err(fault) => print("{fault.message()}")
+    }
+}

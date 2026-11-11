@@ -1,0 +1,16 @@
+import std.fs
+
+fn tell(found: Result<fs.Dir, fs.Error>) -> String {
+    match found {
+        Ok(_) => "opened"
+        Err(fs.Error.Denied(denial)) => "denied {denial.operation}"
+        Err(_) => "failed"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print(tell(fs.read_only(caps, "/sandbox/data")))
+    print(tell(fs.read_only(caps, "/sandbox")))
+    print(tell(fs.read_only(caps, "/sandbox/data/../secret")))
+    print(tell(fs.read_only(caps, "/elsewhere")))
+}

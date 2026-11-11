@@ -255,11 +255,13 @@ Recoverable failure is already visible as `Result`. See
 
 ## Effects power determinism and testing, via capability values rather than handlers
 
-This is designed and **not yet implemented**: it needs the capability values of M2. Once
-`time`, `random`, and `net` are effects backed by opaque capability values, `wzi test`
-swaps implementations: fake clock, seeded randomness, recorded network,
-`with time = FakeClock(start: 0) { body }`. These are **tail-resumptive capability
-values** (a fake clock is just a record of functions), *not* delimited-continuation
+`time`, `random` and `io` are backed by opaque capability values (`time.Clock`, `random.Source`,
+`io.Console`), and the simulation driver is the substitute: it supplies the clock, the
+seeded draw and the filesystem a test sees ([ADR-0030](../decisions/0030-deterministic-simulation.md)).
+`with time = FakeClock(start: 0) { body }` left the design, since an opaque `time.Clock`
+cannot be user-constructed
+([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)).
+Capabilities are **tail-resumptive values**, *not* delimited-continuation
 effect handlers: multi-shot continuations are permanently out of the language because they
 duplicate stack references, which the non-atomic refcounting memory model cannot allow
 ([research/effects.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/effects.md)), and mocking never needs them.
