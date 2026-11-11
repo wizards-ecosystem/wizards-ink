@@ -41,6 +41,8 @@ harness = false
 wizrt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ct-codecs.workspace = true
+ed25519-compact.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]

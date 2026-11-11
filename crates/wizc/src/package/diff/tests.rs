@@ -27,6 +27,7 @@ fn package(name: &str, version: &str, needs: &[&str], inferred: &[&str]) -> Lock
             .map(|_| "trusted-native".to_string())
             .collect(),
         plugins: Vec::new(),
+        provenance: None,
         yanked: false,
     }
 }

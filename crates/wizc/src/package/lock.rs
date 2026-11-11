@@ -7,6 +7,7 @@ use super::fields::{Fields, LOCK_CODES};
 use super::file::{Doc, Entry, Pos, Section, Value, emit};
 use super::policy::Fact;
 use super::schema::Version;
+use super::sign;
 use super::{parse_doc, refuse};
 
 const HEADER: &str = "wizzy.lock-v1";
@@ -35,6 +36,14 @@ impl LockSource {
     }
 }
 
+/// The keys a registry package was verified under: the registry's, the publisher's, and the publisher's signature of the release.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Provenance {
+    pub registry: String,
+    pub publisher: String,
+    pub signature: String,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LockedPackage {
     pub name: String,
@@ -47,6 +56,7 @@ pub struct LockedPackage {
     pub inferred: Vec<String>,
     pub native: Vec<String>,
     pub plugins: Vec<String>,
+    pub provenance: Option<Provenance>,
     pub yanked: bool,
 }
 
@@ -147,6 +157,16 @@ impl Lock {
                 Entry::new("native", list(&package.native)),
                 Entry::new("plugins", list(&package.plugins)),
             ];
+            if let Some(provenance) = &package.provenance {
+                entries.push(Entry::new(
+                    "provenance",
+                    Value::Inline(vec![
+                        text("registry", &provenance.registry),
+                        text("publisher", &provenance.publisher),
+                        text("signature", &provenance.signature),
+                    ]),
+                ));
+            }
             if package.yanked {
                 entries.push(Entry::new("yanked", Value::Bool(true)));
             }
@@ -330,6 +350,7 @@ fn read_package(
             "authority",
             "native",
             "plugins",
+            "provenance",
             "yanked",
         ],
     )?;
@@ -363,6 +384,10 @@ fn read_package(
         authority,
         &["declared", "inferred"],
     )?;
+    let provenance = row
+        .inline("provenance")?
+        .map(|(entries, at)| read_provenance(request, path, entries, at))
+        .transpose()?;
     Ok(LockedPackage {
         name: name.to_string(),
         version,
@@ -373,7 +398,37 @@ fn read_package(
         inferred: strings(&authority, "inferred")?,
         native: strings(&row, "native")?,
         plugins: strings(&row, "plugins")?,
+        provenance,
         yanked: row.bool("yanked")?.unwrap_or(false),
+    })
+}
+
+fn read_provenance(
+    request: &CompilerRequest,
+    path: &str,
+    entries: &[Entry],
+    at: Pos,
+) -> Result<Provenance, CompilerError> {
+    let fields = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "`provenance`",
+        at,
+        entries,
+        &["registry", "publisher", "signature"],
+    )?;
+    let keyed = |key: &str, valid: fn(&str) -> bool| -> Result<String, CompilerError> {
+        let (text, at) = fields.require_string(key)?;
+        if !valid(text) {
+            return Err(fields.invalid(at, format_args!("`{text}` is not a valid {key}")));
+        }
+        Ok(text.to_string())
+    };
+    Ok(Provenance {
+        registry: keyed("registry", sign::is_key)?,
+        publisher: keyed("publisher", sign::is_key)?,
+        signature: keyed("signature", sign::is_signature)?,
     })
 }
 

@@ -25,6 +25,10 @@ impl EvidenceClass {
             Self::OpaqueNative => "opaque-native",
         }
     }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.name() == name)
+    }
 }
 
 /// A binding function, a component export or a method of a component resource, named by where its declaration is written.

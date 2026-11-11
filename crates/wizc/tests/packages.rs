@@ -259,7 +259,7 @@ fn an_unknown_key_or_table_is_refused_where_it_is_written() {
             26,
         ),
         (
-            format!("{MINIMAL}\n[registries]\nmain = {{ path = \"p\", key = \"k\" }}\n"),
+            format!("{MINIMAL}\n[registries]\nmain = {{ path = \"p\", mirror = \"k\" }}\n"),
             6,
             22,
         ),

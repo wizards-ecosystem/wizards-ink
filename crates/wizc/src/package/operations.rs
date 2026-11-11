@@ -12,8 +12,8 @@ use super::digest::{is_digest, tree_digest};
 use super::graph::{Loaded, Member};
 use super::lock::{Acknowledgment, Lock, LockSource};
 use super::policy::Fact;
-use super::registry::{self, Registry};
-use super::resolution::{Online, Resolution, from_lock, resolve, stale};
+use super::registry::{self, Keys, Registry};
+use super::resolution::{Online, Resolution, enforce_evidence, from_lock, resolve, stale};
 use super::schema::{
     DEFAULT_REGISTRY, PackageFile, Requirement, Target, Version, parse_package_file,
 };
@@ -310,7 +310,7 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
             ));
         };
         if !opened.iter().any(|(held, _)| held == name) {
-            let registry = match Registry::open_named(request, project, &definition.path) {
+            let registry = match Registry::open_named(request, project, definition) {
                 Ok(registry) => Some(registry),
                 Err(CompilerError::Load(load)) if load.code == "cannot-read" => None,
                 Err(error) => return Err(error),
@@ -348,12 +348,11 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
                 ),
             )
         };
-        let registry = Registry::open_named(request, project, &definition.path).map_err(
-            |error| match error {
+        let registry =
+            Registry::open_named(request, project, definition).map_err(|error| match error {
                 CompilerError::Load(load) => not_cached(&load.message),
                 other => other,
-            },
-        )?;
+            })?;
         if !registry.has_artifact(&package.tree) {
             return Err(not_cached("the registry does not hold it"));
         }
@@ -460,6 +459,8 @@ pub struct Locks {
     pub members: Vec<(String, Version)>,
     pub changed: bool,
     pub report: Report,
+    /// Names the registry holds that read like a dependency `wzi add` was asked for.
+    pub warnings: Vec<String>,
 }
 
 /// What an install did: it locked, or a `deny` policy stopped it before anything was written.
@@ -515,6 +516,7 @@ fn lock_project(
             .cloned()
             .collect();
     }
+    enforce_evidence(root.policy, &lock)?;
     let before = previous.as_ref().map_or_else(
         || Lock::new(TOOLCHAIN, &root.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),
@@ -542,6 +544,7 @@ fn lock_project(
             .collect(),
         changed,
         report,
+        warnings: Vec::new(),
     }))
 }
 
@@ -644,7 +647,12 @@ pub fn add(
     };
     let edited = with_dependency(request, &text, &file, key, version, Some(&registry_name))?;
     let edited_file = parse_package_file(request, PACKAGE_FILE, &edited, true)?;
-    lock_project(
+    let warnings = if existing.is_none() && !offline {
+        near_names(request, &project, &file, &registry_name, key)?
+    } else {
+        Vec::new()
+    };
+    let outcome = lock_project(
         request,
         &project,
         &edited,
@@ -652,7 +660,29 @@ pub fn add(
         true,
         offline,
         acknowledged,
-    )
+    )?;
+    Ok(match outcome {
+        Outcome::Locked(locks) => Outcome::Locked(Locks { warnings, ..locks }),
+        denied @ Outcome::Denied(_) => denied,
+    })
+}
+
+fn near_names(
+    request: &CompilerRequest,
+    project: &Project,
+    file: &PackageFile,
+    registry: &str,
+    key: &str,
+) -> Result<Vec<String>, CompilerError> {
+    let Some(definition) = file.registries.iter().find(|held| held.name == registry) else {
+        return Ok(Vec::new());
+    };
+    let opened = Registry::open_named(request, project, definition)?;
+    Ok(opened
+        .near(request, key)?
+        .into_iter()
+        .map(|other| format!("`{key}` reads like or is one edit from `{other}`, which registry `{registry}` also holds"))
+        .collect())
 }
 
 fn latest(
@@ -680,7 +710,7 @@ fn latest(
             format_args!("registry `{registry}` is not read under `--offline`"),
         ));
     }
-    let opened = Registry::open_named(request, project, &definition.path)?;
+    let opened = Registry::open_named(request, project, definition)?;
     opened
         .rows(request, key)?
         .iter()
@@ -745,6 +775,7 @@ pub struct Published {
     pub version: Version,
     pub tree: String,
     pub already: bool,
+    pub publisher: Option<String>,
 }
 
 pub fn publish(
@@ -752,13 +783,32 @@ pub fn publish(
     package: &Path,
     registry: &Path,
 ) -> Result<Published, CompilerError> {
+    publish_with(request, package, registry, None)
+}
+
+pub fn publish_signed(
+    request: &CompilerRequest,
+    package: &Path,
+    registry: &Path,
+    keys: &Keys<'_>,
+) -> Result<Published, CompilerError> {
+    publish_with(request, package, registry, Some(keys))
+}
+
+fn publish_with(
+    request: &CompilerRequest,
+    package: &Path,
+    registry: &Path,
+    keys: Option<&Keys<'_>>,
+) -> Result<Published, CompilerError> {
     let opened = Registry::open_or_create(request, registry)?;
-    let published = registry::publish(request, package, &opened)?;
+    let published = registry::publish(request, package, &opened, keys)?;
     Ok(Published {
         name: published.file.name,
         version: published.file.version,
         tree: published.tree,
         already: published.already,
+        publisher: published.publisher,
     })
 }
 
