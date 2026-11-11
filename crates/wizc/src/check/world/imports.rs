@@ -117,20 +117,25 @@ impl World {
         )
     }
 
-    /// The prelude names `fs.File` without an import edge, since the standard source's own references are not the program's.
+    /// The prelude names `fs.File` and the process resources without an import edge, since the standard source's own references are not the program's.
     pub(in crate::check) fn bind_prelude_std_in(
         &mut self,
         budget: &dyn Budget,
         prelude: ModuleId,
     ) -> Result<(), CompilerError> {
         let meter = &Controlled(budget);
-        let Some(fs) = self.std_module_id_with(meter, "fs")? else {
-            return Ok(());
-        };
-        let info = &mut self.modules[prelude.0 as usize];
-        info.storage
-            .imports
-            .insert(meter, &mut info.imports, "fs", || record(meter, || Ok(fs)))
+        for name in ["fs", "process"] {
+            let Some(module) = self.std_module_id_with(meter, name)? else {
+                continue;
+            };
+            let info = &mut self.modules[prelude.0 as usize];
+            info.storage
+                .imports
+                .insert(meter, &mut info.imports, name, || {
+                    record(meter, || Ok(module))
+                })?;
+        }
+        Ok(())
     }
 
     pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {

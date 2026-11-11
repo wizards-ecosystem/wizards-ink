@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::authority::{Allowance, Launch};
@@ -341,6 +341,7 @@ impl<'program> Vm<'program> {
                 joiners: VecDeque::new(),
                 child_slot: 0,
                 resume: None,
+                pending_op: None,
                 observation_wait: 0,
                 handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
                     TaskKey {
@@ -357,6 +358,7 @@ impl<'program> Vm<'program> {
             scopes: Vec::new(),
             free_scopes: BTreeSet::new(),
             next_channel: 0,
+            host_ops: BTreeMap::new(),
             current: 0,
             ready: VecDeque::new(),
             ready_queued: vec![false],

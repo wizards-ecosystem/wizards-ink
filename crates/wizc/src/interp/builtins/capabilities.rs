@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::check::types::{ModuleId, StructId};
+use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{
     CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
 };
@@ -41,7 +41,7 @@ impl CapabilityState {
 }
 
 #[derive(Clone, Copy)]
-enum Enforcer {
+pub(super) enum Enforcer {
     HostEnforcement,
     Unsupported,
 }
@@ -63,16 +63,16 @@ impl Held {
     }
 }
 
-struct Denial {
-    operation: String,
-    required: String,
-    granted: String,
-    enforcer: Enforcer,
+pub(super) struct Denial {
+    pub(super) operation: String,
+    pub(super) required: String,
+    pub(super) granted: String,
+    pub(super) enforcer: Enforcer,
 }
 
-fn field(value: &Value, index: usize) -> &Value {
+pub(super) fn field(value: &Value, index: usize) -> &Value {
     let Value::Struct { fields, .. } = value else {
-        unreachable!("a checked capability argument")
+        unreachable!("a checked capability argument, found {value:?}")
     };
     &fields[index]
 }
@@ -84,28 +84,28 @@ fn lease(value: &Value) -> u64 {
     lease.handle()
 }
 
-fn int(value: &Value) -> i64 {
+pub(super) fn int(value: &Value) -> i64 {
     let Value::Int(value) = value else {
         unreachable!("a capability field that holds an Int")
     };
     *value
 }
 
-fn items(value: &Value) -> &[Value] {
+pub(super) fn items(value: &Value) -> &[Value] {
     let Value::List(items) = value else {
         unreachable!("a capability field that holds a List")
     };
     items.as_slice()
 }
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     let Value::Str(text) = value else {
         unreachable!("a checked String")
     };
     text.as_ref()
 }
 
-fn structure(id: StructId, fields: Vec<Value>) -> Value {
+pub(super) fn structure(id: StructId, fields: Vec<Value>) -> Value {
     Value::Struct {
         id,
         fields: Heap::new(fields),
@@ -196,7 +196,11 @@ impl dyn Host + '_ {
                 if millis < 0 {
                     return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
                 }
-                self.driver().sleep_ms(millis as u64);
+                crate::runtime::block_on(
+                    self.driver(),
+                    crate::runtime::host::HostOp::Sleep { ms: millis as u64 },
+                )
+                .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
                 plain(Value::unit())
             }
             C::RandomSource => plain(structure(SOURCE, Vec::new())),
@@ -222,6 +226,19 @@ impl dyn Host + '_ {
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
             },
+            C::ProcRunner
+            | C::ProcSpawn
+            | C::ProcTakeStdin
+            | C::ProcTakeStdout
+            | C::ProcTakeStderr
+            | C::ProcIdentity
+            | C::ProcLiveness
+            | C::ProcTerminate
+            | C::PipeRelease
+            | C::ChildRelease => self.process_builtin(op, args, module, span),
+            C::ProcRead | C::ProcWrite | C::ProcWait => {
+                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
+            }
             C::Delegate => {
                 self.driver().delegated();
                 plain(structure(DELEGATED, vec![args.swap_remove(0)]))
@@ -268,6 +285,10 @@ impl dyn Host + '_ {
     }
 
     fn denied(&self, denial: Denial) -> Value {
+        self.denial_value(self.world().fs_error, 3, denial)
+    }
+
+    pub(super) fn denial_value(&self, error: EnumId, variant: u32, denial: Denial) -> Value {
         let denial = structure(
             DENIAL,
             vec![
@@ -278,8 +299,8 @@ impl dyn Host + '_ {
             ],
         );
         self.err_value(Value::Enum {
-            id: self.world().fs_error,
-            variant: 3,
+            id: error,
+            variant,
             payload: Heap::new(vec![denial]),
         })
     }

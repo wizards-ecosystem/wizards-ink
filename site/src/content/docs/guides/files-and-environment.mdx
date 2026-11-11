@@ -70,7 +70,7 @@ error: this program uses fs.read, which you did not allow
 A grant narrowed to one path, such as `--allow fs.read:/tmp`, launches and bounds what the
 root capability can narrow to: `fs.read_only(caps, path)` is `Denied` outside `/tmp`. An effect
 with nothing to narrow takes no target: `--allow time:now` is refused as "`time` takes no
-target".
+target". `--allow process:<executable>` bounds which program `process.spawn` may start, and a restricted launch that grants `process` prints `warning[unconfined-child]`, because the child is not confined by the other grants.
 
 ## What the check does and does not do
 

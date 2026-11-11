@@ -270,6 +270,20 @@ fn a_manifest_is_derived_from_what_the_compiler_proved() {
 }
 
 #[test]
+fn exit_is_termination_only_and_spawning_is_full_authority() {
+    let exiting = manifest(&session("fn main() uses proc {\n    exit(0)\n}\n")).unwrap();
+    assert!(!exiting.full_authority);
+    assert_eq!(inferred_effects(&exiting.program), vec!["proc"]);
+    let spawning = manifest(&session(
+        "import std.process\n\nfn main(caps: Caps) uses process {\n    let runner = process.runner(caps)\n    let cmd = process.Command(exe: \"x\", argv: [], cwd: \".\", env: [], stdin: process.Stdio.Null, stdout: process.Stdio.Null, stderr: process.Stdio.Null)\n    let _ = process.spawn(runner, cmd)\n}\n",
+    ))
+    .unwrap();
+    assert!(spawning.full_authority);
+    assert_eq!(inferred_effects(&spawning.program), vec!["process"]);
+    assert!(spawning.program.inferred[0].full_authority);
+}
+
+#[test]
 fn a_manifest_says_where_an_effect_comes_from() {
     let found = manifest(&session(PROGRAM)).unwrap();
     let fs_read = found
@@ -361,6 +375,22 @@ fn a_target_on_an_effect_with_nothing_to_narrow_is_refused() {
         let error = parsed(&session, &[&format!("{effect}:x")]).unwrap_err();
         assert_eq!(error.to_string(), format!("`{effect}` takes no target"));
     }
+}
+
+#[test]
+fn process_takes_an_executable_target_and_proc_takes_none() {
+    let session = session(PROGRAM);
+    let world = session.checked.world();
+    let allowance = parsed(&session, &["process:./tool"]).unwrap();
+    assert!(allowance.permits(world, "process"));
+    assert!(!allowance.permits(world, "proc"));
+    let whole = parsed(&session, &["process"]).unwrap();
+    assert!(!whole.permits(world, "proc"));
+    assert!(parsed(&session, &["process:"]).is_err());
+    assert_eq!(
+        parsed(&session, &["proc:./tool"]).unwrap_err().to_string(),
+        "`proc` takes no target"
+    );
 }
 
 #[test]

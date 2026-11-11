@@ -66,7 +66,7 @@ the repository is public.
    records provenance per commit. Relicensing Wizzy later will require every contributor's
    consent, which is the accepted cost of this decision.
 
-5. **The dependency license set is a checked contract.** [deny.toml](../../deny.toml)
+5. **The dependency license set is a checked contract.** `deny.toml`
    declares the permitted license expressions, and CI fails on any dependency outside them.
 
 ## Rejected

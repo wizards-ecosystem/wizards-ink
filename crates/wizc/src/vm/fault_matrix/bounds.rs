@@ -3,6 +3,7 @@ use std::mem::size_of;
 
 use crate::interp::Panic;
 use crate::runtime::files::FsRequest;
+use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
@@ -265,7 +266,46 @@ impl Payload for HostRequest {
                 call.extra(weight)?;
                 digest.extra(weight)
             }
+            Self::Op(op) => op.extra(weight),
+            Self::Process(request) => request.extra(weight),
         }
+    }
+}
+
+impl Payload for crate::runtime::host::HostOp {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::Write { bytes, .. } => bytes.extra(weight),
+            Self::Sleep { .. } | Self::Read { .. } | Self::Wait { .. } => Ok(()),
+        }
+    }
+}
+
+impl Payload for crate::runtime::host::ProcRequest {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::Spawn(spec) => {
+                spec.exe.extra(weight)?;
+                spec.argv.extra(weight)?;
+                spec.cwd.extra(weight)?;
+                weight.elements::<(String, String)>(spec.env.len())?;
+                for (name, value) in &spec.env {
+                    name.extra(weight)?;
+                    value.extra(weight)?;
+                }
+                Ok(())
+            }
+            Self::Liveness { id } | Self::Terminate { id } => id.token.extra(weight),
+            Self::Close { .. } | Self::Identity { .. } => Ok(()),
+        }
+    }
+}
+
+impl Payload for crate::runtime::ScriptedProcess {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.exe.extra(weight)?;
+        self.stdout.extra(weight)?;
+        self.stderr.extra(weight)
     }
 }
 
@@ -321,7 +361,8 @@ impl Payload for SimulationWorld {
         self.roots.extra(weight)?;
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
-        self.args.extra(weight)
+        self.args.extra(weight)?;
+        self.processes.extra(weight)
     }
 }
 
@@ -559,6 +600,57 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
         | FsRequest::Sync { .. }
         | FsRequest::Lock { .. }
         | FsRequest::Close { .. } => request.clone(),
+    })
+}
+
+fn texts(values: &[String]) -> Result<Vec<String>, AggregateReason> {
+    let mut copied = Vec::new();
+    reserve(&mut copied, values.len())?;
+    for value in values {
+        copied.push(text(value)?);
+    }
+    Ok(copied)
+}
+
+pub(super) fn host_op(op: &HostOp) -> Result<HostOp, AggregateReason> {
+    Ok(match op {
+        HostOp::Write { pipe, bytes: data } => HostOp::Write {
+            pipe: *pipe,
+            bytes: bytes(data)?,
+        },
+        HostOp::Sleep { .. } | HostOp::Read { .. } | HostOp::Wait { .. } => op.clone(),
+    })
+}
+
+pub(super) fn proc_request(request: &ProcRequest) -> Result<ProcRequest, AggregateReason> {
+    Ok(match request {
+        ProcRequest::Spawn(spec) => {
+            let mut env = Vec::new();
+            reserve(&mut env, spec.env.len())?;
+            for (name, value) in &spec.env {
+                env.push((text(name)?, text(value)?));
+            }
+            ProcRequest::Spawn(SpawnSpec {
+                exe: text(&spec.exe)?,
+                argv: texts(&spec.argv)?,
+                cwd: text(&spec.cwd)?,
+                env,
+                ..spec.clone()
+            })
+        }
+        ProcRequest::Liveness { id } => ProcRequest::Liveness {
+            id: Identity {
+                token: text(&id.token)?,
+                ..id.clone()
+            },
+        },
+        ProcRequest::Terminate { id } => ProcRequest::Terminate {
+            id: Identity {
+                token: text(&id.token)?,
+                ..id.clone()
+            },
+        },
+        ProcRequest::Close { .. } | ProcRequest::Identity { .. } => request.clone(),
     })
 }
 

@@ -5,13 +5,15 @@ use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
-pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
+pub const STD_EFFECTS: &[&str] = &[
+    "env", "fs.read", "fs.write", "io", "proc", "process", "random", "time",
+];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 8;
+pub const STD_MODULES: usize = 9;
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 7;
+pub const PRELUDE_ENUMS: usize = 11;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
@@ -470,6 +472,11 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         B::Cap(op) => !matches!(
             op,
             CapOp::FileRelease
+                | CapOp::PipeRelease
+                | CapOp::ChildRelease
+                | CapOp::ProcTakeStdin
+                | CapOp::ProcTakeStdout
+                | CapOp::ProcTakeStderr
                 | CapOp::TimeNow
                 | CapOp::TimeSleep
                 | CapOp::RandomInt
@@ -654,6 +661,8 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
                 | CapOp::Revocable
                 | CapOp::Revoke
                 | CapOp::FileRelease
+                | CapOp::PipeRelease
+                | CapOp::ChildRelease
                 | CapOp::TestRoot
         );
     }

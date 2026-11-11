@@ -384,7 +384,7 @@ impl Parser<'_, '_, '_> {
     }
 
     fn member_name(&mut self) -> Result<(), CompilerError> {
-        if self.at(T::Var)? {
+        if self.at(T::Var)? || self.at(T::Spawn)? {
             self.advance()?;
         } else {
             self.expect(T::Ident)?;

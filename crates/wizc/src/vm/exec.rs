@@ -10,6 +10,7 @@ mod component;
 mod dirty;
 mod entry;
 mod frames;
+mod hosts;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 mod places;
@@ -19,7 +20,7 @@ mod tasks;
 mod unwind;
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 
@@ -203,6 +204,8 @@ pub struct Vm<'program> {
     scopes: Vec<Option<Scope>>,
     free_scopes: BTreeSet<usize>,
     next_channel: u64,
+    /// The host operations parked tasks wait on, by the task that submitted each.
+    host_ops: BTreeMap<crate::runtime::host::OpId, TaskKey>,
     current: usize,
     ready: VecDeque<usize>,
     ready_queued: Vec<bool>,
@@ -1005,9 +1008,11 @@ impl Vm<'_> {
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
+                // A call parked on a host operation has already taken its places into the window.
+                let parked = self.task(self.current).pending_op.is_some();
                 for writeback in &self.program.writebacks[writebacks as usize] {
                     let Place { root, path } = writeback.source.place;
-                    if path != 0 {
+                    if path != 0 && !parked {
                         let site = Site {
                             module,
                             span: writeback.span,
@@ -1031,6 +1036,9 @@ impl Vm<'_> {
                         span,
                         ..
                     } = *writeback;
+                    if parked {
+                        continue;
+                    }
                     let taken = if mode == OperandMode::Copy {
                         match root {
                             Root::Local(source) => {

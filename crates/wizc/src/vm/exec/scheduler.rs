@@ -315,8 +315,32 @@ impl Vm<'_> {
         self.schedule(site)
     }
 
+    /// Wakes the tasks whose host operations completed; with `block`, waits until one has.
+    fn deliver_completions(&mut self, block: bool) -> bool {
+        let completions = self.driver.complete(block);
+        let reported = !completions.is_empty();
+        for completion in completions {
+            let Some(key) = self.host_ops.remove(&completion.op) else {
+                continue;
+            };
+            let token = WaitToken::Host(completion.op);
+            self.wake_with(key, token, Some(TaskResume::Host(completion)));
+        }
+        reported
+    }
+
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
-        while !self.ready.is_empty() {
+        loop {
+            if self.ready.is_empty() && self.host_ops.is_empty() {
+                break;
+            }
+            let idle = self.ready.is_empty();
+            if !self.deliver_completions(idle) && idle {
+                return Err(self.deadlock(site));
+            }
+            if self.ready.is_empty() {
+                continue;
+            }
             let choice = self
                 .driver
                 .choose_queued_task(&self.ready, self.schedule_event);
@@ -517,6 +541,10 @@ impl Vm<'_> {
                         .retain(|waiter| *waiter != key);
                 }
             }
+            WaitReason::Host(op) => {
+                self.host_ops.remove(op);
+                self.driver.abandon(*op);
+            }
             WaitReason::Scope(_) | WaitReason::ScopeFailure(_) => {}
         }
     }
@@ -554,7 +582,7 @@ impl Vm<'_> {
     }
 
     fn runnable(&self) -> bool {
-        !self.ready.is_empty()
+        !self.ready.is_empty() || !self.host_ops.is_empty()
     }
 
     /// An unwinding task parked in a wait for its own scope (or `joining`,
@@ -646,10 +674,11 @@ impl Vm<'_> {
         else {
             return false;
         };
+        let kind = self.checked.world.builtin(*id).kind;
         matches!(
-            self.checked.world.builtin(*id).kind,
+            kind,
             Builtin::TaskJoin | Builtin::ChanSend | Builtin::ChanReceive
-        )
+        ) || crate::interp::builtins::wait_kind(kind).is_some()
     }
 
     fn install(&mut self, saved: Saved) {

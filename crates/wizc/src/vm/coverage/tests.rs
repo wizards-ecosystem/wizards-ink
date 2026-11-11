@@ -98,9 +98,24 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
             self.calls.push("now");
             self.simulation.now_ms
         }
-        fn sleep_ms(&mut self, ms: u64) {
+        fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
             self.calls.push("sleep");
-            self.simulation.sleep_ms(ms);
+            self.simulation.submit(op)
+        }
+
+        fn complete(&mut self, block: bool) -> Vec<crate::runtime::host::Completion> {
+            self.simulation.complete(block)
+        }
+
+        fn abandon(&mut self, op: crate::runtime::host::OpId) {
+            self.simulation.abandon(op);
+        }
+
+        fn process(
+            &mut self,
+            request: crate::runtime::host::ProcRequest,
+        ) -> crate::runtime::host::ProcOutcome {
+            self.simulation.process(request)
         }
         fn entropy(&mut self) -> u64 {
             self.calls.push("entropy");
@@ -163,7 +178,8 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
     assert_eq!(driver.env_var("MODE").as_deref(), Some("value"));
     assert!(driver.fs_exists("anything"));
     assert_eq!(driver.now_ms(), 0);
-    driver.sleep_ms(5);
+    driver.submit(crate::runtime::host::HostOp::Sleep { ms: 5 });
+    assert_eq!(driver.complete(true).len(), 1);
     assert_eq!(driver.now_ms(), 5);
     assert_eq!(driver.entropy(), 17);
     driver.request_exit(2);
