@@ -1,0 +1,66 @@
+// A build plugin: it renders every `schema/*.json` record description as a struct in
+// `src/generated/records.wzi`. It holds a `Caps` for the staging directory and nothing else.
+
+import std.fs
+import std.json
+
+struct Column {
+    name: String
+    kind: String as "type"
+}
+
+struct Record {
+    name: String as "record"
+    columns: List<Column> as "fields"
+}
+
+fn render(record: Record) -> String {
+    var lines = ["pub struct {record.name} {{"]
+    for column in record.columns {
+        lines.push("    {column.name}: {column.kind}")
+    }
+    lines.push("}}")
+    lines.join("\n")
+}
+
+fn denied(what: String, error: fs.Error) -> String {
+    "{what}: {error}"
+}
+
+fn schemas(work: fs.Dir) -> Result<List<String>, String> uses fs.read {
+    match work.list_dir("schema") {
+        Ok(names) => Ok(names.filter(fn(name: String) -> Bool { name.ends_with(".json") }).sorted())
+        Err(error) => Err(denied("cannot list schema/", error))
+    }
+}
+
+fn record(work: fs.Dir, name: String) -> Result<Record, String> uses fs.read {
+    let path = "schema/{name}"
+    match work.read_text(path) {
+        Ok(text) => match json.parse(text) {
+            Ok(parsed) => Ok(parsed)
+            Err(error) => Err("{path}: {error}")
+        }
+        Err(error) => Err(denied(path, error))
+    }
+}
+
+pub fn main(caps: Caps) -> Result<(), String> uses fs.read, fs.write {
+    let work = match fs.read_write(caps, ".") {
+        Ok(dir) => dir
+        Err(error) => return Err(denied("cannot open the staging directory", error))
+    }
+    var rendered = []
+    for name in try schemas(work) {
+        rendered.push(render(try record(work, name)))
+    }
+    let text = rendered.join("\n\n") + "\n"
+    match work.mkdir_all("src/generated") {
+        Ok(_) => {}
+        Err(error) => return Err(denied("cannot create src/generated", error))
+    }
+    match work.write_text("src/generated/records.wzi", text) {
+        Ok(_) => Ok(())
+        Err(error) => Err(denied("cannot write src/generated/records.wzi", error))
+    }
+}

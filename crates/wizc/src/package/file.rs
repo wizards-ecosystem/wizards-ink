@@ -211,7 +211,12 @@ impl<'text> Cursor<'text> {
             self.at += 1;
         }
         self.skip_space();
-        let name = self.key()?;
+        let mut name = self.key()?;
+        while self.peek() == Some('.') {
+            self.at += 1;
+            name.push('.');
+            name.push_str(&self.key()?);
+        }
         self.skip_space();
         self.expect(']')?;
         if array {

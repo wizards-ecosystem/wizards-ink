@@ -212,7 +212,7 @@ fn too_large(label: &str) -> CompilerError {
     )
 }
 
-fn read_bounded(
+pub(super) fn read_bounded(
     directory: &Dir,
     name: &str,
     held_files: usize,

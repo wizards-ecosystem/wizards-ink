@@ -59,6 +59,18 @@ pub struct Acknowledgment {
     pub digest: String,
 }
 
+/// The reviewed build of one step: the plugin artifact, the inputs, the tools and the outputs it was trusted with, each by digest.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Trust {
+    pub step: String,
+    pub plugin: String,
+    pub artifact: String,
+    pub inputs: String,
+    /// `name:sha256` of every declared tool, sorted.
+    pub tools: Vec<String>,
+    pub outputs: String,
+}
+
 impl LockedPackage {
     fn order(&self) -> (&str, u32, &LockSource) {
         (&self.name, self.version.major, &self.source)
@@ -71,6 +83,7 @@ pub struct Lock {
     pub root: String,
     pub packages: Vec<LockedPackage>,
     pub acknowledgments: Vec<Acknowledgment>,
+    pub trust: Vec<Trust>,
 }
 
 fn text(key: &str, value: &str) -> Entry {
@@ -101,6 +114,7 @@ impl Lock {
             root: root.to_string(),
             packages,
             acknowledgments,
+            trust: Vec::new(),
         }
     }
 
@@ -156,6 +170,21 @@ impl Lock {
                 ],
             });
         }
+        for row in &self.trust {
+            doc.sections.push(Section {
+                name: "trust".to_string(),
+                array: true,
+                pos: Pos::default(),
+                entries: vec![
+                    text("step", &row.step),
+                    text("plugin", &row.plugin),
+                    text("artifact", &row.artifact),
+                    text("inputs", &row.inputs),
+                    Entry::new("tools", list(&row.tools)),
+                    text("outputs", &row.outputs),
+                ],
+            });
+        }
         emit(&doc)
     }
 
@@ -186,16 +215,22 @@ impl Lock {
         let root = inline_string(request, path, &top, "root", "name", start)?;
         let mut packages: Vec<LockedPackage> = Vec::with_capacity(doc.sections.len());
         let mut acknowledgments: Vec<Acknowledgment> = Vec::new();
+        let mut trust: Vec<Trust> = Vec::new();
         for section in &doc.sections {
             request.work(1)?;
             request.nodes(1)?;
-            if !section.array || !matches!(section.name.as_str(), "package" | "acknowledgment") {
+            if !section.array
+                || !matches!(
+                    section.name.as_str(),
+                    "package" | "acknowledgment" | "trust"
+                )
+            {
                 return Err(refuse(
                     LOCK_CODES.unknown,
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: a lock holds `[[package]]` and `[[acknowledgment]]` rows",
+                        "unknown table `{}`: a lock holds `[[package]]`, `[[acknowledgment]]` and `[[trust]]` rows",
                         section.name
                     ),
                 ));
@@ -210,6 +245,14 @@ impl Lock {
                     ),
                 )
             };
+            if section.name == "trust" {
+                let row = read_trust(request, path, section)?;
+                if trust.last().is_some_and(|last| last.step >= row.step) {
+                    return Err(out_of_order(section));
+                }
+                trust.push(row);
+                continue;
+            }
             if section.name == "acknowledgment" {
                 let held = read_acknowledgment(request, path, section)?;
                 if acknowledgments.last().is_some_and(|last| *last >= held) {
@@ -227,33 +270,43 @@ impl Lock {
             }
             packages.push(package);
         }
-        let held: HashSet<String> = packages
-            .iter()
-            .map(|package| format!("{}@{}", package.name, package.version))
-            .collect();
-        for package in &packages {
-            for dependency in &package.dependencies {
-                request.work(1)?;
-                if !held.contains(dependency) {
-                    return Err(refuse(
-                        LOCK_CODES.invalid,
-                        path,
-                        None,
-                        format_args!(
-                            "{} {} depends on `{dependency}`, which the lock does not hold",
-                            package.name, package.version
-                        ),
-                    ));
-                }
-            }
-        }
+        check_held(request, path, &packages)?;
         Ok(Self {
             toolchain,
             root,
             packages,
             acknowledgments,
+            trust,
         })
     }
+}
+
+fn check_held(
+    request: &CompilerRequest,
+    path: &str,
+    packages: &[LockedPackage],
+) -> Result<(), CompilerError> {
+    let held: HashSet<String> = packages
+        .iter()
+        .map(|package| format!("{}@{}", package.name, package.version))
+        .collect();
+    for package in packages {
+        for dependency in &package.dependencies {
+            request.work(1)?;
+            if !held.contains(dependency) {
+                return Err(refuse(
+                    LOCK_CODES.invalid,
+                    path,
+                    None,
+                    format_args!(
+                        "{} {} depends on `{dependency}`, which the lock does not hold",
+                        package.name, package.version
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_package(
@@ -358,6 +411,54 @@ fn read_acknowledgment(
         version,
         fact,
         digest: digest.to_string(),
+    })
+}
+
+fn read_trust(
+    request: &CompilerRequest,
+    path: &str,
+    section: &Section,
+) -> Result<Trust, CompilerError> {
+    let row = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "[[trust]]",
+        section.pos,
+        &section.entries,
+        &["step", "plugin", "artifact", "inputs", "tools", "outputs"],
+    )?;
+    let digest = |key: &str| -> Result<String, CompilerError> {
+        let (value, at) = row.require_string(key)?;
+        if is_digest(value) {
+            Ok(value.to_string())
+        } else {
+            Err(row.invalid(at, format_args!("`{value}` is not a digest")))
+        }
+    };
+    let tools = row.strings("tools")?.ok_or_else(|| row.missing("tools"))?;
+    let mut held = Vec::with_capacity(tools.len());
+    for (tool, at) in tools {
+        let pinned = tool.split_once(':').is_some_and(|(_, pin)| is_digest(pin));
+        if !pinned
+            || held
+                .last()
+                .is_some_and(|last: &String| last.as_str() >= tool)
+        {
+            return Err(row.invalid(
+                at,
+                format_args!("`{tool}` is not a distinct `name:sha256`, in order"),
+            ));
+        }
+        held.push(tool.to_string());
+    }
+    Ok(Trust {
+        step: row.require_string("step")?.0.to_string(),
+        plugin: row.require_string("plugin")?.0.to_string(),
+        artifact: digest("artifact")?,
+        inputs: digest("inputs")?,
+        tools: held,
+        outputs: digest("outputs")?,
     })
 }
 

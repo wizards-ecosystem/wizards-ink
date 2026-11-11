@@ -59,9 +59,13 @@ pub(super) enum Package {
         #[arg(
             long,
             num_args = 3,
-            value_names = ["PACKAGE@VERSION", "FACT", "DIGEST"]
+            value_names = ["PACKAGE@VERSION", "FACT", "DIGEST"],
+            conflicts_with = "trust"
         )]
         acknowledge: Option<Vec<String>>,
+        /// Run the build steps, place their outputs and record a trust row for each
+        #[arg(long)]
+        trust: bool,
     },
 }
 
@@ -91,7 +95,17 @@ impl Package {
                 registry,
                 undo,
             } => yank(&name, &version, &registry, undo),
-            Self::Audit { json, acknowledge } => audit(json, acknowledge.as_deref()),
+            Self::Audit {
+                json,
+                acknowledge,
+                trust,
+            } => {
+                if trust {
+                    self::trust(json)
+                } else {
+                    audit(json, acknowledge.as_deref())
+                }
+            }
         }
     }
 }
@@ -330,6 +344,40 @@ fn audit(json: bool, acknowledge: Option<&[String]>) -> ExitCode {
             }
         },
         |shown| println!("{shown}"),
+    )
+}
+
+fn trust(json: bool) -> ExitCode {
+    with_request(
+        |request| {
+            prepare(request, None)?;
+            Ok(package::trust(request, Path::new("."))?)
+        },
+        |steps| {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&steps).expect("trust rows serialize")
+                );
+                return;
+            }
+            if steps.is_empty() {
+                println!("no build steps: `wzi.toml` declares no `[build.<step>]`");
+            }
+            for step in steps {
+                let ran = match step.runs {
+                    0 => "from the build cache".to_string(),
+                    1 => "ran once".to_string(),
+                    runs => format!("ran {runs} times with the same outputs"),
+                };
+                println!(
+                    "trusted {} ({}, {ran}): {}",
+                    step.step,
+                    step.plugin,
+                    step.outputs.join(", ")
+                );
+            }
+        },
     )
 }
 

@@ -22,8 +22,7 @@ single-package project of [chapter 9](09-modules.md) and keeps working as it did
 ## The package file
 
 The file is a strict subset of TOML read by an in-tree parser: `key = value` lines, `[table]`
-and `[[table]]` headers, comments, and the values below. A multi-line value, a dotted key or
-header, a date, a float, and a signed or underscored integer are `invalid-package-file`, with
+and `[[table]]` headers, comments, and the values below. A multi-line value, a dotted key, a dotted header other than `[build.<step>]`, a date, a float, and a signed or underscored integer are `invalid-package-file`, with
 the line and column. A file is at most 1 MiB, a string 4,096 bytes, and an array or inline
 table 256 elements.
 
@@ -74,10 +73,85 @@ inferred = "deny"
 - `[policy]` holds up to five keys, `declared`, `inferred`, `native`, `provenance` and `artifacts`, each
   `"allow"`, `"warn"` or `"deny"` ([The install diff](#the-install-diff)). Any other key, including one for
   build steps, is `unknown-package-field`, and any other value is `invalid-package-field`.
+- `[plugin]` and `[build.<step>]` declare build plugins ([Build plugins](#build-plugins)).
 
-`[registries]` and `[policy]` belong to the root package: in a dependency's file each is `root-only-table`, never
-ignored. A path dependency belongs to the root too: elsewhere it is `path-dependency-not-root`.
+`[registries]`, `[policy]` and `[build.<step>]` belong to the root package: in a dependency's file each is
+`root-only-table`, never ignored. A path dependency belongs to the root too: elsewhere it is `path-dependency-not-root`.
 Registry names are those of the root package's table for the whole build.
+
+## Build plugins
+
+Code that runs during a build is a **build plugin**: an ordinary Wizzy package whose `src/main.wzi` has
+`pub fn main(caps: Caps)`, run by `wzi` on the VM under restricted mode
+([ADR-0191](../decisions/0191-a-build-plugin-is-a-wizzy-program-with-a-declared-sandbox.md)). A package has no
+lifecycle scripts: a `scripts` key or table is `unknown-package-field`. The consumer names a step, and the
+plugin package declares what it needs:
+
+```toml
+[build.schema]
+plugin = "wizzy_schema"
+inputs = ["schema/*.json"]
+outputs = ["src/generated/records.wzi"]
+```
+
+```toml
+[plugin]
+entry = "main"
+reads = "inputs"
+writes = "outputs"
+environment = []
+tools = []
+network = false
+native_compiler = false
+determinism = "reproducible"
+```
+
+`[build.<step>]` belongs to the root package and `[plugin]` to the plugin. A build table in a dependency is
+`root-only-table`, a `[plugin]` that no step of the root names is `unnamed-plugin`, and a step that names a
+package without a `[plugin]`, with dependencies, or without `src/main.wzi` is `not-a-plugin`. Both tables are closed.
+A step's `plugin` is a key of `[dependencies]`. `inputs` are relative paths whose last name may hold `*`, and
+`outputs` are relative paths without it. Neither names `.wzi/`, an output is never also an input, `wzi.toml` and
+`wzi.lock` are never outputs, and two steps never share an output (`duplicate-output`). `entry`, `reads` and
+`writes` take the one value shown: a plugin runs the `main` module and reads and writes only what its step
+declares. `environment` lists variable names, `tools` bare executable names, `network` and `native_compiler` are
+booleans, and `determinism` is `reproducible` or `tool_dependent`. A plugin has no dependencies of its own and
+imports only `std`.
+
+**The allowance is derived** from the declaration: `fs.read` and `fs.write` always, `env` when `environment` is
+nonempty, `process` when `tools` is, and `net` when `network` is true. `Allowance::parse` and
+`Launch::authorize` check it before `main`, so a plugin that uses more is `undeclared-effect`, naming the effect,
+and a declaration that implies an effect this toolchain lacks is refused the same way. **Path scope is enforced
+per path:** both file grants are bound to the staging directory, a fresh directory under `.wzi/stage/` that holds
+a copy of the files the inputs name. The plugin reads its inputs and writes beside them through
+`fs.read_write(caps, ".")` and sees nothing else. After the run, a file the plugin wrote that `outputs` do not
+declare, or an input it changed, is `error[undeclared-output]`, and a declared output it did not write is
+`missing-output`. A nonzero exit, a panic, a resource limit (each `plugin-failed`) or a cancelled request
+(`compiler-cancelled`) discards the stage whole, so no partial product becomes a cache entry.
+
+A verified output set lives in `.wzi/cache/build/<key>/`, where `key = sha256(plugin tree, inputs digest, tool
+sha256s, environment values, toolchain, declared outputs)`. `wzi audit --trust` runs the root's steps, places each
+step's outputs at their declared paths, and records one `[[trust]]` row per step in `wzi.lock`, replacing the file
+whole. A `reproducible` plugin runs twice and the output digests must match, or the step is
+`error[nonreproducible-plugin]`; a `tool_dependent` plugin runs once, and its tools' digests are in the row. A step
+whose cache entry exists runs nothing.
+
+```toml
+[[trust]]
+step = "schema"
+plugin = "wizzy_schema@0.1.0"
+artifact = "01572f94e301405ddd760ae2fdb1b00b695b56fe485fba137292a7eb7df50b1e"
+inputs = "7d2c4e0a91b8f3d65a2c0e17b94d8f6a35c1e2b07d9a48f6c3e5b1a02d7f9c68"
+tools = []
+outputs = "3f9a0c1d2b4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+```
+
+`artifact` is the plugin's tree digest, `inputs` the tree digest of the files the patterns name, `tools` the
+`name:sha256` of each declared tool as `PATH` resolves it, and `outputs` the tree digest of the output files. Every
+command that loads the project refuses with `error[missing-trust]` unless each step has a row that still matches its
+plugin, inputs, tools and the output files in the tree; there is no policy key and no flag that waives it. **A
+declared tool is an external child that inherits host authority:** the row pins its sha256 and nothing else
+confines it. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
+shows a plugin that gains a tool.
 
 ## Resolution
 
@@ -156,7 +230,8 @@ the lock refuses it (`lockfile-stale`) when they are not the ones the package fi
 `native` and `plugins` record the facts of [The install diff](#the-install-diff): the effects the package's
 `pub` functions declare and infer, the evidence classes of its foreign reaches, and its build steps.
 `yanked = true` marks a locked version its registry has since yanked. Rows of `[[acknowledgment]]` follow the
-packages, ordered by package, version, fact and digest.
+packages, ordered by package, version, fact and digest. Rows of `[[trust]]` follow, ordered by step
+([Build plugins](#build-plugins)).
 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
@@ -165,7 +240,7 @@ from the root through them, and the lock names this package as its root. A misma
 fix, `wzi update`. The check does not replay the resolution, so it reads no version the lock does not
 pin, and it does not require a pin to equal the greatest requirement on it: a superseded version's
 requirement can raise a pin, and no superseded version is locked. A cached file that does not hash to its name is `artifact-mismatch`. A package with no dependencies
-needs no lock. A lock that exists must hold up. `wzi add`, `wzi update` and `wzi audit --acknowledge` are
+needs no lock. A lock that exists must hold up. `wzi add`, `wzi update`, `wzi audit --acknowledge` and `wzi audit --trust` are
 the only commands that write it, each by replacing the file whole, so a call that stops leaves the old lock. `wzi add` of a name that is already a path dependency is `dependency-form-conflict`, naming
 both forms, and edits nothing.
 
@@ -314,9 +389,9 @@ it changes when any of its inputs does.
 
 ## What this chapter does not decide
 
-Git sources, network registries, features, and a `language-level` key are not decided. Trust
-rows, build plugins and signatures belong to the records
-[ADR-0190](../decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md),
-[ADR-0191](../decisions/0191-a-build-plugin-is-a-wizzy-program-with-a-declared-sandbox.md) and
-[ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md), and the
-schema above rejects their tables until they land.
+Git sources, network registries, features, and a `language-level` key are not decided. Signatures
+belong to [ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md), and the
+schema above rejects their tables until they land. A plugin that declares `tools`, `network = true` or
+`native_compiler = true` runs only where this toolchain has the effect the declaration implies; the binding
+and native-library plugins arrive with
+[ADR-0195](../decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md).
