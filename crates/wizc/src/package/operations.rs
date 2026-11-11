@@ -958,6 +958,8 @@ pub struct TrustedStep {
     pub plugin: String,
     pub key: String,
     pub outputs: Vec<String>,
+    /// The declared tools the step ran, as `name:sha256`.
+    pub tools: Vec<String>,
     /// How many times the plugin ran: none when a verified cache entry answered.
     pub runs: u32,
 }
@@ -995,6 +997,7 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
         .map(|step| TrustedStep {
             step: step.row.step,
             plugin: step.row.plugin,
+            tools: step.row.tools,
             key: step.key,
             outputs: step.outputs.into_iter().map(|(path, _)| path).collect(),
             runs: step.runs,

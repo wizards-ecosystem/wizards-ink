@@ -269,6 +269,7 @@ libraries = {{ libwzk_sqlite = "native/libwzk_sqlite.so" }}
 
         let trusted = succeeds(&wzi(&world.app, &["audit", "--trust"]));
         assert!(trusted.contains("trusted zstd"), "{trusted}");
+        assert!(trusted.contains("warning[unconfined-tool]"), "{trusted}");
         let held = lock(&world);
         for library in ["libzstd", "libwzk_sqlite"] {
             assert!(held.contains(&format!("library = \"{library}\"")), "{held}");

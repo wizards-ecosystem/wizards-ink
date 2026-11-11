@@ -387,6 +387,13 @@ fn trust(json: bool) -> ExitCode {
                 println!("no build steps: `wzi.toml` declares no `[build.<step>]`");
             }
             for step in steps {
+                for tool in &step.tools {
+                    let name = tool.split(':').next().unwrap_or(tool);
+                    eprintln!(
+                        "warning[unconfined-tool]: step `{}` ran `{name}`, a child process with this host's authority; its trust row pins its sha256 and nothing else confines it",
+                        step.step
+                    );
+                }
                 let ran = match step.runs {
                     0 => "from the build cache".to_string(),
                     1 => "ran once".to_string(),

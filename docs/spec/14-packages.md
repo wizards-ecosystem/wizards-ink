@@ -163,7 +163,7 @@ row: the name, the target the plugin ran on, the sha256 of the file and its proj
 command that loads the project refuses with `error[missing-trust]` unless each step has a row that still matches its
 plugin, inputs, tools and the output files in the tree; there is no policy key and no flag that waives it. **A
 declared tool is an external child that inherits host authority:** the row pins its sha256 and nothing else
-confines it. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
+confines it, and `wzi audit --trust` prints `warning[unconfined-tool]` for each tool a step ran. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
 shows a plugin that gains a tool.
 
 ## Resolution
