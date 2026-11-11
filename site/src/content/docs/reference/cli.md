@@ -26,12 +26,12 @@ rest take the whole project.
 | `publish`              | Publish this package to a directory registry (`--registry <dir>`): its files first, the index entry last.                                                             |
 | `yank`                 | Stop new resolutions from choosing a published version (`--registry <dir>`); a version already locked still builds. `--undo` allows it again.                         |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                               |
-| `effects`              | Print the effect tree: what every function can do, with `--json` rows carrying each function's inferred `fip` clause.                                                |
+| `effects`              | Print the effect tree: what every function can do, with `--json` rows carrying each function's inferred `fip` clause.                                                 |
 | `authority-transition` | Compare a selected function's authority before and after a proposed file replacement, without applying the replacement.                                               |
-| `interface`            | Print every `pub` item with its signature, `uses` ceiling, inferred `fip` clause and `def_hash`; `--json` for the same as data.                                      |
-| `interface-diff`       | Compare two programs' public interfaces: one verdict (`additive`, `compatible`, `clause-breaking{effect}` or `breaking`) and which clause moved.                       |
+| `interface`            | Print every `pub` item with its signature, `uses` ceiling, inferred `fip` clause and `def_hash`; `--json` for the same as data.                                       |
+| `interface-diff`       | Compare two programs' public interfaces: one verdict (`additive`, `compatible`, `clause-breaking{effect}` or `breaking`) and which clause moved.                      |
 | `diff-certificate`     | Bound what a change between two programs can do: the effects its changed functions can perform and how many public signatures changed.                                |
-| `def-hash`             | Print the `sha256` of every declaration's canonical formatted text, tagged `scheme = "fmt-1"`.                                                                         |
+| `def-hash`             | Print the `sha256` of every declaration's canonical formatted text, tagged `scheme = "fmt-1"`.                                                                        |
 | `doc`                  | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same and the diagnostics as data).          |
 | `explain-memory`       | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                                    |
 | `merge`                | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                                      |

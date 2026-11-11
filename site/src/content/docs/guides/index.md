@@ -18,4 +18,3 @@ Each guide covers one task you can complete with the current source build:
 - [Language Server Protocol](./lsp/): what the server answers today and where it stops.
 - [Compiler queries for agents](./agents/): give a coding agent the compiler through
   `wzi serve` or `wzi mcp`.
-
