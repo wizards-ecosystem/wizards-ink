@@ -103,7 +103,8 @@ connection. `http.get(endpoint, "/v1/report")` and `http.post_text(endpoint, tar
 a 2xx answer as `Result<String, http.Error>`, where an `http.Endpoint` holds a scheme (`"http"`), a
 `net.Host`, a port and a path prefix, and a redirect is followed only to the same host, port-checked and
 under the same prefix. The error is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`, `Invalid` or
-`Denied`. `examples/v0.3/http_service.wzi` serves `/greet` and `/health`.
+`Denied`. `examples/v0.3/http_service.wzi` serves `/greet` and `/health`, and mints one session token with `std.secrets` inside
+`supervise` at start so `/preview` can verify the `x-preview-token` header against it.
 
 The exact signature of every prelude function and module operation, with its effect and
 behavior facts, is in the generated [prelude inventory](../spec/prelude-inventory/),

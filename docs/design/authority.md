@@ -182,7 +182,10 @@ full-authority-equivalent. A root grant and a launch allow-list are the first st
 the end-to-end program that walks every step, in open mode and in restricted mode, with
 its permit, deny, cancellation and cleanup cases, is the M2 integration witness, stage
 M2-S5 of the [M2 delivery stages](../../ROADMAP.md#m2-delivery-stages), which follows
-the primitives G-070 and G-134 deliver in their own stages.
+the primitives G-070 and G-134 deliver in their own stages. Its attenuation half is
+`evals/package-interop/narrowed`: a registry package receives a read-only directory and one
+host and port, both revocable, and `crates/wzi/tests/cli.rs` runs it in both modes with the
+enforcer of each operation expected.
 
 ## Layer 4: manifests (computed, never promised)
 
