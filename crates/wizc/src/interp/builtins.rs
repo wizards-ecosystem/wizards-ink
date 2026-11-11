@@ -823,6 +823,9 @@ impl dyn Host + '_ {
             B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
+            B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
+                Err(self.panic_at(module, span, crate::interp::COMPONENT_VM_ONLY))
+            }
             B::RandomFloat => plain(self.random_unit()),
             B::IoReadLine => match self.driver().read_line() {
                 Ok(None) => plain(self.none_value()),

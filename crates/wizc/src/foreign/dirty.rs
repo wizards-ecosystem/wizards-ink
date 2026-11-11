@@ -1,8 +1,8 @@
-use crate::ast::ExprKind;
-use crate::check::effects::BehaviorFacet;
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::effects::{BehaviorFacet, EffectAnalysis};
 use crate::check::types::{FnId, ModuleId};
-use crate::check::world::{STD_MODULES, builtin_behavior};
-use crate::check::{CallTarget, Checked};
+use crate::check::world::{STD_MODULES, World, builtin_behavior};
+use crate::check::{CallTarget, Checked, ModuleTables};
 use crate::diagnostics::Diagnostic;
 use crate::interp::ModuleUnit;
 use crate::span::Span;
@@ -14,16 +14,46 @@ pub struct ParkingCall {
     pub path: Vec<String>,
 }
 
+impl std::fmt::Debug for View<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("View").finish_non_exhaustive()
+    }
+}
+
+/// What the non-suspension check reads: the world, the settled effects and each module's tables and syntax.
+#[derive(Clone, Copy)]
+pub struct View<'view> {
+    pub world: &'view World,
+    pub effects: &'view EffectAnalysis,
+    pub tables: &'view [ModuleTables],
+    pub module: &'view dyn Fn(ModuleId) -> Option<&'view ast::Module>,
+}
+
 /// `[R-DIRTY]` runs a callable with no scheduler turn, so a named function with a `suspend` fact is refused here; a closure, which has no summary of its own, is refused when it parks.
 pub fn admit(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     callable: FnId,
 ) -> Result<(), (ModuleId, Diagnostic)> {
-    let info = checked.world().fn_info(callable);
-    let summary = &checked.effects().fns[callable.0 as usize];
+    let module = |id: ModuleId| {
+        units
+            .get((id.0 as usize).checked_sub(STD_MODULES)?)
+            .map(|unit| unit.ast)
+    };
+    let view = View {
+        world: checked.world(),
+        effects: checked.effects(),
+        tables: checked.module_tables(),
+        module: &module,
+    };
+    admit_fn(&view, callable)
+}
+
+pub fn admit_fn(view: &View<'_>, callable: FnId) -> Result<(), (ModuleId, Diagnostic)> {
+    let info = view.world.fn_info(callable);
+    let summary = &view.effects.fns[callable.0 as usize];
     if summary.facets.contains(BehaviorFacet::Suspend) {
-        let parking = parking_call(checked, units, callable);
+        let parking = find(view, callable, &mut vec![callable]);
         let (module, span, route) = match parking {
             Some(parking) => (parking.module, parking.span, parking.path.join("` -> `")),
             None => (info.module, info.name_span, info.name.clone()),
@@ -56,30 +86,69 @@ pub fn admit(
     Ok(())
 }
 
+/// A closure literal handed to a foreign call, refused at the place it parks.
+pub fn admit_closure(
+    view: &View<'_>,
+    module: ModuleId,
+    body: ExprId,
+) -> Result<(), (ModuleId, Diagnostic)> {
+    match scan(view, module, body, &mut Vec::new()) {
+        None => Ok(()),
+        Some(parking) => Err((
+            parking.module,
+            Diagnostic::error(
+                "callback-suspends",
+                parking.span,
+                format!(
+                    "this closure may suspend at `{}`, and a foreign call enters Wizzy without a scheduler turn: a callback never parks",
+                    parking.path.join("` -> `")
+                ),
+            ),
+        )),
+    }
+}
+
 pub fn parking_call(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     callable: FnId,
 ) -> Option<ParkingCall> {
-    find(checked, units, callable, &mut vec![callable])
+    let module = |id: ModuleId| {
+        units
+            .get((id.0 as usize).checked_sub(STD_MODULES)?)
+            .map(|unit| unit.ast)
+    };
+    let view = View {
+        world: checked.world(),
+        effects: checked.effects(),
+        tables: checked.module_tables(),
+        module: &module,
+    };
+    find(&view, callable, &mut vec![callable])
 }
 
-fn find(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    id: FnId,
+fn find(view: &View<'_>, id: FnId, visited: &mut Vec<FnId>) -> Option<ParkingCall> {
+    let info = view.world.fn_info(id);
+    scan(view, info.module, info.body, visited)
+}
+
+fn scan(
+    view: &View<'_>,
+    module: ModuleId,
+    body: ExprId,
     visited: &mut Vec<FnId>,
 ) -> Option<ParkingCall> {
-    let world = checked.world();
-    let info = world.fn_info(id);
-    let ast = units.get(info.module.0 as usize - STD_MODULES)?.ast;
-    let tables = &checked.module_tables()[info.module.0 as usize - STD_MODULES];
-    let mut own = vec![info.body];
+    let world = view.world;
+    let ast = (view.module)(module)?;
+    let tables = view
+        .tables
+        .get((module.0 as usize).checked_sub(STD_MODULES)?)?;
+    let mut own = vec![body];
     let mut next = 0;
     while next < own.len() {
         let at = own[next];
         next += 1;
-        if !matches!(ast.expr(at).kind, ExprKind::Closure { .. }) {
+        if !matches!(ast.expr(at).kind, ExprKind::Closure { .. }) || at == body {
             own.extend(ast.expression_children(at));
         }
     }
@@ -101,14 +170,14 @@ fn find(
                         vec![sig.name.to_string()]
                     }
                     CallTarget::Fn(callee) => {
-                        let summary = &checked.effects().fns[callee.0 as usize];
+                        let summary = &view.effects.fns[callee.0 as usize];
                         if !summary.facets.contains(BehaviorFacet::Suspend) {
                             continue;
                         }
                         let mut path = vec![world.fn_info(callee).name.clone()];
                         if !visited.contains(&callee) {
                             visited.push(callee);
-                            if let Some(deeper) = find(checked, units, callee, visited) {
+                            if let Some(deeper) = find(view, callee, visited) {
                                 path.extend(deeper.path);
                             }
                         }
@@ -122,7 +191,7 @@ fn find(
             _ => continue,
         };
         return Some(ParkingCall {
-            module: info.module,
+            module,
             span: expr.span,
             path,
         });

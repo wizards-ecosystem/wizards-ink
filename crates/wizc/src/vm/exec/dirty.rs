@@ -1,8 +1,10 @@
 use std::rc::Rc;
 
-use crate::execution::CallAdmission;
+use crate::execution::{CallAdmission, FailureCause};
 use crate::interp::StackEntry;
 use crate::interp::value::Value;
+use crate::runtime::RuntimeDriver;
+use crate::runtime::observations::{Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task};
 
 use super::{Panic, Ret, Site, Trap, Vm};
 
@@ -12,10 +14,35 @@ impl Vm<'_> {
         let floor = self.frames.len();
         let outer_unwind = self.unwind.take();
         self.dirty.push(floor);
+        self.observe_foreign(Kind::ForeignBegin {
+            boundary: Boundary::Dirty,
+        });
         let result = self.run_dirty(callable, args, floor);
+        self.observe_foreign(Kind::ForeignEnd {
+            boundary: Boundary::Dirty,
+            outcome: foreign_outcome(&result),
+        });
         self.dirty.pop();
         self.unwind = outer_unwind;
         result
+    }
+
+    pub(super) fn observe_foreign(&mut self, kind: Kind) {
+        let key = self.current_key();
+        let site = self.call_site().map(|site| SourceSite {
+            module: site.module.0,
+            span: site.span,
+            body: None,
+            pc: None,
+        });
+        self.driver.observe(Observation {
+            task: Some(Task {
+                slot: key.slot,
+                generation: key.generation,
+            }),
+            site,
+            kind,
+        });
     }
 
     /// Raises the carrier a dirty entry returned at the foreign call that made the entry.
@@ -93,5 +120,16 @@ impl Vm<'_> {
                 _ => {}
             }
         }
+    }
+}
+
+pub(super) fn foreign_outcome<T>(result: &Trap<T>) -> ForeignOutcome {
+    match result {
+        Ok(_) => ForeignOutcome::Returned,
+        Err(panic) => match panic.cause {
+            FailureCause::ResourceLimit(_) => ForeignOutcome::ResourceLimit,
+            FailureCause::ComponentTrap(_) => ForeignOutcome::Trap,
+            _ => ForeignOutcome::Panic,
+        },
     }
 }

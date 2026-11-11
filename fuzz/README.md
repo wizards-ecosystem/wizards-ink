@@ -14,6 +14,7 @@ case in a fresh forkserver child.
 | `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
 | `compiler_budgets` | Every compiler phase returns the same typed outcome, detail, and construction, retirement, answer, and publication accounting under the same boundary profile |
 | `binding_contract` | Arbitrary `binding` and `component` declaration text never panics the contract validation, and every refusal is a named diagnostic whose `unsupported-boundary` carries one of the seven closed reasons |
+| `component_imports` | An arbitrary set of imports and exports on a component either instantiates with exactly the declared imports and exports or is refused with `component-import-denied`, `component-world-mismatch` or `unsupported-boundary` naming the import |
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
 | `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
 
@@ -27,7 +28,7 @@ allocation for analysis and no unmetered outcome formatting.
 
 ## Tracked seed corpora
 
-The checked corpus contains 60 seeds and 17,278 bytes. The selection considered the
+The checked corpus contains 64 seeds and 17,290 bytes. The selection considered the
 1,284 `.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
 then kept one compact seed for each materially different accepted, recovery, rollback,
 budget, backend, or bytecode shape.
@@ -42,6 +43,7 @@ budget, backend, or bytecode shape.
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
 | `compiler_budgets` | Nine bytes select the profile fields modulo six; lossy UTF-8 source follows, limited to 8 KiB | 7 | 2,330 |
 | `binding_contract` | Bytes from offset zero, decoded with lossy UTF-8, limited to 16 KiB | 4 | 1,439 |
+| `component_imports` | Three bytes pick the denied imports a component carries, whether it imports and exports the declared `log` and `run`, and whether the declaration lists `log` | 4 | 12 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,759 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
 

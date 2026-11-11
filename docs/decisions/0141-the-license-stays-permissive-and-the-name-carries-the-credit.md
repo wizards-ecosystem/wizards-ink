@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-09-07
+- Amended by: the owner's 2026-11-10 withdrawal of decision 5 (see the amendment note below)
 
 ## Problem
 
@@ -65,7 +66,7 @@ the repository is public.
    records provenance per commit. Relicensing Wizzy later will require every contributor's
    consent, which is the accepted cost of this decision.
 
-5. **The dependency license set is a checked contract.** [deny.toml](../../deny.toml)
+5. **The dependency license set is a checked contract.** `deny.toml`
    declares the permitted license expressions, and CI fails on any dependency outside them.
 
 ## Rejected
@@ -148,3 +149,5 @@ there were commercial leverage to protect.
   outside contribution and not after.
 - Governance moves to a foundation at 1.0 per [GOVERNANCE.md](../../GOVERNANCE.md), which is
   when mark ownership transfers and this record is superseded rather than amended.
+
+**Amended 2026-11-10.** The owner withdrew decision 5: while Wizzy is unreleased the dependency licence set is not a gated contract, so no `deny.toml` exists and CI runs no licence check.

@@ -21,7 +21,7 @@ evidence tag, for evidence by decision through ADR-0173.
 | [12. Resources](12-resources.md) | `resource`: structural linearity, `Copy`, moves, and one cleanup/unwind protocol |
 | [13. Effects](13-effects.md) | `uses` clauses checked both ways, canonical spelling, effect-polymorphic parameters, `pub` headroom |
 | [14. Packages](14-packages.md) | `wzi.toml`, the lockfile, minimal version selection, the directory registry, tree digests, the cache, and the package graph |
-| [15. Foreign boundaries](15-foreign-boundaries.md) | `binding` and `component` declarations, their closed vocabularies, evidence classes, the dirty entry |
+| [15. Foreign boundaries](15-foreign-boundaries.md) | `binding` and `component` declarations, their closed vocabularies, instantiating a component, evidence classes, the dirty entry |
 
 The generated [prelude and primitive inventory](prelude-inventory.md) lists every standard
 name with its signature, authority and behavior.

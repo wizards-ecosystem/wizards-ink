@@ -3,6 +3,8 @@
 
 mod calls;
 mod channels;
+#[cfg(not(target_family = "wasm"))]
+mod component;
 mod dirty;
 mod entry;
 mod frames;
@@ -215,6 +217,8 @@ pub struct Vm<'program> {
     unwind: Option<Unwind>,
     /// The frame count under each live `[R-DIRTY]` entry, innermost last.
     dirty: Vec<usize>,
+    #[cfg(not(target_family = "wasm"))]
+    components: crate::foreign::component::Components,
     root_failure: Option<Box<Panic>>,
     terminating: bool,
     termination_owner: Option<usize>,

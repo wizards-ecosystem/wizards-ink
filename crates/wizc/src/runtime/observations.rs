@@ -143,6 +143,24 @@ pub enum NativeTransition {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Boundary {
+    /// A foreign call entering a Wizzy callable without a scheduler turn.
+    Dirty,
+    /// A call into a Wasm component or one of its resources.
+    Component,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ForeignOutcome {
+    Returned,
+    Panic,
+    ResourceLimit,
+    Trap,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
     QuantumYield,
@@ -192,6 +210,13 @@ pub enum Kind {
         operation: HostOperation,
         outcome: HostOutcome,
     },
+    ForeignBegin {
+        boundary: Boundary,
+    },
+    ForeignEnd {
+        boundary: Boundary,
+        outcome: ForeignOutcome,
+    },
     Refused {
         reason: Refusal,
     },
@@ -226,6 +251,8 @@ impl Kind {
             Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
+            Self::ForeignBegin { boundary } => Category::ForeignBegin { boundary },
+            Self::ForeignEnd { boundary, outcome } => Category::ForeignEnd { boundary, outcome },
             Self::Refused { reason } => return Err(reason),
         })
     }
@@ -398,6 +425,13 @@ pub enum Category {
     HostEnd {
         operation: HostOperation,
         outcome: HostOutcome,
+    },
+    ForeignBegin {
+        boundary: Boundary,
+    },
+    ForeignEnd {
+        boundary: Boundary,
+        outcome: ForeignOutcome,
     },
 }
 

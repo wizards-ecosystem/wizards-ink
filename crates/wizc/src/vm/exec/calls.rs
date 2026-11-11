@@ -134,8 +134,7 @@ impl Vm<'_> {
                     };
                     return self.finish_concurrency(outcome, args, target, start, count);
                 }
-                let host: &mut dyn Host = self;
-                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(frame, base, dst, writebacks, site, called)
             }
             Callee::Struct(id) => {
@@ -305,6 +304,24 @@ impl Vm<'_> {
         (0..count)
             .map(|offset| self.move_reg(base, start + offset))
             .collect()
+    }
+
+    fn run_builtin(
+        &mut self,
+        kind: Builtin,
+        args: Vec<Value>,
+        retain: &[bool],
+        site: Site,
+    ) -> crate::interp::builtins::Outcome {
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(
+            kind,
+            Builtin::ComponentInstantiate | Builtin::ComponentCall | Builtin::ComponentClose
+        ) {
+            return self.component(kind, &args, site);
+        }
+        let host: &mut dyn Host = self;
+        host.builtin(kind, args, retain, site.module, site.span)
     }
 
     fn retained_call_args(
@@ -537,8 +554,7 @@ impl Vm<'_> {
                     };
                     return self.fail_handoff(target, args, panic);
                 }
-                let host: &mut dyn Host = self;
-                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
             }
             Value::StructCtor(id) => Ok(Some(Value::Struct {
