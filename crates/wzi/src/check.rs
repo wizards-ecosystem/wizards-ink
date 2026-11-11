@@ -32,6 +32,22 @@ pub(super) fn analyze(file: Option<&Path>, format: Format) -> Result<Analyzed, E
     })
 }
 
+/// The analysis plus what `wzi capabilities` reports for it, for an audit's `static` ([ADR-0187]).
+pub(super) fn analyze_with_manifest(
+    file: Option<&Path>,
+    format: Format,
+) -> Result<(Analyzed, wizc::authority::Manifest), ExitCode> {
+    let session = open_session(file, format)?;
+    let manifest = wizc::authority::manifest(&session).map_err(|error| fail(format, error))?;
+    Ok((
+        Analyzed {
+            modules: session.modules,
+            checked: session.checked,
+        },
+        manifest,
+    ))
+}
+
 pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }

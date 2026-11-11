@@ -1,5 +1,5 @@
 use wizc::api::Session;
-use wizc::authority::{Allowance, manifest};
+use wizc::authority::{Allowance, AuditLog, Launch, manifest};
 use wizc::check::effects::FnEffects;
 use wizc::project;
 
@@ -508,4 +508,71 @@ fn an_unreachable_unknown_function_does_not_make_the_manifest_incomplete() {
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
     let program = inferred_effects(&manifest.program);
     assert_eq!(program, vec!["io"]);
+}
+
+const READER: &str = "import std.fs
+
+fn main(caps: Caps) uses fs.read {
+    let _ = fs.read_only(caps, \"./a\")
+}
+";
+
+#[test]
+fn several_scoped_grants_for_one_effect_union_in_the_root_and_the_report() {
+    let session = session(READER);
+    let allowance = parsed(&session, &["fs.read:./b", "fs.read:./a"]).unwrap();
+    let launch = Launch::authorize(&session.checked, &allowance).unwrap();
+    let targets: Vec<&str> = launch
+        .root()
+        .bounds()
+        .iter()
+        .map(|bound| bound.target.as_str())
+        .collect();
+    assert_eq!(targets, ["./a", "./b"]);
+
+    let mut log = AuditLog::new(allowance.mode(), &[]);
+    log.minted(&launch, session.checked.entry());
+    let report = serde_json::to_value(log.report(manifest(&session).unwrap())).unwrap();
+    assert_eq!(report["mode"], "restricted");
+    assert_eq!(
+        report["root"],
+        serde_json::json!([
+            { "effect": "fs.read", "target": "./a" },
+            { "effect": "fs.read", "target": "./b" },
+        ])
+    );
+    assert_eq!(report["summary"]["minted"], 2);
+}
+
+#[test]
+fn a_mode_is_a_property_of_the_flags() {
+    let session = session(READER);
+    let world = session.checked.world();
+    let mode = |flags: &[&str], deny_all| {
+        let flags: Vec<String> = flags.iter().map(|flag| (*flag).to_string()).collect();
+        serde_json::to_value(Allowance::parse(world, &flags, deny_all).unwrap().mode()).unwrap()
+    };
+    assert_eq!(mode(&[], false), "open");
+    assert_eq!(mode(&["fs"], false), "restricted");
+    assert_eq!(mode(&["fs.read:./a"], false), "restricted");
+    assert_eq!(mode(&[], true), "restricted");
+}
+
+#[test]
+fn an_open_launch_reports_the_manifest_beside_its_events() {
+    let session = session(READER);
+    let launch = Launch::unflagged(&session.checked);
+    let allowance = Allowance::default();
+    let mut log = AuditLog::new(allowance.mode(), &[]);
+    log.minted(&launch, session.checked.entry());
+    let found = manifest(&session).unwrap();
+    let expected = serde_json::to_value(&found).unwrap();
+    let report = serde_json::to_value(log.report(found)).unwrap();
+    assert_eq!(report["static"], expected);
+    assert_eq!(report["mode"], "open");
+    let event = &report["events"][0];
+    assert_eq!(event["index"], 0);
+    assert_eq!(event["kind"], "minted");
+    assert_eq!(event["boundary"], "package");
+    assert_eq!(event["enforcer"], "language-check");
 }

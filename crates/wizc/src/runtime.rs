@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::io::{self, Write};
 
+use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::execution::{ConfigurationError, ExecutionProfile};
 
 use files::{FsFailure, FsOutcome, FsRequest};
@@ -213,8 +214,10 @@ pub trait RuntimeDriver {
         Err(FsFailure::Unsupported("this driver has no filesystem"))
     }
     fn revoked(&mut self, _revoker: i64) {}
-    /// A capability was wrapped to cross a task boundary: an event for an observer, not an effect, so no trace event.
-    fn delegated(&mut self) {}
+    /// A capability was narrowed, delegated, received or refused: an event for an auditor, not an effect, so no trace event.
+    fn capability(&mut self, _event: CapabilityEvent) {}
+    /// The next host request is made through this capability value; for an auditor.
+    fn through(&mut self, _capability: &'static str) {}
     /// The last reference to a directory handle dropped; no request, no trace event.
     fn release_directory(&mut self, _handle: u64) {}
     fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
@@ -951,8 +954,10 @@ impl RuntimeDriver for SimulationDriver {
         self.handles.release_directory(handle);
     }
 
-    fn delegated(&mut self) {
-        self.delegations += 1;
+    fn capability(&mut self, event: CapabilityEvent) {
+        if event.kind == EventKind::Delegated {
+            self.delegations += 1;
+        }
     }
 
     fn revoked(&mut self, revoker: i64) {

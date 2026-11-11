@@ -732,7 +732,12 @@ fn a_repl_session_runs_its_compiler_work_as_uses_one_at_a_time() {
     });
     let input = "fn saved() -> Int { 7 }\nsaved()\nmissing_name\nfn block() -> Int {\n    1\n}\n:source\n:quit\n";
     let mut output = Vec::new();
-    crate::repl::run(crate::repl::Repl::new(), &mut input.as_bytes(), &mut output).unwrap();
+    crate::repl::run(
+        &mut crate::repl::Repl::new(),
+        &mut input.as_bytes(),
+        &mut output,
+    )
+    .unwrap();
     drop(observing);
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains("7\n"), "{output}");

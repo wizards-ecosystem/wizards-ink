@@ -1,0 +1,501 @@
+//! The run report of [ADR-0187]: what a launch minted, narrowed, handed on, exercised and was refused.
+//! A driver that records admissions fills it; it changes what is observed, never what is permitted.
+
+use std::collections::VecDeque;
+use std::io;
+
+use crate::check::types::ModuleId;
+use crate::check::world::STD_MODULES;
+use crate::execution::{ConfigurationError, ExecutionProfile};
+use crate::interp::ModuleUnit;
+use crate::runtime::files::{FsOutcome, FsRequest, OpenMode};
+use crate::runtime::observations::{Observation, SourceSite, Task};
+use crate::runtime::{EffectEvent, RuntimeDriver};
+
+use super::{Launch, Manifest};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    Open,
+    Restricted,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EventKind {
+    Minted,
+    Attenuated,
+    Delegated,
+    Received,
+    Revoked,
+    Exercised,
+    Denied,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Boundary {
+    Package,
+    Task,
+    ExternalChild,
+    Native,
+    Component,
+}
+
+/// Who held the line for an operation; the variants are the prelude `Enforcer` enum in its order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Enforcer {
+    LanguageCheck,
+    HostEnforcement,
+    ComponentIsolation,
+    TrustedNative,
+    Unsupported,
+}
+
+impl Enforcer {
+    pub fn variant(self) -> u32 {
+        self as u32
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
+pub struct RootEntry {
+    pub effect: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct AuditEvent {
+    pub index: u64,
+    pub kind: EventKind,
+    pub effect: String,
+    pub capability: Option<String>,
+    pub from: Option<String>,
+    pub target: Option<String>,
+    pub operation: String,
+    pub module: String,
+    pub boundary: Boundary,
+    pub enforcer: Enforcer,
+}
+
+/// What the runtime tells the driver about a capability value; the driver adds where and by whom.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CapabilityEvent {
+    pub kind: EventKind,
+    pub effect: String,
+    pub capability: &'static str,
+    pub from: Option<&'static str>,
+    pub target: Option<String>,
+    pub operation: String,
+    pub enforcer: Enforcer,
+}
+
+/// A test block's slice of the events, which carry one index space across the run.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct AuditBlock {
+    pub test: String,
+    pub first: u64,
+    pub events: u64,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct Summary {
+    pub events: u64,
+    pub minted: u64,
+    pub attenuated: u64,
+    pub delegated: u64,
+    pub received: u64,
+    pub revoked: u64,
+    pub exercised: u64,
+    pub denied: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<AuditBlock>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AuditReport {
+    pub mode: Mode,
+    pub root: Vec<RootEntry>,
+    pub events: Vec<AuditEvent>,
+    pub summary: Summary,
+    #[serde(rename = "static")]
+    pub manifest: Manifest,
+}
+
+#[derive(Debug)]
+pub struct AuditLog {
+    mode: Mode,
+    root: Vec<RootEntry>,
+    events: Vec<AuditEvent>,
+    blocks: Vec<AuditBlock>,
+    modules: Vec<String>,
+}
+
+impl AuditLog {
+    pub fn new(mode: Mode, units: &[ModuleUnit<'_>]) -> Self {
+        let mut log = Self {
+            mode,
+            root: Vec::new(),
+            events: Vec::new(),
+            blocks: Vec::new(),
+            modules: Vec::new(),
+        };
+        log.learn(units);
+        log
+    }
+
+    /// Names the modules events will point at; a session whose modules change calls it again.
+    pub fn learn(&mut self, units: &[ModuleUnit<'_>]) {
+        self.modules = units.iter().map(|unit| unit.name.clone()).collect();
+    }
+
+    /// Opens a test block's slice; the events until the next block belong to it.
+    pub fn block(&mut self, test: &str) {
+        self.blocks.push(AuditBlock {
+            test: test.to_string(),
+            first: self.events.len() as u64,
+            events: 0,
+        });
+    }
+
+    /// Records the root a launch minted: one entry per effect, or per bound when the effect has bounds.
+    pub fn minted(&mut self, launch: &Launch, module: ModuleId) {
+        let root = launch.root();
+        let mut entries = Vec::new();
+        for effect in root.effects() {
+            let bounds: Vec<_> = root
+                .bounds()
+                .iter()
+                .filter(|bound| &bound.effect == effect)
+                .collect();
+            if bounds.is_empty() {
+                entries.push(RootEntry {
+                    effect: effect.clone(),
+                    target: None,
+                });
+            }
+            entries.extend(bounds.into_iter().map(|bound| RootEntry {
+                effect: effect.clone(),
+                target: Some(bound.target.clone()),
+            }));
+        }
+        let module = self.module(Some(module.0));
+        for entry in &entries {
+            self.push(AuditEvent {
+                index: 0,
+                kind: EventKind::Minted,
+                effect: entry.effect.clone(),
+                capability: Some("Caps".to_string()),
+                from: None,
+                target: entry.target.clone(),
+                operation: "launch".to_string(),
+                module: module.clone(),
+                boundary: Boundary::Package,
+                enforcer: Enforcer::LanguageCheck,
+            });
+        }
+        self.root.extend(entries);
+        self.root.sort();
+        self.root.dedup();
+    }
+
+    fn push(&mut self, mut event: AuditEvent) {
+        event.index = self.events.len() as u64;
+        self.events.push(event);
+        if let Some(block) = self.blocks.last_mut() {
+            block.events += 1;
+        }
+    }
+
+    fn module(&self, id: Option<u32>) -> String {
+        id.and_then(|id| (id as usize).checked_sub(STD_MODULES))
+            .and_then(|index| self.modules.get(index))
+            .map_or_else(|| "std".to_string(), Clone::clone)
+    }
+
+    pub fn report(self, manifest: Manifest) -> AuditReport {
+        let mut summary = Summary {
+            events: self.events.len() as u64,
+            blocks: self.blocks,
+            ..Summary::default()
+        };
+        for event in &self.events {
+            *match event.kind {
+                EventKind::Minted => &mut summary.minted,
+                EventKind::Attenuated => &mut summary.attenuated,
+                EventKind::Delegated => &mut summary.delegated,
+                EventKind::Received => &mut summary.received,
+                EventKind::Revoked => &mut summary.revoked,
+                EventKind::Exercised => &mut summary.exercised,
+                EventKind::Denied => &mut summary.denied,
+            } += 1;
+        }
+        AuditReport {
+            mode: self.mode,
+            root: self.root,
+            events: self.events,
+            summary,
+            manifest,
+        }
+    }
+}
+
+/// Wraps a driver and records every admission it sees; the wrapped driver decides, unchanged.
+pub struct AuditDriver<'inner> {
+    inner: &'inner mut dyn RuntimeDriver,
+    log: &'inner mut AuditLog,
+    site: Option<SourceSite>,
+    task: Option<Task>,
+    through: Option<&'static str>,
+}
+
+impl std::fmt::Debug for AuditDriver<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AuditDriver")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'inner> AuditDriver<'inner> {
+    pub fn new(inner: &'inner mut dyn RuntimeDriver, log: &'inner mut AuditLog) -> Self {
+        Self {
+            inner,
+            log,
+            site: None,
+            task: None,
+            through: None,
+        }
+    }
+
+    fn boundary(&self) -> Boundary {
+        match self.task {
+            Some(task) if task.slot != 0 => Boundary::Task,
+            _ => Boundary::Package,
+        }
+    }
+
+    fn record(&mut self, event: CapabilityEvent) {
+        let entry = AuditEvent {
+            index: 0,
+            kind: event.kind,
+            effect: event.effect,
+            capability: Some(event.capability.to_string()),
+            from: event.from.map(str::to_string),
+            target: event.target,
+            operation: event.operation,
+            module: self.log.module(self.site.map(|site| site.module)),
+            boundary: self.boundary(),
+            enforcer: event.enforcer,
+        };
+        self.log.push(entry);
+    }
+
+    fn exercised(&mut self, effect: &str, operation: &str, target: Option<String>) {
+        let capability = self.through.take();
+        let entry = AuditEvent {
+            index: 0,
+            kind: EventKind::Exercised,
+            effect: effect.to_string(),
+            capability: capability.map(str::to_string),
+            from: None,
+            target,
+            operation: operation.to_string(),
+            module: self.log.module(self.site.map(|site| site.module)),
+            boundary: self.boundary(),
+            enforcer: if capability.is_some() {
+                Enforcer::HostEnforcement
+            } else {
+                Enforcer::LanguageCheck
+            },
+        };
+        self.log.push(entry);
+    }
+}
+
+/// Runs `run` on the driver, recording its admissions into `audit` when there is a log.
+pub fn audited<R>(
+    driver: &mut dyn RuntimeDriver,
+    audit: Option<&mut AuditLog>,
+    run: impl FnOnce(&mut dyn RuntimeDriver) -> R,
+) -> R {
+    match audit {
+        Some(log) => run(&mut AuditDriver::new(driver, log)),
+        None => run(driver),
+    }
+}
+
+fn write_effect(mode: &OpenMode) -> &'static str {
+    if matches!(mode, OpenMode::Read) {
+        "fs.read"
+    } else {
+        "fs.write"
+    }
+}
+
+impl RuntimeDriver for AuditDriver<'_> {
+    fn observing(&self) -> bool {
+        self.inner.observing()
+    }
+    fn observe(&mut self, event: Observation) {
+        self.inner.observe(event);
+    }
+    fn observation_site(&mut self, site: Option<SourceSite>) {
+        self.site = site;
+        if site.is_none() {
+            self.through = None;
+        }
+        self.inner.observation_site(site);
+    }
+    fn observation_task(&mut self, task: Option<Task>) {
+        self.task = task;
+        self.inner.observation_task(task);
+    }
+    fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        self.inner.begin_execution(profile)
+    }
+    fn stdout(&mut self, text: &str) -> io::Result<()> {
+        self.exercised("io", "stdout", None);
+        self.inner.stdout(text)
+    }
+    fn stderr(&mut self, text: &str) -> io::Result<()> {
+        self.exercised("io", "stderr", None);
+        self.inner.stderr(text)
+    }
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        self.exercised("io", "stdin.read_line", None);
+        self.inner.read_line()
+    }
+    fn args(&mut self) -> &[String] {
+        self.exercised("env", "env.args", None);
+        self.inner.args()
+    }
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        self.exercised("env", "env.var", Some(name.to_string()));
+        self.inner.env_var(name)
+    }
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
+        self.exercised("env", "env.names", None);
+        self.inner.env_names(allowed)
+    }
+    fn fs(&mut self, request: FsRequest) -> FsOutcome {
+        let operation = request.operation();
+        let name = operation.split(':').next().unwrap_or_default();
+        match &request {
+            FsRequest::OpenDir { .. } | FsRequest::Close { .. } => {}
+            FsRequest::ReadFile { path, .. }
+            | FsRequest::ListDir { path, .. }
+            | FsRequest::Stat { path, .. } => {
+                self.through = Some("fs.Dir");
+                self.exercised("fs.read", name, Some(path.clone()));
+            }
+            FsRequest::Open { path, mode, .. } => {
+                self.through = Some("fs.Dir");
+                self.exercised(write_effect(mode), name, Some(path.clone()));
+            }
+            FsRequest::WriteFile { path, .. }
+            | FsRequest::CreatePrivate { path, .. }
+            | FsRequest::Mkdir { path, .. }
+            | FsRequest::Remove { path, .. } => {
+                self.through = Some("fs.Dir");
+                self.exercised("fs.write", name, Some(path.clone()));
+            }
+            FsRequest::Rename { from, to, .. } => {
+                self.through = Some("fs.Dir");
+                self.exercised("fs.write", name, Some(format!("{from} -> {to}")));
+            }
+            FsRequest::Read { .. } => {
+                self.through = Some("fs.File");
+                self.exercised("fs.read", name, None);
+            }
+            FsRequest::Write { .. } | FsRequest::Sync { .. } | FsRequest::Lock { .. } => {
+                self.through = Some("fs.File");
+                self.exercised("fs.write", name, None);
+            }
+        }
+        self.inner.fs(request)
+    }
+    fn revoked(&mut self, revoker: i64) {
+        self.record(CapabilityEvent {
+            kind: EventKind::Revoked,
+            effect: "fs".to_string(),
+            capability: "Revoker",
+            from: None,
+            target: Some(format!("#{revoker}")),
+            operation: "revoke".to_string(),
+            enforcer: Enforcer::HostEnforcement,
+        });
+        self.inner.revoked(revoker);
+    }
+    fn capability(&mut self, event: CapabilityEvent) {
+        self.record(event.clone());
+        self.inner.capability(event);
+    }
+    fn through(&mut self, capability: &'static str) {
+        self.through = Some(capability);
+        self.inner.through(capability);
+    }
+    fn release_directory(&mut self, handle: u64) {
+        self.inner.release_directory(handle);
+    }
+    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+        self.exercised("fs.read", "fs.read_text", Some(path.to_string()));
+        self.inner.fs_read_text(path)
+    }
+    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+        self.exercised("fs.write", "fs.write_text", Some(path.to_string()));
+        self.inner.fs_write_text(path, text)
+    }
+    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+        self.exercised("fs.read", "fs.read_bytes", Some(path.to_string()));
+        self.inner.fs_read_bytes(path)
+    }
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.exercised("fs.write", "fs.write_bytes", Some(path.to_string()));
+        self.inner.fs_write_bytes(path, bytes)
+    }
+    fn fs_exists(&mut self, path: &str) -> bool {
+        self.exercised("fs.read", "fs.exists", Some(path.to_string()));
+        self.inner.fs_exists(path)
+    }
+    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+        self.exercised("fs.read", "fs.list_dir", Some(path.to_string()));
+        self.inner.fs_list_dir(path)
+    }
+    fn now_ms(&mut self) -> i64 {
+        self.exercised("time", "time.now", None);
+        self.inner.now_ms()
+    }
+    fn sleep_ms(&mut self, ms: u64) {
+        self.exercised("time", "time.sleep", None);
+        self.inner.sleep_ms(ms);
+    }
+    fn entropy(&mut self) -> u64 {
+        self.exercised("random", "random.entropy", None);
+        self.inner.entropy()
+    }
+    fn request_exit(&mut self, code: u8) {
+        self.exercised("proc", "exit", None);
+        self.inner.request_exit(code);
+    }
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
+        self.inner.choose_task(runnable, event)
+    }
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
+        self.inner.choose_queued_task(runnable, event)
+    }
+    fn effect_trace(&self) -> &[EffectEvent] {
+        self.inner.effect_trace()
+    }
+    fn requested_exits(&self) -> &[u8] {
+        self.inner.requested_exits()
+    }
+    fn finish(&mut self) {
+        self.site = None;
+        self.task = None;
+        self.inner.finish();
+    }
+}

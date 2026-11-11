@@ -1,6 +1,7 @@
 #![warn(clippy::unwrap_used)]
 #![cfg_attr(not(test), warn(clippy::too_many_lines))]
 
+mod audit;
 mod authority;
 mod check;
 mod compiler;
@@ -34,7 +35,9 @@ use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::project;
 
 use authority::{authority_transition, capabilities, effects};
-use check::{Analyzed, analyze, check, rendered_diagnostics, report_clean, units};
+use check::{
+    Analyzed, analyze, analyze_with_manifest, check, rendered_diagnostics, report_clean, units,
+};
 use compiler::CompilerArgs;
 use doc::doc;
 use edit::{CommitChange, commit_changes};
@@ -254,6 +257,9 @@ enum Command {
         /// Grant nothing at all
         #[arg(long)]
         deny_all: bool,
+        /// Write a run report of the authority the program used to this new file
+        #[arg(long)]
+        audit: Option<PathBuf>,
         /// Program arguments, after `--` (read via std.env)
         #[arg(last = true)]
         args: Vec<String>,
@@ -393,6 +399,9 @@ enum Command {
         /// Grant nothing at all
         #[arg(long)]
         deny_all: bool,
+        /// Write a run report of the authority the session used to this new file at its end
+        #[arg(long)]
+        audit: Option<PathBuf>,
     },
     /// Answer compiler queries over stdio: one JSON object per line
     Serve {
@@ -452,6 +461,7 @@ fn main() -> ExitCode {
             args,
             execution,
             observations,
+            audit,
         } => run(
             file.as_deref(),
             args,
@@ -461,6 +471,7 @@ fn main() -> ExitCode {
                 seed,
                 execution,
                 observation_directory: observations.as_deref(),
+                audit: audit.as_deref(),
             },
         ),
         Command::Build { file, output } => build(file.as_deref(), &output),
@@ -508,7 +519,8 @@ fn main() -> ExitCode {
             allow,
             deny_all,
             execution,
-        } => repl(&allow, deny_all, &execution),
+            audit,
+        } => repl(&allow, deny_all, &execution, audit.as_deref()),
         Command::Serve { compiler } => stdio(|mut input, output| {
             serve::run_with_profile(compiler.profile(), &mut input, output)
         }),
