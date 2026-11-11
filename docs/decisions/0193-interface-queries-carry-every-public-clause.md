@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-09
 - Extends: [ADR-0034](0034-effect-versioning.md), [ADR-0040](0040-fip-compatibility.md)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -126,3 +127,6 @@ assertion is decided, without the analysis having to move.
 A library asks to assert `fip` and the inferred display proves too fragile to promise (ADR-0040's trigger), or
 `fmt-1` changes in a way that would make `def_hash` caches churn across a toolchain release. Either would be a
 record naming the new scheme or the removed assertion form.
+
+**Amended 2026-11-10.** `versionCheck` is the fifth catalogue query: `wzi publish` calls it, and it
+answers the diff or `error[mislabelled-version]`.
