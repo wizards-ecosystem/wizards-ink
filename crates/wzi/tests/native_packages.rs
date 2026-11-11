@@ -210,16 +210,26 @@ fn main() uses io {
         inputs(&patterns)
     }
 
-    fn with_plugins(world: &World, steps: &str) {
+    fn with_plugins(world: &World, plugins: &[&str], steps: &str) {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/packages");
-        for plugin in ["wizzy_binding", "wizzy_native_build"] {
+        let mut dependencies = String::new();
+        for plugin in plugins {
             copy(&examples.join(plugin), &world.parent.join(plugin));
+            dependencies.push_str(&format!(
+                "{plugin} = {{ path = \"../{plugin}\" }}
+"
+            ));
         }
         write(
             world,
             "wzi.toml",
             &format!(
-                "[package]\nname = \"native_app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwizzy_binding = {{ path = \"../wizzy_binding\" }}\nwizzy_native_build = {{ path = \"../wizzy_native_build\" }}\n{steps}"
+                "[package]
+name = \"native_app\"
+version = \"0.1.0\"
+
+[dependencies]
+{dependencies}{steps}"
             ),
         );
     }
@@ -228,6 +238,7 @@ fn main() uses io {
         let world = new_world(label);
         with_plugins(
             &world,
+            &["wizzy_binding", "wizzy_native_build"],
             &format!(
                 r#"
 [build.bindings]
@@ -317,6 +328,7 @@ libraries = {{ libwzk_sqlite = "native/libwzk_sqlite.so" }}
         let world = new_world("failing");
         with_plugins(
             &world,
+            &["wizzy_native_build"],
             r#"
 [build.tiny]
 plugin = "wizzy_native_build"
