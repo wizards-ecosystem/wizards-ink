@@ -140,6 +140,7 @@ fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInf
         public: false,
         opaque: false,
         resource,
+        task_bound: false,
         close: None,
         span: Span::new(0, 0),
     }

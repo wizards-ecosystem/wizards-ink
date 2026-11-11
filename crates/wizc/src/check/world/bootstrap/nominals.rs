@@ -59,6 +59,7 @@ fn range<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             public: true,
             opaque: false,
             resource: false,
+            task_bound: false,
             close: None,
             span: Span::new(0, 0),
         })
@@ -113,6 +114,7 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             public: true,
             opaque: true,
             resource: false,
+            task_bound: false,
             close: None,
             span: Span::new(0, 0),
         })
@@ -139,6 +141,7 @@ fn utf8_error<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             public: true,
             opaque: false,
             resource: false,
+            task_bound: false,
             close: None,
             span: Span::new(0, 0),
         })
@@ -162,6 +165,7 @@ fn fault<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             public: true,
             opaque: true,
             resource: false,
+            task_bound: false,
             close: None,
             span: Span::new(0, 0),
         })

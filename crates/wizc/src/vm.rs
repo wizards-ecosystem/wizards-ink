@@ -119,6 +119,10 @@ pub fn run_main_on(
         _ => Vm::new_with_profile(program, checked, driver, profile),
     };
     let prepared = machine.map(|mut vm| {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(sources) = launch.components() {
+            vm.set_components(sources.clone());
+        }
         let args = crate::interp::entry_args(checked, main, launch);
         vm.call_named_fn_with(main.function, args)
     });

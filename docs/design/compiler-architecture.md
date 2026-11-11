@@ -38,7 +38,7 @@ side tables; WIR-M is the register `Program`/`Op` representation of
 leaves that representation for the VM, the portable image, or Cranelift. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
-and a WebAssembly input to WIR-L is [designed and not built](#wasm-is-designed-and-not-built).
+and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
 
 ### Standard sources
 
@@ -264,9 +264,21 @@ ownership boundaries are executable invariants, not profile
 assumptions
 ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 
-### Wasm is designed and not built
+### Wasm components run; Wasm is not emitted
 
-Nothing emits or executes Wasm today: CI runs `cargo clippy` on `wizc` for
+A `component` declaration runs a Wasm component under wasmtime 48 without WASI
+([ADR-0196](../decisions/0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)),
+and nothing in the toolchain emits Wasm. The declaration is lowered, beside the codecs, into
+ordinary Wizzy items that call three primitives (`component_instantiate`, `component_call`,
+`component_close`), so linearity, effects and dot calls are the checker's. The VM runs a
+primitive in `vm/exec/component.rs`: `foreign/component/values.rs` converts the values,
+`world.rs` checks the artifact against the declaration (imports, exports, the asynchronous
+canonical ABI), and `link.rs` runs the guest on a scoped thread of its own while the
+program's thread answers each import by entering the handed callable through the dirty
+entry, so the two stacks never mix and no `unsafe` is needed. The runtime is part of the
+toolchain on every target but `wasm32`, where the primitives refuse.
+
+Emitting Wasm is designed and not built. CI runs `cargo clippy` on `wizc` for
 `wasm32-unknown-unknown`, which type-checks it and generates no code
 ([STATUS.md](../../STATUS.md)). The design is this. A VM compiled to Wasm would
 run green tasks with no Wasm support at all, because their frames are data. A direct

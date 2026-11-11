@@ -352,6 +352,7 @@ jobs:
           - backend_differential
           - compiler_budgets
           - binding_contract
+          - component_imports
           - package_file_parser
           - package_resolver
     runs-on: ubuntu-latest

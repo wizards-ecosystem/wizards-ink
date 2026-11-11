@@ -63,7 +63,7 @@ them, so the green-task scheduler has none to work around; Lean 4's two-mode
 (non-atomic/atomic) split is the production precedent (`cited`).
 
 **A fit for WebAssembly, by design.** No Wasm backend is built
-([compiler architecture](compiler-architecture.md#wasm-is-designed-and-not-built)). RC is
+([compiler architecture](compiler-architecture.md#wasm-components-run-wasm-is-not-emitted)). RC is
 plain loads/stores in linear memory, with no shadow stack, and **never WasmGC** (a tracing
 object model with no interior pointers, no refcounts, and no drop-on-unique reuse, so it
 cannot express this engine). A VM compiled to Wasm would need nothing else from Wasm at

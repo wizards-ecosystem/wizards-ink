@@ -742,6 +742,16 @@ impl Context<'_> {
                     Ty::Fn(..) => {
                         format_text(self.budget, format_args!("`{blamed}` is a function"))?
                     }
+                    Ty::Struct(id, _)
+                        if wanted == Trait::Transfer && self.world.struct_info(id).task_bound =>
+                    {
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "`{blamed}` is a component's instance or resource, which stays on the task that created it (ADR-0196)"
+                            ),
+                        )?
+                    }
                     _ => format_text(self.budget, format_args!("`{blamed}` does not"))?,
                 };
                 let demand = wanted.requirement();

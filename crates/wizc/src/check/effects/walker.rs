@@ -9,6 +9,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
+use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId};
 use crate::span::Span;
 
 use super::solver::retire_effects;
@@ -397,6 +398,121 @@ impl<'budget> Walk<'budget> {
                 self.effects
                     .absorb_evidence_in(self.budget, &analysis.fns[implementation.0 as usize])?;
             }
+        }
+        Ok(())
+    }
+
+    /// The tuple a component primitive is called with, whose leading numbers name the declaration, the member and the method.
+    fn component_operands(&self, call: ExprId) -> Option<&'budget [ExprId]> {
+        let ast = self.ast;
+        let ast::ExprKind::Call { args, .. } = &ast.expr(call).kind else {
+            return None;
+        };
+        match &ast.expr(args.first()?.value).kind {
+            ast::ExprKind::Tuple(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    fn component_number(&self, operands: &[ExprId], at: usize) -> Option<u32> {
+        match operands.get(at).map(|item| &self.ast.expr(*item).kind) {
+            Some(ast::ExprKind::Int(exact)) if !exact.is_negative() => {
+                u32::try_from(exact.magnitude()).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// A component call runs the callables its instance was handed, so it exercises what its imports declare, and a call of an export carries that export's evidence.
+    pub(super) fn component_summary(
+        &self,
+        call: ExprId,
+        kind: world::Builtin,
+        found: &mut FnEffects,
+    ) -> Result<(), CompilerError> {
+        if !matches!(
+            kind,
+            world::Builtin::ComponentInstantiate
+                | world::Builtin::ComponentCall
+                | world::Builtin::ComponentClose
+        ) {
+            return Ok(());
+        }
+        self.budget.work(4)?;
+        let ast = self.ast;
+        let operands = self.component_operands(call);
+        let item = operands
+            .and_then(|operands| self.component_number(operands, 0))
+            .or_else(|| {
+                // A component without imports instantiates with the bare number.
+                match &ast.expr(call).kind {
+                    ast::ExprKind::Call { args, .. } => match &ast.expr(args.first()?.value).kind {
+                        ast::ExprKind::Int(exact) => u32::try_from(exact.magnitude()).ok(),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            });
+        let Some(ast::Item::Foreign(def)) = item.and_then(|item| ast.items.get(item as usize))
+        else {
+            return Ok(());
+        };
+        for import in def
+            .members
+            .iter()
+            .filter(|member| member.kind == ast::MemberKind::Import)
+        {
+            let Some(uses) = &import.uses else {
+                continue;
+            };
+            for path in &uses.effects {
+                self.budget.work(1)?;
+                let text = path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let Some(effect) = self.world.effects.lookup_in(self.budget, &text)? else {
+                    continue;
+                };
+                found.ground.insert_in(self.budget, effect)?;
+                found.origins.insert_in(
+                    self.budget,
+                    CaptureOrigin {
+                        effect,
+                        provenance: CaptureProvenance::Supplied,
+                    },
+                )?;
+            }
+        }
+        if kind != world::Builtin::ComponentCall {
+            return Ok(());
+        }
+        let module = self
+            .scopes
+            .first()
+            .and_then(|scope| scope.fn_id)
+            .map(|id| self.world.fn_info(id).module);
+        let (Some(module), Some(operands), Some(item)) = (module, operands, item) else {
+            return Ok(());
+        };
+        if let (Some(member), Some(method)) = (
+            self.component_number(operands, 1),
+            self.component_number(operands, 2),
+        ) {
+            found.evidence.insert_in(
+                self.budget,
+                EvidenceEntry {
+                    class: EvidenceClass::ComponentEnforced,
+                    via: ForeignId {
+                        module: module.0,
+                        item,
+                        member,
+                        method: method.checked_sub(1),
+                    },
+                },
+            )?;
         }
         Ok(())
     }

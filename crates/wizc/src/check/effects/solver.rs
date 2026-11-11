@@ -292,9 +292,18 @@ pub(in crate::check) fn check(
     retire::finish(budget, bodies, Ok(()))?;
     effects_erased |= publish_tests(inputs, tables, storage, &mut analysis, &mut progress, pass)?;
     effects_erased |= check_initializers(inputs, tables, storage, &analysis)?;
-    verify::clauses(budget, world, &analysis, tables, storage, effects_erased)?;
+    verify::clauses(
+        budget,
+        world,
+        modules,
+        &analysis,
+        tables,
+        storage,
+        effects_erased,
+    )?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
     ambient::crossings(budget, world, &analysis, tables, storage)?;
+    verify::callbacks(budget, world, modules, &analysis, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
     budget.poll()?;
     Ok(analysis)
