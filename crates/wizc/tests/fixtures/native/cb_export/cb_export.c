@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,3 +71,22 @@ long long cb_fire(long long n) { return retained_fn ? retained_fn(retained_ctx, 
 long long cb_add(long long a, long long b) { return a + b; }
 
 long long cb_half(long long n) { return n < 0 ? -7 : n / 2; }
+
+struct fire {
+    visit_fn visit;
+    void *ctx;
+};
+
+static void *fire_main(void *arg) {
+    struct fire *fire = arg;
+    fire->visit(fire->ctx, 1, 1);
+    return 0;
+}
+
+long long cb_thread(visit_fn visit, void *ctx) {
+    pthread_t thread;
+    struct fire fire = {visit, ctx};
+    pthread_create(&thread, 0, fire_main, &fire);
+    pthread_join(thread, 0);
+    return 0;
+}

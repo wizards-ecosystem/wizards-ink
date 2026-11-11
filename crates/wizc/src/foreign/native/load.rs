@@ -1,23 +1,16 @@
 use std::ffi::c_void;
+use std::fs::File;
 use std::path::Path;
-use std::thread::{self, ThreadId};
 
 #[derive(Debug)]
 pub struct Library {
     handle: *mut c_void,
-    loader: ThreadId,
 }
 
 // SAFETY: the handle is a process-global module reference that is never released, and the OS symbol lookup is thread-safe.
 unsafe impl Send for Library {}
 // SAFETY: as for `Send`; the handle is never mutated after loading.
 unsafe impl Sync for Library {}
-
-impl Library {
-    pub fn loader_thread(&self) -> ThreadId {
-        self.loader
-    }
-}
 
 #[cfg(unix)]
 mod os {
@@ -70,7 +63,10 @@ mod os {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW,
+    };
 
     fn last_error() -> String {
         // SAFETY: host-loader: GetLastError has no preconditions.
@@ -79,12 +75,18 @@ mod os {
     }
 
     pub(super) fn open(path: &Path) -> Result<*mut c_void, String> {
+        // Dependent libraries resolve beside the library and in System32, never through the process's default search order.
+        let flags = if path.is_absolute() {
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+        } else {
+            LOAD_LIBRARY_SEARCH_SYSTEM32
+        };
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         if wide[..wide.len() - 1].contains(&0) {
             return Err("library path contains a NUL".into());
         }
         // SAFETY: host-loader: `wide` is a NUL-terminated UTF-16 string and the reserved file handle is null.
-        let handle = unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0) };
+        let handle = unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), flags) };
         if handle.is_null() {
             Err(last_error())
         } else {
@@ -104,8 +106,29 @@ mod os {
 pub fn open(path: &Path) -> Result<Library, String> {
     Ok(Library {
         handle: os::open(path)?,
-        loader: thread::current().id(),
     })
+}
+
+/// Loads the file `file` is open on, so the bytes hashed through it are the bytes mapped.
+pub fn open_file(file: &File, path: &Path) -> Result<Library, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let _ = path;
+        open(Path::new(&format!("/proc/self/fd/{}", file.as_raw_fd())))
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        use std::os::fd::AsRawFd;
+        let _ = path;
+        open(Path::new(&format!("/dev/fd/{}", file.as_raw_fd())))
+    }
+    #[cfg(windows)]
+    {
+        // The caller keeps `file` open with no write or delete sharing until this returns.
+        let _ = file;
+        open(&std::path::absolute(path).map_err(|error| error.to_string())?)
+    }
 }
 
 impl Library {
@@ -132,7 +155,6 @@ mod tests {
     #[cfg_attr(miri, ignore)]
     fn the_host_runtime_opens_and_a_found_symbol_is_callable() {
         let library = open(Path::new(RUNTIME.0)).unwrap();
-        assert_eq!(library.loader_thread(), thread::current().id());
         let code = library.symbol(RUNTIME.1).unwrap();
         #[cfg(windows)]
         {

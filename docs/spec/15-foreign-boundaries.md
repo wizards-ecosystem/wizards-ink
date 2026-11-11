@@ -129,7 +129,7 @@ calls `errors.from_code`.
 a `String`, a null or closed handle, a result larger than its region, a null `handle` result,
 reentrancy, affinity and a retained callback. `reentrancy none` refuses a binding call made from
 inside a callback of another. `affinity loader` refuses a call from an OS thread other than the one
-that opened the library. A C error code is not a violation: it is an `Err`.
+that linked the library for this launch. A C error code is not a violation: it is an `Err`.
 
 **Callbacks.** A callback parameter is held to its own row (`fn(Int) -> Int uses io`, authority-free
 when none is written), the wrapper declares the union of those rows, and a closure or named
@@ -141,22 +141,30 @@ enters Wizzy through the dirty entry. A panic or a resource limit inside the cal
 the thunk returns `a` to foreign code (and returns it without entering Wizzy again for the rest of
 the call), and the wrapper raises the stored failure at its call site on return with the callback's
 chain intact. Cancellation requested during the call is delivered at the next checkpoint after
-it. A callback used after its call returned is a violation naming `callback duration`.
+it. A callback used after its call returned, from another OS thread, or re-entrantly returns its `abort`
+value to foreign code and is a violation naming `callback duration`, raised when its owner's next
+binding call returns.
 
 **Lock and launch.** The launch holds, for each library, its target, sha256 and path
 (`LockedLibrary` in `Sources`, the same carrier as a component's digest). A target is written
-`<architecture>-<os>`, such as `x86_64-linux`. Before `main` runs the launcher reads each declared
-binding's file, checks its digest (`error[native-digest-mismatch]` names the library, target and
-both digests), opens it (`dlopen(RTLD_NOW | RTLD_LOCAL)` on Unix, `LoadLibraryExW` on Windows) and
-looks up every `symbol` and `cleanup` (`error[native-symbol-missing]`). A library is never
-unloaded. A binding with no lock entry is `error[native-unlocked]`.
+`<architecture>-<os>`, such as `x86_64-linux`. Before `main` runs the launcher opens each declared
+binding's file once and hashes the bytes through that handle (`error[native-digest-mismatch]` names
+the library, target and both digests), then loads those same bytes: on Linux `dlopen(RTLD_NOW |
+RTLD_LOCAL)` of `/proc/self/fd/<n>` for the descriptor it hashed, on Windows `LoadLibraryExW` with
+the handle still held open without write or delete sharing, searching only the library's own
+directory and System32. It then looks up every `symbol` and `cleanup` (`error[native-symbol-missing]`).
+A library is never unloaded, one load serves every launch of the same digest, and its file stays
+open. A binding with no lock entry is `error[native-unlocked]`. The lock pins the named library
+only: a library it links against is resolved by the operating system's loader and is not hashed.
 
 **Simulation.** Under `SimulationDriver` no library is opened. Each call asks the driver, which
-records the driver request `native(binding.fn, args-digest)`, honours a `ScriptedFault` on
-`native:<binding>.<fn>` as a panic, and answers from the binding's `twin`: a module whose public
+records the driver request `native(binding.fn, args-digest)` (a resource's cleanup is
+`binding.Resource.close`), honours a `ScriptedFault` on `native:<binding>.<fn>` as a panic, and
+answers from the binding's `twin`: a module whose public
 functions have the binding's names and signatures, imported by the binding's module and sharing
-its error enum through a third module. A twin whose signatures differ is an ordinary type error at
-the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
+its error enum through a third module. A twin is held to the same argument checks and the same entry
+nesting check as the library, and its call is traced as a native `foreignBegin` and `foreignEnd`.
+A twin whose signatures differ is an ordinary type error at the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
 binding.
 
 **Backends.** A body that calls native code is VM-only: the native tier's eligibility does not admit

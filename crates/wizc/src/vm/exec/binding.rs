@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, ThreadId};
 
 use crate::check::world::Builtin;
 use crate::execution::FailureCause;
@@ -11,7 +11,7 @@ use crate::foreign::native::call::{
     Prepared, callback_abort, callback_classes, callback_reach, callback_values, callback_word,
     prepare,
 };
-use crate::foreign::native::callbacks::{take_retained_use, thunk, with_context};
+use crate::foreign::native::callbacks::{new_owner, take_misuse, thunk, with_context};
 use crate::foreign::native::libraries::{Linked, Refusal, link};
 use crate::foreign::native::shapes::{Arg, Value as Word};
 use crate::interp::Panic;
@@ -26,16 +26,20 @@ type Raised<T> = Result<T, Box<Panic>>;
 
 const TWIN_NONE: &str = "native-twin-none";
 
-/// The libraries a launch opened, by module and item of the binding, and whether a binding call is running.
+/// What a launch holds of its bindings: the libraries it opened by module and item, the thread it linked on, whether a binding call is running, and its identity for callback misuse.
 #[derive(Default)]
 pub(crate) struct Natives {
     linked: BTreeMap<(u32, u32), Linked>,
+    pub(super) loader: Option<ThreadId>,
+    owner: u64,
     running: bool,
 }
 
 impl Vm<'_> {
-    /// Opens the library of every binding the program declares, each checked against the lock first; a driver that never loads native code opens none.
+    /// Opens the library of every binding the program declares, each checked against the lock first; a driver that never loads native code opens none. `affinity loader` binds to the thread that calls this.
     pub fn link_bindings(&mut self, sources: Option<&Sources>) -> Result<(), Refusal> {
+        self.natives.owner = new_owner();
+        self.natives.loader = Some(thread::current().id());
         if !self.driver.loads_native() {
             return Ok(());
         }
@@ -87,13 +91,31 @@ impl Vm<'_> {
         })
     }
 
+    /// Asks the driver who answers; a twin's answer is held to the same arguments and the same nesting as the library's.
     fn native_twin(&mut self, fields: &[Value], site: Site) -> Raised<Value> {
         let (binding, member, _) = self.binding_site(fields, site)?;
         let call = call_name(&binding, member);
         let digest = digest(&fields[2..]);
         match self.driver.native(&call, &digest) {
             Ok(NativeAnswer::Library) => Ok(Value::Bool(false)),
-            Ok(NativeAnswer::Twin) if binding.twin.is_some() => Ok(Value::Bool(true)),
+            Ok(NativeAnswer::Twin) if binding.twin.is_some() => {
+                self.observe_foreign(Kind::ForeignBegin {
+                    boundary: Boundary::Native,
+                });
+                let checked = self
+                    .contract_function(&binding, member, site)
+                    .and_then(|function| {
+                        prepare(&function, &fields[2..])
+                            .map(drop)
+                            .map_err(|message| self.native_violation(site, &message))?;
+                        self.refuse_nested(&call, site)
+                    });
+                self.observe_foreign(Kind::ForeignEnd {
+                    boundary: Boundary::Native,
+                    outcome: outcome_of(&checked),
+                });
+                checked.map(|()| Value::Bool(true))
+            }
             Ok(NativeAnswer::Twin) => Err(self.raise_boxed(
                 site.module,
                 site.span,
@@ -110,7 +132,29 @@ impl Vm<'_> {
         }
     }
 
+    fn refuse_nested(&self, call: &str, site: Site) -> Raised<()> {
+        if self.natives.running {
+            return Err(self.native_violation(
+                site,
+                &format!("reentrancy none: `{call}` was called from inside a callback of another binding call"),
+            ));
+        }
+        Ok(())
+    }
+
     fn native_call(&mut self, fields: &[Value], site: Site) -> Raised<Value> {
+        self.observe_foreign(Kind::ForeignBegin {
+            boundary: Boundary::Native,
+        });
+        let result = self.call_library(fields, site);
+        self.observe_foreign(Kind::ForeignEnd {
+            boundary: Boundary::Native,
+            outcome: outcome_of(&result),
+        });
+        result
+    }
+
+    fn call_library(&mut self, fields: &[Value], site: Site) -> Raised<Value> {
         let (binding, member, item) = self.binding_site(fields, site)?;
         let Some(linked) = self.natives.linked.get(&(site.module.0, item)).cloned() else {
             return Err(self.native_violation(
@@ -119,21 +163,20 @@ impl Vm<'_> {
             ));
         };
         let call = call_name(&binding, member);
-        if self.natives.running {
-            return Err(self.native_violation(
-                site,
-                &format!("reentrancy none: `{call}` was called from inside a callback of another binding call"),
-            ));
-        }
+        self.refuse_nested(&call, site)?;
         if binding.affinity == Affinity::Loader
-            && thread::current().id() != linked.library.loader_thread()
+            && self.natives.loader != Some(thread::current().id())
         {
             return Err(self.native_violation(
                 site,
-                &format!("affinity loader: `{call}` was called from a different OS thread than the one that loaded `{}`", binding.library),
+                &format!("affinity loader: `{call}` was called from a different OS thread than the one that linked `{}`", binding.library),
             ));
         }
-        let (function, address) = self.binding_function(&binding, &linked, member, site)?;
+        let function = self.contract_function(&binding, member, site)?;
+        let address = match linked.functions.get(member) {
+            Some(address) => *address,
+            None => linked.cleanups[member - linked.functions.len()],
+        };
         let mut prepared = prepare(&function, &fields[2..])
             .map_err(|message| self.native_violation(site, &message))?;
         let code = std::ptr::with_exposed_provenance::<()>(address);
@@ -143,32 +186,19 @@ impl Vm<'_> {
         });
         let mut pending: Option<Box<Panic>> = None;
         self.natives.running = true;
-        self.observe_foreign(Kind::ForeignBegin {
-            boundary: Boundary::Native,
-        });
         let outcome = self.invoke_native(&mut prepared, callback, code, site, &mut pending);
         self.natives.running = false;
-        self.observe_foreign(Kind::ForeignEnd {
-            boundary: Boundary::Native,
-            outcome: match &pending {
-                Some(panic) if matches!(panic.cause, FailureCause::ResourceLimit(_)) => {
-                    ForeignOutcome::ResourceLimit
-                }
-                Some(_) => ForeignOutcome::Panic,
-                None if outcome.is_err() => ForeignOutcome::Panic,
-                None => ForeignOutcome::Returned,
-            },
-        });
+        let misused = take_misuse(self.natives.owner);
         if let Some(mut carrier) = pending {
             carrier.unwind_module = site.module;
             carrier.unwind_span = site.span;
             return Err(carrier);
         }
-        if take_retained_use() {
+        if misused {
             return Err(self.native_violation(
                 site,
                 &format!(
-                    "callback duration: a callback of `{call}` was used after the call returned"
+                    "callback duration: a callback of `{call}` was used after the call returned, from another thread, or re-entrantly"
                 ),
             ));
         }
@@ -178,27 +208,23 @@ impl Vm<'_> {
             .map_err(|message| self.native_violation(site, &message))
     }
 
-    fn binding_function(
-        &self,
-        binding: &Binding,
-        linked: &Linked,
-        member: usize,
-        site: Site,
-    ) -> Raised<(Function, usize)> {
+    /// The function the contract declares for `member`: a declared one, or the cleanup of a resource.
+    fn contract_function(&self, binding: &Binding, member: usize, site: Site) -> Raised<Function> {
         if let Some(function) = binding.functions.get(member) {
-            return Ok((function.clone(), linked.functions[member]));
+            return Ok(function.clone());
         }
-        let at = member - binding.functions.len();
-        let Some(resource) = binding.resources.get(at) else {
+        let Some(resource) = member
+            .checked_sub(binding.functions.len())
+            .and_then(|at| binding.resources.get(at))
+        else {
             return Err(self.native_violation(site, "the call names no function of the binding"));
         };
-        let cleanup = Function {
+        Ok(Function {
             name: format!("{}.close", resource.name),
             symbol: resource.cleanup.clone(),
             params: vec![Cross::Handle],
             returns: Returns::Status,
-        };
-        Ok((cleanup, linked.cleanups[at]))
+        })
     }
 
     fn invoke_native(
@@ -216,6 +242,7 @@ impl Vm<'_> {
         let Some(thunk) = thunk(&callback_classes(&callback), callback_reach(&callback)) else {
             return Err("the callback's shape is outside the table".to_string());
         };
+        let owner = self.natives.owner;
         let mut run = |args: &[Arg]| -> Result<Word, ()> {
             let entered = callback_values(&callback, args)
                 .map_err(|message| self.native_violation(site, &message))
@@ -228,14 +255,13 @@ impl Vm<'_> {
                 pending.get_or_insert(panic);
             })
         };
-        let (word, _) = with_context(
+        with_context(
+            owner,
             &mut run,
-            callback_reach(&callback),
             callback_abort(&callback),
             // SAFETY: as above.
             |token| unsafe { prepared.invoke(code, Some((thunk, token))) },
-        );
-        word
+        )
     }
 
     fn native_violation(&self, site: Site, message: &str) -> Box<Panic> {
@@ -247,11 +273,28 @@ impl Vm<'_> {
     }
 }
 
-fn call_name(binding: &Binding, member: usize) -> String {
-    match binding.functions.get(member) {
-        Some(function) => format!("{}.{}", binding.name, function.name),
-        None => format!("{}.close", binding.name),
+fn outcome_of<T>(result: &Raised<T>) -> ForeignOutcome {
+    match result {
+        Ok(_) => ForeignOutcome::Returned,
+        Err(panic) if matches!(panic.cause, FailureCause::ResourceLimit(_)) => {
+            ForeignOutcome::ResourceLimit
+        }
+        Err(_) => ForeignOutcome::Panic,
     }
+}
+
+fn call_name(binding: &Binding, member: usize) -> String {
+    if let Some(function) = binding.functions.get(member) {
+        return format!("{}.{}", binding.name, function.name);
+    }
+    let resource = member
+        .checked_sub(binding.functions.len())
+        .and_then(|at| binding.resources.get(at));
+    format!(
+        "{}.{}.close",
+        binding.name,
+        resource.map_or("?", |resource| resource.name.as_str())
+    )
 }
 
 fn operand(fields: &[Value], at: usize) -> Option<i64> {

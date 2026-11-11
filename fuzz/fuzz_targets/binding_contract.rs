@@ -1,8 +1,8 @@
 use wizc::ast::{ForeignKind, Item};
 use wizc::foreign::binding::Binding;
-use wizc::foreign::contract::{Reason, validate};
+use wizc::foreign::contract::{MAX_ARGUMENTS, MAX_FLOATS, Reason, validate};
 use wizc::foreign::native::call::{argument_classes, prepare};
-use wizc::foreign::native::shapes::in_table;
+use wizc::foreign::native::shapes::Class;
 use wizc::interp::value::Value;
 
 fn main() {
@@ -43,8 +43,10 @@ fn main() {
         if findings.is_empty() && def.kind == ForeignKind::Binding {
             let binding = Binding::read(def, unit.ast).expect("a clean binding reads");
             for function in &binding.functions {
+                let classes = argument_classes(function);
                 assert!(
-                    in_table(&argument_classes(function)),
+                    classes.len() <= MAX_ARGUMENTS
+                        && classes.iter().filter(|class| **class != Class::I).count() <= MAX_FLOATS,
                     "the table holds every clean shape"
                 );
                 let values: Vec<Value> = data

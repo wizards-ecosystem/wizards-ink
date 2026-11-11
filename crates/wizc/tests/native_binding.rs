@@ -54,7 +54,11 @@ fn cb_export() -> &'static Path {
     static LIB: OnceLock<PathBuf> = OnceLock::new();
     LIB.get_or_init(|| {
         let dir = Path::new(FIXTURES).join("cb_export");
-        build("cb_export", &c_files(&dir), &["-O1".into()])
+        build(
+            "cb_export",
+            &c_files(&dir),
+            &["-O1".into(), "-pthread".into()],
+        )
     })
 }
 
@@ -621,15 +625,11 @@ fn a_nested_binding_call_is_refused_by_reentrancy_none() {
 }
 
 #[test]
-fn a_loader_affine_library_refuses_a_call_from_a_second_os_thread() {
-    let copy = scratch().join("affine.so");
-    std::fs::copy(cb_export(), &copy).unwrap();
-    let source = CB
-        .replace(
-            "affinity any\n    twin none",
-            "affinity loader\n    twin none",
-        )
-        .replace("\"cbx\"", "\"affine\"");
+fn a_loader_affine_binding_belongs_to_the_launch_that_linked_it() {
+    let source = CB.replace(
+        "affinity any\n    twin none",
+        "affinity loader\n    twin none",
+    );
     let modules = vec![
         (
             "main",
@@ -638,17 +638,11 @@ fn a_loader_affine_library_refuses_a_call_from_a_second_os_thread() {
         ("cb_types", TYPES.to_string()),
         ("cb_twin", TWIN.to_string()),
     ];
-    let lock = vec![locked("affine", &copy)];
-    let first = run(&modules, lock.clone());
-    ok(&first);
-    assert_eq!(first.lines(), ["3"]);
-    let second = run(&modules, lock);
-    assert_eq!(cause(&second), &FailureCause::Panic);
-    assert!(
-        second.failure().contains("affinity loader"),
-        "{}",
-        second.failure()
-    );
+    for _ in 0..2 {
+        let ran = run(&modules, cb_lock());
+        ok(&ran);
+        assert_eq!(ran.lines(), ["3"], "each launch binds to its own thread");
+    }
 }
 
 #[test]
@@ -1219,4 +1213,75 @@ import sqlite_errors.SqliteError
 fn single_session(source: &str) -> wizc::api::Session {
     let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
     wizc::api::Session::from_modules(vec![module], 0).unwrap()
+}
+
+const THREAD: &str = "
+    fn thread(visit: fn(Int, Int) -> Int) -> Int
+        symbol \"cb_thread\"
+        returns value
+        blocking bounded
+        callbacks visit via 1 abort 7
+        reentrancy none
+        cleanup none
+";
+
+#[test]
+fn a_callback_used_from_another_thread_gets_its_abort_value_and_is_a_violation() {
+    let modules = vec![
+        (
+            "main",
+            format!(
+                "{}\nfn main() uses io {{\n    print(\"{{cb.thread(fn(index: Int, value: Int) -> Int {{ 0 }})}}\")\n}}\n",
+                CB.replace(
+                    "    fn live() -> Int",
+                    &format!("{THREAD}\n    fn live() -> Int")
+                )
+            ),
+        ),
+        ("cb_types", TYPES.to_string()),
+        ("cb_twin", TWIN.to_string()),
+    ];
+    let ran = run(&modules, cb_lock());
+    assert_eq!(cause(&ran), &FailureCause::Panic);
+    assert!(
+        ran.failure().contains("another thread"),
+        "{}",
+        ran.failure()
+    );
+}
+
+#[test]
+fn each_resource_cleanup_is_traced_under_its_own_name() {
+    let modules = main_of(
+        "    match cb.open(1) {\n        Some(cell) => cell.close()\n        None => print(\"none\")\n    }",
+    );
+    let sources = sources(cb_lock());
+    let trace = std::thread::spawn(move || {
+        let modules = analyzed(&modules);
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let launch = Launch::unflagged(&checked).with_components(sources);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
+        let outcome = vm::run_main_with_profile(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            ExecutionProfile::default(),
+        );
+        assert_eq!(outcome.failure, None);
+        wizc::runtime::RuntimeDriver::effect_trace(&driver)
+            .iter()
+            .map(|event| format!("{:?}", event.operation))
+            .collect::<Vec<_>>()
+    })
+    .join()
+    .unwrap();
+    assert!(
+        trace
+            .iter()
+            .any(|event| event.contains("native:cb.Cell.close:")),
+        "{trace:?}"
+    );
 }

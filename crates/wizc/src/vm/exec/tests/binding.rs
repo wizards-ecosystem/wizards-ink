@@ -148,3 +148,83 @@ fn cancellation_requested_during_a_native_call_is_held_inside_and_delivered_afte
         "the next checkpoint delivers it"
     );
 }
+
+#[test]
+fn a_loader_affine_binding_refuses_a_call_from_another_thread_than_its_launch() {
+    let sources = Sources {
+        root: std::env::temp_dir(),
+        digests: std::collections::BTreeMap::default(),
+        libraries: vec![library()],
+    };
+    let modules = project::with_prelude(vec![
+        project::analyze_source(
+            "main",
+            "main.wzi",
+            SOURCE.replace("affinity any", "affinity loader"),
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&checked, &units).unwrap();
+    let id = |name: &str| {
+        FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.name == name)
+                .unwrap() as u32,
+        )
+    };
+    let value = |name: &str| {
+        let info = checked.world.fn_info(id(name));
+        Value::Fn(FnValue {
+            module: info.module,
+            site: info.site,
+        })
+    };
+    let (mut out, mut err) = (std::io::sink(), std::io::sink());
+    let mut driver = crate::runtime::ProductionDriver::new(Vec::new(), 1, &mut out, &mut err);
+    let mut vm = Vm::new(&program, &checked, &mut driver).unwrap();
+    vm.link_bindings(Some(&sources)).unwrap();
+    let outer = program.fns[id("outer").0 as usize];
+    let info = program.body(outer);
+    vm.push_frame(
+        outer,
+        vec![Value::Int(4)],
+        Vec::new(),
+        Ret {
+            dst: 0,
+            caller_base: usize::MAX,
+            writebacks: 0,
+            named: true,
+            cache_const: None,
+        },
+        Site {
+            module: info.module,
+            span: info.span,
+        },
+        CallAdmission::Guest,
+    )
+    .unwrap();
+    vm.step().unwrap();
+    let elsewhere = std::thread::spawn(|| std::thread::current().id())
+        .join()
+        .unwrap();
+    vm.natives.loader = Some(elsewhere);
+    let refused = vm
+        .enter_dirty(value("called"), Vec::new())
+        .expect_err("the call is from another thread than the launch linked on");
+    assert!(
+        refused.message.contains("affinity loader"),
+        "{}",
+        refused.message
+    );
+}

@@ -1,7 +1,6 @@
 use std::mem;
 
-pub const MAX_ARGUMENTS: usize = 8;
-pub const MAX_FLOATS: usize = 2;
+use crate::foreign::contract::MAX_ARGUMENTS;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Class {
@@ -90,14 +89,11 @@ impl Lane for f64 {
 }
 
 pub(super) trait Ret: Sized {
-    const CLASS: Returns;
     fn wrap(self) -> Value;
     fn from_value(value: Value) -> Self;
 }
 
 impl Ret for () {
-    const CLASS: Returns = Returns::Void;
-
     fn wrap(self) -> Value {
         Value::Void
     }
@@ -106,8 +102,6 @@ impl Ret for () {
 }
 
 impl Ret for u64 {
-    const CLASS: Returns = Returns::I;
-
     fn wrap(self) -> Value {
         Value::I(self)
     }
@@ -121,8 +115,6 @@ impl Ret for u64 {
 }
 
 impl Ret for f32 {
-    const CLASS: Returns = Returns::F32;
-
     fn wrap(self) -> Value {
         Value::F32(self)
     }
@@ -136,8 +128,6 @@ impl Ret for f32 {
 }
 
 impl Ret for f64 {
-    const CLASS: Returns = Returns::F64;
-
     fn wrap(self) -> Value {
         Value::F64(self)
     }
@@ -148,11 +138,6 @@ impl Ret for f64 {
             _ => 0.0,
         }
     }
-}
-
-pub fn in_table(args: &[Class]) -> bool {
-    args.len() <= MAX_ARGUMENTS
-        && args.iter().filter(|class| **class != Class::I).count() <= MAX_FLOATS
 }
 
 // `$at(k)` names the class at slot k; `[f f]` is the float budget; `$leaf!($r, [{type slot name}...])` expands once per shape.
@@ -226,6 +211,7 @@ pub unsafe fn call(code: *const (), args: &[Arg], returns: Returns) -> Result<Va
 
 #[cfg(test)]
 mod tests {
+    use crate::foreign::contract::MAX_FLOATS;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
@@ -325,7 +311,10 @@ mod tests {
                     [Class::I, Class::F32, Class::F64]
                         .map(|class| [shape.as_slice(), &[class]].concat())
                 })
-                .filter(|shape| in_table(shape))
+                .filter(|shape| {
+                    shape.len() <= MAX_ARGUMENTS
+                        && shape.iter().filter(|class| **class != Class::I).count() <= MAX_FLOATS
+                })
                 .collect();
         }
         assert_eq!(shapes, 417);
