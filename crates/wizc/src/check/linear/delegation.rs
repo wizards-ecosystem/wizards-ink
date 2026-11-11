@@ -185,7 +185,17 @@ impl Walk<'_> {
 
     pub(super) fn holds_authority(&self, id: crate::check::types::StructId) -> bool {
         id == self.world.caps
-            || [DIR, VARS, CLOCK, SOURCE, CONSOLE, REVOKER, SECRETS_SOURCE, RUNNER].contains(&id)
+            || [
+                DIR,
+                VARS,
+                CLOCK,
+                SOURCE,
+                CONSOLE,
+                REVOKER,
+                SECRETS_SOURCE,
+                RUNNER,
+            ]
+            .contains(&id)
     }
 
     fn is_captured_capability(&self, expr: ExprId) -> Result<bool> {

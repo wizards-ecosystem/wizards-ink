@@ -2,8 +2,8 @@
 
 mod bytes;
 mod capabilities;
-mod secrets;
 mod process;
+mod secrets;
 
 pub use capabilities::CapabilityState;
 pub use process::{Prepared, WaitKind, wait_kind};
