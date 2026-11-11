@@ -5,10 +5,12 @@ use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
-pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
+pub const STD_EFFECTS: &[&str] = &[
+    "env", "fs.read", "fs.write", "io", "proc", "random", "secrets", "time",
+];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 8;
+pub const STD_MODULES: usize = 9;
 
 /// The compiler-owned enums, which lead `World::enums`.
 pub const PRELUDE_ENUMS: usize = 7;
@@ -93,6 +95,7 @@ pub const PRELUDE_TYPE_NAMES: &[&str] = &[
     "Delegated",
     "Revoker",
     "Enforcer",
+    "Secret",
 ];
 
 /// Interpreter dispatch tag: one per builtin implementation.

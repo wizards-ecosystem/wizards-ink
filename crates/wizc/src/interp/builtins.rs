@@ -2,6 +2,7 @@
 
 mod bytes;
 mod capabilities;
+mod secrets;
 
 pub use capabilities::CapabilityState;
 

@@ -45,6 +45,7 @@ line-index.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
 cranelift.workspace = true
+getrandom.workspace = true
 
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
 libc.workspace = true

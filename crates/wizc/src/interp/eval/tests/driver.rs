@@ -89,6 +89,9 @@ impl RuntimeDriver for FinishSpy<'_> {
     fn entropy(&mut self) -> u64 {
         self.inner.entropy()
     }
+    fn secret_bytes(&mut self, count: usize) -> std::io::Result<Vec<u8>> {
+        self.inner.secret_bytes(count)
+    }
 
     fn request_exit(&mut self, code: u8) {
         self.inner.request_exit(code);

@@ -99,6 +99,7 @@ pub enum HostOperation {
     Now,
     Sleep,
     Entropy,
+    SecretBytes,
     Exit,
 }
 
@@ -1022,6 +1023,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
         host!(self, Entropy, self.inner.entropy(), |_| {
             HostOutcome::Returned
         })
+    }
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        host!(self, SecretBytes, self.inner.secret_bytes(count), io_outcome)
     }
     fn request_exit(&mut self, code: u8) {
         host!(self, Exit, self.inner.request_exit(code), |&()| {

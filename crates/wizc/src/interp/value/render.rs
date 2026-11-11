@@ -189,6 +189,7 @@ impl<'value> Rendering<'_, 'value> {
             Value::Chan(_) => self.text.push_str("channel"),
             Value::Fault(_) => self.text.push_str("fault"),
             Value::Lease(_) => self.text.push_str("directory"),
+            Value::Secret(_) => self.text.push_str("<redacted>"),
         }
     }
 }

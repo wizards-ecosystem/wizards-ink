@@ -575,6 +575,7 @@ fn type_signature(name: &str) -> &'static str {
         "Delegated" => "pub opaque type Delegated<C>",
         "Revoker" => "pub opaque resource type Revoker",
         "Enforcer" => "type Enforcer",
+        "Secret" => "pub opaque type Secret",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }

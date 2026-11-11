@@ -11,6 +11,8 @@ pub const CONSOLE: StructId = StructId(10);
 pub const DENIAL: StructId = StructId(11);
 pub const DELEGATED: StructId = StructId(12);
 pub const REVOKER: StructId = StructId(13);
+pub const SECRETS_SOURCE: StructId = StructId(14);
+pub const SECRET: StructId = StructId(15);
 pub const ENFORCER: EnumId = EnumId(6);
 
 /// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
@@ -52,6 +54,15 @@ pub enum CapOp {
     IoPrint,
     IoEprint,
     IoReadLine,
+    SecretsSource,
+    SecretToken { source: bool },
+    SecretBytes { source: bool },
+    SecretInt { source: bool },
+    SecretWrap,
+    SecretWrapBytes,
+    SecretEqual,
+    SecretExpose,
+    SecretExposeBytes,
     Delegate,
     Receive,
     Revocable,
@@ -88,12 +99,21 @@ impl CapOp {
             Self::TimeNow | Self::TimeSleep => &["time"],
             Self::RandomInt | Self::RandomFloat => &["random"],
             Self::IoPrint | Self::IoEprint | Self::IoReadLine => &["io"],
+            Self::SecretToken { .. } | Self::SecretBytes { .. } | Self::SecretInt { .. } => {
+                &["secrets"]
+            }
             Self::FileRelease
             | Self::EnvVars
             | Self::EnvOnly
             | Self::TimeClock
             | Self::RandomSource
             | Self::IoConsole
+            | Self::SecretsSource
+            | Self::SecretWrap
+            | Self::SecretWrapBytes
+            | Self::SecretEqual
+            | Self::SecretExpose
+            | Self::SecretExposeBytes
             | Self::Delegate
             | Self::Receive
             | Self::Revocable
@@ -111,7 +131,13 @@ impl CapOp {
             | Self::EnvOnly
             | Self::TimeClock
             | Self::RandomSource
-            | Self::IoConsole => BuiltinBehavior::default(),
+            | Self::IoConsole
+            | Self::SecretsSource
+            | Self::SecretWrap
+            | Self::SecretWrapBytes
+            | Self::SecretEqual
+            | Self::SecretExpose
+            | Self::SecretExposeBytes => BuiltinBehavior::default(),
             Self::FileRelease
             | Self::Revocable
             | Self::Revoke
@@ -126,7 +152,11 @@ impl CapOp {
                 suspend: true,
                 ..BuiltinBehavior::default()
             },
-            Self::RandomInt | Self::RandomFloat => BuiltinBehavior {
+            Self::RandomInt
+            | Self::RandomFloat
+            | Self::SecretToken { .. }
+            | Self::SecretBytes { .. }
+            | Self::SecretInt { .. } => BuiltinBehavior {
                 state: true,
                 nondeterministic: true,
                 ..BuiltinBehavior::default()

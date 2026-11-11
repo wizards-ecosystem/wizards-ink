@@ -202,6 +202,15 @@ impl dyn Host + '_ {
             C::RandomSource => plain(structure(SOURCE, Vec::new())),
             C::RandomInt => self.random_between(args.int(1), args.int(2), module, span),
             C::RandomFloat => plain(self.random_unit()),
+            C::SecretsSource
+            | C::SecretToken { .. }
+            | C::SecretBytes { .. }
+            | C::SecretInt { .. }
+            | C::SecretWrap
+            | C::SecretWrapBytes
+            | C::SecretEqual
+            | C::SecretExpose
+            | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
             C::IoConsole => plain(structure(CONSOLE, Vec::new())),
             C::IoPrint => {
                 let line = format!("{}\n", args.text(1));

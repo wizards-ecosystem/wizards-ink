@@ -77,6 +77,7 @@ pub(crate) fn cleanup_plan(
             | Value::Task(_)
             | Value::Lease(_)
             | Value::Chan(_)
+            | Value::Secret(_)
             | Value::Fault(_) => {}
         }
     }

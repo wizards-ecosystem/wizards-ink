@@ -900,6 +900,7 @@ version = "0.0.1"
 dependencies = [
  "cap-std",
  "cranelift",
+ "getrandom",
  "libc",
  "line-index",
  "rustix",
