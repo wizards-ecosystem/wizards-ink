@@ -303,7 +303,8 @@ impl Projection<'_, '_> {
             .view
             .index_of_module(info.module)
             .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        let declared_at = self.locate(index, info.name_span)?;
+        let shown = self.view.modules[index].ast().shown_span(info.name_span);
+        let declared_at = self.locate(index, shown)?;
         admit_aggregate_owner(meter)?;
         Ok(crate::authority::ManifestDeclaration {
             module: copy_prepaid_text(meter, &self.view.checked.world.module(info.module).name)?,

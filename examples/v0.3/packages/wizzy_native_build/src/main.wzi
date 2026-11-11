@@ -83,8 +83,12 @@ fn compile(runner: process.Runner, path: String, build: Build, files: List<Strin
                             break
                         }
                         match chunk.decode_utf8() {
-                            Ok(text) => diagnostics = "{diagnostics}{text}"
-                            Err(_) => diagnostics = "{diagnostics}<output that is not UTF-8>"
+                            Ok(text) => {
+                                diagnostics = "{diagnostics}{text}"
+                            }
+                            Err(_) => {
+                                diagnostics = "{diagnostics}<output that is not UTF-8>"
+                            }
                         }
                     }
                     Err(error) => return Err("cannot read cc's output: {error}")

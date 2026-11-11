@@ -16,7 +16,7 @@ struct Function {
     blocking: String
     callbacks: String
     cleanup: String
-    uses: String?
+    row: String? as "uses"
 }
 
 struct Description {
@@ -45,7 +45,7 @@ fn render_function(function: Function) -> List<String> {
         "        reentrancy none",
         "        cleanup {cleanup_clause(function.cleanup)}"
     ]
-    match function.uses {
+    match function.row {
         Some(row) => lines.push("        uses {row}")
         None => {}
     }
@@ -66,8 +66,8 @@ fn render(description: Description) -> String {
     lines.push("    error {description.error}")
     match description.resources {
         Some(resources) => {
-            for resource in resources {
-                lines.push("    resource {resource.name} cleanup \"{resource.cleanup}\"")
+            for held in resources {
+                lines.push("    resource {held.name} cleanup \"{held.cleanup}\"")
             }
         }
         None => {}
