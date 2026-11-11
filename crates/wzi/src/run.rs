@@ -114,15 +114,9 @@ pub(super) fn run(
             })
         }
     };
-    let audit_error = match (audit_path, log, manifest) {
-        (Some(path), Some(log), Some(manifest)) => audit::write(path, &log.report(manifest)).err(),
-        _ => None,
-    };
-    if let Some(failure) = &audit_error {
-        eprintln!("error: audit report: {}", super::FailureMessage(failure));
-    }
+    let audit_failed = audit::publish(audit_path, log, manifest);
     let code = report_outcome(&analyzed, &outcome, seed, observation_error.as_ref());
-    if audit_error.is_some() && outcome.code == 0 && observation_error.is_none() {
+    if audit_failed && outcome.code == 0 && observation_error.is_none() {
         return ExitCode::FAILURE;
     }
     code

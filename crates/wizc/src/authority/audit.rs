@@ -328,7 +328,7 @@ pub fn audited<R>(
     }
 }
 
-fn write_effect(mode: &OpenMode) -> &'static str {
+fn write_effect(mode: OpenMode) -> &'static str {
     if matches!(mode, OpenMode::Read) {
         "fs.read"
     } else {
@@ -394,7 +394,7 @@ impl RuntimeDriver for AuditDriver<'_> {
             }
             FsRequest::Open { path, mode, .. } => {
                 self.through = Some("fs.Dir");
-                self.exercised(write_effect(mode), name, Some(path.clone()));
+                self.exercised(write_effect(*mode), name, Some(path.clone()));
             }
             FsRequest::WriteFile { path, .. }
             | FsRequest::CreatePrivate { path, .. }

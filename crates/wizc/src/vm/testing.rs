@@ -126,6 +126,7 @@ pub fn run_tests_observed(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "one launch's inputs")]
 pub fn run_tests_observed_launched(
     checked: &Checked,
     units: &[ModuleUnit<'_>],

@@ -155,6 +155,11 @@ fn capability_effect(value: &Value) -> String {
 }
 
 impl dyn Host + '_ {
+    fn read_through_console(&mut self) -> std::io::Result<Option<String>> {
+        self.driver().through("io.Console");
+        self.driver().read_line()
+    }
+
     fn audit(&mut self, event: CapabilityEvent) {
         self.driver().capability(event);
     }
@@ -340,10 +345,7 @@ impl dyn Host + '_ {
                 })?;
                 plain(Value::unit())
             }
-            C::IoReadLine => match {
-                self.driver().through("io.Console");
-                self.driver().read_line()
-            } {
+            C::IoReadLine => match self.read_through_console() {
                 Ok(None) => plain(self.none_value()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),

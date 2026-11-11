@@ -17,9 +17,9 @@ rest take the whole project.
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check`                | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                                |
 | `capabilities`         | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                                          |
-| `run`                  | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--observations <dir>` writes runtime observations.           |
+| `run`                  | Run `fn main()` on the VM. `--allow <effect>` and `--deny-all` narrow authority; `--audit <file>` writes a run report; `--observations <dir>` writes observations.    |
 | `build`                | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.                           |
-| `test`                 | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, and the same authority flags as `run`. |
+| `test`                 | Run the test blocks of a file or project. `--filter`, `--json`, `--nocapture`, coverage and fault-matrix controls, `--audit <file>`, and `run`'s authority flags.     |
 | `new`                  | Scaffold a project: `wzi.toml`, `src/`, `tests/`, and the agent instruction files.                                                                                    |
 | `add`                  | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock`. `--version` sets the minimum, `--registry` names where it is published.                  |
 | `update`               | Resolve `wzi.toml` again and rewrite `wzi.lock`; `update <name>` raises that dependency to `--version`, or to the latest its registry has in the same major.          |
@@ -36,15 +36,30 @@ rest take the whole project.
 | `explain-memory`       | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                                    |
 | `merge`                | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                                      |
 | `explain`              | Print a longer explanation of a diagnostic code; `--list` names every code that has one.                                                                              |
-| `repl`                 | An interactive session on the bytecode VM, with the same authority flags as `run`.                                                                                    |
+| `repl`                 | An interactive session on the bytecode VM, with the same authority flags as `run`; `--audit <file>` writes its run report when the session ends.                      |
 | `serve`                | Answer compiler queries over stdio, one JSON object per line.                                                                                                         |
 | `lsp`                  | Speak the Language Server Protocol over stdio.                                                                                                                        |
 | `mcp`                  | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                               |
 | `fmt`                  | Write, or with `--check` report, the one canonical source style. There are no style options.                                                                          |
 
-There is no `audit`, package-install, native-output, component-output, or
-Wasm-output command. CI type-checks the compiler itself for a Wasm target and generates no code; that
+There is no package-install, native-output, component-output, or Wasm-output command,
+and `--audit` is a flag of `run`, `test`, and `repl`, not a command. CI type-checks the compiler itself for a Wasm target and generates no code; that
 is not a Wasm backend for Wizzy programs.
+
+A launch is _open_ with no `--allow` and no `--deny-all`, and _restricted_ with any of them.
+`--allow` takes a whole effect (`io`, `fs.read`) or a scoped one: `fs.read:<path>`,
+`fs.write:<path>` and `fs:<path>`, or `env:<NAME>[,<NAME>...]`. `io`, `time`, `random`,
+`proc` and `secrets` take no target. Several scoped grants for one effect union. There is no
+`--deny`: `--allow` and `--deny-all` already choose between refusal and one grant.
+
+`--audit <file>` composes with either mode and writes a JSON run report to a new file when
+the run ends, however it ends: `mode`, the `root` the launch minted, the `events`, a
+`summary`, and `static`, which is what `wzi capabilities --json` prints for the program. An event is
+`minted`, `attenuated`, `delegated`, `received`, `revoked`, `exercised` or `denied`, and
+names its `effect`, `capability`, `operation`, `module`, `boundary` and `enforcer`. `wzi test`
+reports the events of every test block in one index space, with the blocks listed in
+`summary.blocks`; `wzi repl` writes its report when the session ends. An audit changes what
+is observed and never what is permitted, and no launch reads standard input.
 
 `check` writes compiler diagnostics to stdout because they are its report. Other commands
 write compiler diagnostics to stderr, keeping stdout available for program output and

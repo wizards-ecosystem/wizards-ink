@@ -65,6 +65,10 @@ still occur without parking.
 - `--allow` and `--deny-all` on `wzi run`, `wzi test`, and `wzi repl`, checked before any
   guest code runs. A grant names a whole effect: `--allow fs` covers `fs.read` and
   `fs.write`.
+- `--audit <path>` on `wzi run`, `wzi test`, and `wzi repl`, which writes a JSON run report
+  of what the launch minted, narrowed, handed on, exercised, and was refused, beside the
+  `wzi capabilities --json` manifest for the same program. It changes what is observed and
+  never what is permitted.
 - A root capability, so `fn main(caps: Caps)` is an accepted entry signature beside
   `fn main()`.
 - One runtime driver for host effects, simulation, and replay.

@@ -2378,7 +2378,7 @@ fn no_launch_path_reads_standard_input() {
             .stderr(Stdio::null())
             .spawn()
             .expect("the toolchain runs");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
         while child.try_wait().expect("wait").is_none() {
             if std::time::Instant::now() > deadline {
                 let _ = child.kill();
