@@ -553,7 +553,15 @@ pub fn update(
 ) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
     let (text, file) = root_text(request, &project)?;
-    lock_project(request, &project, &text, &file, false, offline, acknowledged)
+    lock_project(
+        request,
+        &project,
+        &text,
+        &file,
+        false,
+        offline,
+        acknowledged,
+    )
 }
 
 /// Require `key` at `version` (or the latest the registry has), then lock.

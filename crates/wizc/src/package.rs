@@ -27,11 +27,11 @@ use std::fmt;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::LoadError;
 
+pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Entry, Pos, Section, Value, emit};
 pub use graph::{Loaded, Member, PackageScope, Packages};
 pub(crate) use graph::{owner_of, qualify};
-pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use lock::{Acknowledgment, Lock, LockSource, LockedPackage};
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{

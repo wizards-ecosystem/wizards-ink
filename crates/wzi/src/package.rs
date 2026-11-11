@@ -368,3 +368,61 @@ fn yank(name: &str, requested: &str, registry: &Path, undo: bool) -> ExitCode {
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use wizc::package::{Change, Delta, Disposition, Fact};
+
+    use super::*;
+
+    fn denied() -> Report {
+        Report {
+            root: "app".to_string(),
+            changes: vec![Change {
+                package: "kit".to_string(),
+                version: "1.0.0".to_string(),
+                previous: None,
+                via: vec!["kit".to_string()],
+                deltas: vec![Delta {
+                    fact: Fact::Inferred,
+                    added: vec!["io".to_string()],
+                    removed: Vec::new(),
+                    digest: "ab".repeat(32),
+                    disposition: Disposition::Deny,
+                    acknowledged: false,
+                }],
+            }],
+            yanked: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_answer_of_y_records_the_row_and_anything_else_refuses() {
+        let mut asked = Vec::new();
+        let rows = confirm(
+            &denied(),
+            "y
+"
+            .as_bytes(),
+            &mut asked,
+        )
+        .unwrap_or_else(|_| panic!("a yes accepts"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].digest, "ab".repeat(32));
+        assert!(
+            String::from_utf8(asked)
+                .unwrap()
+                .contains("kit 1.0.0 inferred? [y/N]")
+        );
+        for answer in [
+            "n
+", "
+", "",
+        ] {
+            let refusal = confirm(&denied(), answer.as_bytes(), Vec::new())
+                .err()
+                .expect("anything but y refuses");
+            assert_eq!(refusal.code(), "policy-denied");
+        }
+    }
+}

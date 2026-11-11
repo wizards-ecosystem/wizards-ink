@@ -293,9 +293,14 @@ fn read_package(
     }
     let strings = |fields: &Fields<'_>, key: &str| -> Result<Vec<String>, CompilerError> {
         let items = fields.strings(key)?.ok_or_else(|| fields.missing(key))?;
-        Ok(items.into_iter().map(|(item, _)| item.to_string()).collect())
+        Ok(items
+            .into_iter()
+            .map(|(item, _)| item.to_string())
+            .collect())
     };
-    let (authority, at) = row.inline("authority")?.ok_or_else(|| row.missing("authority"))?;
+    let (authority, at) = row
+        .inline("authority")?
+        .ok_or_else(|| row.missing("authority"))?;
     let authority = Fields::new(
         request,
         path,

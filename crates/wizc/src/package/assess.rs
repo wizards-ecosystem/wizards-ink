@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::api::Session;
+use crate::api::{RetireWithRequest as _, Session};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::activation::{self, Reach};
@@ -30,7 +30,8 @@ pub(super) fn assess(
     let loaded = finish(resolution, &graph, None)?;
     let session = Session::open_project_staged_with_request(request, &project.root, &loaded)?;
     let manifest = crate::authority::manifest_with_request(&session, request)?;
-    if let Some(reason) = &manifest.unsound {
+    if let Some(reason) = manifest.unsound.clone() {
+        manifest.retire_with_request(request)?;
         return Err(refuse(
             "unassessable-authority",
             &project.root.display().to_string(),
@@ -53,7 +54,13 @@ pub(super) fn assess(
             request.work(1)?;
             declared.extend(declaration.callable.declared.iter().flatten().cloned());
             inferred.extend(declaration.callable.inferred.iter().cloned());
-            native.extend(declaration.callable.evidence.iter().map(|fact| fact.class.clone()));
+            native.extend(
+                declaration
+                    .callable
+                    .evidence
+                    .iter()
+                    .map(|fact| fact.class.clone()),
+            );
         }
         facts[active.member] = Facts {
             declared: declared.into_iter().collect(),
@@ -61,5 +68,6 @@ pub(super) fn assess(
             native: native.into_iter().collect(),
         };
     }
+    manifest.retire_with_request(request)?;
     Ok(facts)
 }

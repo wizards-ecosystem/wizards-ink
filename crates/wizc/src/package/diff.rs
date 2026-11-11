@@ -122,15 +122,24 @@ pub fn package_diff(before: &Lock, after: &Lock, direct: &[String], policy: &Pol
     let via = attribution(after, direct);
     let mut changes = Vec::new();
     for (at, package) in after.packages.iter().enumerate() {
-        let held = before.packages.iter().find(|held| {
-            held.name == package.name && held.version.major == package.version.major
-        });
+        let held = before
+            .packages
+            .iter()
+            .find(|held| held.name == package.name && held.version.major == package.version.major);
         let mut deltas = Vec::new();
         for fact in Fact::ALL {
             let now = items(package, fact);
             let was = held.map(|held| items(held, fact)).unwrap_or_default();
-            let added: Vec<String> = now.iter().filter(|item| !was.contains(item)).cloned().collect();
-            let removed: Vec<String> = was.iter().filter(|item| !now.contains(item)).cloned().collect();
+            let added: Vec<String> = now
+                .iter()
+                .filter(|item| !was.contains(item))
+                .cloned()
+                .collect();
+            let removed: Vec<String> = was
+                .iter()
+                .filter(|item| !now.contains(item))
+                .cloned()
+                .collect();
             if added.is_empty() && removed.is_empty() {
                 continue;
             }
@@ -257,7 +266,12 @@ fn line(out: &mut String, delta: &Delta) {
         (Disposition::Deny, true) => "  DENY (acknowledged)",
         (Disposition::Deny, false) => "  DENY",
     };
-    let _ = writeln!(out, "  {:<10} {}{mark}", delta.fact.name(), shown.join(", "));
+    let _ = writeln!(
+        out,
+        "  {:<10} {}{mark}",
+        delta.fact.name(),
+        shown.join(", ")
+    );
 }
 
 #[cfg(test)]

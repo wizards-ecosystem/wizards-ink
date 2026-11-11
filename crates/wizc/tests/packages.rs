@@ -854,8 +854,8 @@ fn the_build_list_counts_against_the_program_limits() {
         ..CompilerLimits::V1
     };
     let request = CompilerRequest::new(limits.validate().expect("profile"));
-    let error = update(&request, &world.app, false)
-        .expect_err("three packages are over two modules");
+    let error =
+        update(&request, &world.app, false).expect_err("three packages are over two modules");
     assert_eq!(code(&error), "compiler-program-limit");
 }
 

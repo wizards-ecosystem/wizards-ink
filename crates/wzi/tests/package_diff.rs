@@ -93,7 +93,10 @@ fn accept_command(output: &Output) -> Vec<String> {
         .lines()
         .find(|line| line.trim_start().starts_with("wzi audit --acknowledge"))
         .unwrap_or_else(|| panic!("no accept command in:\n{shown}"));
-    line.split_whitespace().skip(1).map(str::to_string).collect()
+    line.split_whitespace()
+        .skip(1)
+        .map(str::to_string)
+        .collect()
 }
 
 fn run(world: &World, args: &[String]) -> Output {
@@ -125,7 +128,10 @@ fn each_policy_decides_each_fact_it_keys() {
             match disposition {
                 "allow" => {
                     assert!(added.status.success(), "{shown}");
-                    assert!(!marked.contains("WARN") && !marked.contains("DENY"), "{shown}");
+                    assert!(
+                        !marked.contains("WARN") && !marked.contains("DENY"),
+                        "{shown}"
+                    );
                 }
                 "warn" => {
                     assert!(added.status.success(), "{shown}");
@@ -164,8 +170,20 @@ fn no_terminal_and_non_interactive_behave_the_same() {
 fn attribution_names_the_path_three_deep() {
     let world = world("deep", "");
     publish(&world, "gamma", "1.0.0", &[], SAY);
-    publish(&world, "beta", "1.0.0", &[("gamma", "1.0.0")], "pub fn two() -> Int { 2 }\n");
-    publish(&world, "alpha", "1.0.0", &[("beta", "1.0.0")], "pub fn one() -> Int { 1 }\n");
+    publish(
+        &world,
+        "beta",
+        "1.0.0",
+        &[("gamma", "1.0.0")],
+        "pub fn two() -> Int { 2 }\n",
+    );
+    publish(
+        &world,
+        "alpha",
+        "1.0.0",
+        &[("beta", "1.0.0")],
+        "pub fn one() -> Int { 1 }\n",
+    );
     let added = wzi(&world.app, &["add", "alpha"]);
     assert!(added.status.success(), "{}", text(&added));
     let shown = text(&added);
@@ -183,15 +201,29 @@ fn a_first_install_shows_the_full_set_and_an_upgrade_shows_deltas() {
     let added = wzi(&world.app, &["add", "kit"]);
     assert!(added.status.success(), "{}", text(&added));
     let first = text(&added);
-    for fact in ["declared", "inferred", "native", "build", "provenance", "artifacts"] {
-        assert!(first.contains(&format!("  {fact:<10} ")), "{fact} in:\n{first}");
+    for fact in [
+        "declared",
+        "inferred",
+        "native",
+        "build",
+        "provenance",
+        "artifacts",
+    ] {
+        assert!(
+            first.contains(&format!("  {fact:<10} ")),
+            "{fact} in:\n{first}"
+        );
     }
     assert!(first.contains("native     none"), "{first}");
     assert!(first.contains("provenance +registry main"), "{first}");
     assert!(first.contains("unchanged permissions never imply benign behavior"));
 
     let unchanged = wzi(&world.app, &["update"]);
-    assert!(text(&unchanged).contains("no dependency fact changed"), "{}", text(&unchanged));
+    assert!(
+        text(&unchanged).contains("no dependency fact changed"),
+        "{}",
+        text(&unchanged)
+    );
 
     publish(&world, "kit", "1.1.0", &[], SAY_AND_ARGC);
     let updated = wzi(&world.app, &["update", "kit"]);
@@ -199,7 +231,10 @@ fn a_first_install_shows_the_full_set_and_an_upgrade_shows_deltas() {
     let second = text(&updated);
     assert!(second.contains("kit 1.1.0 (was 1.0.0)"), "{second}");
     assert!(second.contains("inferred   +env"), "{second}");
-    assert!(!second.contains("build"), "an upgrade shows the facts that changed:\n{second}");
+    assert!(
+        !second.contains("build"),
+        "an upgrade shows the facts that changed:\n{second}"
+    );
     assert!(!second.contains("native"), "{second}");
 }
 
@@ -213,12 +248,25 @@ fn a_changed_fact_invalidates_its_acknowledgment_and_a_narrowing_needs_none() {
     assert!(declared.status.success(), "{}", text(&declared));
     let still = wzi(&world.app, &["add", "kit"]);
     let inferred_command = accept_command(&still);
-    assert_eq!(inferred_command[3], "inferred", "declared is covered; inferred is not");
+    assert_eq!(
+        inferred_command[3], "inferred",
+        "declared is covered; inferred is not"
+    );
     assert!(run(&world, &inferred_command).status.success());
     let added = wzi(&world.app, &["add", "kit"]);
     assert!(added.status.success(), "{}", text(&added));
-    assert!(text(&added).contains("DENY (acknowledged)"), "{}", text(&added));
-    assert_eq!(lock_text(&world).unwrap().matches("[[acknowledgment]]").count(), 2);
+    assert!(
+        text(&added).contains("DENY (acknowledged)"),
+        "{}",
+        text(&added)
+    );
+    assert_eq!(
+        lock_text(&world)
+            .unwrap()
+            .matches("[[acknowledgment]]")
+            .count(),
+        2
+    );
 
     publish(&world, "kit", "1.1.0", &[], SAY_AND_ARGC);
     let widened = wzi(&world.app, &["update", "kit"]);
@@ -226,8 +274,15 @@ fn a_changed_fact_invalidates_its_acknowledgment_and_a_narrowing_needs_none() {
     let lock_before = lock_text(&world);
     let command = accept_command(&widened);
     assert_eq!(command[2], "kit@1.1.0", "{}", text(&widened));
-    assert_ne!(command[4], inferred_command[4], "a new value is a new digest");
-    assert_eq!(lock_text(&world), lock_before, "a refused update writes nothing");
+    assert_ne!(
+        command[4], inferred_command[4],
+        "a new value is a new digest"
+    );
+    assert_eq!(
+        lock_text(&world),
+        lock_before,
+        "a refused update writes nothing"
+    );
     assert!(run(&world, &command).status.success());
     let second = accept_command(&wzi(&world.app, &["update", "kit"]));
     assert!(run(&world, &second).status.success());
@@ -235,11 +290,18 @@ fn a_changed_fact_invalidates_its_acknowledgment_and_a_narrowing_needs_none() {
     assert!(updated.status.success(), "{}", text(&updated));
     let lock = lock_text(&world).unwrap();
     assert_eq!(lock.matches("[[acknowledgment]]").count(), 2, "{lock}");
-    assert!(!lock.contains("version = \"1.0.0\"\nfact"), "the old rows are dropped:\n{lock}");
+    assert!(
+        !lock.contains("version = \"1.0.0\"\nfact"),
+        "the old rows are dropped:\n{lock}"
+    );
 
     publish(&world, "kit", "1.2.0", &[], SAY);
     let narrowed = wzi(&world.app, &["update", "kit"]);
-    assert!(narrowed.status.success(), "a narrowing is allowed: {}", text(&narrowed));
+    assert!(
+        narrowed.status.success(),
+        "a narrowing is allowed: {}",
+        text(&narrowed)
+    );
 }
 
 #[test]
@@ -277,7 +339,8 @@ fn an_interrupted_acknowledgment_leaves_the_old_lock() {
 
     let finished = CompilerRequest::new(CompilerProfile::default());
     let wrong = Acknowledgment::parse("kit@1.0.0", "inferred", &"ab".repeat(32)).expect("row");
-    let mismatch = wizc::package::acknowledge(&finished, &world.app, wrong).expect_err("a digest the lock does not hold");
+    let mismatch = wizc::package::acknowledge(&finished, &world.app, wrong)
+        .expect_err("a digest the lock does not hold");
     assert_eq!(mismatch.code(), "acknowledgment-mismatch");
     assert!(wizc::package::acknowledge(&finished, &world.app, row).expect("acknowledged"));
     assert!(lock_text(&world).unwrap().contains("[[acknowledgment]]"));
@@ -288,12 +351,28 @@ fn a_policy_names_the_keys_the_schema_holds() {
     let world = world("schema", "speed = \"warn\"\n");
     let refused = wzi(&world.app, &["update"]);
     assert!(!refused.status.success());
-    assert!(text(&refused).contains("unknown-package-field"), "{}", text(&refused));
-    std::fs::write(world.app.join("wzi.toml"), app_file("build = \"allow\"\n", &[])).unwrap();
+    assert!(
+        text(&refused).contains("unknown-package-field"),
+        "{}",
+        text(&refused)
+    );
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        app_file("build = \"allow\"\n", &[]),
+    )
+    .unwrap();
     assert!(text(&wzi(&world.app, &["update"])).contains("unknown-package-field"));
-    std::fs::write(world.app.join("wzi.toml"), app_file("inferred = \"maybe\"\n", &[])).unwrap();
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        app_file("inferred = \"maybe\"\n", &[]),
+    )
+    .unwrap();
     assert!(text(&wzi(&world.app, &["update"])).contains("invalid-package-field"));
-    std::fs::write(world.app.join("wzi.toml"), app_file("inferred = \"deny\"\n", &[])).unwrap();
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        app_file("inferred = \"deny\"\n", &[]),
+    )
+    .unwrap();
     assert!(wzi(&world.app, &["update"]).status.success());
 }
 
@@ -311,7 +390,14 @@ fn audit_reports_the_lock_and_refuses_one_that_hides_authority() {
     assert_eq!(report["identity"].as_str().map(str::len), Some(64));
 
     let registry = world.registry.to_string_lossy().to_string();
-    assert!(wzi(&world.app, &["yank", "kit", "1.0.0", "--registry", &registry]).status.success());
+    assert!(
+        wzi(
+            &world.app,
+            &["yank", "kit", "1.0.0", "--registry", &registry]
+        )
+        .status
+        .success()
+    );
     assert!(wzi(&world.app, &["update"]).status.success());
     assert!(text(&wzi(&world.app, &["audit"])).contains("yanked kit@1.0.0"));
 
@@ -326,7 +412,11 @@ fn audit_reports_the_lock_and_refuses_one_that_hides_authority() {
     assert!(text(&stale).contains("lockfile-stale"), "{}", text(&stale));
 
     std::fs::write(world.app.join("wzi.lock"), &lock).unwrap();
-    std::fs::write(world.app.join("wzi.toml"), app_file("inferred = \"deny\"\n", &[("kit", "1.0.0")])).unwrap();
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        app_file("inferred = \"deny\"\n", &[("kit", "1.0.0")]),
+    )
+    .unwrap();
     let denied = wzi(&world.app, &["audit"]);
     assert_eq!(denied.status.code(), Some(1), "{}", text(&denied));
     let accept = accept_command(&denied);
@@ -338,9 +428,17 @@ fn audit_reports_the_lock_and_refuses_one_that_hides_authority() {
 fn dependencies_are_assessed_only_from_a_program_that_checks() {
     let world = world("unchecked", "");
     publish(&world, "kit", "1.0.0", &[], SAY);
-    std::fs::write(world.app.join("src/main.wzi"), "fn main() { let _: Int = \"no\" }\n").unwrap();
+    std::fs::write(
+        world.app.join("src/main.wzi"),
+        "fn main() { let _: Int = \"no\" }\n",
+    )
+    .unwrap();
     let refused = wzi(&world.app, &["add", "kit"]);
     assert!(!refused.status.success());
-    assert!(text(&refused).contains("unassessable-authority"), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("unassessable-authority"),
+        "{}",
+        text(&refused)
+    );
     assert!(lock_text(&world).is_none());
 }

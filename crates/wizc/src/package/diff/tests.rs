@@ -62,7 +62,12 @@ fn each_policy_decides_each_fact_it_keys() {
                 } else {
                     Disposition::Allow
                 };
-                assert_eq!(delta.disposition, wanted, "{} under {word}", delta.fact.name());
+                assert_eq!(
+                    delta.disposition,
+                    wanted,
+                    "{} under {word}",
+                    delta.fact.name()
+                );
             }
             assert_eq!(
                 report.denied().len(),
@@ -103,7 +108,10 @@ fn the_defaults_warn_on_four_facts_and_allow_artifacts() {
 #[test]
 fn a_narrowing_is_allowed_under_deny_and_an_upgrade_shows_deltas() {
     let deny = policy("declared = \"deny\"\ninferred = \"deny\"\nnative = \"deny\"\n");
-    let wide = lock(vec![package("kit", "1.0.0", &[], &["env", "io"])], Vec::new());
+    let wide = lock(
+        vec![package("kit", "1.0.0", &[], &["env", "io"])],
+        Vec::new(),
+    );
     let narrow = lock(vec![package("kit", "1.1.0", &[], &["io"])], Vec::new());
     let report = package_diff(&wide, &narrow, &direct("kit@1.1.0"), &deny);
     assert!(report.denied().is_empty(), "{report:?}");
@@ -205,11 +213,26 @@ fn a_policy_names_five_keys_and_three_dispositions() {
             .err()
             .map(|error| error.code())
     };
-    assert_eq!(read("[policy]\nbuild = \"allow\"\n", true), Some("unknown-package-field"));
-    assert_eq!(read("[policy]\nspeed = \"warn\"\n", true), Some("unknown-package-field"));
-    assert_eq!(read("[policy]\ninferred = \"block\"\n", true), Some("invalid-package-field"));
-    assert_eq!(read("[policy]\ninferred = true\n", true), Some("invalid-package-field"));
-    assert_eq!(read("[policy]\ninferred = \"deny\"\n", false), Some("root-only-table"));
+    assert_eq!(
+        read("[policy]\nbuild = \"allow\"\n", true),
+        Some("unknown-package-field")
+    );
+    assert_eq!(
+        read("[policy]\nspeed = \"warn\"\n", true),
+        Some("unknown-package-field")
+    );
+    assert_eq!(
+        read("[policy]\ninferred = \"block\"\n", true),
+        Some("invalid-package-field")
+    );
+    assert_eq!(
+        read("[policy]\ninferred = true\n", true),
+        Some("invalid-package-field")
+    );
+    assert_eq!(
+        read("[policy]\ninferred = \"deny\"\n", false),
+        Some("root-only-table")
+    );
     assert_eq!(read("[policy]\n", true), None);
 }
 
@@ -227,8 +250,14 @@ fn the_lock_round_trips_its_facts_and_refuses_an_import_it_does_not_hold() {
     };
     let held = lock(vec![kit, yanked], vec![row]);
     let text = held.emit();
-    assert_eq!(Lock::parse(&request, "wzi.lock", &text).expect("parses"), held);
-    let orphaned = text.replace("dependencies = [\"beta@1.0.0\"]", "dependencies = [\"beta@2.0.0\"]");
+    assert_eq!(
+        Lock::parse(&request, "wzi.lock", &text).expect("parses"),
+        held
+    );
+    let orphaned = text.replace(
+        "dependencies = [\"beta@1.0.0\"]",
+        "dependencies = [\"beta@2.0.0\"]",
+    );
     assert_eq!(
         Lock::parse(&request, "wzi.lock", &orphaned)
             .expect_err("an import the lock lacks")

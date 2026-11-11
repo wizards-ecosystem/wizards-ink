@@ -89,7 +89,10 @@ impl Resolution {
     }
 
     fn name_of(&self, at: usize) -> String {
-        format!("{}@{}", self.members[at].identity.name, self.members[at].version)
+        format!(
+            "{}@{}",
+            self.members[at].identity.name, self.members[at].version
+        )
     }
 
     /// The members `member` imports, as `name@version`, sorted.

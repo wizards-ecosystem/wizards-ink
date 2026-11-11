@@ -48,9 +48,7 @@ fn is_active(dependency: &Dependency, reach: Reach) -> bool {
     let targets = target_of(dependency);
     match reach {
         Reach::Every => true,
-        Reach::Host(host) => {
-            targets.is_empty() || host.is_some_and(|host| targets.contains(&host))
-        }
+        Reach::Host(host) => targets.is_empty() || host.is_some_and(|host| targets.contains(&host)),
     }
 }
 
