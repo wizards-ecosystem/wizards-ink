@@ -502,6 +502,9 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     #[cfg(not(target_family = "wasm"))]
     fn package_graph(&self, root: &Path) -> Result<Option<package::Loaded>, CompilerError> {
         let request = self.request;
+        if let Some(graph) = self.access.staged_graph() {
+            return Ok(Some(graph.clone()));
+        }
         let Some(project) = self.access.package_project(request, root)? else {
             return Ok(None);
         };
@@ -700,6 +703,22 @@ pub(crate) fn load_project_recoverable_with_analyzer(
     analyze: &mut ModuleAnalyzer<'_>,
 ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
     ambient_lookup(request, sources, LoadFailureMode::Recover).load_project(root, analyze)
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_project_staged_with_analyzer(
+    request: &CompilerRequest,
+    root: &Path,
+    graph: &package::Loaded,
+    analyze: &mut ModuleAnalyzer<'_>,
+) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    let lookup = SourceLookup {
+        request,
+        sources: &[],
+        access: &access::StagedGraphAccess(graph),
+        failure: LoadFailureMode::Stop,
+    };
+    lookup.load_project(root, analyze)
 }
 
 #[cfg(not(target_family = "wasm"))]

@@ -2,6 +2,9 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod activation;
+#[cfg(not(target_family = "wasm"))]
+mod assess;
+mod diff;
 mod digest;
 mod fields;
 mod file;
@@ -9,6 +12,7 @@ mod graph;
 mod lock;
 #[cfg(not(target_family = "wasm"))]
 mod operations;
+mod policy;
 #[cfg(not(target_family = "wasm"))]
 mod registry;
 #[cfg(not(target_family = "wasm"))]
@@ -27,12 +31,14 @@ pub use digest::{is_digest, tree_digest};
 pub use file::{Doc, Entry, Pos, Section, Value, emit};
 pub use graph::{Loaded, Member, PackageScope, Packages};
 pub(crate) use graph::{owner_of, qualify};
-pub use lock::{Lock, LockSource, LockedPackage};
+pub use diff::{Change, Delta, Report, fact_digest, package_diff};
+pub use lock::{Acknowledgment, Lock, LockSource, LockedPackage};
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
-    Description, Locks, Published, add, describe, load_graph, prepare, program_identity, publish,
-    raise, update, yank,
+    Audited, Description, Locks, Outcome, Published, acknowledge, add, audit, describe, load_graph,
+    prepare, program_identity, publish, raise, update, yank,
 };
+pub use policy::{Disposition, Fact, Policy};
 pub use resolve::{Disagreement, Identity, Need, reachable, select, verify};
 pub use schema::{
     DEFAULT_REGISTRY, Dependency, PackageFile, Registry, Requirement, Target, Version,

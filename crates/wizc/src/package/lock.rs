@@ -3,6 +3,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use super::digest::is_digest;
 use super::fields::{Fields, LOCK_CODES};
 use super::file::{Doc, Entry, Pos, Section, Value, emit};
+use super::policy::Fact;
 use super::schema::Version;
 use super::{parse_doc, refuse};
 
@@ -38,6 +39,22 @@ pub struct LockedPackage {
     pub version: Version,
     pub source: LockSource,
     pub tree: String,
+    /// The locked packages this one imports, as `name@version`.
+    pub dependencies: Vec<String>,
+    pub declared: Vec<String>,
+    pub inferred: Vec<String>,
+    pub native: Vec<String>,
+    pub plugins: Vec<String>,
+    pub yanked: bool,
+}
+
+/// A reviewed fact: `digest` binds the fact's value for that version, so a changed fact needs a new row.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Acknowledgment {
+    pub package: String,
+    pub version: Version,
+    pub fact: Fact,
+    pub digest: String,
 }
 
 impl LockedPackage {
@@ -51,19 +68,37 @@ pub struct Lock {
     pub toolchain: String,
     pub root: String,
     pub packages: Vec<LockedPackage>,
+    pub acknowledgments: Vec<Acknowledgment>,
 }
 
 fn text(key: &str, value: &str) -> Entry {
     Entry::new(key, Value::Str(value.to_string()))
 }
 
+fn list(items: &[String]) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|item| (Pos::default(), Value::Str(item.clone())))
+            .collect(),
+    )
+}
+
 impl Lock {
-    pub fn new(toolchain: &str, root: &str, mut packages: Vec<LockedPackage>) -> Self {
+    pub fn new(
+        toolchain: &str,
+        root: &str,
+        mut packages: Vec<LockedPackage>,
+        mut acknowledgments: Vec<Acknowledgment>,
+    ) -> Self {
         packages.sort_by(|left, right| left.order().cmp(&right.order()));
+        acknowledgments.sort();
+        acknowledgments.dedup();
         Self {
             toolchain: toolchain.to_string(),
             root: root.to_string(),
             packages,
+            acknowledgments,
         }
     }
 
@@ -80,15 +115,42 @@ impl Lock {
             sections: Vec::new(),
         };
         for package in &self.packages {
+            let mut entries = vec![
+                text("name", &package.name),
+                text("version", &package.version.to_string()),
+                text("source", &package.source.text()),
+                text("tree", &package.tree),
+                Entry::new("dependencies", list(&package.dependencies)),
+                Entry::new(
+                    "authority",
+                    Value::Inline(vec![
+                        Entry::new("declared", list(&package.declared)),
+                        Entry::new("inferred", list(&package.inferred)),
+                    ]),
+                ),
+                Entry::new("native", list(&package.native)),
+                Entry::new("plugins", list(&package.plugins)),
+            ];
+            if package.yanked {
+                entries.push(Entry::new("yanked", Value::Bool(true)));
+            }
             doc.sections.push(Section {
                 name: "package".to_string(),
                 array: true,
                 pos: Pos::default(),
+                entries,
+            });
+        }
+        for held in &self.acknowledgments {
+            doc.sections.push(Section {
+                name: "acknowledgment".to_string(),
+                array: true,
+                pos: Pos::default(),
                 entries: vec![
-                    text("name", &package.name),
-                    text("version", &package.version.to_string()),
-                    text("source", &package.source.text()),
-                    text("tree", &package.tree),
+                    text("package", &held.package),
+                    text("version", &held.version.to_string()),
+                    text("fact", held.fact.name()),
+                    text("digest", &held.digest),
                 ],
             });
         }
@@ -121,67 +183,174 @@ impl Lock {
         let toolchain = inline_string(request, path, &top, "toolchain", "version", start)?;
         let root = inline_string(request, path, &top, "root", "name", start)?;
         let mut packages: Vec<LockedPackage> = Vec::with_capacity(doc.sections.len());
+        let mut acknowledgments: Vec<Acknowledgment> = Vec::new();
         for section in &doc.sections {
             request.work(1)?;
             request.nodes(1)?;
-            if section.name != "package" || !section.array {
+            if !section.array || !matches!(section.name.as_str(), "package" | "acknowledgment") {
                 return Err(refuse(
                     LOCK_CODES.unknown,
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: a lock holds `[[package]]` rows",
+                        "unknown table `{}`: a lock holds `[[package]]` and `[[acknowledgment]]` rows",
                         section.name
                     ),
                 ));
             }
-            let row = Fields::new(
-                request,
-                path,
-                LOCK_CODES,
-                "[[package]]",
-                section.pos,
-                &section.entries,
-                &["name", "version", "source", "tree"],
-            )?;
-            let (name, _) = row.require_string("name")?;
-            let (version, at) = row.require_string("version")?;
-            let version = Version::parse(version)
-                .ok_or_else(|| row.invalid(at, format_args!("`{version}` is not a version")))?;
-            let (source, at) = row.require_string("source")?;
-            let source = LockSource::parse(source)
-                .ok_or_else(|| row.invalid(at, format_args!("`{source}` is not a source")))?;
-            let (tree, at) = row.require_string("tree")?;
-            if !is_digest(tree) {
-                return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
-            }
-            let package = LockedPackage {
-                name: name.to_string(),
-                version,
-                source,
-                tree: tree.to_string(),
-            };
-            if packages
-                .last()
-                .is_some_and(|last| last.order() >= package.order())
-            {
-                return Err(refuse(
+            let out_of_order = |section: &Section| {
+                refuse(
                     LOCK_CODES.invalid,
                     path,
                     Some(section.pos),
                     format_args!(
                         "rows are out of order or repeated: run `wzi update` to rewrite the lock"
                     ),
-                ));
+                )
+            };
+            if section.name == "acknowledgment" {
+                let held = read_acknowledgment(request, path, section)?;
+                if acknowledgments.last().is_some_and(|last| *last >= held) {
+                    return Err(out_of_order(section));
+                }
+                acknowledgments.push(held);
+                continue;
+            }
+            let package = read_package(request, path, section)?;
+            if packages
+                .last()
+                .is_some_and(|last| last.order() >= package.order())
+            {
+                return Err(out_of_order(section));
             }
             packages.push(package);
+        }
+        for package in &packages {
+            for dependency in &package.dependencies {
+                request.work(1)?;
+                if !packages
+                    .iter()
+                    .any(|held| format!("{}@{}", held.name, held.version) == *dependency)
+                {
+                    return Err(refuse(
+                        LOCK_CODES.invalid,
+                        path,
+                        None,
+                        format_args!(
+                            "{} {} depends on `{dependency}`, which the lock does not hold",
+                            package.name, package.version
+                        ),
+                    ));
+                }
+            }
         }
         Ok(Self {
             toolchain,
             root,
             packages,
+            acknowledgments,
         })
     }
+}
+
+fn read_package(
+    request: &CompilerRequest,
+    path: &str,
+    section: &Section,
+) -> Result<LockedPackage, CompilerError> {
+    let row = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "[[package]]",
+        section.pos,
+        &section.entries,
+        &[
+            "name",
+            "version",
+            "source",
+            "tree",
+            "dependencies",
+            "authority",
+            "native",
+            "plugins",
+            "yanked",
+        ],
+    )?;
+    let (name, _) = row.require_string("name")?;
+    let (version, at) = row.require_string("version")?;
+    let version = Version::parse(version)
+        .ok_or_else(|| row.invalid(at, format_args!("`{version}` is not a version")))?;
+    let (source, at) = row.require_string("source")?;
+    let source = LockSource::parse(source)
+        .ok_or_else(|| row.invalid(at, format_args!("`{source}` is not a source")))?;
+    let (tree, at) = row.require_string("tree")?;
+    if !is_digest(tree) {
+        return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
+    }
+    let strings = |fields: &Fields<'_>, key: &str| -> Result<Vec<String>, CompilerError> {
+        let items = fields.strings(key)?.ok_or_else(|| fields.missing(key))?;
+        Ok(items.into_iter().map(|(item, _)| item.to_string()).collect())
+    };
+    let (authority, at) = row.inline("authority")?.ok_or_else(|| row.missing("authority"))?;
+    let authority = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "`authority`",
+        at,
+        authority,
+        &["declared", "inferred"],
+    )?;
+    Ok(LockedPackage {
+        name: name.to_string(),
+        version,
+        source,
+        tree: tree.to_string(),
+        dependencies: strings(&row, "dependencies")?,
+        declared: strings(&authority, "declared")?,
+        inferred: strings(&authority, "inferred")?,
+        native: strings(&row, "native")?,
+        plugins: strings(&row, "plugins")?,
+        yanked: row.bool("yanked")?.unwrap_or(false),
+    })
+}
+
+fn read_acknowledgment(
+    request: &CompilerRequest,
+    path: &str,
+    section: &Section,
+) -> Result<Acknowledgment, CompilerError> {
+    let row = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "[[acknowledgment]]",
+        section.pos,
+        &section.entries,
+        &["package", "version", "fact", "digest"],
+    )?;
+    let (package, _) = row.require_string("package")?;
+    let (version, at) = row.require_string("version")?;
+    let version = Version::parse(version)
+        .ok_or_else(|| row.invalid(at, format_args!("`{version}` is not a version")))?;
+    let (fact, at) = row.require_string("fact")?;
+    let fact = Fact::parse(fact).ok_or_else(|| {
+        row.invalid(
+            at,
+            format_args!("`{fact}` is not a fact an acknowledgment covers"),
+        )
+    })?;
+    let (digest, at) = row.require_string("digest")?;
+    if !is_digest(digest) {
+        return Err(row.invalid(at, format_args!("`{digest}` is not a fact digest")));
+    }
+    Ok(Acknowledgment {
+        package: package.to_string(),
+        version,
+        fact,
+        digest: digest.to_string(),
+    })
 }
 
 fn inline_string(

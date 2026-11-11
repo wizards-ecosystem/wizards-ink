@@ -25,7 +25,14 @@ fn target_of(identity: &Dependency) -> &[Target] {
     }
 }
 
-fn member_of(resolution: &Resolution, dependency: &Dependency) -> Option<usize> {
+/// Which dependencies a graph follows: those active on a host, or every one whatever its targets.
+#[derive(Clone, Copy)]
+pub(super) enum Reach {
+    Host(Option<Target>),
+    Every,
+}
+
+pub(super) fn member_of(resolution: &Resolution, dependency: &Dependency) -> Option<usize> {
     match &dependency.requirement {
         Requirement::Registry {
             version, registry, ..
@@ -37,20 +44,25 @@ fn member_of(resolution: &Resolution, dependency: &Dependency) -> Option<usize> 
     }
 }
 
-fn is_active(dependency: &Dependency, host: Option<Target>) -> bool {
+fn is_active(dependency: &Dependency, reach: Reach) -> bool {
     let targets = target_of(dependency);
-    targets.is_empty() || host.is_some_and(|host| targets.contains(&host))
+    match reach {
+        Reach::Every => true,
+        Reach::Host(host) => {
+            targets.is_empty() || host.is_some_and(|host| targets.contains(&host))
+        }
+    }
 }
 
-/// The members reachable over dependencies active on `host`, each with the scope its modules import under.
-pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
+/// The members reachable over the dependencies `reach` follows, each with the scope its modules import under.
+pub(super) fn build(resolution: &Resolution, reach: Reach) -> Graph {
     let members = &resolution.members;
     let mut reached = vec![false; members.len()];
     let mut pending: Vec<usize> = resolution
         .root
         .dependencies
         .iter()
-        .filter(|dependency| is_active(dependency, host))
+        .filter(|dependency| is_active(dependency, reach))
         .filter_map(|dependency| member_of(resolution, dependency))
         .collect();
     while let Some(index) = pending.pop() {
@@ -62,7 +74,7 @@ pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
                 .file
                 .dependencies
                 .iter()
-                .filter(|dependency| is_active(dependency, host))
+                .filter(|dependency| is_active(dependency, reach))
                 .filter_map(|dependency| member_of(resolution, dependency)),
         );
     }
@@ -82,7 +94,7 @@ pub(super) fn build(resolution: &Resolution, host: Option<Target>) -> Graph {
         let mut dependencies: Vec<(String, String)> = file
             .dependencies
             .iter()
-            .filter(|dependency| is_active(dependency, host))
+            .filter(|dependency| is_active(dependency, reach))
             .filter_map(|dependency| {
                 let target = member_of(resolution, dependency)?;
                 Some((dependency.key.clone(), label(target)))

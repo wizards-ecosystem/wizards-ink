@@ -771,7 +771,7 @@ fn saving_the_package_file_reloads_the_packages_a_session_holds() {
     )
     .expect("main");
     let request = CompilerRequest::new(CompilerProfile::default());
-    wizc::package::update(&request, &app, false).expect("lock");
+    wizc::package::update(&request, &app, false, &[]).expect("lock");
     let target = ProgramTarget::Project(app.clone());
     let session = target
         .load_confined(&request, &[], None)
@@ -790,7 +790,7 @@ fn saving_the_package_file_reloads_the_packages_a_session_holds() {
     };
     assert!(diagnostics(&service).is_empty());
     std::fs::write(app.join("wzi.toml"), without).expect("dependency dropped");
-    wizc::package::update(&request, &app, false).expect("lock");
+    wizc::package::update(&request, &app, false, &[]).expect("lock");
     let file = app.join("wzi.toml").to_string_lossy().into_owned();
     service
         .change_buffer(BufferChange::Edit {

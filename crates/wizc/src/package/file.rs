@@ -5,7 +5,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 const MAX_FILE_BYTES: usize = 1 << 20;
 const MAX_STRING_BYTES: usize = 4096;
-const MAX_ARRAY_ELEMENTS: usize = 64;
+const MAX_ARRAY_ELEMENTS: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Pos {

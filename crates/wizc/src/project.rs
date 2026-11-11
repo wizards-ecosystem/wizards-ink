@@ -49,6 +49,7 @@ pub use loading::{
 #[cfg(not(target_family = "wasm"))]
 pub(super) use loading::{
     load_program_confined_with_analyzer, load_project_confined_with_analyzer,
+    load_project_staged_with_analyzer,
 };
 pub(super) use materialize::copy_modules;
 #[doc(hidden)]

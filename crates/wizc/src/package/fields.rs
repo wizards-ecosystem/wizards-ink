@@ -129,7 +129,6 @@ impl<'doc> Fields<'doc> {
         self.string(key)?.ok_or_else(|| self.missing(key))
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn bool(&self, key: &str) -> Result<Option<bool>, CompilerError> {
         match self.entry(key) {
             None => Ok(None),

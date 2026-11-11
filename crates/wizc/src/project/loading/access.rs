@@ -53,6 +53,11 @@ pub(super) trait SourceAccess {
     ) -> Result<Option<crate::package::Project>, CompilerError> {
         Ok(None)
     }
+    /// A package graph already resolved in memory, used in place of the project's lock.
+    #[cfg(not(target_family = "wasm"))]
+    fn staged_graph(&self) -> Option<&crate::package::Loaded> {
+        None
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -180,6 +185,37 @@ impl SourceAccess for HashedSources {
 }
 
 pub(super) struct AmbientSourceAccess;
+
+/// The project on the disk, loading the dependencies of a graph resolved but not yet locked.
+#[cfg(not(target_family = "wasm"))]
+pub(super) struct StagedGraphAccess<'graph>(pub(super) &'graph crate::package::Loaded);
+
+#[cfg(not(target_family = "wasm"))]
+impl SourceAccess for StagedGraphAccess<'_> {
+    fn staged_graph(&self) -> Option<&crate::package::Loaded> {
+        Some(self.0)
+    }
+
+    fn visit_source_paths(
+        &self,
+        request: &CompilerRequest,
+        directory: &Path,
+        failure: LoadFailureMode,
+        invalid: InvalidSource,
+        visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        AmbientSourceAccess.visit_source_paths(request, directory, failure, invalid, visit)
+    }
+
+    fn read_source(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailureMode,
+    ) -> Result<String, CompilerError> {
+        AmbientSourceAccess.read_source(request, path, failure)
+    }
+}
 
 impl SourceAccess for AmbientSourceAccess {
     #[cfg(not(target_family = "wasm"))]
