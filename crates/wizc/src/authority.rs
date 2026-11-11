@@ -250,9 +250,8 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
         return Err(refuse("the target is empty"));
     }
     match effect {
-        "fs" | "fs.read" | "fs.write" => Ok(()),
         "process" if target.contains(' ') => Err(refuse("an executable cannot contain NUL")),
-        "process" => Ok(()),
+        "fs" | "fs.read" | "fs.write" | "process" => Ok(()),
         "env" => {
             for name in target.split(',') {
                 let mut chars = name.chars();
