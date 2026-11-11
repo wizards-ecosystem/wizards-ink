@@ -19,10 +19,9 @@ fn contents(value: &Value) -> &[u8] {
 fn base64_url(bytes: &[u8]) -> Vec<u8> {
     let mut text = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let word = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |word, (index, byte)| word | u32::from(*byte) << (16 - 8 * index));
+        let word = chunk.iter().enumerate().fold(0u32, |word, (index, byte)| {
+            word | u32::from(*byte) << (16 - 8 * index)
+        });
         for sextet in 0..=chunk.len() {
             text.push(URL_SAFE[(word >> (18 - 6 * sextet) & 0x3f) as usize]);
         }
@@ -57,13 +56,20 @@ impl dyn Host + '_ {
                 let first = usize::from(source);
                 self.secret_between(args.int(first), args.int(first + 1), module, span)
             }
-            C::SecretWrap => plain(Value::secret(args.text(0).as_str().as_bytes().to_vec())),
+            C::SecretWrap => {
+                let text = args.text(0).as_str();
+                self.capability_state().remember_text(text);
+                plain(Value::secret(text.as_bytes().to_vec()))
+            }
             C::SecretWrapBytes => plain(Value::secret(args.bytes(0).as_slice().to_vec())),
             C::SecretEqual => plain(Value::Bool(
                 compare_secrets(contents(&args[0]), contents(&args[1])).0,
             )),
             C::SecretExpose => match std::str::from_utf8(contents(&args[0])) {
-                Ok(text) => plain(self.ok_value(Value::str(text))),
+                Ok(text) => {
+                    self.capability_state().remember_text(text);
+                    plain(self.ok_value(Value::str(text)))
+                }
                 Err(error) => plain(self.err_value(Value::Struct {
                     id: self.world().utf8_error,
                     fields: Heap::new(vec![Value::Int(error.valid_up_to() as i64)]),

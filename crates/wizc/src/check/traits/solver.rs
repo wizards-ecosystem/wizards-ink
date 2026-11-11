@@ -99,8 +99,7 @@ impl Table {
         }
         if info.opaque && info.module != self.from {
             let (file, delegated) = (FILE.0 as usize, DELEGATED.0 as usize);
-            if index == SECRET.0 as usize && matches!(self.wanted, Trait::Transfer | Trait::Show)
-            {
+            if index == SECRET.0 as usize && matches!(self.wanted, Trait::Transfer | Trait::Show) {
                 return Formula::new(false, meter);
             }
             if self.wanted == Trait::Transfer && (index == file || index == delegated) {

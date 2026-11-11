@@ -181,7 +181,7 @@ impl Vm<'_> {
 
     fn fault_value(&self, panic: &Panic, restarts: u32, site: Site) -> Value {
         let locations = &self.program.locations;
-        let report = render_with(panic, locations);
+        let report = self.capability_state.redact(render_with(panic, locations));
         let summary = report.lines().next().unwrap_or_default().to_string();
         let suppressed = contained(panic)
             .into_iter()
@@ -198,7 +198,9 @@ impl Vm<'_> {
             kind,
             summary,
             report,
-            site: failure_location(panic, locations),
+            site: self
+                .capability_state
+                .redact(failure_location(panic, locations)),
             restarts,
             suppressed,
         }))

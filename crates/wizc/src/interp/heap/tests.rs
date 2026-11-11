@@ -332,7 +332,10 @@ fn a_secret_is_zeroed_in_its_cell_with_its_last_reference() {
     let alias = secret.clone();
     drop(secret);
     // SAFETY: `alias` keeps the buffer allocated and unchanged.
-    assert_eq!(unsafe { std::slice::from_raw_parts(buffer, 32) }, [0xAB; 32]);
+    assert_eq!(
+        unsafe { std::slice::from_raw_parts(buffer, 32) },
+        [0xAB; 32]
+    );
     drop(alias);
     // SAFETY: the frame pool still owns the cell, so its buffer is allocated until `finish`.
     assert_eq!(unsafe { std::slice::from_raw_parts(buffer, 32) }, [0; 32]);

@@ -117,6 +117,7 @@ regenerated and reviewed.
 | `prelude` | `Restart` | `type Restart` | type | none | none |
 | `prelude` | `Result` | `type Result<T, E>` | type | none | none |
 | `prelude` | `Revoker` | `pub opaque resource type Revoker` | type | none | none |
+| `prelude` | `Secret` | `pub opaque type Secret` | type | none | none |
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
@@ -410,6 +411,7 @@ regenerated and reviewed.
 | `prelude` | `delegate` | `fn delegate(Console) -> Delegated<Console>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Dir) -> Delegated<Dir>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Vars) -> Delegated<Vars>` | primitive | none | none |
 | `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
@@ -498,6 +500,7 @@ regenerated and reviewed.
 | `prelude` | `receive` | `fn receive(Delegated<Clock>) -> Clock` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Console>) -> Console` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Dir>) -> Dir` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Vars>) -> Vars` | primitive | none | none |
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
@@ -753,6 +756,19 @@ regenerated and reviewed.
 | `std.random` | `int` | `fn int(Int, Int) -> Int` | primitive | random | state, nondeterministic |
 | `std.random` | `int` | `fn int(Source, Int, Int) -> Int` | primitive | random | state, nondeterministic |
 | `std.random` | `source` | `fn source(Caps) -> Source` | primitive | none | none |
+| `std.secrets` | `Source` | `pub opaque type Source` | type | none | none |
+| `std.secrets` | `bytes` | `fn bytes(Int) -> Secret` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `bytes` | `fn bytes(Source, Int) -> Secret` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `equal` | `fn equal(Secret, Secret) -> Bool` | primitive | none | none |
+| `std.secrets` | `expose` | `fn expose(Secret) -> Result<String, Utf8Error>` | primitive | none | none |
+| `std.secrets` | `expose_bytes` | `fn expose_bytes(Secret) -> Bytes` | primitive | none | none |
+| `std.secrets` | `int` | `fn int(Int, Int) -> Int` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `int` | `fn int(Source, Int, Int) -> Int` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `source` | `fn source(Caps) -> Source` | primitive | none | none |
+| `std.secrets` | `token` | `fn token(Int) -> Secret` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `token` | `fn token(Source, Int) -> Secret` | primitive | secrets | state, nondeterministic |
+| `std.secrets` | `wrap` | `fn wrap(String) -> Secret` | primitive | none | none |
+| `std.secrets` | `wrap_bytes` | `fn wrap_bytes(Bytes) -> Secret` | primitive | none | none |
 | `std.time` | `Clock` | `pub opaque type Clock` | type | none | none |
 | `std.time` | `clock` | `fn clock(Caps) -> Clock` | primitive | none | none |
 | `std.time` | `now_ms` | `fn now_ms() -> Int` | primitive | time | state |
@@ -765,6 +781,6 @@ one seeded generator, so a run replays exactly under `--seed` (ADR-0030), and th
 property is the opposite of what a secret needs: the seed is the wall clock unless one
 is given, and one observed output recovers every other. Never use it for a token, a
 nonce, a key, or a password. The secure source is `std.secrets` under the sibling effect
-`secrets`, so a manifest tells the two apart (ADR-0139); it arrives with the standard
-library's outer ring (ROADMAP row G-134), and until it does, Wizzy has no way to make a
-secret.
+`secrets`, so a manifest tells the two apart (ADR-0139): its draws come from the host's
+secure source in production, replay only under simulation, and land in a `Secret` that
+renders as `<redacted>`.

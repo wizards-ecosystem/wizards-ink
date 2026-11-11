@@ -3,9 +3,7 @@
 use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
-use crate::check::world::{
-    CLOCK, CONSOLE, CapOp, DIR, REVOKER, SECRETS_SOURCE, SOURCE, VARS,
-};
+use crate::check::world::{CLOCK, CONSOLE, CapOp, DIR, REVOKER, SECRETS_SOURCE, SOURCE, VARS};
 use crate::check::{CallTarget, CaptureSource, NameRes, PatRes};
 use crate::span::Span;
 

@@ -469,6 +469,8 @@ pub struct Collector {
     tasks: Vec<TaskState>,
     #[serde(skip)]
     open_hosts: usize,
+    #[serde(skip)]
+    secret_draws: bool,
 }
 
 impl Collector {
@@ -527,6 +529,7 @@ impl Collector {
             started: Instant::now(),
             tasks: Vec::new(),
             open_hosts: 0,
+            secret_draws: false,
         };
         let bytes = units.iter().try_fold(0usize, |sum, unit| {
             sum.checked_add(unit.name.len())?
@@ -597,6 +600,11 @@ impl Collector {
                     usize::from(state.queued.is_some()) + usize::from(state.parked.is_some())
                 })
                 .sum::<usize>();
+    }
+
+    /// Whether the run drew secret bytes, so its reports must be published for their owner only.
+    pub fn drew_secrets(&self) -> bool {
+        self.secret_draws
     }
 
     pub fn json(&self) -> io::Result<Vec<u8>> {
@@ -1025,7 +1033,12 @@ impl RuntimeDriver for ObservedDriver<'_> {
         })
     }
     fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
-        host!(self, SecretBytes, self.inner.secret_bytes(count), io_outcome)
+        host!(
+            self,
+            SecretBytes,
+            self.inner.secret_bytes(count),
+            io_outcome
+        )
     }
     fn request_exit(&mut self, code: u8) {
         host!(self, Exit, self.inner.request_exit(code), |&()| {
@@ -1067,6 +1080,7 @@ impl<'collector> HostInterval<'collector> {
         task: Option<Task>,
         operation: HostOperation,
     ) -> Self {
+        collector.secret_draws |= operation == HostOperation::SecretBytes;
         let start = Stamp {
             site,
             ..collector.stamp()

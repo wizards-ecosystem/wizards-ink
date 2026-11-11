@@ -10,14 +10,14 @@ pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
 pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values};
 pub use collections::{WzMap, WzSet};
-pub use secret::ZeroedBytes;
-pub(crate) use secret::compare as compare_secrets;
 pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
     slice_string, take_iter_element,
 };
 pub(crate) use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
+pub use secret::ZeroedBytes;
+pub(crate) use secret::compare as compare_secrets;
 
 use std::cell::RefCell;
 use std::cmp::Ordering;

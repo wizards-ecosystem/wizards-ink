@@ -1599,6 +1599,22 @@ on their task, and the message names the part that keeps the value there.
 See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
     ),
     (
+        "secret-equality",
+        "`==` and `!=` do not apply to a `Secret`.
+
+A comparison that stops at the first byte that differs takes longer the more of a guess
+is right, and a program that answers it can be timed into revealing the secret byte by
+byte. `secrets.equal` reads both operands in full whatever the first difference:
+
+    secrets.equal(session.token, secrets.wrap(presented))
+
+A `Secret` is not ordered or hashed either, since an order or a hash is a comparison by
+another route, and it is neither `Data` nor `Json`, so it cannot be serialized. It shows
+as `<redacted>` wherever a value is shown; `secrets.expose` is the one way to its text.
+
+See docs/spec/13-effects.md and docs/decisions/0139-secrets-are-minted-under-their-own-effect.md.",
+    ),
+    (
         "set-element-type",
         "\
 This type cannot be stored in a Set.

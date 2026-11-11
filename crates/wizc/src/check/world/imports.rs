@@ -354,13 +354,18 @@ impl World {
                 {
                     return Ok(Some(json));
                 }
-                if meter.text_eq(name, "json")? {
+                if let Some(crypto) = self.crypto_module
+                    && meter.text_eq(name, "crypto")?
+                {
+                    return Ok(Some(crypto));
+                }
+                if meter.text_eq(name, "json")? || meter.text_eq(name, "crypto")? {
                     report(format_args!(
-                        "`std.json` was not loaded with this program: a program's loader adds the standard modules its imports name"
+                        "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
                     ))?;
                 } else {
                     report(format_args!(
-                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, bytes, num, json"
+                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, secrets, bytes, num, json, crypto"
                     ))?;
                 }
                 Ok(None)

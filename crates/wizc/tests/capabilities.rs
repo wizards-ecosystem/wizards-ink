@@ -435,14 +435,26 @@ fn carries(ty: &Ty, capability: &dyn Fn(&Ty) -> bool) -> bool {
 #[test]
 fn no_path_leads_from_an_absent_capability_to_an_effect() {
     use wizc::check::world::{
-        Builtin, CLOCK, CONSOLE, DELEGATED, DIR, FILE, REVOKER, SOURCE, VARS, builtin_effects,
+        Builtin, CLOCK, CONSOLE, CapOp, DELEGATED, DIR, FILE, REVOKER, SECRETS_SOURCE, SOURCE,
+        VARS, builtin_effects,
     };
 
     let world = wizc::check::world::World::new();
     let capability = |ty: &Ty| match ty {
         Ty::Struct(id, _) => {
             *id == world.caps
-                || [DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER].contains(id)
+                || [
+                    DIR,
+                    FILE,
+                    VARS,
+                    CLOCK,
+                    SOURCE,
+                    SECRETS_SOURCE,
+                    CONSOLE,
+                    DELEGATED,
+                    REVOKER,
+                ]
+                .contains(id)
         }
         _ => false,
     };
@@ -465,6 +477,11 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
                 | Builtin::RandomInt
                 | Builtin::RandomFloat
                 | Builtin::Exit
+                | Builtin::Cap(
+                    CapOp::SecretToken { source: false }
+                        | CapOp::SecretBytes { source: false }
+                        | CapOp::SecretInt { source: false }
+                )
         )
     };
     let mut effectful = 0;
@@ -504,6 +521,7 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             "delegate",
             "delegate",
             "delegate",
+            "delegate",
             "only",
             "open_append",
             "open_read",
@@ -518,7 +536,9 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             "receive",
             "receive",
             "receive",
+            "receive",
             "revocable",
+            "source",
             "source",
             "vars",
         ]

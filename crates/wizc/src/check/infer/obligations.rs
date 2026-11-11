@@ -9,9 +9,7 @@ use crate::check::types::materialize::Controlled;
 use crate::check::types::{
     BuiltinId, EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
 };
-use crate::check::world::{
-    BoundScope, BoundWitness, Entailment, SECRET, TypeLoweringScope, World,
-};
+use crate::check::world::{BoundScope, BoundWitness, Entailment, SECRET, TypeLoweringScope, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_text, copy_text, format_text, text_eq};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
@@ -719,12 +717,12 @@ impl Context<'_> {
             let mut diagnostic = self.error(
                 "secret-equality",
                 span,
-                "a `Secret` cannot be compared with `==`: comparing it byte by byte would take longer the more of a guess is right",
+                "`==` on a `Secret` is refused: `secrets.equal(a, b)` reads both operands in full, whatever the first difference",
             )?;
             retire::push_lone_fixit(
                 self.budget,
                 &mut diagnostic,
-                format_args!("compare with `secrets.equal(a, b)`, which reads both in full"),
+                format_args!("write `secrets.equal(a, b)`"),
             )?;
             return self.append(diagnostics, diagnostic);
         }
