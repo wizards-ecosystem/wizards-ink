@@ -388,8 +388,7 @@ mod policy {
         std::fs::write(dir.join("src/kit_binding.wzi"), kit_binding(library)).expect("binding");
         std::fs::write(dir.join("src/kit_errors.wzi"), KIT_ERRORS).expect("errors");
         if let Some(prebuilt) = extra {
-            std::fs::create_dir_all(dir.join("lib")).expect("lib");
-            std::fs::write(dir.join("lib").join(prebuilt), [0x7f, b'E', b'L', b'F'])
+            std::fs::write(dir.join("src").join(prebuilt), [0x7f, b'E', b'L', b'F'])
                 .expect("library");
         }
         let registry = world.parent.join("registry");
@@ -465,6 +464,6 @@ mod policy {
             &wzi(&world.app, &["add", "kitbin", "--non-interactive"]),
             "prebuilt-artifact",
         );
-        assert!(refused.contains("lib/libkit.so"), "{refused}");
+        assert!(refused.contains("src/libkit.so"), "{refused}");
     }
 }

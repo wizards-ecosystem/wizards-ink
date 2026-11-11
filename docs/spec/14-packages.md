@@ -152,9 +152,19 @@ tools = []
 outputs = "3f9a0c1d2b4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 ```
 
-A step that declares `libraries` adds
-`libraries = [{ library = "libzstd", triple = "x86_64-linux", sha256 = "...", path = "native/libzstd.so" }]` to its
-row: the name, the target the plugin ran on, the sha256 of the file and its project-relative path, ordered by name.
+A step that declares `libraries` adds one `[[library]]` row for each, after the `[[trust]]` rows and ordered by
+step, name and target:
+
+```toml
+[[library]]
+step = "zstd"
+library = "libzstd"
+triple = "x86_64-linux"
+sha256 = "9f2c...e1"
+path = "native/libzstd.so"
+```
+
+A row holds the target the plugin ran on, the sha256 of the file and its project-relative path.
 `wzi run` hands these to the launch, where a binding's library is opened only if its bytes hash to the row
 ([chapter 15](15-foreign-boundaries.md#calling-a-binding)); a row the file no longer matches is `missing-trust`.
 
@@ -245,7 +255,7 @@ the lock refuses it (`lockfile-stale`) when they are not the ones the package fi
 `yanked = true` marks a locked version its registry has since yanked. A package verified under a pinned
 registry key also records `provenance = { registry = "ed25519:...", publisher = "ed25519:...", signature = "ed25519:..." }`.
 Rows of `[[acknowledgment]]` follow the packages, ordered by package, version, fact and digest. Rows of
-`[[trust]]` follow, ordered by step ([Build plugins](#build-plugins)).
+`[[trust]]` follow, ordered by step, and then rows of `[[library]]` ([Build plugins](#build-plugins)).
 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
