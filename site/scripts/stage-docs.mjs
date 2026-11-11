@@ -352,7 +352,6 @@ async function generatedExamplesModule() {
     );
   }
   const artifactPaths = {
-    capabilities: authorityArtifacts.capabilities,
     denied: authorityArtifacts.denied,
     typedHole: diagnosticExamples.find(
       (example) => example.name === "typed_hole",

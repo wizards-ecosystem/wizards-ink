@@ -9,6 +9,7 @@
   [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) (names the delegation primitive)
 - Extends: [ADR-0037](0037-surface-forks.md) (first-parameter overloading carries every attenuator),
   [ADR-0081](0081-opaque-types-seal-construction.md) (capability types are ordinary `pub opaque` types)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -224,3 +225,11 @@ Programs routinely thread a dozen capability parameters through call chains, whi
 implicit-parameter sugar [ADR-0009](0009-layered-authority.md) names as its tuning knob. Or a program
 needs to cross a task boundary with a capability in a way `Delegated<C>` cannot express, such as a
 shared revocable view, which would reopen the `Transfer` choice.
+
+**Amended 2026-11-10.** The Program's `count_rows` takes `data: Delegated<fs.Dir>` and calls
+`receive(data)`, as the Decision's `delegate(cap) -> Delegated<C>` and `receive(d) -> C` require; the
+sketch's `data: fs.Dir` parameter does not type-check against them. `revocable` applies to a capability
+whose operations already return a `Result`, so a revoked holder sees `Denied` where it already handles
+failure: `fs.Dir` in M2 and `net.Host` with M2-S4. Console, clock, random and environment capabilities
+are withdrawn structurally, by ending the task or scope that holds them, because giving infallible
+operations an error channel would burden every caller for a rare event (owner decision 2026-11-10).

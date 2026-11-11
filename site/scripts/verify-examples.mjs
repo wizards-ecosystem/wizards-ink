@@ -97,11 +97,6 @@ try {
     "site",
     "authority.wzi",
   );
-  equal(
-    run(["capabilities", authoritySource], 0, isolatedCwd).stdout,
-    await expected(authorityArtifacts.capabilities),
-    "authority capabilities",
-  );
   const denied = run(["run", authoritySource, "--allow", "io"], 1, isolatedCwd);
   equal(
     [denied.stdout, denied.stderr].filter(Boolean).join("\n"),

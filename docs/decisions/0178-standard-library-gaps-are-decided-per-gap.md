@@ -5,6 +5,7 @@
 - Amends: [ADR-0094](0094-the-evidence-gated-collection-surface-lands.md) in its map entry bullet
 - Extends: [ADR-0051](0051-ranges-are-values.md) (a `Range` gains a descending companion, not a
   direction)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -121,3 +122,8 @@ precedent and not proof at scale; [SE-0289](https://github.com/swiftlang/swift-e
 - G-096's M3 design adopts a yielded place: a record then says what happens to `insert_if_absent`.
 - A crucible repeats expression-position collection building and reads materially worse.
 - G-112's compiler shares a graph routine across two representations.
+
+**Amended 2026-11-10.** `Stride` is implemented: `(a..b).reversed()` returns an opaque prelude `Stride`
+over one `Range`, `for` walks it downward on the VM, the tree walker and the native tier, and a literal
+reversed range in a `for` head builds no value on the VM. `pow` has `checked_pow`, `num.wrapping_pow`
+and `num.saturating_pow` partners under ADR-0090.

@@ -16,5 +16,4 @@ audited as Wizzy rather than as escaped Rust text.
   tests. They are not independently parsed or formatted.
 
 `../float/` is also a canonical fixture-program root. The `fixtures` integration test
-enforces these boundaries, exact syntax-error metadata, fixture references, and the
-ban on escaped Wizzy programs in Rust tests.
+enforces canonical form and exact syntax-error metadata.

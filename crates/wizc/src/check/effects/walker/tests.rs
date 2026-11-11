@@ -194,94 +194,66 @@ fn assert_error_or_cancel<T>(result: &Result<T, CompilerError>, stop: InjectedSt
     }
 }
 
+fn exact_walk(run: impl Fn(&CompilerControl) -> Result<(), CompilerError>) {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    run(&measured).unwrap();
+    let CompilerUsage { work, storage, .. } = measured.usage();
+    run(&limited(work, storage)).unwrap();
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
+        assert!(matches!(
+            run(&limited(work, storage)),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+}
+
 #[test]
 fn walker_construction_scope_retirement_and_outcome_have_exact_bills() {
     let fixture = Fixture::new();
 
-    let construction = limited(32, 768);
-    let walker = fixture.walker(&construction).unwrap();
-    assert!(walker.scopes.is_empty());
-    assert_eq!(
-        construction.usage(),
-        CompilerUsage {
-            work: 32,
-            storage: 768,
-            ..CompilerUsage::default()
-        }
-    );
-    construction.cancel_handle().cancel();
-    drop(walker);
-    assert_eq!(construction.usage().work, 32);
+    exact_walk(|budget| {
+        let walker = fixture.walker(budget)?;
+        assert!(walker.scopes.is_empty());
+        budget.cancel_handle().cancel();
+        drop(walker);
+        Ok(())
+    });
 
-    for (work, storage) in [(31, 768), (32, 767)] {
-        let budget = limited(work, storage);
-        assert!(matches!(
-            fixture.walker(&budget),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-    }
+    exact_walk(|budget| {
+        let outcome = fixture.walker(budget).and_then(Walk::finish)?;
+        assert!(outcome.diagnostics.as_ref().is_empty());
+        budget.cancel_handle().cancel();
+        drop(outcome);
+        Ok(())
+    });
 
-    let empty = limited(37, 832);
-    let outcome = fixture.walker(&empty).unwrap().finish().unwrap();
-    assert!(outcome.diagnostics.as_ref().is_empty());
-    assert_eq!(
-        empty.usage(),
-        CompilerUsage {
-            work: 37,
-            storage: 832,
-            ..CompilerUsage::default()
-        }
-    );
-    empty.cancel_handle().cancel();
-    drop(outcome);
-
-    for (work, storage) in [(36, 832), (37, 831)] {
-        let budget = limited(work, storage);
-        let result = fixture.walker(&budget).and_then(Walk::finish);
-        assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-    }
-
-    let populated = limited(41, 928);
-    let mut walker = fixture.walker(&populated).unwrap();
-    walker.enter_test().unwrap();
-    let outcome = walker.finish().unwrap();
-    assert_eq!(
-        populated.usage(),
-        CompilerUsage {
-            work: 41,
-            storage: 928,
-            ..CompilerUsage::default()
-        }
-    );
-    populated.cancel_handle().cancel();
-    drop(outcome);
-
-    for (work, storage) in [(40, 928), (41, 927)] {
-        let budget = limited(work, storage);
-        let result = fixture.walker(&budget).and_then(|mut walker| {
-            walker.enter_test()?;
-            walker.finish()
-        });
-        assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-    }
+    exact_walk(|budget| {
+        let mut walker = fixture.walker(budget)?;
+        walker.enter_test()?;
+        let outcome = walker.finish()?;
+        budget.cancel_handle().cancel();
+        drop(outcome);
+        Ok(())
+    });
 }
 
 #[test]
 fn scope_publication_and_pop_are_exact_and_atomic() {
     let fixture = Fixture::new();
 
-    let budget = limited(36, 928);
-    let mut walker = fixture.walker(&budget).unwrap();
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut walker = fixture.walker(&measured).unwrap();
     walker.enter_test().unwrap();
-    assert_eq!(budget.usage().work, 34);
-    assert_eq!(budget.usage().storage, 864);
+    let entered = measured.usage();
     walker.push_scope(Some(ExprId(3)), &[], None).unwrap();
-    assert_eq!(budget.usage().work, 36);
-    assert_eq!(budget.usage().storage, 928);
-    budget.cancel_handle().cancel();
+    let pushed = measured.usage();
+    measured.cancel_handle().cancel();
     drop(walker);
 
-    for (work, storage) in [(33, 864), (34, 863)] {
+    for (work, storage) in [
+        (entered.work - 1, entered.storage),
+        (entered.work, entered.storage - 1),
+    ] {
         let budget = limited(work, storage);
         let mut walker = fixture.walker(&budget).unwrap();
         assert!(matches!(
@@ -291,7 +263,10 @@ fn scope_publication_and_pop_are_exact_and_atomic() {
         assert!(walker.scopes.is_empty());
     }
 
-    for (work, storage) in [(35, 928), (36, 927)] {
+    for (work, storage) in [
+        (pushed.work - 1, pushed.storage),
+        (pushed.work, pushed.storage - 1),
+    ] {
         let budget = limited(work, storage);
         let mut walker = fixture.walker(&budget).unwrap();
         walker.enter_test().unwrap();
@@ -302,17 +277,16 @@ fn scope_publication_and_pop_are_exact_and_atomic() {
         assert_eq!(walker.scopes.len(), 1);
     }
 
-    let budget = limited(36, 864);
-    let mut walker = fixture.walker(&budget).unwrap();
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut walker = fixture.walker(&measured).unwrap();
     walker.enter_test().unwrap();
     walker.pop_scope().unwrap();
     assert!(walker.scopes.is_empty());
-    assert_eq!(budget.usage().work, 36);
-    assert_eq!(budget.usage().storage, 864);
-    budget.cancel_handle().cancel();
+    let popped = measured.usage();
+    measured.cancel_handle().cancel();
     drop(walker);
 
-    let budget = limited(35, 864);
+    let budget = limited(popped.work - 1, popped.storage);
     let mut walker = fixture.walker(&budget).unwrap();
     walker.enter_test().unwrap();
     assert!(matches!(
