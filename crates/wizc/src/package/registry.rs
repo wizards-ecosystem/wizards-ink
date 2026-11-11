@@ -180,7 +180,14 @@ impl Registry {
         path: &Path,
     ) -> Result<Self, CompilerError> {
         let empty = match std::fs::read_dir(path) {
-            Ok(mut entries) => entries.next().is_none(),
+            Ok(mut entries) => entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&format!("{REGISTRY_FILE}.partial"))
+                })
+            }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         };
         if empty {
@@ -203,8 +210,14 @@ impl Registry {
             root: vec![Entry::new("protocol", Value::Str(PROTOCOL.to_string()))],
             sections: Vec::new(),
         };
-        dir.write(REGISTRY_FILE, emit(&doc))
-            .map_err(|error| cannot_write(&label, &error))
+        let partial = unique(&format!("{REGISTRY_FILE}.partial"));
+        let written = dir
+            .write(&partial, emit(&doc))
+            .and_then(|()| dir.rename(&partial, &dir, REGISTRY_FILE));
+        if written.is_err() {
+            let _ = dir.remove_file(&partial);
+        }
+        written.map_err(|error| cannot_write(&label, &error))
     }
 
     fn index_path(package: &str) -> String {
