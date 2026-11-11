@@ -484,7 +484,7 @@ const PARITY: &[(&str, &str, &str)] = &[
 #[test]
 fn the_parity_table_runs_through_the_library_and_through_its_twin() {
     let calls = PARITY.iter().fold(String::new(), |mut text, (_, call, _)| {
-        text.push_str(&format!("    print(\"{{{call}}}\")\n"));
+        let _ = writeln!(text, "    print(\"{{{call}}}\")");
         text
     });
     let modules = main_of(&calls);

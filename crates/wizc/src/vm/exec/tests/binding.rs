@@ -131,7 +131,12 @@ fn cancellation_requested_during_a_native_call_is_held_inside_and_delivered_afte
     vm.task_mut(0).cancelling = true;
     let held = vm
         .enter_dirty(value("called"), Vec::new())
-        .expect("a native call is not a cancellation point");
+        .unwrap_or_else(|panic| {
+            panic!(
+                "a native call is not a cancellation point: {}",
+                panic.message
+            )
+        });
     assert!(matches!(held, Value::Int(4)), "{held:?}");
     assert!(vm.task(0).cancelling, "the request outlives the call");
     let site = Site {

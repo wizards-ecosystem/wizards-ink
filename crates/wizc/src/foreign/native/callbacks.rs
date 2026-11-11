@@ -1,7 +1,8 @@
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::mem;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::shapes::{Arg, Class, Lane, MAX_ARGUMENTS, Ret, Returns, Value, table};
 
@@ -28,8 +29,10 @@ thread_local! {
 }
 
 static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(1);
-// A thunk handed a token with no live context on its thread returns zero and sets this process-wide flag.
-static RETAINED_USE: AtomicBool = AtomicBool::new(false);
+// A thunk handed a token with no live context on its thread returns zero and sets this thread's flag.
+thread_local! {
+    static RETAINED_USE: Cell<bool> = const { Cell::new(false) };
+}
 
 struct Registration(usize);
 
@@ -40,7 +43,7 @@ impl Drop for Registration {
 }
 
 pub fn take_retained_use() -> bool {
-    RETAINED_USE.swap(false, Ordering::Relaxed)
+    RETAINED_USE.replace(false)
 }
 
 pub fn with_context<R>(
@@ -79,7 +82,7 @@ pub fn with_context<R>(
 fn claim(token: usize, returns: Returns) -> Claim {
     CONTEXTS.with_borrow_mut(|contexts| {
         let Some(context) = contexts.iter_mut().find(|context| context.token == token) else {
-            RETAINED_USE.store(true, Ordering::Relaxed);
+            RETAINED_USE.set(true);
             return Claim::Stale;
         };
         if context.faulted || context.busy || context.returns != returns {
