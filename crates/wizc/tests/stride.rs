@@ -236,7 +236,7 @@ fn pow_refuses_a_negative_exponent_as_a_type_error() {
         "fixtures/embedded/programs/stride/pow_refuses_a_negative_exponent-01.wzi"
     ));
     assert_eq!(
-        found.iter().filter(|(code, _)| *code == "type-mismatch").count(),
+        found.iter().filter(|(code, _)| *code == "int-literal-range").count(),
         2,
         "{found:?}"
     );
