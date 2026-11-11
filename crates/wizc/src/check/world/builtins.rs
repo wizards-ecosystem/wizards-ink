@@ -230,6 +230,10 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
+    /// The three primitives a component declaration's generated wrappers call ([ADR-0196]).
+    ComponentInstantiate,
+    ComponentCall,
+    ComponentClose,
     FaultKind,
     FaultMessage,
     FaultSummary,
@@ -436,7 +440,10 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::ChanNew
         | B::ChanSend
         | B::ChanReceive
-        | B::ChanClose => false,
+        | B::ChanClose
+        | B::ComponentInstantiate
+        | B::ComponentCall
+        | B::ComponentClose => false,
     }
 }
 
@@ -516,7 +523,10 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         | B::FaultRestarts
         | B::FaultPropagate
         | B::ChanClose => false,
-        B::ListNew
+        B::ComponentInstantiate
+        | B::ComponentCall
+        | B::ComponentClose
+        | B::ListNew
         | B::MapNew
         | B::SetNew
         | B::DequeNew
@@ -740,6 +750,9 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ChanNew => local(state, &[(0, Trait::Transfer)], &[]),
         B::ChanSend | B::ChanReceive => local(state_suspend, &[], &[0]),
         B::ChanClose => local(state, &[], &[]),
+        B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
+            local(state_nonportable, &[], &[])
+        }
         B::ListSort
         | B::HeapNew
         | B::HeapPush

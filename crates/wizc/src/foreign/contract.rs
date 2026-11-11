@@ -868,7 +868,7 @@ fn result_parts(module: &Module, ty: TypeId) -> Option<(TypeId, String)> {
     }
 }
 
-fn describe(module: &Module, ty: TypeId) -> String {
+pub(crate) fn describe(module: &Module, ty: TypeId) -> String {
     match &module.ty(ty).kind {
         TypeRefKind::Path { segments, args } => {
             let path = segments
@@ -893,7 +893,7 @@ fn describe(module: &Module, ty: TypeId) -> String {
     }
 }
 
-fn param_name<'module>(module: &'module Module, param: &Param) -> Option<&'module Name> {
+pub(crate) fn param_name<'module>(module: &'module Module, param: &Param) -> Option<&'module Name> {
     match &module.pat(param.pat).kind {
         PatKind::Path {
             segments,

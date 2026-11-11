@@ -323,6 +323,8 @@ impl RootGrant {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Launch {
     root: RootGrant,
+    #[cfg(not(target_family = "wasm"))]
+    components: Option<crate::foreign::component::Sources>,
 }
 
 impl Launch {
@@ -338,6 +340,8 @@ impl Launch {
         let bounds = allowance.bounds(checked.world(), &effects);
         Ok(Self {
             root: RootGrant { effects, bounds },
+            #[cfg(not(target_family = "wasm"))]
+            components: None,
         })
     }
 
@@ -348,6 +352,8 @@ impl Launch {
         let bounds = allowance.bounds(world, &effects);
         Self {
             root: RootGrant { effects, bounds },
+            #[cfg(not(target_family = "wasm"))]
+            components: None,
         }
     }
 
@@ -358,7 +364,22 @@ impl Launch {
                 effects: granted(checked),
                 bounds: Vec::new(),
             },
+            #[cfg(not(target_family = "wasm"))]
+            components: None,
         }
+    }
+
+    /// Where the program's components are read from and the digest the lock holds for each.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn with_components(mut self, sources: crate::foreign::component::Sources) -> Self {
+        self.components = Some(sources);
+        self
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn components(&self) -> Option<&crate::foreign::component::Sources> {
+        self.components.as_ref()
     }
 
     pub fn root(&self) -> &RootGrant {

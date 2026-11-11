@@ -8,6 +8,7 @@
 - Amends: [ADR-0026](0026-interop-components.md) ("The manifest stays proved": a component's authority is
   reported `component-enforced`), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
   lines 114-116 (components receive canonical values and linear handles, not "copied resources")
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -187,3 +188,5 @@ A program needs a streaming or asynchronous plugin, which reopens the async opti
 that loops makes the missing fuel or epoch budget a defect and not a limit; wasmtime's compile-time
 cost blocks the merge tier; or Wizzy-as-component is taken up with the Wasm backend of G-109 and
 G-082, which would amend this record's last sentence.
+
+**Amended 2026-11-10.** `instantiate` labels its imports with a colon (`log: fn(...)`), as every Wizzy label does. The generated instance type is `<Component>Instance`. A compiled component carries no world name, so the `world` string is checked through the artifact's imports, exports, signatures and exported-interface package prefix. No licence allow-list gates wasmtime's dependencies (ADR-0141's 2026-11-10 note).

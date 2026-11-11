@@ -680,6 +680,8 @@ pub struct StructInfo {
     pub public: bool,
     pub opaque: bool,
     pub resource: bool,
+    /// A component's instance or resource, which stays on the task that created it ([ADR-0196]).
+    pub task_bound: bool,
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<FnId>,
     pub span: Span,

@@ -1595,8 +1595,11 @@ fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
     ];
     // A constant is built when first read, not by each call.
     const ONCE: &[&str] = &["constant_list", "constant_list_twice", "constant_struct"];
-    // Builtins that exit, read the terminal, touch the file system or need a task scope: nothing here runs them.
+    // Builtins that exit, read the terminal, touch the file system, need a task scope or a component artifact: nothing here runs them.
     const UNRUN: &[(&str, bool)] = &[
+        ("ComponentCall", true),
+        ("ComponentClose", true),
+        ("ComponentInstantiate", true),
         ("Exit", false),
         ("FsListDir", true),
         ("FsReadBytes", true),
