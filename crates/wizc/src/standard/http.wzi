@@ -1,0 +1,544 @@
+// std.http: HTTP/1.1 over std.net, written in Wizzy. A connection carries one exchange and
+// then closes, heads and bodies are bounded, and there is no TLS: an `https` endpoint is
+// `Invalid`. A client reaches the network only through the `net.Host` its endpoint holds, so
+// every request and every redirect passes `net.host` and `net.connect` again.
+import std.net
+
+let max_head: Int = 8192
+let max_body: Int = 1048576
+let max_redirects: Int = 5
+
+/// One header line.
+pub struct Header {
+    name: String
+    value: String
+}
+
+/// A request: the method, the target as written (path and query), the headers with lower-case
+/// names, and the body.
+pub struct Request {
+    method: String
+    target: String
+    headers: List<Header>
+    body: Bytes
+}
+
+/// A response: the status code, the headers with lower-case names, and the body.
+pub struct Response {
+    status: Int
+    headers: List<Header>
+    body: Bytes
+}
+
+/// Why a call did not produce a response worth returning. `RateLimited` carries the server's
+/// retry hint in milliseconds, 0 when it gave none.
+pub enum Error {
+    RateLimited(Int)
+    Timeout
+    Decode(String)
+    Invalid(String)
+    Denied(Denial)
+}
+
+/// Where a client may go: one scheme, one host, one port and the paths under one prefix.
+pub struct Endpoint {
+    scheme: String
+    host: net.Host
+    port: Int
+    path_prefix: String
+}
+
+/// The message of an error.
+pub fn message(error: Error) -> String {
+    match error {
+        RateLimited(wait) => "rate limited, retry after {wait} ms"
+        Timeout => "timed out"
+        Decode(why) => "undecodable: {why}"
+        Invalid(why) => "invalid: {why}"
+        Denied(denial) => "denied: {denial}"
+    }
+}
+
+fn reason(status: Int) -> String {
+    match status {
+        200 => "OK"
+        201 => "Created"
+        204 => "No Content"
+        301 => "Moved Permanently"
+        302 => "Found"
+        400 => "Bad Request"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        413 => "Content Too Large"
+        429 => "Too Many Requests"
+        500 => "Internal Server Error"
+        _ => "Status"
+    }
+}
+
+/// A response with `status` and a plain-text body.
+pub fn respond(status: Int, body: String) -> Response {
+    Response(
+        status: status,
+        headers: [Header(name: "content-type", value: "text/plain; charset=utf-8")],
+        body: body.encode_utf8(),
+    )
+}
+
+/// A 200 response with a plain-text body.
+pub fn ok(body: String) -> Response {
+    respond(200, body)
+}
+
+/// A 404 response.
+pub fn not_found() -> Response {
+    respond(404, "not found")
+}
+
+/// `response` with the header set, replacing an earlier one of the same name.
+pub fn with_header(response: Response, name: String, value: String) -> Response {
+    let wanted = name.to_lower()
+    var headers = List<Header>()
+    for held in response.headers {
+        if held.name != wanted {
+            headers.push(held)
+        }
+    }
+    headers.push(Header(name: wanted, value: value))
+    Response(status: response.status, headers: headers, body: response.body)
+}
+
+/// The value of the header, if the message has it; names compare in lower case.
+pub fn header(request: Request, name: String) -> Option<String> {
+    find(request.headers, name)
+}
+
+/// The value of the response header, if it has one.
+pub fn response_header(response: Response, name: String) -> Option<String> {
+    find(response.headers, name)
+}
+
+fn find(headers: List<Header>, name: String) -> Option<String> {
+    let wanted = name.to_lower()
+    for held in headers {
+        if held.name == wanted {
+            return Some(held.value)
+        }
+    }
+    None
+}
+
+/// The path of the request target, without the query.
+pub fn path(request: Request) -> String {
+    let (path, _) = split_target(request.target)
+    path
+}
+
+/// The decoded value of the first query parameter with this name.
+pub fn param(request: Request, name: String) -> Option<String> {
+    let (_, text) = split_target(request.target)
+    if text.len() == 0 {
+        return None
+    }
+    for pair in text.split("&") {
+        let parts = pair.split("=")
+        if decode(parts[0]) == name {
+            if parts.len() > 1 {
+                return Some(decode(parts[1]))
+            }
+            return Some("")
+        }
+    }
+    None
+}
+
+/// The body of the request as text.
+pub fn text(request: Request) -> Result<String, Error> {
+    match request.body.decode_utf8() {
+        Ok(body) => Ok(body)
+        Err(_) => Err(Decode("the body is not UTF-8"))
+    }
+}
+
+fn split_target(target: String) -> (String, String) {
+    let parts = target.split("?")
+    if parts.len() == 1 {
+        return (target, "")
+    }
+    let path = parts[0]
+    (path, target.slice(path.len() + 1..target.len()))
+}
+
+fn hex(byte: Uint8) -> Int {
+    if byte >= 48 && byte <= 57 {
+        return Int(byte) - 48
+    }
+    if byte >= 97 && byte <= 102 {
+        return Int(byte) - 87
+    }
+    if byte >= 65 && byte <= 70 {
+        return Int(byte) - 55
+    }
+    -1
+}
+
+fn decode(piece: String) -> String {
+    let raw = piece.encode_utf8()
+    var out = Bytes()
+    var at = 0
+    while at < raw.len() {
+        let byte = raw[at]
+        if byte == 43 {
+            out.push(32)
+            at += 1
+        } else if byte == 37 && at + 2 < raw.len() && hex(raw[at + 1]) >= 0 && hex(raw[at + 2]) >= 0 {
+            out.push(Uint8(hex(raw[at + 1]) * 16 + hex(raw[at + 2])))
+            at += 3
+        } else {
+            out.push(byte)
+            at += 1
+        }
+    }
+    out.decode_utf8().unwrap_or(piece)
+}
+
+fn from_net(error: net.Error) -> Error {
+    match error {
+        net.Error.TimedOut(_) => Timeout
+        net.Error.Denied(denial) => Denied(denial)
+        net.Error.Invalid(why) => Invalid(why)
+        net.Error.NotFound(why) => Invalid(why)
+        net.Error.Refused(why) => Invalid(why)
+        net.Error.Other(why) => Invalid(why)
+    }
+}
+
+fn head_end(buffer: Bytes) -> Option<Int> {
+    var at = 0
+    while at + 3 < buffer.len() {
+        if buffer[at] == 13 && buffer[at + 1] == 10 && buffer[at + 2] == 13 && buffer[at + 3] == 10 {
+            return Some(at)
+        }
+        at += 1
+    }
+    None
+}
+
+fn write_all(socket: inout net.Socket, data: Bytes) -> Result<(), Error> {
+    var at = 0
+    while at < data.len() {
+        match net.write(&socket, data[at..data.len()]) {
+            Ok(count) => {
+                at += count
+            }
+            Err(error) => {
+                return Err(from_net(error))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads until the head is complete, then until the body the head announces is complete.
+/// A message with no length runs to the end of the stream when `to_end` says so.
+fn read_message(socket: inout net.Socket, to_end: Bool) -> Result<(String, Bytes), Error> {
+    var buffer = Bytes()
+    var end = head_end(buffer)
+    while end.is_none() {
+        if buffer.len() > max_head {
+            return Err(Invalid("the head is larger than {max_head} bytes"))
+        }
+        match net.read(&socket, 4096) {
+            Ok(chunk) => {
+                if chunk.len() == 0 {
+                    return Err(Decode("the stream ended inside the head"))
+                }
+                buffer = buffer.concat(chunk)
+                end = head_end(buffer)
+            }
+            Err(error) => {
+                return Err(from_net(error))
+            }
+        }
+    }
+    let split = end.unwrap()
+    if split > max_head {
+        return Err(Invalid("the head is larger than {max_head} bytes"))
+    }
+    let head = match buffer[0..split].decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err(Decode("the head is not UTF-8"))
+    }
+    var body = buffer[split + 4..buffer.len()]
+    var wanted = -1
+    for line in head.split("\r\n") {
+        let parts = line.split(":")
+        if parts.len() > 1 && parts[0].trim().to_lower() == "content-length" {
+            match parts[1].trim().parse_int() {
+                Ok(length) => {
+                    wanted = length
+                }
+                Err(_) => return Err(Invalid("a content-length that is not a number"))
+            }
+        }
+        if parts.len() > 1 && parts[0].trim().to_lower() == "transfer-encoding" {
+            return Err(Invalid("transfer-encoding is not supported"))
+        }
+    }
+    if wanted > max_body {
+        return Err(Invalid("the body is larger than {max_body} bytes"))
+    }
+    if wanted < 0 && !to_end {
+        wanted = 0
+    }
+    while wanted < 0 || body.len() < wanted {
+        if body.len() > max_body {
+            return Err(Invalid("the body is larger than {max_body} bytes"))
+        }
+        match net.read(&socket, 4096) {
+            Ok(chunk) => {
+                if chunk.len() == 0 {
+                    if wanted < 0 {
+                        break
+                    }
+                    return Err(Decode("the stream ended inside the body"))
+                }
+                body = body.concat(chunk)
+            }
+            Err(error) => {
+                return Err(from_net(error))
+            }
+        }
+    }
+    if wanted >= 0 && body.len() > wanted {
+        body = body[0..wanted]
+    }
+    Ok((head, body))
+}
+
+fn headers_of(lines: List<String>) -> Result<List<Header>, Error> {
+    var headers = List<Header>()
+    var at = 1
+    while at < lines.len() {
+        let parts = lines[at].split(":")
+        if parts.len() < 2 {
+            return Err(Invalid("a header line without a colon"))
+        }
+        var value = parts[1]
+        var more = 2
+        while more < parts.len() {
+            value = "{value}:{parts[more]}"
+            more += 1
+        }
+        headers.push(Header(name: parts[0].trim().to_lower(), value: value.trim()))
+        at += 1
+    }
+    Ok(headers)
+}
+
+fn parse_request(head: String, body: Bytes) -> Result<Request, Error> {
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || !first[2].starts_with("HTTP/1.") {
+        return Err(Invalid("a request line that is not `METHOD target HTTP/1.x`"))
+    }
+    Ok(Request(
+        method: first[0],
+        target: first[1],
+        headers: try headers_of(lines),
+        body: body,
+    ))
+}
+
+fn parse_response(head: String, body: Bytes) -> Result<Response, Error> {
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() < 2 || !first[0].starts_with("HTTP/1.") {
+        return Err(Decode("a status line that is not `HTTP/1.x code reason`"))
+    }
+    let status = match first[1].parse_int() {
+        Ok(code) => code
+        Err(_) => return Err(Decode("a status code that is not a number"))
+    }
+    Ok(Response(status: status, headers: try headers_of(lines), body: body))
+}
+
+fn render(response: Response) -> Bytes {
+    var head = "HTTP/1.1 {response.status} {reason(response.status)}\r\n"
+    for held in response.headers {
+        if held.name != "content-length" && held.name != "connection" {
+            head = "{head}{held.name}: {held.value}\r\n"
+        }
+    }
+    head = "{head}content-length: {response.body.len()}\r\nconnection: close\r\n\r\n"
+    head.encode_utf8().concat(response.body)
+}
+
+fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
+    var socket = connection
+    let response = match read_message(&socket, false) {
+        Ok((head, body)) => match parse_request(head, body) {
+            Ok(request) => {
+                let outcome = supervise { handler(request) }
+                match outcome {
+                    Ok(answered) => answered
+                    Err(_) => respond(500, "the handler failed")
+                }
+            }
+            Err(Invalid(why)) => respond(400, why)
+            Err(_) => respond(400, "bad request")
+        }
+        Err(Invalid(why)) => respond(413, why)
+        Err(_) => respond(400, "bad request")
+    }
+    let _ = write_all(&socket, render(response))
+    let _ = net.shutdown_write(&socket)
+    close(socket)
+}
+
+/// Serves `listener` until accepting fails, which ends the program with the reason: one task
+/// per connection, each answering one request. A handler that panics answers 500 for its
+/// connection and nothing else.
+pub fn serve(listener: net.Listener, handler: fn(Request) -> Response uses ()) uses net.listen {
+    var bound = listener
+    scope {
+        loop {
+            match net.accept(&bound) {
+                Ok(socket) => {
+                    let _ = spawn exchange(socket, handler)
+                }
+                Err(error) => {
+                    panic("http.serve stopped: {message(from_net(error))}")
+                }
+            }
+        }
+    }
+}
+
+fn is_redirect(status: Int) -> Bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+/// The port and path a `Location` names on the endpoint's own host.
+fn follow(endpoint: Endpoint, location: String) -> Result<(Int, String), Error> {
+    if location.starts_with("/") {
+        return Ok((endpoint.port, location))
+    }
+    if location.starts_with("https://") {
+        return Err(Invalid("a redirect to https, and std.http has no TLS"))
+    }
+    if !location.starts_with("http://") {
+        return Err(Invalid("a redirect to {location}, which is not an http URL or a path"))
+    }
+    let rest = location.slice(7..location.len())
+    let parts = rest.split("/")
+    let authority = parts[0]
+    let at = rest.slice(authority.len()..rest.len())
+    let target = if at.len() == 0 { "/" } else { at }
+    let named = authority.split(":")
+    if named[0].to_lower() != net.name(endpoint.host) {
+        return Err(Invalid("a redirect to {named[0]}, which is not {net.name(endpoint.host)}"))
+    }
+    if named.len() == 1 {
+        return Ok((80, target))
+    }
+    match named[1].parse_int() {
+        Ok(port) => Ok((port, target))
+        Err(_) => Err(Invalid("a redirect to a port that is not a number"))
+    }
+}
+
+fn single(
+    endpoint: Endpoint,
+    port: Int,
+    method: String,
+    target: String,
+    body: Bytes,
+) -> Result<Response, Error> uses net.connect {
+    let host = match net.host(endpoint.host, port) {
+        Ok(narrowed) => narrowed
+        Err(error) => return Err(from_net(error))
+    }
+    var socket = match net.connect(host, port) {
+        Ok(opened) => opened
+        Err(error) => return Err(from_net(error))
+    }
+    let authority = if port == 80 { net.name(host) } else { "{net.name(host)}:{port}" }
+    var head = "{method} {target} HTTP/1.1\r\nhost: {authority}\r\nconnection: close\r\n"
+    if body.len() > 0 {
+        head = "{head}content-type: text/plain; charset=utf-8\r\ncontent-length: {body.len()}\r\n"
+    }
+    let received = match write_all(&socket, "{head}\r\n".encode_utf8().concat(body)) {
+        Ok(_) => read_message(&socket, true)
+        Err(error) => Err(error)
+    }
+    close(socket)
+    let (answered, content) = try received
+    parse_response(answered, content)
+}
+
+fn call(
+    endpoint: Endpoint,
+    method: String,
+    first: String,
+    body: Bytes,
+) -> Result<Response, Error> uses net.connect {
+    if endpoint.scheme != "http" {
+        return Err(Invalid("the scheme {endpoint.scheme} needs TLS, and std.http has none"))
+    }
+    var target = first
+    var port = endpoint.port
+    var redirects = 0
+    while redirects <= max_redirects {
+        if !target.starts_with(endpoint.path_prefix) {
+            return Err(Invalid("{target} is outside {endpoint.path_prefix}"))
+        }
+        let response = try single(endpoint, port, method, target, body)
+        if !is_redirect(response.status) {
+            return Ok(response)
+        }
+        redirects += 1
+        match response_header(response, "location") {
+            Some(location) => {
+                let (next, path) = try follow(endpoint, location)
+                port = next
+                target = path
+            }
+            None => {
+                return Err(Decode("a redirect without a location"))
+            }
+        }
+    }
+    Err(Invalid("more than {max_redirects} redirects"))
+}
+
+fn answer(response: Response) -> Result<String, Error> {
+    if response.status == 429 {
+        let seconds = match response_header(response, "retry-after") {
+            Some(text) => text.parse_int().unwrap_or(0)
+            None => 0
+        }
+        return Err(RateLimited(seconds * 1000))
+    }
+    if response.status < 200 || response.status > 299 {
+        return Err(Invalid("the server answered {response.status}"))
+    }
+    match response.body.decode_utf8() {
+        Ok(body) => Ok(body)
+        Err(_) => Err(Decode("the body is not UTF-8"))
+    }
+}
+
+/// GETs `target` from the endpoint and returns the body of a 2xx answer as text.
+pub fn get(endpoint: Endpoint, target: String) -> Result<String, Error> uses net.connect {
+    answer(try call(endpoint, "GET", target, Bytes()))
+}
+
+/// POSTs `body` as text to `target` and returns the body of a 2xx answer as text.
+pub fn post_text(
+    endpoint: Endpoint,
+    target: String,
+    body: String,
+) -> Result<String, Error> uses net.connect {
+    answer(try call(endpoint, "POST", target, body.encode_utf8()))
+}

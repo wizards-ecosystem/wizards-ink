@@ -23,6 +23,7 @@ pub enum WaitKind {
     Read,
     Write,
     Wait,
+    Net(CapOp),
 }
 
 pub fn wait_kind(kind: Builtin) -> Option<WaitKind> {
@@ -32,6 +33,9 @@ pub fn wait_kind(kind: Builtin) -> Option<WaitKind> {
         Builtin::Cap(CapOp::ProcRead) => Some(WaitKind::Read),
         Builtin::Cap(CapOp::ProcWrite) => Some(WaitKind::Write),
         Builtin::Cap(CapOp::ProcWait) => Some(WaitKind::Wait),
+        Builtin::Cap(
+            op @ (CapOp::NetConnect | CapOp::NetAccept | CapOp::NetRead | CapOp::NetWrite),
+        ) => Some(WaitKind::Net(op)),
         _ => None,
     }
 }
@@ -330,6 +334,7 @@ impl dyn Host + '_ {
             WaitKind::Wait => Prepared::Submit(HostOp::Wait {
                 child: int(field(&args[0], 0)) as u64,
             }),
+            WaitKind::Net(op) => self.begin_net(op, args, module, span)?,
         })
     }
 
@@ -397,6 +402,7 @@ impl dyn Host + '_ {
             ),
             (WaitKind::Wait, Ok(Reply::Exit(exit))) => (self.ok_value(status(exit)), None),
             (WaitKind::Wait, Err(error)) => (self.process_error(&error, "wait"), None),
+            (WaitKind::Net(op), result) => self.ended_net(op, args, result),
             (kind, Ok(reply)) => unreachable!("{kind:?} cannot complete with {reply:?}"),
         })
     }

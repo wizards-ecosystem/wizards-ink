@@ -33,9 +33,9 @@ pub(super) fn nominals<M: WorldProducer>(
         fault_kind(meter)?,
         super::capabilities::enforcer(meter)?
     ];
-    let process = super::capabilities::process_enums(meter)?;
-    meter.grow(&mut enums, &mut storage.enums, process.len())?;
-    enums.extend(process);
+    let modules = super::capabilities::module_enums(meter)?;
+    meter.grow(&mut enums, &mut storage.enums, modules.len())?;
+    enums.extend(modules);
     meter.poll()?;
     Ok((structs, enums))
 }

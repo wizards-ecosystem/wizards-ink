@@ -272,6 +272,7 @@ fn check_loaded_with(
         prelude,
         json: standard_position(budget, modules, crate::standard::JSON.name)?,
         crypto: standard_position(budget, modules, crate::standard::CRYPTO.name)?,
+        http: standard_position(budget, modules, crate::standard::HTTP.name)?,
         packages: packages.as_ref(),
     };
     let result = match inference {

@@ -1,6 +1,8 @@
 use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::{CHILD, DELEGATED, EnumInfo, FILE, PIPE, SECRET, StructInfo, World};
+use crate::check::world::{
+    CHILD, DELEGATED, EnumInfo, FILE, LISTENER, PIPE, SECRET, SOCKET, StructInfo, World,
+};
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
@@ -100,7 +102,9 @@ impl Table {
         if info.opaque && info.module != self.from {
             let (file, delegated) = (FILE.0 as usize, DELEGATED.0 as usize);
             if (self.wanted == Trait::Transfer
-                && (index == PIPE.0 as usize || index == CHILD.0 as usize))
+                && [PIPE, CHILD, LISTENER, SOCKET]
+                    .iter()
+                    .any(|resource| index == resource.0 as usize))
                 || (index == SECRET.0 as usize && matches!(self.wanted, Trait::Transfer | Trait::Show))
             {
                 return Formula::new(false, meter);

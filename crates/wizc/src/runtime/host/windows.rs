@@ -43,15 +43,18 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
+use super::net::Net;
 use super::{
     Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
     Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
+use crate::runtime::network::{NetOutcome, NetRequest};
 
 const JOB_KEY: usize = 1 << 62;
 const TOKEN: &str = "windows";
 const ENTRIES: usize = 32;
+const NET_TICK: Duration = Duration::from_millis(5);
 static PIPES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -62,6 +65,7 @@ pub(super) struct Os {
     children: BTreeMap<Handle, Process>,
     inflight: HashMap<usize, Box<Inflight>>,
     waits: Vec<(OpId, Handle)>,
+    net: Net,
 }
 
 struct Process {
@@ -508,6 +512,10 @@ impl Os {
                 self.waits.push((op, *child));
                 Ok(None)
             }
+            HostOp::Connect { .. }
+            | HostOp::Accept { .. }
+            | HostOp::Recv { .. }
+            | HostOp::Send { .. } => self.net.start(op, request),
             HostOp::Sleep { .. } => unreachable!("timers belong to the engine"),
         }
     }
@@ -559,6 +567,7 @@ impl Os {
     }
 
     pub(super) fn abandon(&mut self, op: OpId) {
+        self.net.abandon(op);
         self.waits.retain(|(wait, _)| *wait != op);
         for inflight in self.inflight.values_mut().filter(|i| i.op == Some(op)) {
             inflight.op = None;
@@ -567,25 +576,35 @@ impl Os {
     }
 
     pub(super) fn pending(&self) -> usize {
-        self.waits.len() + self.inflight.values().filter(|i| i.op.is_some()).count()
+        self.waits.len()
+            + self.inflight.values().filter(|i| i.op.is_some()).count()
+            + self.net.pending()
     }
 
     pub(super) fn open_handles(&self) -> usize {
-        self.pipes.len() + self.children.len()
+        self.pipes.len() + self.children.len() + self.net.open_handles()
+    }
+
+    pub(super) fn network(&mut self, request: &NetRequest) -> NetOutcome {
+        self.net.request(request)
     }
 
     pub(super) fn poll(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
         let mut done = Vec::new();
         self.check_waits(&mut done);
-        let wait = if done.is_empty() {
-            timeout
-        } else {
+        self.net.attempt(&mut done);
+        let wait = if !done.is_empty() {
             Some(Duration::ZERO)
+        } else if self.net.pending() > 0 {
+            Some(timeout.map_or(NET_TICK, |wait| wait.min(NET_TICK)))
+        } else {
+            timeout
         };
         let Some(port) = self.port.as_ref().map(raw) else {
             if let Some(wait) = wait {
                 std::thread::sleep(wait);
             }
+            self.net.attempt(&mut done);
             return done;
         };
         // SAFETY: plain data, filled by the call.
@@ -613,6 +632,7 @@ impl Os {
             }
         }
         self.check_waits(&mut done);
+        self.net.attempt(&mut done);
         done
     }
 
@@ -694,6 +714,7 @@ impl Os {
     }
 
     pub(super) fn finish(&mut self) {
+        self.net.finish();
         self.waits.clear();
         for inflight in self.inflight.values_mut() {
             inflight.op = None;

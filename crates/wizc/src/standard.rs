@@ -24,7 +24,13 @@ pub(super) static CRYPTO: StandardSource = StandardSource {
     text: include_str!("standard/crypto.wzi"),
 };
 
-static SOURCES: [&StandardSource; 3] = [&PRELUDE_SOURCE, &JSON, &CRYPTO];
+pub(super) static HTTP: StandardSource = StandardSource {
+    name: "std.http",
+    path: "<std.http>",
+    text: include_str!("standard/http.wzi"),
+};
+
+static SOURCES: [&StandardSource; 4] = [&PRELUDE_SOURCE, &JSON, &CRYPTO, &HTTP];
 
 #[derive(Debug)]
 pub(super) struct StandardSource {

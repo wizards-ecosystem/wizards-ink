@@ -24,6 +24,20 @@ pub fn close(child: process.Child) {
     }
 }
 
+pub fn close(listener: net.Listener) {
+    release(listener)
+    match listener {
+        net.Listener(..) => {}
+    }
+}
+
+pub fn close(socket: net.Socket) {
+    release(socket)
+    match socket {
+        net.Socket(..) => {}
+    }
+}
+
 pub fn close(revoker: Revoker) {
     revoke(revoker)
     match revoker {

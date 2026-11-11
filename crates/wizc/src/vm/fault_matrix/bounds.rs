@@ -4,6 +4,8 @@ use std::mem::size_of;
 use crate::interp::Panic;
 use crate::runtime::files::FsRequest;
 use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
+use crate::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
+use crate::runtime::{NetRequest, ScriptedNetwork};
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
@@ -264,6 +266,7 @@ impl Payload for HostRequest {
             Self::Fs(request) => request.extra(weight),
             Self::Op(op) => op.extra(weight),
             Self::Process(request) => request.extra(weight),
+            Self::Network(request) => request.extra(weight),
         }
     }
 }
@@ -271,8 +274,13 @@ impl Payload for HostRequest {
 impl Payload for crate::runtime::host::HostOp {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
-            Self::Write { bytes, .. } => bytes.extra(weight),
-            Self::Sleep { .. } | Self::Read { .. } | Self::Wait { .. } => Ok(()),
+            Self::Write { bytes, .. } | Self::Send { bytes, .. } => bytes.extra(weight),
+            Self::Connect { host, .. } => host.extra(weight),
+            Self::Sleep { .. }
+            | Self::Read { .. }
+            | Self::Wait { .. }
+            | Self::Accept { .. }
+            | Self::Recv { .. } => Ok(()),
         }
     }
 }
@@ -294,6 +302,38 @@ impl Payload for crate::runtime::host::ProcRequest {
             Self::Liveness { id } | Self::Terminate { id } => id.token.extra(weight),
             Self::Close { .. } | Self::Identity { .. } => Ok(()),
         }
+    }
+}
+
+impl Payload for NetRequest {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::Listen { host, .. } => host.extra(weight),
+            Self::Shutdown { .. } | Self::Close { .. } => Ok(()),
+        }
+    }
+}
+
+impl Payload for ScriptedNetwork {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        weight.elements::<ScriptedName>(self.names.len())?;
+        for entry in &self.names {
+            entry.name.extra(weight)?;
+            weight.elements::<Vec<String>>(entry.answers.len())?;
+            for answer in &entry.answers {
+                answer.extra(weight)?;
+            }
+        }
+        weight.elements::<ScriptedServer>(self.servers.len())?;
+        for server in &self.servers {
+            server.address.extra(weight)?;
+            server.response.extra(weight)?;
+        }
+        weight.elements::<ScriptedClient>(self.clients.len())?;
+        for client in &self.clients {
+            client.request.extra(weight)?;
+        }
+        Ok(())
     }
 }
 
@@ -358,7 +398,8 @@ impl Payload for SimulationWorld {
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
         self.args.extra(weight)?;
-        self.processes.extra(weight)
+        self.processes.extra(weight)?;
+        self.network.extra(weight)
     }
 }
 
@@ -614,8 +655,69 @@ pub(super) fn host_op(op: &HostOp) -> Result<HostOp, AggregateReason> {
             pipe: *pipe,
             bytes: bytes(data)?,
         },
-        HostOp::Sleep { .. } | HostOp::Read { .. } | HostOp::Wait { .. } => op.clone(),
+        HostOp::Send {
+            socket,
+            bytes: data,
+        } => HostOp::Send {
+            socket: *socket,
+            bytes: bytes(data)?,
+        },
+        HostOp::Connect { host, port } => HostOp::Connect {
+            host: text(host)?,
+            port: *port,
+        },
+        HostOp::Sleep { .. }
+        | HostOp::Read { .. }
+        | HostOp::Wait { .. }
+        | HostOp::Accept { .. }
+        | HostOp::Recv { .. } => op.clone(),
     })
+}
+
+pub(super) fn net_request(request: &NetRequest) -> Result<NetRequest, AggregateReason> {
+    Ok(match request {
+        NetRequest::Listen { host, port } => NetRequest::Listen {
+            host: text(host)?,
+            port: *port,
+        },
+        NetRequest::Shutdown { .. } | NetRequest::Close { .. } => request.clone(),
+    })
+}
+
+pub(super) fn network(source: &ScriptedNetwork) -> Result<ScriptedNetwork, AggregateReason> {
+    let mut copy = ScriptedNetwork::default();
+    reserve(&mut copy.names, source.names.len())?;
+    for entry in &source.names {
+        let mut answers = Vec::new();
+        reserve(&mut answers, entry.answers.len())?;
+        for answer in &entry.answers {
+            answers.push(texts(answer)?);
+        }
+        copy.names.push(ScriptedName {
+            name: text(&entry.name)?,
+            answers,
+            delay_ms: entry.delay_ms,
+        });
+    }
+    reserve(&mut copy.servers, source.servers.len())?;
+    for server in &source.servers {
+        copy.servers.push(ScriptedServer {
+            address: text(&server.address)?,
+            response: texts(&server.response)?,
+            port: server.port,
+            refuse: server.refuse,
+            delay_ms: server.delay_ms,
+        });
+    }
+    reserve(&mut copy.clients, source.clients.len())?;
+    for client in &source.clients {
+        copy.clients.push(ScriptedClient {
+            request: texts(&client.request)?,
+            port: client.port,
+            delay_ms: client.delay_ms,
+        });
+    }
+    Ok(copy)
 }
 
 pub(super) fn proc_request(request: &ProcRequest) -> Result<ProcRequest, AggregateReason> {

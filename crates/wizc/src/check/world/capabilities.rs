@@ -18,11 +18,16 @@ pub const PIPE: StructId = StructId(17);
 pub const IDENTITY: StructId = StructId(18);
 pub const SECRETS_SOURCE: StructId = StructId(19);
 pub const SECRET: StructId = StructId(20);
+pub const HOST: StructId = StructId(21);
+pub const LISTENER: StructId = StructId(22);
+pub const SOCKET: StructId = StructId(23);
+pub const BIND: StructId = StructId(24);
 pub const ENFORCER: EnumId = EnumId(6);
 pub const STDIO: EnumId = EnumId(7);
 pub const STATUS: EnumId = EnumId(8);
 pub const LIVENESS: EnumId = EnumId(9);
 pub const PROCESS_ERROR: EnumId = EnumId(10);
+pub const NET_ERROR: EnumId = EnumId(11);
 
 /// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,6 +95,17 @@ pub enum CapOp {
     ProcTerminate,
     PipeRelease,
     ChildRelease,
+    NetHost,
+    NetName,
+    NetConnect,
+    NetListen,
+    NetAccept,
+    NetRead,
+    NetWrite,
+    NetShutdown,
+    NetLocalPort,
+    ListenerRelease,
+    SocketRelease,
 }
 
 impl CapOp {
@@ -130,6 +146,8 @@ impl CapOp {
             Self::SecretToken { .. } | Self::SecretBytes { .. } | Self::SecretInt { .. } => {
                 &["secrets"]
             }
+            Self::NetConnect => &["net.connect"],
+            Self::NetListen | Self::NetAccept => &["net.listen"],
             Self::FileRelease
             | Self::EnvVars
             | Self::EnvOnly
@@ -153,7 +171,15 @@ impl CapOp {
             | Self::ProcTakeStderr
             | Self::ProcIdentity
             | Self::PipeRelease
-            | Self::ChildRelease => &[],
+            | Self::ChildRelease
+            | Self::NetHost
+            | Self::NetName
+            | Self::NetRead
+            | Self::NetWrite
+            | Self::NetShutdown
+            | Self::NetLocalPort
+            | Self::ListenerRelease
+            | Self::SocketRelease => &[],
         }
     }
 
@@ -174,10 +200,13 @@ impl CapOp {
             | Self::SecretExpose
             | Self::SecretExposeBytes
             | Self::ProcRunner
+            | Self::NetName
             | Self::ProcIdentity => BuiltinBehavior::default(),
             Self::FileRelease
             | Self::PipeRelease
             | Self::ChildRelease
+            | Self::ListenerRelease
+            | Self::SocketRelease
             | Self::ProcTakeStdin
             | Self::ProcTakeStdout
             | Self::ProcTakeStderr
@@ -193,7 +222,11 @@ impl CapOp {
             | Self::IoReadLine
             | Self::ProcRead
             | Self::ProcWrite
-            | Self::ProcWait => BuiltinBehavior {
+            | Self::ProcWait
+            | Self::NetConnect
+            | Self::NetAccept
+            | Self::NetRead
+            | Self::NetWrite => BuiltinBehavior {
                 state: true,
                 suspend: true,
                 ..BuiltinBehavior::default()
@@ -222,7 +255,10 @@ impl CapOp {
                 | Self::Revoke
                 | Self::PipeRelease
                 | Self::ChildRelease
+                | Self::ListenerRelease
+                | Self::SocketRelease
                 | Self::ProcIdentity
+                | Self::NetLocalPort
         )
     }
 
@@ -238,6 +274,10 @@ impl CapOp {
                 | Self::ProcTakeStderr
                 | Self::ProcRead
                 | Self::ProcWrite
+                | Self::NetAccept
+                | Self::NetRead
+                | Self::NetWrite
+                | Self::NetShutdown
         )
     }
 
@@ -245,7 +285,14 @@ impl CapOp {
     pub fn parks(self) -> bool {
         matches!(
             self,
-            Self::TimeSleep | Self::ProcRead | Self::ProcWrite | Self::ProcWait
+            Self::TimeSleep
+                | Self::ProcRead
+                | Self::ProcWrite
+                | Self::ProcWait
+                | Self::NetConnect
+                | Self::NetAccept
+                | Self::NetRead
+                | Self::NetWrite
         )
     }
 }

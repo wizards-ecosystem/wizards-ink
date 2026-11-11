@@ -2260,3 +2260,90 @@ fn observations_of_a_run_that_drew_secrets_are_readable_by_their_owner_only() {
             .contains("secretBytes")
     );
 }
+
+#[test]
+fn capabilities_tell_a_client_from_a_server_and_net_rolls_up_both() {
+    let root = project("net-members");
+    let effects = |source: &str| -> Vec<String> {
+        write_main(&root, source);
+        let output = wzi(&root, &["capabilities", "--json"]);
+        assert!(output.status.success(), "{}", combined_output(&output));
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        value["program"]["inferred"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["effect"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let client = "import std.net\n\nfn main(caps: Caps) uses net.connect {\n    let host = net.host(caps, \"127.0.0.1\").unwrap()\n    let _ = net.connect(host, 80)\n}\n";
+    let server = "import std.net\n\nfn main(caps: Caps) uses net.listen {\n    let host = net.host(caps, \"127.0.0.1\").unwrap()\n    let _ = net.listen(caps, net.Bind(host: host, port: 0))\n}\n";
+    let both = "import std.net\n\nfn main(caps: Caps) uses net {\n    let host = net.host(caps, \"127.0.0.1\").unwrap()\n    let _ = net.connect(host, 80)\n    let _ = net.listen(caps, net.Bind(host: host, port: 0))\n}\n";
+    assert_eq!(effects(client), ["net.connect"]);
+    assert_eq!(effects(server), ["net.listen"]);
+    let rolled = effects(both);
+    assert!(rolled.iter().all(|effect| effect.starts_with("net")), "{rolled:?}");
+    write_main(&root, &client.replace("uses net.connect", "uses net.listen"));
+    let refused = wzi(&root, &["check"]);
+    assert!(!refused.status.success());
+    assert!(combined_output(&refused).contains("net.connect"), "{}", combined_output(&refused));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+struct Reaped(std::process::Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn get(port: &str, target: &str) -> String {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+        .unwrap();
+    stream
+        .write_all(format!("GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes())
+        .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
+    use std::io::BufRead as _;
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/http_service.wzi");
+    let source = std::fs::read_to_string(example).unwrap();
+    assert!(source.contains("port: 8080"));
+    let root = project("http-service");
+    let file = root.join("src/service.wzi");
+    std::fs::write(&file, source.replace("port: 8080", "port: 0")).unwrap();
+    let mut service = Reaped(
+        Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .current_dir(&root)
+            .args(["run", "src/service.wzi", "--allow", "io", "--allow", "net.listen:127.0.0.1:0"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = service.0.stdout.take().unwrap();
+    let (sender, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    let line = heard.recv_timeout(std::time::Duration::from_secs(120)).expect("the service says where it listens");
+    let port = line.trim().strip_prefix("listening on :").expect(&line).to_string();
+    let greet = get(&port, "/greet?name=Ada");
+    assert!(greet.starts_with("HTTP/1.1 200 OK\r\n"), "{greet}");
+    assert!(greet.ends_with(r#"{"name":"Ada","message":"Hello, Ada!"}"#), "{greet}");
+    let health = get(&port, "/health");
+    assert!(health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("\r\n\r\nup"), "{health}");
+    assert!(get(&port, "/elsewhere").starts_with("HTTP/1.1 404 Not Found\r\n"));
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}

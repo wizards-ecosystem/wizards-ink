@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use super::{Completion, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned};
 use crate::runtime::files::Handle;
+use crate::runtime::network::{NetOutcome, NetRequest};
 
 #[derive(Default)]
 pub(super) struct Os;
@@ -10,7 +11,7 @@ pub(super) struct Os;
 fn unsupported() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "this host has no processes or pipes",
+        "this host has no processes, pipes or sockets",
     )
 }
 
@@ -22,6 +23,10 @@ impl Os {
     pub(super) fn close(&mut self, _: Handle) {}
 
     pub(super) fn start(&mut self, _: OpId, _: &HostOp) -> io::Result<Option<Reply>> {
+        Err(unsupported())
+    }
+
+    pub(super) fn network(&mut self, _: &NetRequest) -> NetOutcome {
         Err(unsupported())
     }
 

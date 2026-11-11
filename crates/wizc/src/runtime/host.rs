@@ -3,7 +3,10 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use super::files::Handle;
+use super::network::{NetOutcome, NetRequest};
 
+#[cfg(not(target_family = "wasm"))]
+mod net;
 #[cfg(all(unix, not(target_family = "wasm")))]
 mod unix;
 #[cfg(target_family = "wasm")]
@@ -34,6 +37,10 @@ pub enum HostOp {
     Read { pipe: Handle, max: u64 },
     Write { pipe: Handle, bytes: Vec<u8> },
     Wait { child: Handle },
+    Connect { host: String, port: u16 },
+    Accept { listener: Handle },
+    Recv { socket: Handle, max: u64 },
+    Send { socket: Handle, bytes: Vec<u8> },
 }
 
 impl HostOp {
@@ -43,6 +50,10 @@ impl HostOp {
             Self::Read { pipe, max } => format!("process.read:#{pipe}:{max}"),
             Self::Write { pipe, bytes } => format!("process.write:#{pipe}:{} bytes", bytes.len()),
             Self::Wait { child } => format!("process.wait:#{child}"),
+            Self::Connect { host, port } => format!("net.connect:{host}:{port}"),
+            Self::Accept { listener } => format!("net.accept:#{listener}"),
+            Self::Recv { socket, max } => format!("net.read:#{socket}:{max}"),
+            Self::Send { socket, bytes } => format!("net.write:#{socket}:{} bytes", bytes.len()),
         }
     }
 }
@@ -59,6 +70,7 @@ pub enum Reply {
     Bytes(Vec<u8>),
     Count(u64),
     Exit(ExitStatus),
+    Socket { handle: Handle, peer: String },
 }
 
 #[derive(Debug)]
@@ -75,6 +87,7 @@ impl Completion {
             Ok(Reply::Count(count)) => format!("Ok({count})"),
             Ok(Reply::Exit(ExitStatus::Exited(code))) => format!("Ok(Exited({code}))"),
             Ok(Reply::Exit(ExitStatus::Signaled(signal))) => format!("Ok(Signaled({signal}))"),
+            Ok(Reply::Socket { handle, peer }) => format!("Ok(socket #{handle} with {peer})"),
             Err(error) => format!("Err({:?})", error.kind()),
         };
         format!("host.complete:#{}=>{outcome}", self.op.0)
@@ -254,6 +267,10 @@ impl HostIo {
                 Ok(ProcReply::Done)
             }
         }
+    }
+
+    pub fn network(&mut self, request: &NetRequest) -> NetOutcome {
+        self.os.network(request)
     }
 
     pub fn outstanding(&self) -> usize {

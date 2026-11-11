@@ -65,8 +65,11 @@ fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
         | HostRequest::ListDirectory { path } => path.len(),
         HostRequest::WriteText { path, text } => path.len() + text.len(),
         HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
-        HostRequest::Fs(_) | HostRequest::Op(_) | HostRequest::Process(_) => {
-            unreachable!("these programs make no capability or process requests")
+        HostRequest::Fs(_)
+        | HostRequest::Op(_)
+        | HostRequest::Process(_)
+        | HostRequest::Network(_) => {
+            unreachable!("these programs make no capability, process or network requests")
         }
     }
 }
@@ -267,6 +270,7 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
         env,
         args,
         processes,
+        network: _,
         now_ms: _,
     } = world;
     size_of::<MatrixReport>()

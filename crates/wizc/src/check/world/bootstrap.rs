@@ -51,8 +51,9 @@ use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 use super::{
-    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, IDENTITY, LIVENESS, METADATA, PIPE,
-    PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOURCE, STATUS, STDIO, VARS,
+    BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS,
+    METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
+    STDIO, VARS,
 };
 
 const RANGE: StructId = StructId(0);
@@ -372,6 +373,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_module: None,
         json_module: None,
         crypto_module: None,
+        http_module: None,
         packages: None,
         range: RANGE,
         caps: CAPS,
@@ -622,6 +624,29 @@ fn modules<M: Producer>(
                 B::Cap(C::SecretExposeBytes),
             ],
             &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "net",
+            &[
+                B::Cap(C::NetHost),
+                B::Cap(C::NetName),
+                B::Cap(C::NetConnect),
+                B::Cap(C::NetListen),
+                B::Cap(C::NetAccept),
+                B::Cap(C::NetLocalPort),
+                B::Cap(C::NetRead),
+                B::Cap(C::NetWrite),
+                B::Cap(C::NetShutdown),
+            ],
+            &[
+                ("Host", TypeDef::Struct(HOST)),
+                ("Listener", TypeDef::Struct(LISTENER)),
+                ("Socket", TypeDef::Struct(SOCKET)),
+                ("Bind", TypeDef::Struct(BIND)),
+                ("Error", TypeDef::Enum(NET_ERROR)),
+            ],
         )?
     ])
 }

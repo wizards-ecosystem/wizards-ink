@@ -25,9 +25,9 @@ pub use builtins::{
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
 pub use capabilities::{
-    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, IDENTITY,
-    LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOURCE,
-    STATUS, STDIO, VARS,
+    BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, HOST,
+    IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR, REVOKER, RUNNER,
+    SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
@@ -104,6 +104,8 @@ pub struct World {
     pub json_module: Option<ModuleId>,
     /// `std.crypto`, when the program imports it.
     pub crypto_module: Option<ModuleId>,
+    /// `std.http`, when the program imports it.
+    pub http_module: Option<ModuleId>,
     /// The packages the program's modules belong to; `None` for modules that carry no package graph.
     pub packages: Option<std::sync::Arc<crate::package::Packages>>,
     pub range: StructId,
@@ -517,11 +519,12 @@ impl World {
         self.prelude_module == Some(module)
     }
 
-    /// Whether the compiler supplied `module` from its standard sources: the prelude, `std.json` or `std.crypto`.
+    /// Whether the compiler supplied `module` from its standard sources: the prelude, `std.json`, `std.crypto` or `std.http`.
     pub fn is_standard_module(&self, module: ModuleId) -> bool {
         self.is_prelude(module)
             || self.json_module == Some(module)
             || self.crypto_module == Some(module)
+            || self.http_module == Some(module)
     }
 
     fn prepare_unsettle_trait_tables_with<M: Producer>(
@@ -565,6 +568,7 @@ impl fmt::Debug for World {
             .field("prelude_module", &self.prelude_module)
             .field("json_module", &self.json_module)
             .field("crypto_module", &self.crypto_module)
+            .field("http_module", &self.http_module)
             .field("range", &self.range)
             .field("caps", &self.caps)
             .field("utf8_error", &self.utf8_error)

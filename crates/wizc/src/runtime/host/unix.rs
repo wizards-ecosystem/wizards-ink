@@ -11,11 +11,13 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use rustix::time::Timespec;
 
+use super::net::Net;
 use super::{
     Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
     Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
+use crate::runtime::network::{NetOutcome, NetRequest};
 
 const TICK: Duration = Duration::from_millis(5);
 
@@ -25,6 +27,7 @@ pub(super) struct Os {
     pipes: BTreeMap<Handle, OwnedFd>,
     children: BTreeMap<Handle, Process>,
     pending: Vec<Pending>,
+    net: Net,
 }
 
 struct Process {
@@ -195,6 +198,10 @@ impl Os {
                 self.children.get(child).ok_or_else(|| gone(*child))?;
                 Pending::Wait { op, child: *child }
             }
+            HostOp::Connect { .. }
+            | HostOp::Accept { .. }
+            | HostOp::Recv { .. }
+            | HostOp::Send { .. } => return self.net.start(op, request),
             HostOp::Sleep { .. } => unreachable!("timers belong to the engine"),
         };
         self.pending.push(pending);
@@ -203,26 +210,33 @@ impl Os {
 
     pub(super) fn abandon(&mut self, op: OpId) {
         self.pending.retain(|pending| pending.op() != op);
+        self.net.abandon(op);
     }
 
     pub(super) fn pending(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.net.pending()
     }
 
     pub(super) fn open_handles(&self) -> usize {
-        self.pipes.len() + self.children.len()
+        self.pipes.len() + self.children.len() + self.net.open_handles()
+    }
+
+    pub(super) fn network(&mut self, request: &NetRequest) -> NetOutcome {
+        self.net.request(request)
     }
 
     pub(super) fn poll(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
         let mut done = Vec::new();
         self.attempt(&mut done);
-        if !done.is_empty() || (self.pending.is_empty() && timeout.is_none()) {
+        self.net.attempt(&mut done);
+        if !done.is_empty() || (self.pending() == 0 && timeout.is_none()) {
             return done;
         }
-        let ticking = self.pending.iter().any(|pending| match pending {
-            Pending::Wait { child, .. } => self.children[child].exit_fd.is_none(),
-            _ => false,
-        });
+        let ticking = self.net.ticking()
+            || self.pending.iter().any(|pending| match pending {
+                Pending::Wait { child, .. } => self.children[child].exit_fd.is_none(),
+                _ => false,
+            });
         let timeout = match (timeout, ticking) {
             (Some(wait), true) => Some(wait.min(TICK)),
             (None, true) => Some(TICK),
@@ -248,9 +262,11 @@ impl Os {
                 }
             }
         }
+        self.net.watch(&mut watched);
         let _ = poll(&mut watched, limit.as_ref());
         drop(watched);
         self.attempt(&mut done);
+        self.net.attempt(&mut done);
         done
     }
 
@@ -331,6 +347,7 @@ impl Os {
 
     pub(super) fn finish(&mut self) {
         self.pending.clear();
+        self.net.finish();
         self.pipes.clear();
         for (_, process) in std::mem::take(&mut self.children) {
             reap(process.child, process.pid);

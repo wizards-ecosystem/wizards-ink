@@ -253,6 +253,15 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
         "fs" | "fs.read" | "fs.write" => Ok(()),
         "process" if target.contains(' ') => Err(refuse("an executable cannot contain NUL")),
         "process" => Ok(()),
+        "net" | "net.connect" | "net.listen" => match net_target(target) {
+            None => Err(refuse(
+                "`net` takes a host, `host:port` or `[address]:port`",
+            )),
+            Some((_, None)) if effect == "net.listen" => {
+                Err(refuse("`net.listen` takes a host and a port"))
+            }
+            Some(_) => Ok(()),
+        },
         "env" => {
             for name in target.split(',') {
                 let mut chars = name.chars();
@@ -267,6 +276,28 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
         }
         _ => Err(refuse("this effect has no target form yet")),
     }
+}
+
+/// The host and optional port a `net` grant names: `host`, `host:port`, `address` or `[address]:port`.
+pub fn net_target(target: &str) -> Option<(String, Option<u16>)> {
+    use crate::runtime::network::{canonical_host, literal, valid_host};
+    if let Some(bracketed) = target.strip_prefix('[') {
+        let (host, rest) = bracketed.split_once(']')?;
+        let port = match rest {
+            "" => None,
+            rest => Some(rest.strip_prefix(':')?.parse().ok()?),
+        };
+        literal(host)?;
+        return Some((canonical_host(host), port));
+    }
+    if literal(target).is_some() {
+        return Some((canonical_host(target), None));
+    }
+    let (host, port) = match target.split_once(':') {
+        Some((host, port)) => (host, Some(port.parse().ok()?)),
+        None => (target, None),
+    };
+    valid_host(host).then(|| (canonical_host(host), port))
 }
 
 #[derive(Debug)]

@@ -6,14 +6,15 @@ use crate::numeric::{Family, IntOp, Target};
 
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
 pub const STD_EFFECTS: &[&str] = &[
-    "env", "fs.read", "fs.write", "io", "proc", "process", "random", "secrets", "time",
+    "env", "fs.read", "fs.write", "io", "net.connect", "net.listen", "proc", "process", "random",
+    "secrets", "time",
 ];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 9;
+pub const STD_MODULES: usize = 11;
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 11;
+pub const PRELUDE_ENUMS: usize = 12;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",
@@ -470,6 +471,9 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
             CapOp::FileRelease
                 | CapOp::PipeRelease
                 | CapOp::ChildRelease
+                | CapOp::ListenerRelease
+                | CapOp::SocketRelease
+                | CapOp::NetLocalPort
                 | CapOp::ProcTakeStdin
                 | CapOp::ProcTakeStdout
                 | CapOp::ProcTakeStderr
@@ -657,6 +661,8 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
                 | CapOp::FileRelease
                 | CapOp::PipeRelease
                 | CapOp::ChildRelease
+                | CapOp::ListenerRelease
+                | CapOp::SocketRelease
                 | CapOp::TestRoot
         );
     }
