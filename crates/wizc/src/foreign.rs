@@ -3,3 +3,5 @@
 pub mod contract;
 pub mod dirty;
 pub mod evidence;
+#[cfg(any(windows, all(unix, not(target_family = "wasm"))))]
+pub mod native;

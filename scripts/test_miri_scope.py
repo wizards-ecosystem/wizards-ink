@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import miri_scope
 from miri_scope import (
     ITEM,
+    HOST_LOADER,
     JIT_ONLY,
     MISSING,
     REACHED,
@@ -77,6 +78,13 @@ fn ignored_then_panics() {}
 
 #[test]
 fn runs_everywhere() {}
+"""
+
+HOST = """\
+fn open(path: *const u8) -> *mut u8 {
+    // SAFETY: host-loader: the path is NUL-terminated.
+    unsafe { dlopen(path) }
+}
 """
 
 JIT = """\
@@ -222,7 +230,7 @@ class FilterTests(unittest.TestCase):
                 jit = [
                     lines[site.first - 1].strip()
                     for site in unsafe_sites(source)
-                    if site.kind == "block" and miri_scope.jit_only(lines, site)
+                    if site.kind == "block" and (miri_scope.exempt_mark(lines, site) == JIT_ONLY)
                 ]
                 self.assertEqual(jit, expected)
 
@@ -261,7 +269,7 @@ class ContinuationTests(unittest.TestCase):
             source = (miri_scope.ROOT / relative).read_text(encoding="utf-8")
             lines = source.splitlines()
             records[str(miri_scope.ROOT / relative)] = {
-                site.first: 0 if miri_scope.jit_only(lines, site) else 1
+                site.first: 0 if (miri_scope.exempt_mark(lines, site) == JIT_ONLY) else 1
                 for site in unsafe_sites(source)
                 if site.kind == "block"
             }
@@ -284,7 +292,7 @@ class ContinuationTests(unittest.TestCase):
         for site in sites:
             name, exempt = self.identities[site.first]
             with self.subTest(site=name):
-                self.assertEqual(miri_scope.jit_only(lines, site), exempt)
+                self.assertEqual((miri_scope.exempt_mark(lines, site) == JIT_ONLY), exempt)
 
     def test_positive_host_reach_lists_both_unreached_compiled_entry_exemptions(self):
         rows = self.rows(self.counts())
@@ -443,6 +451,21 @@ class CheckTests(unittest.TestCase):
             self.assertIn("JIT-only blocks, listed and not required: 1", text)
             self.assertIn("jit-only: src/jit.rs:4-4 (JIT-only, unreached)", text)
             self.assertNotIn("unreached: src/jit.rs:4", text)
+
+    def test_a_host_loader_block_is_listed_under_its_own_heading_and_not_required(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src" / "load.rs").write_text(HOST, encoding="utf-8")
+            report = root / "scope.lcov"
+            report.write_text(lcov({str(root / "src" / "load.rs"): {3: 0}}), encoding="utf-8")
+            rows = check(report, root, ("src/load.rs",))
+            self.assertEqual([row.status for row in rows], [f"{HOST_LOADER}, unreached"])
+            self.assertTrue(holds(rows))
+            text = render(rows)
+            self.assertIn("host-loader blocks, listed and not required: 1", text)
+            self.assertIn("host-loader: src/load.rs:3-3 (host-loader, unreached)", text)
+            self.assertNotIn("JIT-only blocks", text)
 
     def test_a_comment_that_only_mentions_jit_only_does_not_exempt_its_block(self):
         with TemporaryDirectory() as directory:
