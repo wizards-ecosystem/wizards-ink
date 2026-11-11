@@ -7,7 +7,9 @@ regenerated and reviewed.
 
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |
+| `prelude` | `%release` | `fn %release(read Child) -> ()` | primitive | none | state |
 | `prelude` | `%release` | `fn %release(read File) -> ()` | primitive | none | state |
+| `prelude` | `%release` | `fn %release(read Pipe) -> ()` | primitive | none | state |
 | `prelude` | `%revoke` | `fn %revoke(read Revoker) -> ()` | primitive | none | state |
 | `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
@@ -383,7 +385,9 @@ regenerated and reviewed.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint16) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint32) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none |
+| `prelude` | `close` | `fn close(Child) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close(File) -> ()` | Wizzy | none | state |
+| `prelude` | `close` | `fn close(Pipe) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
@@ -409,6 +413,7 @@ regenerated and reviewed.
 | `prelude` | `delegate` | `fn delegate(Clock) -> Delegated<Clock>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Console) -> Delegated<Console>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Dir) -> Delegated<Dir>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Runner) -> Delegated<Runner>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Vars) -> Delegated<Vars>` | primitive | none | none |
 | `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
@@ -498,6 +503,7 @@ regenerated and reviewed.
 | `prelude` | `receive` | `fn receive(Delegated<Clock>) -> Clock` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Console>) -> Console` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Dir>) -> Dir` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Runner>) -> Runner` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Vars>) -> Vars` | primitive | none | none |
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
@@ -747,6 +753,17 @@ regenerated and reviewed.
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint32, Uint32) -> Uint32` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint8, Uint8) -> Uint8` | primitive | none | none |
+| `std.process` | `identity` | `fn identity(read Child) -> Identity` | primitive | none | none |
+| `std.process` | `liveness` | `fn liveness(Runner, Identity) -> Liveness` | primitive | process | state, nonportable |
+| `std.process` | `read` | `fn read(inout Pipe, Int) -> Result<Bytes, Error>` | primitive | process | state, suspend |
+| `std.process` | `runner` | `fn runner(Caps) -> Runner` | primitive | none | none |
+| `std.process` | `spawn` | `fn spawn(Runner, Command) -> Result<Child, Error>` | primitive | process | state, nonportable |
+| `std.process` | `take_stderr` | `fn take_stderr(inout Child) -> Option<Pipe>` | primitive | none | state |
+| `std.process` | `take_stdin` | `fn take_stdin(inout Child) -> Option<Pipe>` | primitive | none | state |
+| `std.process` | `take_stdout` | `fn take_stdout(inout Child) -> Option<Pipe>` | primitive | none | state |
+| `std.process` | `terminate` | `fn terminate(Runner, Identity) -> Result<(), Error>` | primitive | process | state, nonportable |
+| `std.process` | `wait` | `fn wait(Child) -> Result<Status, Error>` | primitive | process | state, suspend |
+| `std.process` | `write` | `fn write(inout Pipe, Bytes) -> Result<Int, Error>` | primitive | process | state, suspend |
 | `std.random` | `Source` | `pub opaque type Source` | type | none | none |
 | `std.random` | `float` | `fn float() -> Float` | primitive | random | state, nondeterministic |
 | `std.random` | `float` | `fn float(Source) -> Float` | primitive | random | state, nondeterministic |

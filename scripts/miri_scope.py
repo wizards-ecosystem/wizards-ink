@@ -10,7 +10,9 @@ that select that set, one per line, so the workflow's coverage run, its Miri run
 local run all read the same list. Every test the crate marks
 `cfg_attr(miri, ignore)` is skipped by name in that list, so the native coverage run
 measures exactly the tests Miri executes rather than crediting a child process Miri
-never spawns or code Cranelift compiled, which Miri cannot run.
+never spawns or code Cranelift compiled, which Miri cannot run. The process host
+(`runtime/host/unix.rs`, `runtime/host/windows.rs`) holds unsafe calls into the operating
+system that Miri cannot execute, so it stays outside the gated files and its tests run natively.
 
 `--check <lcov>` reads a native `cargo llvm-cov --lcov` report of the same set and fails
 when an `unsafe` block in a file under the gate is reached by no test in the set. A

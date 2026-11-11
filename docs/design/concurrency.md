@@ -208,6 +208,30 @@ for the task, and the runtime tests check each park observed on the bytecode VM 
 the native tier against the summary of the function that contains it, on a run that
 succeeds and on one that panics. The tree walker refuses tasks, so it observes no park.
 
+## Host waits
+
+A call that waits on the host (a timer, a read or write on a child's pipe, a wait for a child
+to end) parks its task with `WaitReason::Host(op)`. The driver contract has three calls for it:
+`submit(op) -> OpId`, `complete(block) -> [Completion]` and `abandon(op)`. The scheduler drains
+`complete(false)` once per turn while a task is ready, and calls `complete(true)` when none is
+ready and a host operation is outstanding; with no host operation outstanding, no ready task is
+still a deadlock. A read returns at most `max` bytes and an empty read is end of file; a write
+returns the count the host accepted.
+
+**Abandon rule.** A cancelled or retiring task's outstanding operation is abandoned: the task
+leaves its wait, `abandon` tells the driver, and structural cleanup closes the pipe. The driver
+owns the buffer until then and drops the completion if it arrives, so no guest memory is ever in
+flight.
+
+Production drives completions with `poll(2)` on Unix (`runtime/host/unix.rs`) and a completion
+port over overlapped named pipes on Windows (`runtime/host/windows.rs`); timers are the same
+contract, so `sleep_ms` parks the task. The simulation driver completes scripted operations
+from `SimulationWorld.processes` in virtual time, records each submit and completion as a trace
+event, and replays them; a `ScriptedFault` can shorten, fail or delay a completion. The tree
+walker has no scheduler and runs a wait to completion on the spot. Closing a child terminates its
+process group (`PR_SET_PDEATHSIG` on Linux) or kill-on-close job object (Windows), escalates to a
+kill after 500 ms where the platform has the distinction, and reaps descendants.
+
 ## Schedule independence is an M6 decision
 
 The language promises no result under a different schedule. The FIFO scheduler repeats a run

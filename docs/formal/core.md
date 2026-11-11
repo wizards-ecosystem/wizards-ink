@@ -632,9 +632,23 @@ fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
 fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker)
-now | sleep(milliseconds) | entropy | exit(code)
+now | entropy | exit(code)
+submit(op) | complete(block) | abandon(op)
+process-spawn(spec) | process-close(handle) | process-identity(child)
+process-liveness(id) | process-terminate(id)
+op ::= sleep(milliseconds) | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
 choose(runnable-task-ids, event)
 ```
+
+`submit(op)` answers a fresh operation id and `complete(block)` answers the completions of
+submitted, unabandoned operations, each exactly once; with `block`, it answers at least one
+when an operation is outstanding. The scheduler calls `complete(false)` once per scheduling turn
+while `ready` is nonempty and `complete(true)` when `ready` is empty and an operation is
+outstanding, and a task whose operation completes is appended to `ready` (`WaitReason::Host`);
+with `ready` empty and none outstanding, the stuck-machine rules of section 6 apply. A task that
+retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
+operation is dropped. Simulation scripts completions per operation id from its world, records
+`submit` and each completion as trace events, and a scripted fault may shorten, fail or delay one.
 
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
@@ -673,7 +687,12 @@ does not serve is refused by name, never answered with a default.
   `Other` error;
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
-- sleep rejects negative values and advances simulated time by the nonnegative duration;
+- sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
+  completion's due time;
+- `pipe-read(pipe, max)` completes with at most `max` octets and the empty sequence at end of
+  file; `pipe-write(pipe, octets)` completes with the count accepted, which may be fewer than
+  given; `child-wait(child)` completes with `Exited(code)` or `Signaled(signal)`; a failed
+  process call maps to `NotFound`, `PermissionDenied` or `Other("{what}: {host-message}")`;
 - random integer maps one entropy word into the checked inclusive bounds with
   `low + entropy mod (high - low + 1)`;
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
@@ -681,7 +700,7 @@ does not serve is refused by name, never answered with a default.
   `terminate(n)`; another integer panics without requesting exit.
 
 `[P-CAP]` A capability is a value of a sealed nominal that only its minting function
-builds: `Caps`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
+builds: `Caps`, `process.Runner`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
 `io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
 number, the rights `{read, write}` it was narrowed to, and the revoker identities between
 it and the root; handle and revoker numbers come from per-run counters, so replay is
@@ -1279,7 +1298,7 @@ propositions.
 ## 9. Deliberate boundary
 
 - Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
-  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` and `process` have no
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` has no
   rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
