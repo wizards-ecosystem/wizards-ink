@@ -77,7 +77,7 @@ fn locked(world: &World) {
 
 fn set_plugin(world: &World, body: &str) {
     let main = format!(
-        "import std.fs\n\nfn write_records(work: fs.Dir) uses fs.write {{\n    let _ = work.mkdir_all(\"src/generated\")\n    let _ = work.write_text(\"{OUTPUT}\", \"pub struct Line {{}}\\n\")\n}}\n\npub fn main(caps: Caps) -> Result<(), String> uses fs {{\n    let work = fs.read_write(caps, \".\").unwrap()\n{body}\n}}\n"
+        "import std.fs\n\nfn write_records(work: fs.Dir) uses fs.write {{\n    let _ = work.mkdir_all(\"src/generated\")\n    let _ = work.write_text(\"{OUTPUT}\", \"generated\\n\")\n}}\n\npub fn main(caps: Caps) -> Result<(), String> uses fs {{\n    let work = fs.read_write(caps, \".\").unwrap()\n{body}\n}}\n"
     );
     std::fs::write(world.parent.join("wizzy_schema/src/main.wzi"), main).expect("plugin");
 }
