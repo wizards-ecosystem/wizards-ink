@@ -2,7 +2,8 @@
 # Prelude and primitive inventory
 
 This snapshot is derived from the compiler tables and checked-in prelude. No test
-compares it, so it is regenerated and reviewed when the surface changes.
+compares it. Regenerate it with `cargo run -p wizc --example prelude_inventory >
+docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |

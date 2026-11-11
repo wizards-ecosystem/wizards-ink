@@ -202,8 +202,9 @@ holds, and a reply that merges several programs' answers is bounded by `answer_b
 
 The authoritative [prelude and primitive inventory](prelude-inventory.md) is generated
 from the compiler's builtin tables, checked-in Wizzy prelude, standard modules, effect
-origins, and behavior facets. It includes every overload and type, not a
-hand-maintained subset.
+origins, and behavior facets. Regenerate it with
+`cargo run -p wizc --example prelude_inventory > docs/spec/prelude-inventory.md`.
+It includes every overload and type, not a hand-maintained subset.
 
 `map`, `filter`, `slice`, and `sort_by_key` are ordinary Wizzy functions in the prelude;
 callbacks therefore run on the guest stack and may suspend. Bootstrap operations include

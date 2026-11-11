@@ -150,4 +150,4 @@ there were commercial leverage to protect.
 - Governance moves to a foundation at 1.0 per [GOVERNANCE.md](../../GOVERNANCE.md), which is
   when mark ownership transfers and this record is superseded rather than amended.
 
-**Amended 2026-11-10.** The owner withdrew decision 5: while Wizzy is unreleased the dependency licence set is not a gated contract, so `deny.toml` declares no licence allow-list and CI runs no licence check.
+**Amended 2026-11-10.** The owner withdrew decision 5: while Wizzy is unreleased the dependency licence set is not a gated contract, so no `deny.toml` exists and CI runs no licence check.
