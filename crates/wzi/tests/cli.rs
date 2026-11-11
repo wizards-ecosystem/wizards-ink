@@ -2309,74 +2309,93 @@ impl Drop for Reaped {
     }
 }
 
-fn get(port: &str, target: &str) -> String {
+fn get(port: &str, target: &str, headers: &str) -> String {
     use std::io::{Read as _, Write as _};
     let mut stream =
         std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(60)))
         .unwrap();
-    stream
-        .write_all(format!("GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes())
-        .unwrap();
+    let request = format!("GET {target} HTTP/1.1\r\nhost: x\r\n{headers}\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     answer
 }
 
 #[test]
-fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
+fn the_preview_service_serves_and_verifies_its_session_token_in_both_modes() {
     use std::io::BufRead as _;
     let example =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/http_service.wzi");
     let source = std::fs::read_to_string(example).unwrap();
     assert!(source.contains("port: 8080"));
-    let root = project("http-service");
-    let file = root.join("src/service.wzi");
-    std::fs::write(&file, source.replace("port: 8080", "port: 0")).unwrap();
-    let mut service = Reaped(
-        Command::new(env!("CARGO_BIN_EXE_wzi"))
-            .current_dir(&root)
-            .args([
-                "run",
-                "src/service.wzi",
-                "--allow",
-                "io",
-                "--allow",
-                "net.listen:127.0.0.1:0",
-            ])
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
-    let stdout = service.0.stdout.take().unwrap();
-    let (sender, heard) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
-        let _ = sender.send(line);
-    });
-    let line = heard
-        .recv_timeout(std::time::Duration::from_secs(120))
-        .expect("the service says where it listens");
-    let port = line
-        .trim()
-        .strip_prefix("listening on :")
-        .expect(&line)
-        .to_string();
-    let greet = get(&port, "/greet?name=Ada");
-    assert!(greet.starts_with("HTTP/1.1 200 OK\r\n"), "{greet}");
-    assert!(
-        greet.ends_with(r#"{"name":"Ada","message":"Hello, Ada!"}"#),
-        "{greet}"
-    );
-    let health = get(&port, "/health");
-    assert!(
-        health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("\r\n\r\nup"),
-        "{health}"
-    );
-    assert!(get(&port, "/elsewhere").starts_with("HTTP/1.1 404 Not Found\r\n"));
-    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+    let restricted = [
+        "--allow",
+        "io",
+        "--allow",
+        "secrets",
+        "--allow",
+        "net.listen:127.0.0.1:0",
+    ];
+    let modes: [(&str, &[&str]); 2] = [("open", &[]), ("restricted", &restricted)];
+    for (mode, flags) in modes {
+        let root = project(&format!("http-service-{mode}"));
+        let file = root.join("src/service.wzi");
+        std::fs::write(&file, source.replace("port: 8080", "port: 0")).unwrap();
+        let mut service = Reaped(
+            Command::new(env!("CARGO_BIN_EXE_wzi"))
+                .current_dir(&root)
+                .args(["run", "src/service.wzi"])
+                .args(flags)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = service.0.stdout.take().unwrap();
+        let (sender, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut lines = std::io::BufReader::new(stdout).lines();
+            let announced: Vec<String> = lines.by_ref().take(2).map(Result::unwrap).collect();
+            let _ = sender.send(announced);
+            for _ in lines {}
+        });
+        let announced = heard
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the service says where it listens");
+        let port = announced[0]
+            .strip_prefix("listening on :")
+            .expect(&announced[0]);
+        let token = announced[1]
+            .strip_prefix("preview token ")
+            .expect(&announced[1]);
+        assert_eq!(token.len(), 43, "{mode}");
+        let greet = get(port, "/greet?name=Ada", "");
+        assert!(greet.starts_with("HTTP/1.1 200 OK\r\n"), "{mode}: {greet}");
+        assert!(
+            greet.ends_with(r#"{"name":"Ada","message":"Hello, Ada!"}"#),
+            "{mode}: {greet}"
+        );
+        let health = get(port, "/health", "");
+        assert!(
+            health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("\r\n\r\nup"),
+            "{mode}: {health}"
+        );
+        assert!(get(port, "/elsewhere", "").starts_with("HTTP/1.1 404 Not Found\r\n"));
+        let anonymous = get(port, "/preview", "");
+        assert!(
+            anonymous.starts_with("HTTP/1.1 401 "),
+            "{mode}: {anonymous}"
+        );
+        let guess = get(port, "/preview", "x-preview-token: not-the-token\r\n");
+        assert!(guess.starts_with("HTTP/1.1 401 "), "{mode}: {guess}");
+        let shown = get(port, "/preview", &format!("x-preview-token: {token}\r\n"));
+        assert!(
+            shown.starts_with("HTTP/1.1 200 OK\r\n") && shown.ends_with("preview preview"),
+            "{mode}: {shown}"
+        );
+        let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+    }
 }
 
 const CAPABILITIES: &str = include_str!("../../../examples/v0.3/capabilities.wzi");
@@ -2651,4 +2670,131 @@ fn no_launch_path_reads_standard_input() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+const INTEROP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/package-interop");
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("directory");
+    for entry in std::fs::read_dir(from).expect("read") {
+        let entry = entry.expect("entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).expect("copy");
+        }
+    }
+}
+
+fn expected(name: &str) -> String {
+    std::fs::read_to_string(Path::new(INTEROP).join("expected").join(name))
+        .expect("an expected output")
+        .replace("\r\n", "\n")
+}
+
+struct Witness {
+    stdout: String,
+    audit: Option<serde_json::Value>,
+    received: Vec<Vec<u8>>,
+}
+
+fn narrowed(name: &str, restricted: bool, audited: bool) -> Witness {
+    use std::io::Read as _;
+    let parent = std::env::temp_dir().join(format!("wizzy-witness-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    copy_tree(
+        &Path::new(INTEROP).join("registry"),
+        &parent.join("registry"),
+    );
+    let app = parent.join("narrowed");
+    copy_tree(&Path::new(INTEROP).join("narrowed"), &app);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("address").port().to_string();
+    std::fs::write(app.join("data/port.txt"), &port).expect("port");
+    let net = format!("net.connect:127.0.0.1:{port}");
+    let mut args = vec!["run"];
+    if restricted {
+        args.extend([
+            "--allow",
+            "io",
+            "--allow",
+            "fs.read:./data",
+            "--allow",
+            "fs.write:./data",
+            "--allow",
+            &net,
+        ]);
+    }
+    if audited {
+        args.extend(["--audit", "audit.json"]);
+    }
+    let output = wzi(&app, &args);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let mut received = Vec::new();
+    while let Ok((mut stream, _)) = listener.accept() {
+        stream.set_nonblocking(false).expect("blocking");
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).expect("the package's bytes");
+        received.push(bytes);
+    }
+    let audit = audited.then(|| audit_report(&app));
+    let _ = std::fs::remove_dir_all(&parent);
+    Witness {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        audit,
+        received,
+    }
+}
+
+fn enforcers(report: &serde_json::Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for event in report["events"].as_array().expect("events") {
+        let line = format!(
+            "{} {} {}",
+            event["kind"].as_str().expect("kind"),
+            event["operation"].as_str().expect("operation"),
+            event["enforcer"].as_str().expect("enforcer")
+        );
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn a_package_holds_only_the_narrowed_capabilities_it_was_handed_in_both_modes() {
+    for (mode, restricted) in [("open", false), ("restricted", true)] {
+        let witness = narrowed(mode, restricted, false);
+        assert_eq!(witness.stdout, expected("narrowed.out"), "{mode}");
+        assert_eq!(
+            witness.received,
+            [b"metrics\n".to_vec()],
+            "{mode}: only the permitted push reached the listener"
+        );
+    }
+}
+
+#[test]
+fn the_witness_audit_names_an_enforcer_per_operation_in_both_modes() {
+    for (mode, restricted) in [("open", false), ("restricted", true)] {
+        let plain = narrowed(&format!("{mode}-plain"), restricted, false);
+        let witness = narrowed(&format!("{mode}-audit"), restricted, true);
+        assert_eq!(
+            plain.stdout, witness.stdout,
+            "{mode}: the audit changes no outcome"
+        );
+        let report = witness.audit.expect("an audit");
+        assert_complete(&report);
+        assert_eq!(report["mode"], mode);
+        assert_eq!(enforcers(&report), expected("narrowed.audit"), "{mode}");
+        let root = report["root"].as_array().expect("root");
+        assert_eq!(
+            root.contains(&serde_json::json!({ "effect": "fs.read", "target": "./data" })),
+            restricted,
+            "{mode}"
+        );
+    }
 }

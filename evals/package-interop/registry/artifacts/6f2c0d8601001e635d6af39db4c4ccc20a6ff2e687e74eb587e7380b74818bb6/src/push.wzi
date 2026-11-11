@@ -1,0 +1,55 @@
+import std.fs
+import std.net
+
+pub struct Sink {
+    data: fs.Dir
+    host: net.Host
+}
+
+pub fn sink(data: fs.Dir, host: net.Host) -> Sink {
+    Sink(data: data, host: host)
+}
+
+fn refusal(denial: Denial) -> String {
+    "refused by {denial.enforcer}: needs {denial.required}, holds {denial.granted}"
+}
+
+pub fn read_rows(sink: Sink) -> String uses fs.read {
+    match sink.data.read_text("metrics.csv") {
+        Ok(text) => "read {text.lines().len()} rows"
+        Err(fs.Error.Denied(denial)) => refusal(denial)
+        Err(_) => "read failed"
+    }
+}
+
+pub fn read_outside(sink: Sink) -> String uses fs.read {
+    match sink.data.read_text("../secret.txt") {
+        Ok(_) => "left its directory"
+        Err(fs.Error.Denied(denial)) => refusal(denial)
+        Err(_) => "found nothing"
+    }
+}
+
+pub fn save(sink: Sink) -> String uses fs.write {
+    match sink.data.write_text("report.txt", "x") {
+        Ok(_) => "wrote a file"
+        Err(fs.Error.Denied(denial)) => refusal(denial)
+        Err(_) => "write failed"
+    }
+}
+
+pub fn push(sink: Sink, port: Int) -> String uses net.connect {
+    match net.connect(sink.host, port) {
+        Ok(connection) => {
+            var socket = connection
+            let outcome = match net.write(&socket, "metrics\n".encode_utf8()) {
+                Ok(sent) => "sent {sent} bytes"
+                Err(_) => "write failed"
+            }
+            close(socket)
+            outcome
+        }
+        Err(net.Error.Denied(denial)) => "refused by {denial.enforcer}"
+        Err(_) => "connect failed"
+    }
+}

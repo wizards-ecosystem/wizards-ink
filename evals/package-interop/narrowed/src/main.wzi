@@ -1,0 +1,26 @@
+// A third-party package receives a narrowed directory and a narrowed host, both revocable.
+// It can use exactly that, and is refused the rest, though this program holds more.
+//
+//   wzi run --allow io --allow fs.read:./data --allow fs.write:./data --allow net.connect:127.0.0.1:<port>
+
+import reporter.push
+import std.fs
+import std.net
+
+fn main(caps: Caps) uses fs, io, net.connect {
+    let data = fs.read_only(caps, "./data").unwrap()
+    let port = data.read_text("port.txt").unwrap().trim().parse_int().unwrap()
+    let host = net.host(net.host(caps, "127.0.0.1").unwrap(), port).unwrap()
+    let (granted_dir, dir_revoker) = revocable(data)
+    let (granted_host, host_revoker) = revocable(host)
+    let sink = push.sink(granted_dir, granted_host)
+    print("read: {push.read_rows(sink)}")
+    print("outside: {push.read_outside(sink)}")
+    print("write: {push.save(sink)}")
+    print("send: {push.push(sink, port)}")
+    print("other port: {push.push(sink, port + 1)}")
+    close(dir_revoker)
+    close(host_revoker)
+    print("read after revoking: {push.read_rows(sink)}")
+    print("send after revoking: {push.push(sink, port)}")
+}

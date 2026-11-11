@@ -1,0 +1,7 @@
+read: read 3 rows
+outside: refused by HostEnforcement: needs fs.read, holds fs.read beneath its directory
+write: refused by HostEnforcement: needs fs.write, holds fs.read
+send: sent 8 bytes
+other port: refused by HostEnforcement
+read after revoking: refused by HostEnforcement: needs fs.read, holds nothing: it was revoked
+send after revoking: refused by HostEnforcement

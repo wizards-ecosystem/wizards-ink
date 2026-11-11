@@ -1,16 +1,33 @@
-// A small HTTP service. One green thread per connection: plain functions all the way.
+// A preview service. `std.http` runs every request under `supervise`, so a handler that
+// panics answers 500 for its connection and nothing else. The session token is minted once,
+// inside a supervised domain, from the one `secrets.Source` this program narrows from its root.
 // A listener is net.listen authority and nothing else, so the manifest says so.
 //
-//   wzi run examples/v0.3/http_service.wzi --allow io --allow net.listen:127.0.0.1:8080
+//   wzi run examples/v0.3/http_service.wzi --allow io --allow secrets --allow net.listen:127.0.0.1:8080
 //   curl 'http://127.0.0.1:8080/greet?name=Ada'
+//   curl -H 'x-preview-token: <the token printed at start>' http://127.0.0.1:8080/preview
 
 import std.http
 import std.json
 import std.net
+import std.secrets
 
 struct Greeting {
     name: String
     message: String
+}
+
+struct Session {
+    id: String
+    token: Secret
+}
+
+fn open_session(handed: Delegated<secrets.Source>, id: String) -> Session uses secrets {
+    Session(id: id, token: secrets.token(receive(handed), 32))
+}
+
+fn verify(session: Session, presented: String) -> Bool {
+    secrets.equal(session.token, secrets.wrap(presented))
 }
 
 fn greet(req: http.Request) -> http.Response {
@@ -23,17 +40,35 @@ fn health(_req: http.Request) -> http.Response {
     http.ok("up")
 }
 
-fn route(req: http.Request) -> http.Response {
+fn preview(req: http.Request, session: Session) -> http.Response {
+    match req.header("x-preview-token") {
+        Some(presented) => if verify(session, presented) {
+            http.ok("preview {session.id}")
+        } else {
+            http.respond(401, "the token does not match")
+        }
+        None => http.respond(401, "a preview token is required")
+    }
+}
+
+fn route(req: http.Request, session: Session) -> http.Response {
     match req.path() {
         "/greet" => greet(req)
         "/health" => health(req)
+        "/preview" => preview(req, session)
         _ => http.not_found()
     }
 }
 
-fn main(caps: Caps) uses io, net.listen {
+fn main(caps: Caps) uses io, net.listen, secrets {
+    let source = secrets.source(caps)
+    let session = match supervise { open_session(delegate(source), "preview") } {
+        Ok(opened) => opened
+        Err(fault) => panic("minting the session failed: {fault.summary()}")
+    }
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(caps, net.Bind(host: host, port: 8080)).unwrap()
     print("listening on :{net.local_port(listener)}")
-    http.serve(listener, route)
+    print("preview token {secrets.expose(session.token).unwrap()}")
+    http.serve(listener, fn(req) { route(req, session) })
 }
