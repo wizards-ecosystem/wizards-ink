@@ -4,6 +4,7 @@
 - Date: 2026-11-09
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the evidence class recorded in the lock),
   [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -129,3 +130,6 @@ exercised is documentation of intent.
 No crate passes `cargo deny` and projects want signatures anyway, or a hosted registry ships and needs a
 transparency log. The first is a record choosing a license exception or an in-tree primitive; the second is a
 new transport record, not a change to this identity scheme.
+
+**Amended 2026-11-10.** No licence allow-list gates a dependency any longer (ADR-0141's 2026-11-10
+note), so this record's conditions on `cargo deny` passing are void.
