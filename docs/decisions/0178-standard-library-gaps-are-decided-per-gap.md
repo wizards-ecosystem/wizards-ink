@@ -126,4 +126,5 @@ precedent and not proof at scale; [SE-0289](https://github.com/swiftlang/swift-e
 **Amended 2026-11-10.** `Stride` is implemented: `(a..b).reversed()` returns an opaque prelude `Stride`
 over one `Range`, `for` walks it downward on the VM, the tree walker and the native tier, and a literal
 reversed range in a `for` head builds no value on the VM. `pow` has `checked_pow`, `num.wrapping_pow`
-and `num.saturating_pow` partners under ADR-0090.
+and `num.saturating_pow` partners under ADR-0090. The exponent is a `Uint32` (owner decision
+2026-11-10), so a negative power is a type error rather than a trap and ADR-0090's list needs no new entry.
