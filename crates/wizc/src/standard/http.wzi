@@ -5,7 +5,9 @@
 import std.net
 
 let max_head: Int = 8192
+
 let max_body: Int = 1048576
+
 let max_redirects: Int = 5
 
 /// One header line.
@@ -109,16 +111,16 @@ pub fn with_header(response: Response, name: String, value: String) -> Response 
 }
 
 /// The value of the header, if the message has it; names compare in lower case.
-pub fn header(request: Request, name: String) -> Option<String> {
+pub fn header(request: Request, name: String) -> String? {
     find(request.headers, name)
 }
 
 /// The value of the response header, if it has one.
-pub fn response_header(response: Response, name: String) -> Option<String> {
+pub fn response_header(response: Response, name: String) -> String? {
     find(response.headers, name)
 }
 
-fn find(headers: List<Header>, name: String) -> Option<String> {
+fn find(headers: List<Header>, name: String) -> String? {
     let wanted = name.to_lower()
     for held in headers {
         if held.name == wanted {
@@ -135,7 +137,7 @@ pub fn path(request: Request) -> String {
 }
 
 /// The decoded value of the first query parameter with this name.
-pub fn param(request: Request, name: String) -> Option<String> {
+pub fn param(request: Request, name: String) -> String? {
     let (_, text) = split_target(request.target)
     if text.len() == 0 {
         return None
@@ -191,7 +193,8 @@ fn decode(piece: String) -> String {
         if byte == 43 {
             out.push(32)
             at += 1
-        } else if byte == 37 && at + 2 < raw.len() && hex(raw[at + 1]) >= 0 && hex(raw[at + 2]) >= 0 {
+        } else if byte == 37 && at + 2 < raw.len() && hex(raw[at + 1]) >= 0
+            && hex(raw[at + 2]) >= 0 {
             out.push(Uint8(hex(raw[at + 1]) * 16 + hex(raw[at + 2])))
             at += 3
         } else {
@@ -213,10 +216,11 @@ fn from_net(error: net.Error) -> Error {
     }
 }
 
-fn head_end(buffer: Bytes) -> Option<Int> {
+fn head_end(buffer: Bytes) -> Int? {
     var at = 0
     while at + 3 < buffer.len() {
-        if buffer[at] == 13 && buffer[at + 1] == 10 && buffer[at + 2] == 13 && buffer[at + 3] == 10 {
+        if buffer[at] == 13 && buffer[at + 1] == 10 && buffer[at + 2] == 13
+            && buffer[at + 3] == 10 {
             return Some(at)
         }
         at += 1
@@ -241,7 +245,10 @@ fn write_all(socket: inout net.Socket, data: Bytes) -> Result<(), Error> {
 
 /// Reads until the head is complete, then until the body the head announces is complete.
 /// A message with no length runs to the end of the stream when `to_end` says so.
-fn read_message(socket: inout net.Socket, to_end: Bool) -> Result<(String, Bytes), Error> {
+fn read_message(
+    socket: inout net.Socket,
+    to_end: Bool,
+) -> Result<(String, Bytes), Error> {
     var buffer = Bytes()
     var end = head_end(buffer)
     while end.is_none() {
@@ -342,12 +349,14 @@ fn parse_request(head: String, body: Bytes) -> Result<Request, Error> {
     if first.len() != 3 || !first[2].starts_with("HTTP/1.") {
         return Err(Invalid("a request line that is not `METHOD target HTTP/1.x`"))
     }
-    Ok(Request(
-        method: first[0],
-        target: first[1],
-        headers: try headers_of(lines),
-        body: body,
-    ))
+    Ok(
+        Request(
+            method: first[0],
+            target: first[1],
+            headers: try headers_of(lines),
+            body: body,
+        ),
+    )
 }
 
 fn parse_response(head: String, body: Bytes) -> Result<Response, Error> {
@@ -379,7 +388,9 @@ fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
     let response = match read_message(&socket, false) {
         Ok((head, body)) => match parse_request(head, body) {
             Ok(request) => {
-                let outcome = supervise { handler(request) }
+                let outcome = supervise {
+                    handler(request)
+                }
                 match outcome {
                     Ok(answered) => answered
                     Err(_) => respond(500, "the handler failed")
@@ -399,7 +410,9 @@ fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
 /// Serves `listener` until accepting fails, which ends the program with the reason: one task
 /// per connection, each answering one request. A handler that panics answers 500 for its
 /// connection and nothing else.
-pub fn serve(listener: net.Listener, handler: fn(Request) -> Response uses ()) uses net.listen {
+pub fn serve(listener: net.Listener, handler: fn(Request) -> Response uses ())
+    uses net.listen
+{
     var bound = listener
     scope {
         loop {
@@ -428,7 +441,9 @@ fn follow(endpoint: Endpoint, location: String) -> Result<(Int, String), Error> 
         return Err(Invalid("a redirect to https, and std.http has no TLS"))
     }
     if !location.starts_with("http://") {
-        return Err(Invalid("a redirect to {location}, which is not an http URL or a path"))
+        return Err(
+            Invalid("a redirect to {location}, which is not an http URL or a path"),
+        )
     }
     let rest = location.slice(7..location.len())
     let parts = rest.split("/")
@@ -437,7 +452,9 @@ fn follow(endpoint: Endpoint, location: String) -> Result<(Int, String), Error> 
     let target = if at.len() == 0 { "/" } else { at }
     let named = authority.split(":")
     if named[0].to_lower() != net.name(endpoint.host) {
-        return Err(Invalid("a redirect to {named[0]}, which is not {net.name(endpoint.host)}"))
+        return Err(
+            Invalid("a redirect to {named[0]}, which is not {net.name(endpoint.host)}"),
+        )
     }
     if named.len() == 1 {
         return Ok((80, target))
@@ -454,7 +471,9 @@ fn single(
     method: String,
     target: String,
     body: Bytes,
-) -> Result<Response, Error> uses net.connect {
+) -> Result<Response, Error>
+    uses net.connect
+{
     let host = match net.host(endpoint.host, port) {
         Ok(narrowed) => narrowed
         Err(error) => return Err(from_net(error))
@@ -466,7 +485,8 @@ fn single(
     let authority = if port == 80 { net.name(host) } else { "{net.name(host)}:{port}" }
     var head = "{method} {target} HTTP/1.1\r\nhost: {authority}\r\nconnection: close\r\n"
     if body.len() > 0 {
-        head = "{head}content-type: text/plain; charset=utf-8\r\ncontent-length: {body.len()}\r\n"
+        head =
+            "{head}content-type: text/plain; charset=utf-8\r\ncontent-length: {body.len()}\r\n"
     }
     let received = match write_all(&socket, "{head}\r\n".encode_utf8().concat(body)) {
         Ok(_) => read_message(&socket, true)
@@ -482,9 +502,13 @@ fn call(
     method: String,
     first: String,
     body: Bytes,
-) -> Result<Response, Error> uses net.connect {
+) -> Result<Response, Error>
+    uses net.connect
+{
     if endpoint.scheme != "http" {
-        return Err(Invalid("the scheme {endpoint.scheme} needs TLS, and std.http has none"))
+        return Err(
+            Invalid("the scheme {endpoint.scheme} needs TLS, and std.http has none"),
+        )
     }
     var target = first
     var port = endpoint.port
@@ -539,6 +563,8 @@ pub fn post_text(
     endpoint: Endpoint,
     target: String,
     body: String,
-) -> Result<String, Error> uses net.connect {
+) -> Result<String, Error>
+    uses net.connect
+{
     answer(try call(endpoint, "POST", target, body.encode_utf8()))
 }
