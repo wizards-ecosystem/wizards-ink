@@ -200,38 +200,7 @@ impl Lock {
                 ],
             });
         }
-        for row in &self.trust {
-            let entries = vec![
-                text("step", &row.step),
-                text("plugin", &row.plugin),
-                text("artifact", &row.artifact),
-                text("inputs", &row.inputs),
-                Entry::new("tools", list(&row.tools)),
-                text("outputs", &row.outputs),
-            ];
-            doc.sections.push(Section {
-                name: "trust".to_string(),
-                array: true,
-                pos: Pos::default(),
-                entries,
-            });
-        }
-        for row in &self.trust {
-            for library in &row.libraries {
-                doc.sections.push(Section {
-                    name: "library".to_string(),
-                    array: true,
-                    pos: Pos::default(),
-                    entries: vec![
-                        text("step", &row.step),
-                        text("library", &library.library),
-                        text("triple", &library.triple),
-                        text("sha256", &library.sha256),
-                        text("path", &library.path),
-                    ],
-                });
-            }
-        }
+        doc.sections.extend(trust_sections(&self.trust));
         emit(&doc)
     }
 
@@ -522,6 +491,39 @@ fn read_acknowledgment(
         fact,
         digest: digest.to_string(),
     })
+}
+
+fn trust_sections(trust: &[Trust]) -> Vec<Section> {
+    let section = |name: &str, entries| Section {
+        name: name.to_string(),
+        array: true,
+        pos: Pos::default(),
+        entries,
+    };
+    let rows = trust.iter().map(|row| {
+        let entries = vec![
+            text("step", &row.step),
+            text("plugin", &row.plugin),
+            text("artifact", &row.artifact),
+            text("inputs", &row.inputs),
+            Entry::new("tools", list(&row.tools)),
+            text("outputs", &row.outputs),
+        ];
+        section("trust", entries)
+    });
+    let libraries = trust.iter().flat_map(|row| {
+        row.libraries.iter().map(|library| {
+            let entries = vec![
+                text("step", &row.step),
+                text("library", &library.library),
+                text("triple", &library.triple),
+                text("sha256", &library.sha256),
+                text("path", &library.path),
+            ];
+            section("library", entries)
+        })
+    });
+    rows.chain(libraries).collect()
 }
 
 fn read_trust(
