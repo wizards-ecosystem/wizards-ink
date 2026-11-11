@@ -259,7 +259,7 @@ fn an_unknown_key_or_table_is_refused_where_it_is_written() {
             26,
         ),
         (
-            format!("{MINIMAL}\n[registries]\nmain = {{ path = \"p\", key = \"k\" }}\n"),
+            format!("{MINIMAL}\n[registries]\nmain = {{ path = \"p\", mirror = \"k\" }}\n"),
             6,
             22,
         ),
@@ -1351,42 +1351,42 @@ fn a_superseded_version_is_read_for_its_requirements_but_never_judged_or_cached(
     let scratch = Scratch::new("superseded");
     let registry = scratch.path("registry");
     let one = ONE;
-    publish(&scratch, &registry, "b", "1.0.0", &[], &[("one", one)]);
-    publish(&scratch, &registry, "b", "1.1.0", &[], &[("one", one)]);
-    publish(&scratch, &registry, "c", "1.6.0", &[], &[("one", one)]);
+    publish(&scratch, &registry, "beta", "1.0.0", &[], &[("one", one)]);
+    publish(&scratch, &registry, "beta", "1.1.0", &[], &[("one", one)]);
+    publish(&scratch, &registry, "gamma", "1.6.0", &[], &[("one", one)]);
     publish(
         &scratch,
         &registry,
-        "a",
+        "alpha",
         "1.0.0",
-        &[("b", "1.0.0")],
+        &[("beta", "1.0.0")],
         &[("one", one)],
     );
     publish(
         &scratch,
         &registry,
-        "a",
+        "alpha",
         "1.1.0",
-        &[("b", "1.0.0"), ("c", "1.5.0")],
+        &[("beta", "1.0.0"), ("gamma", "1.5.0")],
         &[("one", one)],
     );
     publish(
         &scratch,
         &registry,
-        "z",
+        "zulu",
         "1.0.0",
-        &[("a", "1.1.0")],
+        &[("alpha", "1.1.0")],
         &[("one", one)],
     );
     package::yank(
         &request(),
         &registry,
-        "b",
+        "beta",
         Version::parse("1.0.0").unwrap(),
         false,
     )
     .expect("yank");
-    let index = std::fs::read_to_string(registry.join("index/b/versions.toml")).expect("index");
+    let index = std::fs::read_to_string(registry.join("index/beta/versions.toml")).expect("index");
     let first = index
         .lines()
         .find_map(|line| line.strip_prefix("tree = "))
@@ -1401,10 +1401,10 @@ fn a_superseded_version_is_read_for_its_requirements_but_never_judged_or_cached(
         &scratch,
         &registry,
         &[
-            ("a", "1.0.0"),
-            ("b", "1.1.0"),
-            ("c", "1.6.0"),
-            ("z", "1.0.0"),
+            ("alpha", "1.0.0"),
+            ("beta", "1.1.0"),
+            ("gamma", "1.6.0"),
+            ("zulu", "1.0.0"),
         ],
         MAIN_X,
     );
@@ -1415,7 +1415,10 @@ fn a_superseded_version_is_read_for_its_requirements_but_never_judged_or_cached(
         .iter()
         .map(|(name, version)| format!("{name} {version}"))
         .collect();
-    assert_eq!(names, ["a 1.1.0", "b 1.1.0", "c 1.6.0", "z 1.0.0"]);
+    assert_eq!(
+        names,
+        ["alpha 1.1.0", "beta 1.1.0", "gamma 1.6.0", "zulu 1.0.0"]
+    );
     let cached = std::fs::read_dir(root.join(".wzi/cache"))
         .expect("cache")
         .count();
