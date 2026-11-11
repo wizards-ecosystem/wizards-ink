@@ -487,6 +487,8 @@ fn decoding_never_yields_a_capability_or_a_handle() {
         "env.Vars",
         "time.Clock",
         "random.Source",
+        "secrets.Source",
+        "Secret",
         "io.Console",
         "Revoker",
         "Delegated<fs.Dir>",
