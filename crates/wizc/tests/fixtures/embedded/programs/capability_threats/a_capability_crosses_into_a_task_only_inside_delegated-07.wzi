@@ -1,0 +1,17 @@
+import std.fs
+
+struct Holder {
+    dir: fs.Dir
+}
+
+fn count(held: Holder) -> Int {
+    1
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let held = Holder(dir: fs.read_only(caps, ".").unwrap())
+    scope {
+        let task = spawn count(held)
+        print("{task.join()}")
+    }
+}

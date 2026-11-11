@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::path::{Component as PathPart, Path, PathBuf};
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
 use wasmtime::component::{Instance, ResourceAny, Val};
 use wasmtime::{Engine, Store};
 
@@ -34,7 +33,7 @@ pub struct Sources {
 
 impl Sources {
     pub fn digest_of(bytes: &[u8]) -> Digest32 {
-        Sha256::digest(bytes).into()
+        crate::sha256::sha256(bytes)
     }
 }
 

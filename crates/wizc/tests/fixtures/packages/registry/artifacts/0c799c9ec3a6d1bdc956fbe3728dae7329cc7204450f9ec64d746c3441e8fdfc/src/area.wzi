@@ -1,0 +1,9 @@
+import mathx.arith
+
+pub fn square(side: Int) -> Int {
+    side * side
+}
+
+pub fn perimeter(side: Int) -> Int {
+    arith.double(side) + arith.double(side)
+}

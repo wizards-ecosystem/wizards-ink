@@ -1,0 +1,8 @@
+import std.fs
+
+fn drop_it(file: fs.File) {
+    file.release()
+    close(file)
+}
+
+fn main() {}

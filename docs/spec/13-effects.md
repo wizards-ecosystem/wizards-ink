@@ -62,7 +62,8 @@ including through recursion, and holds a non-public clause to exactly it.
 The same analysis retains facts that do not belong in source syntax: nominal origin and
 whether authority was ambient, captured, or supplied through a parameter; higher-order
 capture variables; `state`, `suspend`, `nondeterministic`, `terminate`, and `nonportable`
-facets; and an unknown/top bit for unresolved marks and calls. Hover, `wzi effects`, `wzi
+facets; an internal allocation facet whose complement is the displayed `fip` clause; and an unknown/top bit for
+unresolved marks and calls. Hover, `wzi effects`, `wzi
 capabilities`, function-value checking, query eligibility, and
 narrowing at launch with `--allow` and `--deny-all` consume that summary, and package
 manifests are designed to ([design/authority.md](../design/authority.md)).
@@ -259,8 +260,9 @@ pass, and widening it still admits them but widens the function's own authority 
 it calls the callback, which [ADR-0034](../decisions/0034-effect-versioning.md) makes a
 major change. A row in a `pub` struct field or an interface requirement is read by
 one side and supplied by the other, so any change to it breaks one of them. The compiler
-does not yet classify such a change between two versions: its authority-transition query
-reports a changed signature as unassessed.
+separates the directions only for a function's own `uses` ceiling: the interface queries report any other
+changed signature, rows included, as `breaking`, and the authority-transition query reports it as unassessed
+([tooling](../design/tooling.md#interface-queries)).
 
 ## A component's authority is its handed callables
 
@@ -313,7 +315,7 @@ without impersonating another module's authority or requiring a compiler change.
 - **A user-declared effect cannot be performed.** `effect ai` declares the name and a
   `pub` signature may reserve it, but effects reach a function through *primitives*, and
   every primitive today is a compiler builtin (`print` carries `io`, `fs.read_text`
-  carries `fs.read`). Nothing in Wizzy source can introduce `ai`, so a private function
+  carries `fs.read`, and the capability forms take a `fs.Dir`, `time.Clock` and the like). Nothing in Wizzy source can introduce `ai`, so a private function
   claiming it is `unperformable-effect`, distinct from `dead-effect`, because no body
   can reach it and dropping the clause would undo what the author meant.
 
@@ -325,7 +327,8 @@ without impersonating another module's authority or requiring a compiler change.
   [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
   capability-passing program into the running corpus, and `examples/future/ai.wzi`, which
   declares `effect ai` and hands a capability to a client.
-- **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` is specified in
-  [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
+- **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` left the design:
+  an opaque `time.Clock` cannot be user-constructed, and the simulation driver is the
+  substitute ([design/effects.md](../design/effects.md)).
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
   [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.

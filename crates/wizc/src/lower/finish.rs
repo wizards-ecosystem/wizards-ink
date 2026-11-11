@@ -209,6 +209,14 @@ impl Lowerer<'_, '_, '_> {
             N::SpawnExpr => {
                 self.spawn_kind(span, children.next().expect("a spawn operand").expr())?
             }
+            N::SuperviseExpr => {
+                let first = children.next().expect("a supervise body").expr();
+                let (policy, body) = match children.next() {
+                    Some(body) => (Some(first), body.expr()),
+                    None => (None, first),
+                };
+                self.supervise_kind(span, policy, body)?
+            }
             N::ScopeExpr => ExprKind::Scope {
                 body: children.next().expect("a scope body").expr(),
             },
@@ -642,6 +650,24 @@ impl Lowerer<'_, '_, '_> {
             arms,
             source: MatchSource::IfLet { with_else },
         })
+    }
+
+    fn supervise_kind(
+        &mut self,
+        span: Span,
+        policy: Option<ExprId>,
+        body: ExprId,
+    ) -> Result<ExprKind, CompilerError> {
+        self.meter.nodes(1)?;
+        let thunk = self.alloc_expr(
+            ExprKind::Closure {
+                params: Vec::new(),
+                return_type: None,
+                body,
+            },
+            span,
+        )?;
+        Ok(ExprKind::Supervise { policy, thunk })
     }
 
     fn spawn_kind(&mut self, span: Span, inner: ExprId) -> Result<ExprKind, CompilerError> {

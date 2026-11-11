@@ -165,15 +165,19 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
     | bytes(o*)
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
-    | closure(f, env, S) | builtin(b)
-    | task(i) | channel(i)
+    | closure(f, env, S) | builtin(b) | stride(r)
+    | task(i) | channel(i) | chain(r)
 ```
 
+`chain(r)` is the retained failure a `Fault` carries (`[R-DOMAIN-FAIL]`); it is immutable and
+moves between tasks like any value of `Fault`, and the builtin `propagate` is the only
+operation that reads it.
 `fixed(k, n)` holds an exact integer `n` inside the domain of `k`. `raw(w, bits)` holds the
 bit pattern of a width-`w` IEEE value; transport preserves every bit, and only arithmetic
 canonicalizes a NaN. `bytes(o*)` holds a finite sequence of octets `0 <= o <= 255`; it is a
 whole value like a list, so a slice of it is another `bytes` value and no value is a view
-of another (`[P-BYTES]`).
+of another (`[P-BYTES]`). `stride(r)` is the prelude's opaque `Stride`: it holds the one
+`Range` value `r` and nothing else.
 
 Map and set sequences are insertion order. Set membership and map lookup use structural
 hash/equality, but iteration uses the stored sequence. A heap sequence is its canonical
@@ -207,7 +211,7 @@ e ::= v | read(p) | move(p) | mark(tau, e*)
     | primitive(b, value-args*; read-args*; place-args*)
     | return(e) | break | continue
     | loop(lk, e)
-    | spawn(e) | scope(e)
+    | spawn(e) | scope(e) | supervise(e?, e)
 
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
@@ -374,7 +378,7 @@ names `x` as an owner; while `x` is live, `[R-UNWIND]` cleans its fields instead
 
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
 body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
-`Deque`, `Set`, `Map`, or `Range`; a linear iterable is consumed and each element is moved
+`Deque`, `Set`, `Map`, `Range`, or `Stride`; a linear iterable is consumed and each element is moved
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
 entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
@@ -434,6 +438,18 @@ the scope's depth or deeper must not be the scope's value, be written to a place
 outside the scope (assignment, `&` argument, mutating receiver), or leave the function by
 `return` or `try` (`task-escapes-scope`). A handle passed to a function value is not
 followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
+
+`[S-SUPERVISE]` `supervise(p?, e)` checks `e` as `[S-SPAWN]` checks a spawned expression,
+except that no enclosing `scope` is needed (`depth` may be zero), and requires its result
+type `tau` to satisfy `Transfer`. It has type `Result(tau, Fault)`, where `Fault` is the
+compiler's own opaque `Data` type: it satisfies `Transfer` and `Copy`, and not `Show`, `Eq`,
+`Ord` or `Hash`. `propagate` is a builtin of type `Fault -> Never`; no program writes `Never`.
+`return` and `try` in `e` leave the body, as in any closure. A policy `p`, when written, has type `Restart`, and then
+every capture satisfies `Copy`: a linear capture is rejected with
+`restart-needs-copy-captures`, because a moved capture does not survive the first
+incarnation. The summary of `e` joins the enclosing function's, and the enclosing
+function gains the `suspend` facet because the domain waits for the body. `supervise` adds
+no authority and no effect; a panic is no more tracked than elsewhere.
 
 `[S-MARK]` `mark(tau, children)` checks its retained children in written order without
 imposing the rejected operator's operand or result constraints. It has the expected type,
@@ -564,6 +580,10 @@ and these family definitions:
 - structural display/equality/order/hash recurse left-to-right over the type declaration;
   `Desc(x)` reverses only ordering; sorting is stable and key order is fixed by
   [spec/10](../spec/10-traits.md);
+- `reversed(r)` is `stride(r)`, and `pow(b, n)` is the product of `n` copies of `b` by the
+  trapping `Int` multiplication (`1` for `n = 0`); `checked_pow` answers `None` where that
+  product leaves `Int`, `num.wrapping_pow` answers it modulo the width and
+  `num.saturating_pow` at the nearer bound, and all four panic when `n < 0`;
 - collection primitives operate on the insertion-ordered sequences in `[G-VALUE]` with
   the bounds, return types, ownership transfer, and out-of-range behavior in
   [spec/03](../spec/03-types.md);
@@ -610,6 +630,12 @@ stdout(text) | stderr(text) | stdin
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
+fs-open-dir(parent?, path, bounds) | fs-read-file(dir, path) | fs-write-file(dir, path, octets)
+fs-list-dir(dir, path) | fs-open(dir, path, mode) | fs-create-private(dir, path)
+fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
+fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
+fs-rename(dir, from, to) | fs-close(handle)
+env-vars | revoke(revoker)
 now | sleep(milliseconds) | entropy | exit(code)
 choose(runnable-task-ids, event)
 ```
@@ -617,11 +643,29 @@ choose(runnable-task-ids, event)
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
-trace event. Replay requires byte-equal events and the recorded chosen task; the first
+trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
+byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
 divergence. The immutable declared limit `L` is part of simulation/replay input identity;
 a replay configured with a different limit is refused before execution, never retried or
 silently reconfigured.
+
+The shipped runtime's target driver is not a mode of that relation: it has no simulation,
+no trace and no replay, and Core gives it no reply type. Core claims only its request
+vocabulary, which is closed and reads neither the environment, a filesystem root nor the
+wall clock
+([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)):
+
+```text
+stdout(text) | stderr(text)
+close(handle) | submit(ring-op) | complete | cancel(ticket)
+monotonic | spawn(image) | bootstrap
+```
+
+and three rules over it. `complete` reports at most one completion per call. `cancel` of a
+pending ticket removes it and reports it once as cancelled. A handle with a pending
+operation is not closed. Every implementer states which families it serves; a family it
+does not serve is refused by name, never answered with a default.
 
 `[P-HOST]` Guest mapping is exact:
 
@@ -639,6 +683,33 @@ silently reconfigured.
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
+
+`[P-CAP]` A capability is a value of a sealed nominal that only its minting function
+builds: `Caps`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
+`io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
+number, the rights `{read, write}` it was narrowed to, and the revoker identities between
+it and the root; handle and revoker numbers come from per-run counters, so replay is
+byte-equal. Every capability-taking primitive checks, in the same step as its driver
+request and with no suspension between them, that (1) the value holds the right the
+primitive needs, (2) no revoker on its chain is closed, and (3) a path argument is relative
+and has no `..` and, on Windows, names no device (`CON`, `NUL`, `com1`, with or without an
+extension); a failed check answers `Err(Denied(operation, required, granted, enforcer))` and
+issues no request. The message of a `Denial` reads "the capability you hold does not include
+`required`; it holds `granted`", where `required` is a right (`fs.read`) and a path goes in
+`operation`. `fs-lock` needs the write right. A narrowing that opens a handle (`fs-open-dir`) is one
+request and one trace event. A scoped bound is opened on the first narrowing under it and
+retained for the run: every later narrowing resolves beneath that handle, never the name
+again. `env.only`, `time.clock`, `random.source`, `io.console`,
+`delegate`, `receive` and `revocable` issue none, and `revoke` issues `revoke(revoker)` the
+first time only. The driver answers `Escape` for a path that leaves its directory through
+a link and `Unsupported` where it cannot give beneath-resolution; both map to `Denied`
+with the enforcers `HostEnforcement` and `Unsupported`. A file read returns at most `max`
+octets and the empty sequence at end of file; a write answers the count accepted. Closing a
+file issues `fs-close` once. A directory handle is reference-counted: the driver releases it,
+with no request and no trace event, when the last copy of the value drops. `fs-create-private`
+creates a file only its owner can open: mode 0600 on Unix, and on Windows a protected
+DACL of one entry for the caller, set at creation; a host that cannot do that answers
+`Unsupported`. `env-vars` lists, and traces, only the names the capability may see.
 
 `[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
 each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock
@@ -666,6 +737,15 @@ node becomes `mark(expected-type, retained-children)`, and a hole `mark(t, [])` 
 type `t` its use gave it, `Never` in every part nothing gave; a successful checked node has
 exactly one row below. Recovery children are checked but never make a rejected program
 executable.
+
+`[E-ROOT]` `fn main(caps: Caps)` receives the root a launch made from the entry's ground
+effects and the launch flags: the effects as a sorted set, and one `(effect, target)` bound
+per scoped grant that no unscoped grant covers. A `test "name" (caps: Caps)` block
+elaborates to `let caps: Caps = <root of this block>` before its body, where the root is
+made the same way from the block's own ground effects; the form with no parameter is
+unchanged and no other expression makes a `Caps`. A launch whose scoped grant covers an effect
+that the entry (or the block) also reaches through an ambient primitive is refused before
+the entry runs: the scoped bound limits a capability, and an ambient form carries none.
 
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
@@ -838,7 +918,11 @@ bind, before the code after them runs. `return`, `break`, and `continue` become 
 binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
 unit, checks cancellation, and advances. `break` returns `()`;
 `return`/panic/resource-limit/cancel/terminate propagate. An inclusive range at `Int.MAX` finishes after
-yielding it without incrementing.
+yielding it without incrementing. For `stride(r)`, where `r` holds the start `s`, the end `e` and
+`inclusive`, the loop yields `e` and then each value down to `s` when `e` is not below `s` and `inclusive`
+holds, the same values from `e - 1` when `e` is above `s` and `inclusive` does not, and
+nothing otherwise; its last value `s` ends it without decrementing, so it terminates at
+`Int.MIN`.
 
 `loop(pretest(c), body)` evaluates `c` before the first pass. `false` returns `()`;
 `true` evaluates the body. A body value or `continue` consumes one loop-back-edge fuel
@@ -1051,8 +1135,9 @@ its scope's owner.
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
-After every child retires, the owner unwinds with the stored failure. A child returning
-`Err` is an ordinary value and does not trigger this rule.
+After every child retires, the owner unwinds with the stored failure, unless the scope is a
+domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is an
+ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
 It begins `[R-UNWIND]`. A cancelled task that reaches its last return before a checkpoint
@@ -1061,6 +1146,40 @@ checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup; cancellation is delivered again after the shield falls until the
 task retires. Cancellation alone is swallowed by the scope that requested it; its
 non-cancellation suppressed cleanup failures are attached to the scope's primary failure.
+
+`[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
+policy; `restart(limit: n)` panics for `n < 0`). It then allocates the least scope id and
+pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
+scope's one child with incarnation `0` under `[R-SPAWN]`: the captures are copied or moved
+as `spawn` does, the child has a fresh guest-call count, and a refused root admission is
+the spawning expression's own resource-limit failure. The owner then waits for the scope to
+retire its child, as `[R-SCOPE]` does for a body that completes, and the domain is left
+under `[R-DOMAIN-FAIL]` or `[R-SCOPE]`. A child that returns `v` gives the value `Ok(v)` and
+the scope is left under `[R-SCOPE]`.
+
+`[R-DOMAIN-FAIL]` The failure `[R-CHILD-FAIL]` stores in a domain scope is not raised at
+the owner. Once the child has retired, with the shielded unwind of `[R-UNWIND]` complete
+and every scope the child opened retired, the owner inspects the stored primary. A panic,
+a resource-limit or a component trap applies `[R-RESTART]`; when no restart remains, the
+owner leaves the domain under `[R-SCOPE]` and the expression has the value `Err(fault)`.
+The fault holds the primary's kind (`Panic`, `ResourceLimit` or `ComponentTrap`), message,
+site and rendered report, the
+incarnation and restart count, the failures suppressed on the primary as faults, and the
+retained primary as `chain`; `propagate` raises that primary again with the `supervise`
+site pushed on its stack. The failed stack is never resumed and no value of the failed
+incarnation survives except the fault. A primary that is cancellation, termination or
+deadlock is not a fault and is raised at the owner as `[R-CHILD-FAIL]` raises it. A
+cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, the domain
+retires under `[R-UNWIND]`, and the expression has no value.
+
+`[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
+increments the count, starts the thunk again as a fresh child of the same domain scope
+with the incarnation number advanced and its captures replaced by fresh copies of the ones
+the first incarnation received (`[S-SUPERVISE]` guarantees they are not linear), and waits
+again. The scope is quiescent when the next child starts, so incarnations never overlap,
+and nothing the previous incarnation performed is replayed. With the count equal to `n`,
+`[R-DOMAIN-FAIL]` returns the last incarnation's fault. There is no clock, window or
+backoff.
 
 `[R-DIRTY]` A foreign call holding task `t` may enter a callable `g` whose summary has no
 `suspend` and no `U`. The entry runs `g` to completion as ordinary `[R-CALL]` steps of `t`,
@@ -1179,8 +1298,9 @@ propositions.
 
 ## 9. Deliberate boundary
 
-- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` when that
-  runtime lands; current ambient primitives already exercise nominal authority.
+- Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`; `net` and `process` have no
+  rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait

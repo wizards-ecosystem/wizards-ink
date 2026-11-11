@@ -47,6 +47,7 @@ impl Builder<'_> {
             N::UnaryExpr | N::RefExpr | N::RangeExpr => self.flat(node, Flat::Flush(Emit::Expr)),
             N::BinaryExpr => self.emit_binary(node),
             N::TryExpr | N::SpawnExpr | N::ScopeExpr => self.flat(node, Flat::Spaced(Emit::Expr)),
+            N::SuperviseExpr => self.flat(node, Flat::Supervise),
             N::ReturnStmt | N::BreakStmt | N::ContinueStmt => self.flat(node, Flat::KeywordStmt),
             N::FieldExpr | N::CallExpr | N::IndexExpr => self.emit_postfix(node),
             N::IfExpr => self.emit_if(node, statement, Grouping::Grouped),

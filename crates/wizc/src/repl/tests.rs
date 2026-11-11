@@ -196,7 +196,10 @@ fn literal_session_rejections_obey_the_answer_boundary() {
 
 #[test]
 fn allowance_rejection_streams_one_bounded_answer() {
-    let withheld = ["fs.read".to_string(), "io".to_string()];
+    let withheld = crate::authority::Withheld {
+        effects: vec!["fs.read".to_string(), "io".to_string()],
+        ambient: Vec::new(),
+    };
     let expected = "error: this entry uses fs.read, io, which the session was not allowed\n  = help: start the session with --allow fs.read --allow io to grant it";
 
     let measured = CompilerRequest::new(CompilerProfile::default());
@@ -696,6 +699,21 @@ fn a_session_is_attenuated_like_a_launch() {
         Repl::with_grants(&["nonsense".to_string()], false),
         Err(ReplError::Allowance(AllowanceError::Unknown(name))) if name == "nonsense"
     ));
+}
+
+#[test]
+fn a_scoped_flag_never_covers_an_ambient_entry() {
+    let flags = ["fs.read:data".to_string(), "io".to_string()];
+    let mut repl = Repl::with_grants(&flags, false).expect("a scoped grant");
+    printed(&mut repl, "import std.fs");
+    let why = rejected(&mut repl, "print(\"{fs.exists(\"/\")}\")");
+    assert!(why.contains("uses fs.read ambiently"), "{why}");
+    assert!(why.contains("`--allow fs.read:data`"), "{why}");
+    assert_eq!(
+        printed(&mut repl, "print(\"still here\")"),
+        "still here
+"
+    );
 }
 
 #[test]

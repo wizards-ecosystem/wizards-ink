@@ -267,6 +267,8 @@ re-entrant protocol. Normal end, named exits, panic, resource limit, VM cancella
 process termination preserve reverse cleanup order. In each case, a cleanup failure is
 suppressed under the primary signal and cannot skip later cleanup.
 
-The standard library has no resource types yet; `fs.read_text`/`fs.write_text` open and
-close in one call. `fs.open` returning a `FileHandle` arrives with the capability runtime
-in v0.3, where a handle is also an authority ([design/authority.md](../design/authority.md)).
+The standard library's resources are `fs.File`, opened through a directory capability, and
+`Revoker`; `close(file)` ends a file and `close(revoker)` revokes the view it was made with.
+A handle is also an authority ([design/authority.md](../design/authority.md)), so a live
+`File` closes exactly once on a normal return, a failing `try`, a panic, cancellation,
+a resource limit and termination.

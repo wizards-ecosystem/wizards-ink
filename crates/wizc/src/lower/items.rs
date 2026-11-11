@@ -2,9 +2,10 @@ use NodeKind as N;
 use TokenKind as T;
 
 use crate::ast::{
-    ClauseWord, ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, Field, FnDef, ForeignClause,
-    ForeignDef, ForeignKind, ForeignMember, GenericParam, Import, InterfaceDef, Item, ItemId,
-    MemberKind, Name, Param, Requirement, StrPart, StructDef, TestDef, UsesClause, Variant,
+    Block, ClauseWord, ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, ExprKind, Field,
+    FnDef, ForeignClause, ForeignDef, ForeignKind, ForeignMember, GenericParam, Import,
+    InterfaceDef, Item, ItemId, MemberKind, Name, Param, Requirement, Stmt, StmtKind, StrPart,
+    StructDef, TestDef, UsesClause, Variant,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
@@ -13,6 +14,8 @@ use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
 use super::build::push;
+
+const TEST_ROOT: &str = "%test_root";
 use super::{Lowerer, is_type_kind, walk};
 
 impl Lowerer<'_, '_, '_> {
@@ -311,7 +314,47 @@ impl Lowerer<'_, '_, '_> {
                 }
             }
         }
-        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        let mut params = self.params_of(node)?;
+        if params.len() > 1
+            || params
+                .iter()
+                .any(|param| param.inout || param.read || param.default.is_some())
+        {
+            self.error(
+                "test-signature",
+                span,
+                format_args!("a test takes one parameter, `name: Caps`"),
+            )?;
+            params.clear();
+        }
+        if let Some(param) = params.pop() {
+            let root = self.alloc_expr(ExprKind::Name(TEST_ROOT.to_string()), span)?;
+            let value = self.alloc_expr(
+                ExprKind::Call {
+                    callee: root,
+                    type_args: Vec::new(),
+                    args: Vec::new(),
+                },
+                span,
+            )?;
+            let bind = Stmt {
+                kind: StmtKind::Let {
+                    mutable: false,
+                    target: param.pat,
+                    ty: Some(param.ty),
+                    value,
+                },
+                span,
+            };
+            body = self.alloc_expr(
+                ExprKind::Block(Block {
+                    statements: vec![bind],
+                    tail: Some(body),
+                }),
+                span,
+            )?;
+        }
         self.meter.nodes(1)?;
         self.push_item(Item::Test(TestDef { name, body, span }))
     }

@@ -1,6 +1,6 @@
 use wizc::api::Session;
 use wizc::authority::{Allowance, manifest};
-use wizc::check::effects::EffectSet;
+use wizc::check::effects::FnEffects;
 use wizc::project;
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");
@@ -46,7 +46,7 @@ fn declaration<'category>(
         .unwrap()
 }
 
-fn ground(session: &Session, name: &str) -> EffectSet {
+fn ground(session: &Session, name: &str) -> FnEffects {
     let index = session
         .checked
         .world()
@@ -54,7 +54,7 @@ fn ground(session: &Session, name: &str) -> EffectSet {
         .iter()
         .position(|function| function.name == name)
         .expect("a function");
-    session.checked.effects().fns[index].ground.clone()
+    session.checked.effects().fns[index].clone()
 }
 
 fn inferred_effects(category: &wizc::authority::ManifestCategory) -> Vec<&str> {
@@ -182,7 +182,7 @@ fn every_public_prelude_function_keeps_its_internal_location_without_editor_jump
         assert_eq!(row.name, &source[start..end]);
         assert_location(&row.declared_at, source, start, end);
     }
-    assert_eq!(rows.iter().filter(|row| row.name == "map").count(), 2);
+    assert_eq!(rows.iter().filter(|row| row.name == "map").count(), 3);
     let definition_source = include_str!(
         "fixtures/embedded/programs/prelude/a_definition_in_the_prelude_is_not_a_place_to_jump_to-01.wzi"
     );
@@ -326,7 +326,7 @@ fn deny_all_grants_nothing() {
     let world = session.checked.world();
     let allowance = Allowance::parse(world, &[], true).expect("a denial");
     assert_eq!(
-        allowance.missing(world, &ground(&session, "main")),
+        allowance.missing(world, &ground(&session, "main")).effects,
         vec!["io".to_string()]
     );
 }
@@ -336,10 +336,48 @@ fn an_effect_nobody_declared_cannot_be_granted() {
     let session = session(PROGRAM);
     let world = session.checked.world();
     assert!(Allowance::parse(world, &["nonsense".to_string()], false).is_err());
-    // A scoped grant is refused rather than widened.
+}
+
+fn parsed(session: &Session, flags: &[&str]) -> Result<Allowance, wizc::authority::AllowanceError> {
+    let flags: Vec<String> = flags.iter().map(|flag| (*flag).to_string()).collect();
+    Allowance::parse(session.checked.world(), &flags, false)
+}
+
+#[test]
+fn a_scoped_grant_covers_its_effect_and_bounds_it() {
+    let session = session(PROGRAM);
+    let world = session.checked.world();
+    let allowance = parsed(&session, &["fs.read:./data", "env:HOME,PATH"]).unwrap();
+    assert!(allowance.permits(world, "fs.read"));
+    assert!(allowance.permits(world, "env"));
+    assert!(!allowance.permits(world, "fs.write"));
+    assert!(!allowance.permits(world, "io"));
+}
+
+#[test]
+fn a_target_on_an_effect_with_nothing_to_narrow_is_refused() {
+    let session = session(PROGRAM);
+    for effect in ["io", "time", "random", "proc", "secrets"] {
+        let error = parsed(&session, &[&format!("{effect}:x")]).unwrap_err();
+        assert_eq!(error.to_string(), format!("`{effect}` takes no target"));
+    }
+}
+
+#[test]
+fn a_malformed_target_is_refused() {
+    let session = session(PROGRAM);
+    for flag in ["fs.read:", "env:", "env:1BAD", "env:A,,B", "env:A B"] {
+        assert!(
+            matches!(
+                parsed(&session, &[flag]),
+                Err(wizc::authority::AllowanceError::Target { .. })
+            ),
+            "{flag}"
+        );
+    }
     assert!(matches!(
-        Allowance::parse(world, &["fs.read:./data".to_string()], false),
-        Err(wizc::authority::AllowanceError::Scoped(_))
+        parsed(&session, &["nonsense:x"]),
+        Err(wizc::authority::AllowanceError::Unknown(_))
     ));
 }
 

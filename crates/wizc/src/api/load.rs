@@ -10,15 +10,29 @@ use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
 use crate::db::{AnalysisRole, Database, ModuleFile, Program, Versions};
+use crate::package::Packages;
 use crate::project::{self, ModuleData, ModuleOrigin};
 
 use super::{ProgramView, Session, positions, publish_default};
+
+fn packages_of(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<Option<Arc<Packages>>, CompilerError> {
+    let mut scopes = Vec::new();
+    for module in modules {
+        request.control().charge_work(1)?;
+        scopes.extend(module.package.iter().cloned());
+    }
+    Ok((!scopes.is_empty()).then(|| Arc::new(Packages::of(scopes))))
+}
 
 struct DatabaseModules {
     db: RootDatabase,
     role: AnalysisRole,
     files: Vec<ModuleFile>,
     capacity: u64,
+    packages: Option<Arc<Packages>>,
 }
 
 impl DatabaseModules {
@@ -29,6 +43,7 @@ impl DatabaseModules {
             role,
             files: Vec::new(),
             capacity: 0,
+            packages: None,
         }
     }
 
@@ -283,7 +298,8 @@ impl Session {
             request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
             let result = (|| {
                 self.push_candidate_files(request, db, &mut changed, &mut files, &mut capacity)?;
-                let program = Program::new(request, db, &files, entry)?;
+                let program =
+                    Program::in_packages(request, db, &files, entry, self.packages.as_ref())?;
                 // A candidate's check decides the answer and is never shown, so it is a speculation.
                 let (pair, version) = meter.speculate(|| {
                     request.checked_program_reusing_for_role(db, program, role, Some(&previous))
@@ -309,12 +325,13 @@ impl Session {
 
     fn assemble_loaded_database(
         request: &CompilerRequest,
-        inputs: DatabaseModules,
+        mut inputs: DatabaseModules,
         modules: Vec<ModuleData>,
         entry: usize,
         complete_project: bool,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
+        inputs.packages = packages_of(request, &modules)?;
         project::charge_module_data_collection_retirement_walk(request, &modules)?;
         drop(modules);
         Self::assemble_database(request, inputs, entry, complete_project)
@@ -357,6 +374,7 @@ impl Session {
     ) -> Result<Self, CompilerError> {
         request.poll()?;
         let mut inputs = DatabaseModules::new(request, role);
+        inputs.packages = packages_of(request, &modules)?;
         let analyzed = {
             let mut analyze = |name: &str, path: &str, source: &str, origin| {
                 inputs.analyze(request, name, path, source, origin)
@@ -413,12 +431,14 @@ impl Session {
             role,
             files: module_files,
             capacity: _,
+            packages,
         } = inputs;
         let meter = request.control();
         request.work(1)?;
         meter.charge_work(1)?;
         let database = db.database();
-        let program = Program::new(request, database, &module_files, entry)?;
+        let program =
+            Program::in_packages(request, database, &module_files, entry, packages.as_ref())?;
         let (pair, version) = request.checked_program_for_role(database, program, &role)?;
         let versions = Versions::new(meter, database, version)?;
         let modules = project::copy_modules(request, &pair.modules)?;
@@ -448,6 +468,7 @@ impl Session {
             revisions,
             complete_project,
             role,
+            packages,
             #[cfg(not(target_family = "wasm"))]
             confined: None,
         })

@@ -150,6 +150,8 @@ impl Projection<'_, '_> {
                 evidence,
                 row: _,
             } = self.function_facts(id)?;
+            let summary = &self.view.checked.effects.fns[index];
+            let fip = summary.is_fip();
             retire_aggregate_owner(meter)?;
             admit_aggregate_owner(meter)?;
             let row = FnEffects {
@@ -165,6 +167,7 @@ impl Projection<'_, '_> {
                 forwards,
                 cleanup_forwards,
                 evidence,
+                fip,
             };
             push_admitting_shell(meter, &mut rows, &mut rows_capacity, row)?;
         }

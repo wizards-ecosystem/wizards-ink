@@ -27,9 +27,11 @@ pub mod naming;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
 pub mod numeric;
+pub mod package;
 pub mod project;
 pub mod repl;
 pub mod runtime;
+pub mod sha256;
 pub mod span;
 #[cfg(feature = "stack-profile")]
 pub mod stack_profile;

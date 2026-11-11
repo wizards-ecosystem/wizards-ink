@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::ast::{Align, FmtKind, FormatSpec};
 use crate::check::types::{EnumId, StructId};
-use crate::check::world::World;
+use crate::check::world::{DENIAL, World};
 use crate::interp::key::{KeyRef, KeyView};
 
 use super::{MapKey, Value, compare_values};
@@ -149,6 +149,16 @@ impl<'value> Rendering<'_, 'value> {
                     work.push(Piece::Value(&deque[index]));
                 });
             }
+            Value::Struct { id, fields } if *id == DENIAL => {
+                let (Value::Str(required), Value::Str(granted)) = (&fields[1], &fields[2]) else {
+                    unreachable!("a checked Denial")
+                };
+                self.text
+                    .push_str("the capability you hold does not include ");
+                self.text.push_str(required.as_str());
+                self.text.push_str("; it holds ");
+                self.text.push_str(granted.as_str());
+            }
             Value::Struct { id, fields } => {
                 self.push_struct(*id, fields.len(), |index| Piece::Value(&fields[index]));
             }
@@ -177,6 +187,8 @@ impl<'value> Rendering<'_, 'value> {
             Value::Closure(_) => self.text.push_str("fn(..)"),
             Value::Task(_) => self.text.push_str("task"),
             Value::Chan(_) => self.text.push_str("channel"),
+            Value::Fault(_) => self.text.push_str("fault"),
+            Value::Lease(_) => self.text.push_str("directory"),
         }
     }
 }

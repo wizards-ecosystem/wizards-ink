@@ -256,7 +256,7 @@ fn a_program_type_written_directly_as_an_argument_owns_the_conformance() {
     let app = program_enum(&mut world, "AppError");
     let control = CompilerControl::new(CompilerProfile::default());
     let meter = Controlled(&control);
-    let owns = |args: &[Ty]| world.owns_an_argument(&meter, args).unwrap();
+    let owns = |args: &[Ty]| world.owns_an_argument(&meter, USER, args).unwrap();
     assert!(owns(&[Ty::Enum(app, Vec::new())]));
     assert!(owns(&[Ty::Int, Ty::Enum(app, Vec::new())]));
     assert!(!owns(&[Ty::Enum(world.option, vec![Ty::Int])]));

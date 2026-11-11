@@ -44,10 +44,42 @@ pub(super) trait SourceAccess {
     ) -> Result<String, CompilerError> {
         self.read_source(request, path, failure)
     }
+    /// The package project rooted at `root`, for a source that reads from a directory.
+    #[cfg(not(target_family = "wasm"))]
+    fn package_project(
+        &self,
+        _request: &CompilerRequest,
+        _root: &Path,
+    ) -> Result<Option<crate::package::Project>, CompilerError> {
+        Ok(None)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
 impl SourceAccess for crate::project::ConfinedSourceRoot {
+    fn package_project(
+        &self,
+        request: &CompilerRequest,
+        root: &Path,
+    ) -> Result<Option<crate::package::Project>, CompilerError> {
+        let relative = self.relative_with_request(request, root)?;
+        let directory = if relative.as_os_str().is_empty() {
+            self.directory.try_clone()
+        } else {
+            self.directory.open_dir(&relative)
+        }
+        .map_err(|error| {
+            match LoadError::unreadable_in(request.control(), root, &error) {
+                Ok(load) => CompilerError::Load(load),
+                Err(other) => other,
+            }
+        })?;
+        Ok(Some(crate::package::Project::confined(
+            directory,
+            root.to_path_buf(),
+        )))
+    }
+
     fn visit_source_paths(
         &self,
         request: &CompilerRequest,
@@ -116,9 +148,49 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
     }
 }
 
+/// A package's sources held in memory: nothing is listed or read from the disk.
+pub(super) struct HashedSources;
+
+impl SourceAccess for HashedSources {
+    fn visit_source_paths(
+        &self,
+        request: &CompilerRequest,
+        _directory: &Path,
+        _failure: LoadFailureMode,
+        _invalid: InvalidSource,
+        _visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        request.control().poll()?;
+        Ok(false)
+    }
+
+    fn read_source(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailureMode,
+    ) -> Result<String, CompilerError> {
+        Err(entry_error(
+            request,
+            failure,
+            path,
+            &std::io::ErrorKind::NotFound.into(),
+        ))
+    }
+}
+
 pub(super) struct AmbientSourceAccess;
 
 impl SourceAccess for AmbientSourceAccess {
+    #[cfg(not(target_family = "wasm"))]
+    fn package_project(
+        &self,
+        _request: &CompilerRequest,
+        root: &Path,
+    ) -> Result<Option<crate::package::Project>, CompilerError> {
+        crate::package::Project::existing(root)
+    }
+
     fn visit_source_paths(
         &self,
         request: &CompilerRequest,

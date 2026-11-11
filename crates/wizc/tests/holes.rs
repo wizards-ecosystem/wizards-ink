@@ -260,6 +260,8 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
             ("sum(_)", "refine"),
             ("count(_, _)", "refine"),
             ("make_two(_, _)", "refine"),
+            ("pow(_, _)", "refine"),
+            ("remove(_, _)", "refine"),
         ]
     );
     let expected = serde_json::to_value(&hole.fits).unwrap();

@@ -162,7 +162,7 @@ impl WorldReuse<'_> {
         &self,
         budget: &dyn Budget,
         entry: usize,
-        standard: super::StandardModules,
+        standard: super::StandardModules<'_>,
     ) -> Result<Option<Arc<super::world::World>>, CompilerError> {
         let prelude = standard.prelude;
         budget.work(1)?;
@@ -184,6 +184,7 @@ impl WorldReuse<'_> {
                 .json_module
                 .map(|module| module.0 as usize)
                 != standard.json.map(|json| json + super::world::STD_MODULES)
+            || self.checked.world.packages.as_ref() != standard.packages
         {
             return Ok(None);
         }

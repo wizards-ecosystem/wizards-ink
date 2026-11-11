@@ -603,6 +603,24 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn args(&mut self) -> &[String] {
         self.inner.args()
     }
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<String>> {
+        self.inner.env_names(allowed)
+    }
+    fn fs(
+        &mut self,
+        request: crate::runtime::files::FsRequest,
+    ) -> crate::runtime::files::FsOutcome {
+        self.inner.fs(request)
+    }
+    fn revoked(&mut self, revoker: i64) {
+        self.inner.revoked(revoker);
+    }
+    fn release_directory(&mut self, handle: u64) {
+        self.inner.release_directory(handle);
+    }
+    fn delegated(&mut self) {
+        self.inner.delegated();
+    }
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)
     }

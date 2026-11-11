@@ -257,7 +257,10 @@ impl Projection<'_, '_> {
         }
         for name in crate::check::world::RESERVED_TYPE_NAMES {
             meter.work(1)?;
-            let kind = if matches!(*name, "Option" | "Result" | "ParseError" | "Desc") {
+            let kind = if matches!(
+                *name,
+                "Option" | "Result" | "ParseError" | "Desc" | "FaultKind"
+            ) {
                 SymbolKind::Enum
             } else {
                 SymbolKind::Struct

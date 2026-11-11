@@ -1,0 +1,9 @@
+import std.fs
+
+struct Holder {
+    dir: fs.Dir
+}
+
+fn hold(_held: HELD) {}
+
+fn main() {}

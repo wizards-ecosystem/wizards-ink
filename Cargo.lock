@@ -1647,7 +1647,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2",
  "unicode-width",
  "wasmparser 0.254.2",
  "wasmtime",

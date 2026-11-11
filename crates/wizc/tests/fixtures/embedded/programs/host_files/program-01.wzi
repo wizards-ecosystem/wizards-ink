@@ -1,0 +1,17 @@
+import std.fs
+
+fn describe(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(text) => "read {text}"
+        Err(fs.Error.Denied(denial)) => "denied {denial.enforcer}"
+        Err(_) => "other"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let data = fs.read_only(caps, "ROOT/data").unwrap()
+    print(describe(data.read_text("ok.txt")))
+    print(describe(data.read_text("out")))
+    print(describe(data.read_text("../secret.txt")))
+    print(describe(data.read_text("jump/secret.txt")))
+}

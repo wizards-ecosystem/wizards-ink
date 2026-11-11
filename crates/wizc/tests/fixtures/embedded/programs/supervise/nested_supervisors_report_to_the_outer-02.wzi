@@ -1,0 +1,9 @@
+fn crash(tag: String) -> Int uses io {
+    print("run {tag}")
+    panic("crash {tag}")
+}
+
+fn main() uses io {
+    let value = crash("inner")
+    print("{value}")
+}

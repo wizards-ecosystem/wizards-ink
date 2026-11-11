@@ -425,6 +425,12 @@ impl Builder<'_> {
                     let doc = self.block(inner, false)?;
                     parts.push(self.budget, doc)?;
                 }
+                SignificantChild::Node(inner) if self.tree.kind(inner) == N::ParamList => {
+                    let doc = self.param_list_in_signature(inner)?;
+                    let doc = self.arena.group(doc)?;
+                    parts.push(self.budget, doc)?;
+                    self.push_space(&mut parts)?;
+                }
                 SignificantChild::Node(inner) => {
                     let doc = self.expr(inner)?;
                     parts.push(self.budget, doc)?;

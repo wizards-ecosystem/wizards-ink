@@ -693,14 +693,15 @@ impl World {
             return materialize::leaf(meter, || ty);
         }
         match name {
-            "Range" | "Caps" | "Utf8Error" => {
+            "Range" | "Caps" | "Utf8Error" | "Denial" | "Revoker" => {
                 self.lower_standard_struct(meter, name, args, span, output)
             }
+            "Delegated" => Self::lower_delegated(meter, args, span, output),
             "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
                 self.lower_container_type(meter, scope, name, args, span, output)
             }
             "Map" => self.lower_map_type(meter, scope, args, span, output),
-            "Option" | "Result" | "Desc" | "ParseError" => {
+            "Option" | "Result" | "Desc" | "ParseError" | "FaultKind" | "Enforcer" => {
                 self.lower_standard_enum(meter, name, args, span, output)
             }
             _ => self.lower_declared_type(meter, scope, name, args, span, output),
@@ -900,9 +901,24 @@ impl World {
         let id = match name {
             "Range" => self.range,
             "Caps" => self.caps,
+            "Fault" => self.fault,
+            "Denial" => super::DENIAL,
+            "Revoker" => super::REVOKER,
             _ => self.utf8_error,
         };
         nominal(meter, id, args, Ty::Struct)
+    }
+
+    fn lower_delegated(
+        meter: &Controlled<'_>,
+        args: Vec<Ty>,
+        span: Span,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        if !type_arity(meter, args.len(), 1, "Delegated", span, output)? {
+            return invalid_type(meter, args);
+        }
+        nominal(meter, super::DELEGATED, args, Ty::Struct)
     }
 
     fn lower_container_type(
@@ -1005,6 +1021,8 @@ impl World {
             "Desc" => (1, self.desc),
             "Result" => (2, self.result),
             "ParseError" => (0, self.parse_error),
+            "FaultKind" => (0, self.fault_kind),
+            "Enforcer" => (0, super::ENFORCER),
             _ => unreachable!("a standard enum name"),
         };
         if !type_arity(meter, args.len(), expected, name, span, output)? {
@@ -1047,6 +1065,17 @@ impl World {
                     .get(name)
                     .is_some_and(|id| self.interface_info(*id).public)
             });
+        if !interface && let Some(def) = self.public_prelude_type(name) {
+            return self.check_def_arity_with(
+                meter,
+                scope.bound_scope(),
+                TypeApplication { def, args, span },
+                output,
+            );
+        }
+        if !interface && name == "Fault" {
+            return self.lower_standard_struct(meter, name, args, span, output);
+        }
         if interface {
             report_error(
                 meter,

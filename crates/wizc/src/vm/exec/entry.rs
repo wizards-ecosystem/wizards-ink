@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::authority::{Allowance, Launch};
 use crate::check::Checked;
 use crate::check::types::FnId;
 use crate::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
@@ -260,6 +261,12 @@ impl<'program> Vm<'program> {
     }
 
     pub fn call_test(&mut self, index: usize) -> Trap<()> {
+        let launch = Launch::for_test(self.checked, index, &Allowance::default());
+        self.call_test_launched(index, &launch)
+    }
+
+    pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Trap<()> {
+        self.root = Some(crate::interp::root_value(self.checked, launch));
         let info = &self.checked.world.tests[index];
         let (module, span) = (info.module, info.span);
         let name = format!("test \"{}\"", info.name);
@@ -313,6 +320,8 @@ impl<'program> Vm<'program> {
             separation_origin: None,
             instrumented: observing,
             matrix_control: None,
+            capability_state: crate::interp::builtins::CapabilityState::default(),
+            root: None,
             consts: vec![None; checked.world.consts.len()],
             literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),

@@ -352,6 +352,14 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
+            Op::Supervise(dst, closure, policy) => {
+                self.read(closure, site)?;
+                if let Some(policy) = policy {
+                    self.read(policy, site)?;
+                }
+                self.invalidate_cells();
+                self.write(dst);
+            }
             Op::IterElem(dst, local_operand!(src, Mode::Move), index) => {
                 self.read(index, site)?;
                 self.read_owned(src, site, summary)?;

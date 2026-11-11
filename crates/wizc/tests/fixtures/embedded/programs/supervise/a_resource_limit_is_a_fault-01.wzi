@@ -1,0 +1,29 @@
+fn descend(depth: Int) -> Int {
+    if depth == 0 {
+        return 0
+    }
+    1 + descend(depth - 1)
+}
+
+fn within(outer: Int, body: Int) -> Result<Int, Fault> {
+    if outer == 0 {
+        return supervise {
+            descend(body)
+        }
+    }
+    within(outer - 1, body)
+}
+
+fn main() uses io {
+    match within(40, 50) {
+        Ok(value) => print("fresh count: {value}")
+        Err(fault) => print("unexpected {fault.summary()}")
+    }
+    match within(0, 1000) {
+        Ok(value) => print("{value}")
+        Err(fault) => {
+            print("limit: {fault.kind() == FaultKind.ResourceLimit}")
+            print(fault.summary())
+        }
+    }
+}

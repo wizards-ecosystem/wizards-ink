@@ -228,6 +228,12 @@ enum LoopState {
         end: i64,
         inclusive: bool,
     },
+    Stride {
+        pat: PatId,
+        body: ExprId,
+        next: Option<i64>,
+        low: i64,
+    },
     While {
         condition: ExprId,
         body: ExprId,
@@ -372,7 +378,11 @@ enum Cont {
         value: ExprId,
         span: Span,
     },
-    Discard(Span),
+    /// An expression statement: it drops only its own result, though a `try` statement shares its span with the plan for its early exit.
+    Discard {
+        span: Span,
+        expr: ExprId,
+    },
     AssignPlace {
         op: Option<BinOp>,
         value: ExprId,
@@ -616,7 +626,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             }
             ast::ExprKind::Hole => self.refuse_hole(expr, span),
             ast::ExprKind::Scope { .. } => self.refuse_scope(expr, span),
-            ast::ExprKind::Spawn(_) => {
+            ast::ExprKind::Spawn(_) | ast::ExprKind::Supervise { .. } => {
                 Action::Signal(*self.interp.panic_at(module, span, crate::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(span, Signal::Break),
@@ -870,7 +880,19 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 value: initializer,
                 span,
             } => self.resume_let(pattern, initializer, span, value),
-            Cont::Discard(span) => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
+            Cont::Discard { span, expr } => {
+                let result = self.frame_tables().linear_temp(expr);
+                let drops = self
+                    .frame_tables()
+                    .drops(span)
+                    .into_iter()
+                    .flatten()
+                    .filter(|drop| Some(drop.slot) == result)
+                    .cloned()
+                    .map(OwnedDrop::from)
+                    .collect();
+                self.start_drops(drops, span, AfterCleanup::Value(Value::unit()))
+            }
             Cont::AssignValue {
                 place,
                 source,

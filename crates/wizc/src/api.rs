@@ -5,6 +5,7 @@ mod authority_transition;
 mod diagnostics;
 mod edit;
 mod fix;
+mod interface;
 mod load;
 mod member_access;
 mod positions;
@@ -27,6 +28,12 @@ pub use authority_transition::{
 pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;
 pub use fix::MachineFixSource;
+pub use interface::{
+    Bump, Change, Clause, DefHash, DefinitionHash, DiffCertificate, Direction, InterfaceDiff,
+    InterfaceError, InterfaceItem, MislabelledBump, Moved, PublicInterface, Verdict,
+    VersionRefusal, check_version_bump_with_request, diff_certificate_with_request,
+    interface_diff_with_request,
+};
 pub use positions::SourcePositions;
 pub use prefix::{PrefixArgument, PrefixScope, PrefixSource, PrefixTypability, PrefixVerdict};
 pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, WorkspaceEdits};
@@ -72,6 +79,7 @@ pub struct Session {
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
+    packages: Option<Arc<crate::package::Packages>>,
     #[cfg(not(target_family = "wasm"))]
     confined: Option<project::ConfinedSourceRoot>,
 }
@@ -765,6 +773,8 @@ pub struct FnEffects {
     pub cleanup_forwards: Vec<String>,
     /// The foreign reaches of the function ([ADR-0197]); empty means `proved`.
     pub evidence: Vec<EvidenceFact>,
+    /// Allocates nothing, directly or through any call, with no unresolved code ([ADR-0193]).
+    pub fip: bool,
 }
 
 /// Checked callable facts; incomplete inference is a known lower bound.

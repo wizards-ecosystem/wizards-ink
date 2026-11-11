@@ -1,10 +1,11 @@
 //! The root capability: one unforgeable value, handed to `main` by an authorized launch.
 
 use wizc::authority::{Allowance, Launch};
+use wizc::check::types::Ty;
 use wizc::check::{Checked, MainAbi};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::SimulationDriver;
+use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm;
 
 const AMBIENT: &str = include_str!(
@@ -88,7 +89,7 @@ fn granted(source: &str, allow: &[&str], deny_all: bool) -> Result<Vec<String>, 
         Allowance::parse(checked.world(), &flags, deny_all).expect("the flags are effect names");
     match Launch::authorize(&checked, &allowance) {
         Ok(launch) => Ok(launch.root().effects().to_vec()),
-        Err(wizc::authority::LaunchRefusal { withheld: missing }) => Err(missing),
+        Err(wizc::authority::LaunchRefusal { withheld }) => Err(withheld.effects),
     }
 }
 
@@ -288,4 +289,291 @@ fn portable_bytecode_refuses_the_capability_entry() {
     let message = error.to_string();
     assert!(message.contains("portable bytecode v1"), "{message}");
     assert!(message.contains("`wzi run`"), "{message}");
+}
+
+fn simulated(source: &str, world: &str, vm: bool) -> (u8, String, String, Vec<String>) {
+    let (modules, checked) = checked(source);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
+    let mut driver = world.driver(
+        wizc::interp::eval::TEST_SEED,
+        wizc::execution::ExecutionProfile::default(),
+    );
+    let outcome = if vm {
+        vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    } else {
+        interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    };
+    let trace = wizc::runtime::RuntimeDriver::effect_trace(&driver)
+        .iter()
+        .map(|event| event.operation.to_string())
+        .collect();
+    (
+        outcome.code,
+        driver.stdout.clone(),
+        outcome.failure.unwrap_or_default(),
+        trace,
+    )
+}
+
+const WORLD: &str = r#"{"directories":["/data"],"files":{"/data/metrics.csv":"a,b"},"roots":["/data"],"env":{"HOME":"/h","PATH":"/p"}}"#;
+
+const ATTENUATIONS: &str =
+    include_str!("fixtures/embedded/programs/capability_values/attenuations-01.wzi");
+
+#[test]
+fn a_handle_opening_attenuation_is_one_trace_event_and_pure_narrowing_is_none() {
+    let walked = simulated(ATTENUATIONS, WORLD, false);
+    let compiled = simulated(ATTENUATIONS, WORLD, true);
+    assert_eq!(walked, compiled, "the backends disagreed");
+    assert_eq!(walked.2, "");
+    assert_eq!(walked.1, "Some(\"/h\") None 0 1\ntrue\n");
+    let opens = walked
+        .3
+        .iter()
+        .filter(|operation| operation.starts_with("fs.open_dir"))
+        .count();
+    assert_eq!(opens, 2, "{:?}", walked.3);
+    let others = walked
+        .3
+        .iter()
+        .filter(|operation| !operation.starts_with("stdout:"))
+        .count();
+    assert_eq!(others, 7, "{:?}", walked.3);
+}
+
+#[test]
+fn a_seeded_replay_of_two_attenuations_is_byte_equal() {
+    let (modules, checked) = checked(ATTENUATIONS);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+    let mut first = world.driver(41, wizc::execution::ExecutionProfile::default());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut first);
+    assert_eq!(outcome.failure, None);
+    let mut replay = world.replay(first.recording());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut replay);
+    assert_eq!(outcome.failure, None);
+    assert_eq!(replay.divergence(), None);
+    assert_eq!(first.effect_trace(), replay.effect_trace());
+}
+
+#[test]
+fn the_fault_matrix_reaches_directory_opens_and_file_reads() {
+    use std::io::ErrorKind;
+    use wizc::runtime::ScriptedFault;
+    const READS: &str = include_str!("fixtures/embedded/programs/capability_values/reads-01.wzi");
+    for (operation, expected) in [
+        ("fs.open_dir", "dir failed\n"),
+        ("fs.open", "open failed\n"),
+        ("fs.read", "read failed\n"),
+    ] {
+        for use_vm in [false, true] {
+            let (modules, checked) = checked(READS);
+            let units = units(&modules);
+            let launch = Launch::unflagged(&checked);
+            let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+            let mut driver = world.driver(1, wizc::execution::ExecutionProfile::default());
+            driver.script_fault(ScriptedFault::new(
+                operation,
+                1,
+                ErrorKind::PermissionDenied,
+                "injected",
+            ));
+            let outcome = if use_vm {
+                vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+            } else {
+                interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+            };
+            assert_eq!(outcome.failure, None, "{operation}");
+            assert_eq!(driver.stdout, expected, "{operation} vm={use_vm}");
+            assert_eq!(driver.applied_faults(), 1, "{operation}");
+            assert_eq!(driver.open_files(), 0, "{operation}");
+        }
+    }
+}
+
+#[test]
+fn a_test_block_receives_the_root_its_own_body_needs() {
+    const TESTS: &str = include_str!("fixtures/embedded/programs/capability_values/tests-01.wzi");
+    let (_modules, checked) = checked(TESTS);
+    let found: Vec<Vec<String>> = (0..checked.world().tests.len())
+        .map(|index| {
+            Launch::for_test(&checked, index, &Allowance::default())
+                .root()
+                .effects()
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(found, [vec!["fs.read".to_string()], Vec::new(), Vec::new()]);
+    let bounded = Allowance::parse(checked.world(), &["fs.read:/data".to_string()], false).unwrap();
+    let launch = Launch::for_test(&checked, 0, &bounded);
+    assert_eq!(
+        launch.root().bounds(),
+        [wizc::authority::Bound {
+            effect: "fs.read".to_string(),
+            target: "/data".to_string()
+        }]
+    );
+}
+
+fn carries(ty: &Ty, capability: &dyn Fn(&Ty) -> bool) -> bool {
+    match ty {
+        Ty::Tuple(parts) => parts.iter().any(|part| carries(part, capability)),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+            carries(inner, capability)
+        }
+        Ty::Map(key, value) => carries(key, capability) || carries(value, capability),
+        Ty::Struct(_, args) | Ty::Enum(_, args) => {
+            capability(ty) || args.iter().any(|arg| carries(arg, capability))
+        }
+        other => capability(other),
+    }
+}
+
+#[test]
+fn no_path_leads_from_an_absent_capability_to_an_effect() {
+    use wizc::check::world::{
+        Builtin, CLOCK, CONSOLE, DELEGATED, DIR, FILE, REVOKER, SOURCE, VARS, builtin_effects,
+    };
+
+    let world = wizc::check::world::World::new();
+    let capability = |ty: &Ty| match ty {
+        Ty::Struct(id, _) => {
+            *id == world.caps
+                || [DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER].contains(id)
+        }
+        _ => false,
+    };
+    let ambient = |kind: Builtin| {
+        matches!(
+            kind,
+            Builtin::Print
+                | Builtin::FsReadText
+                | Builtin::FsWriteText
+                | Builtin::FsReadBytes
+                | Builtin::FsWriteBytes
+                | Builtin::FsExists
+                | Builtin::FsListDir
+                | Builtin::EnvArgs
+                | Builtin::EnvVar
+                | Builtin::IoReadLine
+                | Builtin::IoEprint
+                | Builtin::TimeNowMs
+                | Builtin::TimeSleepMs
+                | Builtin::RandomInt
+                | Builtin::RandomFloat
+                | Builtin::Exit
+        )
+    };
+    let mut effectful = 0;
+    let mut minting: Vec<&str> = Vec::new();
+    for builtin in &world.builtins {
+        let first_is_capability = builtin.params.first().is_some_and(capability);
+        if !builtin_effects(builtin.kind).is_empty() {
+            effectful += 1;
+            assert!(
+                ambient(builtin.kind) || first_is_capability,
+                "{} carries an effect with no capability first",
+                builtin.name
+            );
+        }
+        if carries(&builtin.return_type, &capability) {
+            minting.push(builtin.name);
+            assert!(
+                first_is_capability || builtin.name == "%test_root",
+                "{} returns a capability without taking one",
+                builtin.name
+            );
+        }
+    }
+    minting.sort_unstable();
+    assert!(effectful > 30, "{effectful}");
+    assert_eq!(
+        minting,
+        [
+            "%test_root",
+            "clock",
+            "console",
+            "create_new",
+            "create_private",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "only",
+            "open_append",
+            "open_read",
+            "open_write",
+            "read_only",
+            "read_only",
+            "read_write",
+            "read_write",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "revocable",
+            "source",
+            "vars",
+        ]
+    );
+}
+
+#[test]
+fn the_fault_matrix_runs_a_test_under_the_launch_flags() {
+    const TESTS: &str = include_str!("fixtures/embedded/programs/capability_values/tests-01.wzi");
+    let (modules, checked) = checked(TESTS);
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).unwrap();
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+    let baseline_failed = |flags: &[&str]| {
+        let flags: Vec<String> = flags.iter().map(|flag| (*flag).to_string()).collect();
+        let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+        vm::fault_matrix::run(
+            &program,
+            &checked,
+            &units,
+            vm::fault_matrix::MatrixRequest {
+                test: 0,
+                seed: 1,
+                profile: wizc::execution::ExecutionProfile::default(),
+                world: &world,
+                options: vm::fault_matrix::MatrixOptions::default(),
+                allowance: &allowance,
+                assess_publication: None,
+            },
+        )
+        .unwrap()
+        .report
+        .unwrap()
+        .baseline
+        .facts
+        .failure
+        .is_some()
+    };
+    assert!(!baseline_failed(&[]));
+    assert!(!baseline_failed(&["fs.read:/data"]));
+    assert!(baseline_failed(&["fs.read:/elsewhere"]));
+}
+
+#[test]
+fn the_environment_trace_holds_only_the_names_the_capability_may_see() {
+    const NAMES: &str =
+        include_str!("fixtures/embedded/programs/capability_values/env_names-01.wzi");
+    for use_vm in [false, true] {
+        let (_, stdout, failure, trace) = simulated(NAMES, WORLD, use_vm);
+        assert_eq!(failure, "");
+        assert_eq!(stdout, "[\"HOME\"]\n", "vm={use_vm}");
+        let listed: Vec<_> = trace
+            .iter()
+            .filter(|operation| operation.starts_with("env.names"))
+            .collect();
+        assert_eq!(listed, ["env.names=>[\"HOME\"]"], "vm={use_vm}");
+    }
 }

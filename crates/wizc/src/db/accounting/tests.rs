@@ -92,7 +92,7 @@ impl Fixture {
 
     fn program_of(&self, module: ModuleHandle) -> ProgramHandle {
         self.store
-            .retain_program(&self.control, self.root.root(), &[module], 0, None)
+            .retain_program(&self.control, self.root.root(), &[module], 0, None, None)
             .unwrap()
     }
 

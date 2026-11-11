@@ -424,15 +424,17 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
     let ordinary = World::new();
     let control = CompilerControl::new(CompilerProfile::default());
     let controlled = World::new_in(&control).unwrap();
-    assert_eq!(controlled.builtins.len(), 609);
+    assert_eq!(controlled.builtins.len(), 675);
     assert_eq!(controlled.range, StructId(0));
     assert_eq!(controlled.caps, StructId(1));
     assert_eq!(controlled.utf8_error, StructId(2));
+    assert_eq!(controlled.fault, StructId(3));
     assert_eq!(controlled.option, EnumId(0));
     assert_eq!(controlled.result, EnumId(1));
     assert_eq!(controlled.parse_error, EnumId(2));
     assert_eq!(controlled.fs_error, EnumId(3));
     assert_eq!(controlled.desc, EnumId(4));
+    assert_eq!(controlled.fault_kind, EnumId(5));
     assert_eq!(ordinary.builtins.len(), controlled.builtins.len());
     for (left, right) in ordinary.builtins.iter().zip(&controlled.builtins) {
         assert_eq!(left.name, right.name);
@@ -566,7 +568,7 @@ fn partial_world_unwind_uses_admission_without_new_charges() {
 
 #[test]
 fn signature_checks_charge_admission_then_one_normal_traversal() {
-    let normal = control(1454, 10_664);
+    let normal = control(2959, 20_296);
     let checks = map_signature_check(&normal);
     assert_usage(&normal, 7, 352);
     let world = World::new();
@@ -576,9 +578,9 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         .validate_signature_types_in(&normal, ModuleId(0), checks, &mut diagnostics, &storage)
         .unwrap();
     assert!(diagnostics.is_empty());
-    assert_usage(&normal, 1454, 10_664);
+    assert_usage(&normal, 2959, 20_296);
 
-    let short = control(1453, 10_664);
+    let short = control(2958, 20_296);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(
@@ -591,7 +593,7 @@ fn signature_checks_charge_admission_then_one_normal_traversal() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
-    let short = control(1454, 10_663);
+    let short = control(2959, 20_295);
     let checks = map_signature_check(&short);
     assert!(matches!(
         World::new().validate_signature_types_in(

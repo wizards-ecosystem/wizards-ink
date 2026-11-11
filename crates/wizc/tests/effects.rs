@@ -1557,3 +1557,217 @@ fn an_inout_function_slot_keeps_its_row() {
     assert_eq!(row("by_receiver").inferred, ["io"]);
     assert!(refused_under_deny_all(&checked_group(kept, &[])));
 }
+
+const ALLOCATION: &str = include_str!(
+    "fixtures/embedded/programs/effects/a_function_is_fip_exactly_when_the_machine_builds_no_heap_value-01.wzi"
+);
+
+// Operations on a granted capability value return only a unit or a scalar; every other one builds its result.
+const CAP_BUILDS_NOTHING: &[&str] = &[
+    "FileRelease",
+    "TimeNow",
+    "TimeSleep",
+    "RandomInt",
+    "RandomFloat",
+    "IoPrint",
+    "IoEprint",
+    "Revoke",
+];
+
+#[test]
+fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
+    use std::collections::{HashMap, HashSet};
+    use wizc::check::CallTarget;
+    use wizc::check::types::FnId;
+    use wizc::check::world::{Builtin, builtin_allocates};
+
+    // Storage a push, an insert or a sort grows or borrows; the node counters do not see it.
+    const GROWS: &[&str] = &[
+        "bytes_number_push",
+        "bytes_push",
+        "chan_send",
+        "deque_push_back",
+        "deque_push_front",
+        "heap_push",
+        "list_push",
+        "list_sort",
+        "set_add",
+    ];
+    // A constant is built when first read, not by each call.
+    const ONCE: &[&str] = &["constant_list", "constant_list_twice", "constant_struct"];
+    // Builtins that exit, read the terminal, touch the file system or need a task scope: nothing here runs them.
+    const UNRUN: &[(&str, bool)] = &[
+        ("Exit", false),
+        ("FsListDir", true),
+        ("FsReadBytes", true),
+        ("FsReadText", true),
+        ("FsWriteBytes", true),
+        ("FsWriteText", true),
+        ("IoReadLine", true),
+        ("TaskJoin", true),
+    ];
+    // The probes that are no one builtin call, with whether the machine builds a value for them.
+    const FORMS: &[(&str, bool)] = &[
+        ("constant_list", false),
+        ("constant_list_twice", false),
+        ("constant_struct", false),
+        ("default_list", true),
+        ("default_list_twice", true),
+        ("default_scalar", false),
+        ("default_struct", true),
+        ("default_struct_twice", true),
+        ("field_read", false),
+        ("for_bytes", false),
+        ("for_deque", false),
+        ("for_list", false),
+        ("for_map", true),
+        ("for_range", false),
+        ("for_set", false),
+        ("index_bytes", false),
+        ("index_list", false),
+        ("index_map", true),
+        ("list_literal", true),
+        ("scalar_arithmetic", false),
+        ("slice_bytes", true),
+        ("slice_list", true),
+        ("str_equal", false),
+        ("str_interpolate", true),
+        ("struct_ctor", true),
+        ("tuple_literal", true),
+    ];
+    fn class(kind: Builtin) -> String {
+        match kind {
+            Builtin::Convert { checked, .. } => format!("Convert checked={checked}"),
+            Builtin::Integer(family, _) => format!("Integer {family:?}"),
+            Builtin::BytesNumber(operation, ..) => format!("BytesNumber {operation:?}"),
+            Builtin::Cap(operation) => format!("Cap {operation:?}"),
+            other => format!("{other:?}"),
+        }
+    }
+
+    let modules =
+        vec![project::analyze_source("main", "main.wzi", ALLOCATION.to_string()).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
+    let diagnostics = session.diagnostics().unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|found| found.diagnostic.severity != wizc::diagnostics::Severity::Error),
+        "{diagnostics:?}"
+    );
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&session.checked, &units).unwrap();
+    let world = session.checked.world();
+    let entry = session.checked.entry();
+    let functions: HashMap<&str, (FnId, wizc::span::Span)> = world
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == entry)
+        .map(|(position, info)| (info.name.as_str(), (FnId(position as u32), info.span)))
+        .collect();
+    let ast = session.modules[0].ast();
+    let mut called: HashMap<&str, Vec<Builtin>> = HashMap::new();
+    for (&expr, resolution) in &session.checked.tables(entry).call_resolutions {
+        let CallTarget::Builtin(id) = resolution.target else {
+            continue;
+        };
+        let at = ast.expr(expr).span;
+        let Some((name, _)) = functions
+            .iter()
+            .find(|(_, (_, span))| span.start <= at.start && at.end <= span.end)
+        else {
+            continue;
+        };
+        called.entry(name).or_default().push(world.builtin(id).kind);
+    }
+    let fip: HashMap<String, bool> = session
+        .effects()
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.function, row.fip))
+        .collect();
+    let allocations = |name: &str| {
+        let (id, _) = functions[name];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        wizc::memory::reset_runtime_counters();
+        let mut driver = wizc::runtime::ProductionDriver::new(Vec::new(), 0, &mut out, &mut err);
+        let _ = wizc::vm::Vm::new(&program, &session.checked, &mut driver)
+            .unwrap()
+            .call_named_fn(id);
+        wizc::memory::runtime_counters().allocations as i64
+    };
+    let delta =
+        |probe: &str| allocations(&format!("{probe}_run")) - allocations(&format!("{probe}_base"));
+
+    let mut covered = HashSet::new();
+    let mut probes: Vec<&str> = functions
+        .keys()
+        .filter_map(|name| name.strip_suffix("_call"))
+        .collect();
+    probes.sort_unstable();
+    for probe in probes {
+        let call = format!("{probe}_call");
+        let allocates = if let Some((_, allocates)) = FORMS.iter().find(|(form, _)| *form == probe)
+        {
+            *allocates
+        } else {
+            let [kind] = called[call.as_str()].as_slice() else {
+                panic!("{probe} calls {:?}", called[call.as_str()]);
+            };
+            covered.insert(class(*kind));
+            builtin_allocates(*kind)
+        };
+        assert_eq!(fip[&call], !allocates, "{probe}: the effects walker");
+        if ONCE.contains(&probe) {
+            continue;
+        }
+        let built = delta(probe);
+        if !allocates {
+            assert_eq!(
+                built, 0,
+                "{probe}: the machine builds a value the table denies"
+            );
+        } else if !GROWS.contains(&probe) {
+            assert!(
+                built > 0,
+                "{probe}: the machine builds nothing the table claims"
+            );
+        }
+    }
+    assert_eq!(
+        delta("constant_list_twice"),
+        delta("constant_list"),
+        "a constant is built once"
+    );
+    assert_eq!(
+        delta("default_list_twice"),
+        2 * delta("default_list"),
+        "a default is built by each call"
+    );
+    for (name, allocates) in UNRUN {
+        let kind = world
+            .builtins
+            .iter()
+            .map(|sig| sig.kind)
+            .find(|kind| class(*kind) == *name)
+            .unwrap_or_else(|| panic!("{name} is no builtin"));
+        assert_eq!(builtin_allocates(kind), *allocates, "{name}");
+        covered.insert(class(kind));
+    }
+    for sig in &world.builtins {
+        if let Builtin::Cap(operation) = sig.kind {
+            let name = format!("{operation:?}");
+            assert_eq!(
+                builtin_allocates(sig.kind),
+                !CAP_BUILDS_NOTHING.contains(&name.as_str()),
+                "{name}"
+            );
+            covered.insert(class(sig.kind));
+        }
+    }
+    let registered: HashSet<String> = world.builtins.iter().map(|sig| class(sig.kind)).collect();
+    let mut missing: Vec<_> = registered.difference(&covered).collect();
+    missing.sort();
+    assert!(missing.is_empty(), "no probe for {missing:?}");
+}

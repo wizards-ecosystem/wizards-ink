@@ -74,6 +74,14 @@ pub enum Checkpoint {
     Delivered,
 }
 
+/// What a supervised body's fault came to: its body entered again, or the fault handed back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Supervision {
+    Restarted,
+    Returned,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostOperation {
@@ -185,6 +193,11 @@ pub enum Kind {
     ScopeFailureCheckpoint {
         outcome: Checkpoint,
     },
+    Supervised {
+        outcome: Supervision,
+        incarnation: u32,
+        restarts: u32,
+    },
     Native {
         transition: NativeTransition,
     },
@@ -232,6 +245,7 @@ impl Kind {
             Self::ScopeFailureCheckpoint { outcome } => {
                 Category::ScopeFailureCheckpoint { outcome }
             }
+            Self::Supervised { outcome, .. } => Category::Supervised { outcome },
             Self::Native { transition } => Category::Native { transition },
             Self::HostBegin { operation } => Category::HostBegin { operation },
             Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
@@ -396,6 +410,9 @@ pub enum Category {
     },
     ScopeFailureCheckpoint {
         outcome: Checkpoint,
+    },
+    Supervised {
+        outcome: Supervision,
     },
     Native {
         transition: NativeTransition,
@@ -968,6 +985,24 @@ impl RuntimeDriver for ObservedDriver<'_> {
         let result = self.inner.args();
         interval.finish(HostOutcome::Returned);
         result
+    }
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<String>> {
+        self.inner.env_names(allowed)
+    }
+    fn fs(
+        &mut self,
+        request: crate::runtime::files::FsRequest,
+    ) -> crate::runtime::files::FsOutcome {
+        self.inner.fs(request)
+    }
+    fn revoked(&mut self, revoker: i64) {
+        self.inner.revoked(revoker);
+    }
+    fn release_directory(&mut self, handle: u64) {
+        self.inner.release_directory(handle);
+    }
+    fn delegated(&mut self) {
+        self.inner.delegated();
     }
     fn env_var(&mut self, name: &str) -> Option<String> {
         host!(self, EnvVar, self.inner.env_var(name), |_| {

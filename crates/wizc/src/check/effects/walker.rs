@@ -120,11 +120,29 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn enter_fn(&mut self, id: FnId) -> Result<(), CompilerError> {
         self.push_scope(None, &[], Some(id))?;
-        for param in &self.world.fn_info(id).params {
+        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
             self.budget.work(1)?;
             self.abandon(self.ast.pat(param.pattern).span)?;
+            if let Some(default) = param.default
+                && self.default_builds(default)?
+            {
+                self.effects.default_builds |= 1 << index.min(63);
+            }
         }
         Ok(())
+    }
+
+    /// Whether the default's expression, or anything inside it, builds a heap value each time it is evaluated.
+    fn default_builds(&self, default: ExprId) -> Result<bool, CompilerError> {
+        let mut pending = vec![default];
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            if self.builds_heap_value(expr, &self.ast.expr(expr).kind)? {
+                return Ok(true);
+            }
+            pending.extend(self.ast.expression_children_in(self.budget, expr)?);
+        }
+        Ok(false)
     }
 
     pub(super) fn enter_test(&mut self) -> Result<(), CompilerError> {
@@ -336,14 +354,18 @@ impl<'budget> Walk<'budget> {
         })
     }
 
-    /// What a call through a bound may do: its ceiling, supplied, and every behavior, because the implementation is the type argument's.
+    /// What a call through a bound may do: its ceiling, supplied, and every behavior, because the implementation is the type argument's. Its authority may be ambient.
     pub(super) fn requirement_summary(
         &self,
         interface: InterfaceId,
         requirement: u32,
     ) -> Result<FnEffects, CompilerError> {
         let info = &self.world.interface_info(interface).requirements[requirement as usize];
-        let found = self.supplied_summary(info.declared_effects.iter())?;
+        let mut found = self.supplied_summary(info.declared_effects.iter())?;
+        for effect in found.ground.iter() {
+            self.budget.work(1)?;
+            found.ambient.insert_in(self.budget, effect)?;
+        }
         self.budget.poll()?;
         Ok(found)
     }
@@ -498,6 +520,9 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
+                if !matches!(kind, world::Builtin::Cap(_)) {
+                    found.ambient.insert_in(self.budget, effect)?;
+                }
                 found.origins.insert_in(
                     self.budget,
                     CaptureOrigin {
@@ -522,6 +547,11 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
+        if world::builtin_allocates(kind) {
+            found
+                .facets
+                .insert_in(self.budget, BehaviorFacet::Allocate)?;
+        }
         for &param in world::builtin_cleanup_params(kind) {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
@@ -731,6 +761,7 @@ impl<'budget> Walk<'budget> {
             BehaviorFacet::Nondeterministic,
             BehaviorFacet::Terminate,
             BehaviorFacet::Nonportable,
+            BehaviorFacet::Allocate,
         ] {
             self.budget.work(1)?;
             found.facets.insert_in(self.budget, facet)?;
@@ -761,6 +792,9 @@ impl<'budget> Walk<'budget> {
         ) {
             self.effects.absorb_evidence_in(self.budget, found)?;
         }
+        self.effects
+            .ambient
+            .extend_in(self.budget, &found.ambient)?;
         let row = self.flow_row(expr, position)?;
         let stored = match &row {
             Some(Row::Uses(allowed)) => {

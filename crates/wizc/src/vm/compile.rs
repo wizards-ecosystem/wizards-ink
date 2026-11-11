@@ -40,6 +40,7 @@ enum LoopLimit {
     Exclusive,
     Inclusive,
     Dynamic(Reg),
+    Descending,
 }
 
 /// The code being built for one body.
@@ -472,6 +473,7 @@ fn new_compiler<'checked>(
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
+            locations: crate::interp::Locations::of(units),
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),

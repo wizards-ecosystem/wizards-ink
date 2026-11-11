@@ -1,0 +1,11 @@
+import std.fs
+
+fn main(caps: Caps) uses fs, io {
+    let dir = fs.read_write(caps, "/w").unwrap()
+    let first = fs.stat(dir, "x").unwrap().identity
+    let again = fs.stat(dir, "x").unwrap().identity
+    let other = fs.stat(dir, "y").unwrap().identity
+    fs.rename_replace(dir, "y", "x").unwrap()
+    let replaced = fs.stat(dir, "x").unwrap().identity
+    print("{first == again} {first == other} {replaced == other} {replaced == first}")
+}

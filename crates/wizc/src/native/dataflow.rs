@@ -271,6 +271,7 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::IterAdvance(..)
         | Op::IterElem(..)
         | Op::Spawn(..)
+        | Op::Supervise(..)
         | Op::ScopeEnter
         | Op::ScopeExit => vec![pc + 1],
     }
@@ -457,6 +458,7 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
         | Op::Store(_, local_operand!(src, OperandMode::Move))
         | Op::Release(src)
         | Op::Spawn(_, src)
+        | Op::Supervise(_, src, _)
         | Op::Some(_, local_operand!(src, OperandMode::Move))
         | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
             state[src as usize] = false;

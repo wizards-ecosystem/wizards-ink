@@ -1,0 +1,10 @@
+import std.fs
+
+fn main(caps: Caps) uses fs, io {
+    let data = fs.read_write(caps, "/data").unwrap()
+    data.write_text("a", "S3CRET").unwrap()
+    var key = fs.create_private(data, "key").unwrap()
+    let _ = fs.write(&key, "S3CRET".encode_utf8()).unwrap()
+    close(key)
+    print("done")
+}

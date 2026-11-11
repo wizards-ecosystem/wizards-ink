@@ -196,6 +196,12 @@ impl Walk<'_> {
                 pending.extend(params.iter().rev().map(|param| Step::Bind(param.pat)))?;
             }
             ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
+            ExprKind::Supervise { policy, thunk } => {
+                pending.push(|| Step::Expr(*thunk, true))?;
+                if let Some(policy) = policy {
+                    pending.push(|| Step::Expr(*policy, boundary))?;
+                }
+            }
             ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
                 pending.push(|| Step::Expr(*inner, boundary))?;
             }

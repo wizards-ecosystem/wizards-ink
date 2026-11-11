@@ -48,6 +48,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Bytes` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Fault` | **✗** | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |
 | `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
@@ -439,7 +440,7 @@ name, by dot, and through a bound.
 `uses` clause: `next` advances the value it is given and answers `None` once it is
 exhausted. A type becomes an iterator by conforming to it, and generic code consumes one
 through a bound, `<I: Iterator<T>>`, with `while let Some(item) = items.next()`. `for` does not consume an iterator: its iterable set stays `List`, `Map`, `Set`,
-`Deque`, `Bytes`, and `Range` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
+`Deque`, `Bytes`, `Range`, and `Stride` ([chapter 4](04-expressions-and-control-flow.md)), and no prelude
 collection conforms to `Iterator`. A program that declares its own `Iterator` uses its own,
 because a module's declaration shadows the prelude's.
 

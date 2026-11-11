@@ -87,8 +87,18 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Spawn(thunk) => {
                 let outer = std::mem::replace(&mut self.in_spawn, true);
-                work.push(|| Frame::Spawn(outer))?;
+                let restarted = self.in_restart;
+                work.push(|| Frame::Spawn(outer, restarted))?;
                 work.push(|| Frame::Expr(*thunk, Use::Walk))?;
+            }
+            ExprKind::Supervise { policy, thunk } => {
+                let drops = self.live_drops(&[])?;
+                self.pre_call_drops.set(self.budget, expr, drops)?;
+                work.push(|| Frame::Drops(span))?;
+                work.push(|| Frame::SuperviseBody(*thunk, policy.is_some()))?;
+                if let Some(policy) = policy {
+                    work.consumed(*policy)?;
+                }
             }
             ExprKind::Scope { body, .. } => {
                 let drops = self.live_drops(&[])?;
@@ -307,6 +317,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         let spawned = std::mem::replace(&mut self.in_spawn, false);
+        let restarted = std::mem::replace(&mut self.in_restart, false);
         self.budget.lookup(4)?;
         let captures = &self.tables.closures[&expr].captures;
         self.budget.lookup(4)?;
@@ -316,7 +327,10 @@ impl<'budget> Walk<'budget> {
             .get(&expr)
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
             .slots;
-        self.move_closure_captures(expr, captures, base, spawned, span)?;
+        self.move_closure_captures(expr, captures, base, (spawned, restarted), span)?;
+        if spawned {
+            self.refuse_bare_capabilities(expr, body, self.supervised == Some(expr))?;
+        }
         let outer = self.enter_closure_state(expr, base, body, spawned)?;
         self.open_block()?;
         for param in params {
@@ -388,7 +402,7 @@ impl<'budget> Walk<'budget> {
         expr: ExprId,
         captures: &[crate::check::CaptureSource],
         base: u32,
-        spawned: bool,
+        (spawned, restarted): (bool, bool),
         span: Span,
     ) -> Result<()> {
         for (index, source) in captures.iter().enumerate() {
@@ -411,6 +425,15 @@ impl<'budget> Walk<'budget> {
                     span,
                     "a closure cannot capture a linear value",
                     "pass it in as an argument instead, so the move is written down",
+                )?;
+                continue;
+            }
+            if restarted {
+                self.report_fixit(
+                    "restart-needs-copy-captures",
+                    span,
+                    "a restarted body runs again, so it cannot take a linear value",
+                    "drop the `restart` policy, or pass the value in on each run",
                 )?;
                 continue;
             }

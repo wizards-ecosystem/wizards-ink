@@ -1415,7 +1415,7 @@ fn conformance_edits_invalidate_their_dependents_and_match_fresh_batch() {
     assert!(session.diagnostics().unwrap().is_empty());
     assert_evidence(
         edit_evidence(&mut session, &removed),
-        [1, 0, 19],
+        [1, 0, 27],
         [
             &["main"],
             &["independent", "main"],

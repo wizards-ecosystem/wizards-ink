@@ -22,6 +22,7 @@ fn uncovered_fixture_reports() -> Vec<MatrixReport> {
                 profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
+                allowance: &crate::authority::Allowance::default(),
                 assess_publication: None,
             };
             run(&program, &checked, &units, request)
@@ -396,6 +397,7 @@ fn retained_world_copy_is_fallible_and_preserves_normalization_and_duplicate_dia
         env: [("MODE".to_string(), "test".to_string())].into(),
         args: vec!["argument".to_string()],
         now_ms: 17,
+        ..SimulationWorld::default()
     };
     let copy = copy_world(&world).unwrap();
     assert_eq!(copy, world);
@@ -451,6 +453,7 @@ fn borrowed_world_validation_preserves_canonical_identity_and_rejection_order() 
         env: [("MODE".to_string(), "test".to_string())].into(),
         args: vec!["argument".to_string()],
         now_ms: 17,
+        ..SimulationWorld::default()
     };
     let before = world.clone();
     let contents = world.files.values().next().unwrap().as_ptr();
@@ -602,4 +605,24 @@ fn a_divergent_replay_makes_the_case_incomplete_and_names_the_divergence() {
         reasons.iter().flatten().copied().collect::<Vec<_>>(),
         ["replay-divergence"]
     );
+}
+
+#[test]
+fn links_and_roots_are_validated_and_reach_the_driver() {
+    let world = SimulationWorld::from_json(
+        r#"{"directories":["/work"],"files":{"/work/a":"x"},"links":{"/work/l":"a"},"roots":["/work"]}"#,
+    )
+    .unwrap();
+    let driver = world.driver(1, crate::execution::ExecutionProfile::default());
+    assert_eq!(driver.links["/work/l"], "a");
+    assert!(driver.roots.contains("/work"));
+    for text in [
+        r#"{"roots":["/missing"]}"#,
+        r#"{"files":{"/a":"x"},"links":{"/a":"b"}}"#,
+        r#"{"links":{"/l":""}}"#,
+        r#"{"links":{"/l":"a","/l":"b"}}"#,
+        r#"{"roots":["/a","/a"]}"#,
+    ] {
+        assert!(SimulationWorld::from_json(text).is_err(), "{text}");
+    }
 }

@@ -1,0 +1,7 @@
+import shapes.area
+import textutil.banner
+
+fn main() uses io {
+    let total = area.perimeter(4) + banner.tripled(2)
+    print("total {total}")
+}

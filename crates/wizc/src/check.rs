@@ -417,9 +417,10 @@ pub enum CaptureSource {
 
 /// Where the standard sources sit among a program's modules.
 #[derive(Clone, Copy)]
-pub(super) struct StandardModules {
+pub(super) struct StandardModules<'packages> {
     pub(super) prelude: usize,
     pub(super) json: Option<usize>,
+    pub(super) packages: Option<&'packages Arc<crate::package::Packages>>,
 }
 
 struct Declarations {
@@ -856,7 +857,7 @@ pub(super) fn check_loaded_program(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    standard: StandardModules,
+    standard: StandardModules<'_>,
 ) -> Result<PreparedChecked, CompilerError> {
     check_all(budget, modules, entry, standard, None)
 }
@@ -865,7 +866,7 @@ pub(super) fn check_loaded_program_recording(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    standard: StandardModules,
+    standard: StandardModules<'_>,
     inference: &mut InferenceRequest<'_>,
 ) -> Result<PreparedChecked, CompilerError> {
     check_all(budget, modules, entry, standard, Some(inference))
@@ -953,7 +954,7 @@ fn check_all(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
-    standard: StandardModules,
+    standard: StandardModules<'_>,
     mut inference: Option<&mut InferenceRequest<'_>>,
 ) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
@@ -1069,7 +1070,7 @@ fn reused_declarations(
 fn declare_modules(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
-    standard: StandardModules,
+    standard: StandardModules<'_>,
 ) -> Result<Declarations, CompilerError> {
     let mut world = World::new_in(budget)?;
     // Registration reaches a conformance `std.json` writes through it, not by name.
@@ -1081,11 +1082,13 @@ fn declare_modules(
                 .map_err(|_| budget.overflow_error())
         })
         .transpose()?;
+    world.packages = standard.packages.cloned();
     let mut slots = ModuleSlots::new(budget)?;
     register_modules(budget, &mut world, modules, &mut slots)?;
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
     resolve_imports(budget, &mut world, modules, &mut slots)?;
+    world.bind_prelude_std_in(budget, slots.ids.as_slice()[standard.prelude])?;
     check_signatures(budget, &mut world, modules, &mut slots)?;
     world.register_derived_codecs_in(budget, modules, slots.ids.as_slice())?;
     world.publish_prelude_in(budget, slots.ids.as_slice()[standard.prelude])?;
@@ -1216,6 +1219,7 @@ fn check_program_with_prelude(
     let standard = StandardModules {
         prelude: prelude_index,
         json: None,
+        packages: None,
     };
     let result = check_all(budget, all.as_slice(), entry, standard, None);
     all.finish_checked(budget, result)

@@ -1,0 +1,28 @@
+import std.fs
+
+fn tell(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(_) => "opened"
+        Err(fs.Error.Denied(denial)) => "{denial}"
+        Err(_) => "failed"
+    }
+}
+
+fn tell_write(found: Result<(), fs.Error>) -> String {
+    match found {
+        Ok(_) => "wrote"
+        Err(fs.Error.Denied(denial)) => "{denial}"
+        Err(_) => "failed"
+    }
+}
+
+fn main(caps: Caps) uses fs, io {
+    let data = fs.read_only(caps, "/data").unwrap()
+    print(tell(data.read_text("a")))
+    print(tell_write(data.write_text("a", "y")))
+    print(tell(data.read_text("../a")))
+    match data.read_text("../a") {
+        Err(fs.Error.Denied(denial)) => print("{denial.operation}")
+        _ => print("not denied")
+    }
+}

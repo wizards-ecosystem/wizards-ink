@@ -30,6 +30,10 @@ they leave it with the caller: `len` on `List`, `Deque` and `Map`, `contains_key
 on `Map`, `is_some` and `is_none` on `Option`, and `is_ok` and `is_err` on `Result`
 ([chapter 5 of the specification](../spec/05-functions/#read-parameters)).
 
+`supervise` returns the compiler's own `Fault`, with its built-in accessors `kind`, `message`,
+`summary`, `report`, `site`, `incarnation`, `restarts`, `suppressed` and `propagate`, and
+takes the `Restart` policy that `restart(limit: n)` builds.
+
 The host modules are imported with `import std.<module>`, which binds `<module>`, or
 `import std.<module> as <name>` to bind another name. Each declares the
 effect its operations carry, which is what appears in a `uses` clause and in the

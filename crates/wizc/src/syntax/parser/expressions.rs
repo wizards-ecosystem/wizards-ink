@@ -5,7 +5,7 @@ use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{
     BinaryExpr, CallExpr, ErrorTree, FieldExpr, HoleExpr, IndexExpr, LiteralExpr, NameExpr,
-    RangeExpr, ScopeExpr, SpawnExpr, TryExpr, UnaryExpr,
+    RangeExpr, ScopeExpr, SpawnExpr, SuperviseExpr, TryExpr, UnaryExpr,
 };
 use crate::syntax::token::TokenKind;
 
@@ -147,6 +147,19 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 self.advance()?;
                 work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
+            }
+            T::Supervise => {
+                let mark = self.open()?;
+                self.advance()?;
+                if self.at(T::LBrace)? {
+                    work.schedule([Step::Parse(Rule::Block), Step::Close(mark, SuperviseExpr)])?;
+                } else {
+                    work.schedule([
+                        Step::Parse(Rule::Expression(0)),
+                        Step::Parse(Rule::Block),
+                        Step::Close(mark, SuperviseExpr),
+                    ])?;
+                }
             }
             T::Minus | T::Bang | T::Tilde => self.prefix_operator(work)?,
             T::Reserved | T::Opaque | T::Interface | T::Conform => {

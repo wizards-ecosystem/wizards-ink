@@ -1,0 +1,41 @@
+fn crash() -> Int {
+    panic("boom")
+}
+
+fn describe(result: Result<Int, Fault>) -> String {
+    match result {
+        Ok(value) => "ok {value}"
+        Err(fault) => "fault {fault.message()}"
+    }
+}
+
+fn main() uses io {
+    let nested = supervise {
+        supervise {
+            crash()
+        }
+    }
+    match nested {
+        Ok(inner) => print("nested: {describe(inner)}")
+        Err(fault) => print("outer: {fault.message()}")
+    }
+
+    scope {
+        let task = spawn supervise {
+            crash()
+        }
+        print("spawned: {describe(task.join())}")
+    }
+
+    let faults: Channel<Fault> = channel(1)
+    match supervise {
+        crash()
+    } {
+        Ok(value) => print("{value}")
+        Err(fault) => faults.send(fault)
+    }
+    match faults.receive() {
+        Some(fault) => print("received: {fault.summary()}")
+        None => print("closed")
+    }
+}

@@ -82,9 +82,11 @@ shielded cleanup; implicit close entry is exempt, with no raised emergency budge
 Entry admission/fuel follows Core's ownership-transfer boundary, including native summaries.
 
 A child resource limit takes the same first-failure/sibling-cancellation/quiescence route
-as panic, preserving its typed FD-08 cause and suppressed cleanup. It is not supervision
-or a guest `Result`. Replay binds the immutable limit and refuses mismatches; it never
-automatically retries. Different legal schedules need not meet the same first failure.
+as panic, preserving its typed FD-08 cause and suppressed cleanup. It reaches the scope's
+owner as a raise, or a `supervise` around the child as a `Fault` of kind `ResourceLimit`
+([ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md)).
+Replay binds the immutable limit and refuses mismatches; it never automatically retries.
+Different legal schedules need not meet the same first failure.
 
 ## Structured tasks: `spawn` + `scope`
 

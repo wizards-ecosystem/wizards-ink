@@ -6,6 +6,7 @@ use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, d
 use crate::interp::{Panic, heap};
 use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
 
+use super::supervise::is_contained;
 use super::tasks::WaitReason;
 use super::tasks::retire_results;
 use super::{DEFERRED_DROP_BUDGET, Invocation, Site, Slot, Trap, Vm, parameter_drops};
@@ -864,7 +865,15 @@ impl Vm<'_> {
     fn leave_unwound_scope(&mut self, at: usize) {
         let current = self.current;
         let scope = self.task_mut(current).open.remove(at);
-        let failure = self.scope_mut(scope).failure.take();
+        let scope_entry = self.scope_mut(scope);
+        let contained = scope_entry
+            .domain
+            .as_ref()
+            .is_some_and(|domain| !domain.cleanup_failed);
+        let failure = scope_entry
+            .failure
+            .take()
+            .filter(|failure| !(contained && is_contained(failure)));
         let unwind = self.unwind.as_mut().expect("active unwind");
         // The shield counts the scopes open when the unwind began.
         if at < unwind.shield_depth {

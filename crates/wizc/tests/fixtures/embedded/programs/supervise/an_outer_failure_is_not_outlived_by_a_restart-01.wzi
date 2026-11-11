@@ -1,0 +1,44 @@
+resource Slow {
+    id: Int
+}
+
+fn close(slow: Slow) uses io {
+    match slow {
+        Slow(id: id) => {
+            for i in 0..400000 {
+                let _ = i
+            }
+            print("slow {id} closed")
+        }
+    }
+}
+
+fn hold() -> Int uses io {
+    let slow = Slow(id: 1)
+    for i in 0..4000000 {
+        let _ = i
+    }
+    0
+}
+
+fn boom() -> Int {
+    panic("b failed")
+}
+
+fn serve() -> Int uses io {
+    print("serve")
+    panic("serve failed")
+}
+
+fn main() uses io {
+    scope {
+        let _ = spawn hold()
+        let _ = spawn boom()
+        match supervise restart(limit: 5) {
+            serve()
+        } {
+            Ok(value) => print("{value}")
+            Err(fault) => print("converted {fault.summary()}")
+        }
+    }
+}

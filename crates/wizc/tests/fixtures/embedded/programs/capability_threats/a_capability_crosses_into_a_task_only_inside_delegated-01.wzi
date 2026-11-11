@@ -1,0 +1,10 @@
+fn main(caps: Caps) {
+    scope {
+        let task = spawn inspect(caps)
+        let _ = task.join()
+    }
+}
+
+fn inspect(caps: Caps) -> Int {
+    1
+}

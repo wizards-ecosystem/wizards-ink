@@ -107,7 +107,8 @@ pub(super) enum Frame<'state> {
         outer: Box<ClosureState<'state>>,
         flow: Flow,
     },
-    Spawn(bool),
+    Spawn(bool, bool),
+    SuperviseBody(ExprId, bool),
     Statement(&'state ast::Stmt),
     Let {
         target: ast::PatId,
@@ -265,7 +266,17 @@ impl<'budget> Walk<'budget> {
                     self.finish_closure(body, *outer, work.flow)?;
                     work.flow = flow;
                 }
-                Frame::Spawn(outer) => self.in_spawn = outer,
+                Frame::Spawn(spawned, restarted) => {
+                    self.in_spawn = spawned;
+                    self.in_restart = restarted;
+                }
+                Frame::SuperviseBody(thunk, restart) => {
+                    self.supervised = Some(thunk);
+                    let spawned = std::mem::replace(&mut self.in_spawn, true);
+                    let restarted = std::mem::replace(&mut self.in_restart, restart);
+                    work.push(|| Frame::Spawn(spawned, restarted))?;
+                    work.push(|| Frame::Expr(thunk, Use::Walk))?;
+                }
                 Frame::Statement(statement) => self.start_statement(statement, &mut work)?,
                 Frame::Let {
                     target,

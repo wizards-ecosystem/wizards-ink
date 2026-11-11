@@ -1,0 +1,24 @@
+import std.fs
+
+fn describe(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(text) => "read {text}"
+        Err(fs.Error.Denied(denial)) => "denied {denial.enforcer}"
+        Err(_) => "other"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let data = fs.read_only(caps, "/sandbox/data").unwrap()
+    print(describe(data.read_text("../secret")))
+    print(describe(data.read_text("/sandbox/secret")))
+    print(describe(data.read_text("out")))
+    print(describe(data.read_text("abs")))
+    print(describe(data.read_text("up/secret")))
+    print(describe(data.read_text("ok.txt")))
+    match fs.read_only(data, "../data") {
+        Ok(_) => print("sub opened")
+        Err(fs.Error.Denied(_)) => print("sub denied")
+        Err(_) => print("sub failed")
+    }
+}

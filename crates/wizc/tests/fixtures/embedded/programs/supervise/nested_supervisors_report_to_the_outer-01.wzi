@@ -1,0 +1,23 @@
+fn crash(tag: String) -> Int uses io {
+    print("run {tag}")
+    panic("crash {tag}")
+}
+
+fn main() uses io {
+    let outer = supervise {
+        let inner = supervise restart(limit: 1) {
+            crash("inner")
+        }
+        match inner {
+            Ok(value) => value
+            Err(fault) => {
+                print("inner gave up after {fault.restarts()} restart")
+                fault.propagate()
+            }
+        }
+    }
+    match outer {
+        Ok(value) => print("{value}")
+        Err(fault) => print("outer: {fault.message()}, {fault.restarts()} restarts")
+    }
+}

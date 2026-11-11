@@ -205,6 +205,24 @@ fn run_requests(requests: List<BuildRequest>) uses fs, io {
     }
 }
 
+fn serve(requests: List<BuildRequest>) uses fs, io {
+    let uploads: Channel<Upload> = channel(0)
+    let outcomes: Channel<Result<(), String>> = channel(0)
+    scope {
+        let _ = spawn write_uploads(uploads, outcomes)
+        for request in requests {
+            match supervise {
+                build(request, uploads, outcomes)
+            } {
+                Ok(Ok(_)) => print("result {request.id} published")
+                Ok(Err(_)) => print("result {request.id} rejected")
+                Err(fault) => print("result {request.id} faulted: {fault.message()}")
+            }
+        }
+        uploads.close()
+    }
+}
+
 fn alpha(key: String) -> BuildRequest {
     BuildRequest(
         id: "alpha",
@@ -294,6 +312,28 @@ test "backend mixed" {
                 right: "deps/util",
                 format: Format.Lines,
             ),
+            BuildRequest(
+                id: "beta",
+                key: "beta-v1",
+                left: "deps/shared",
+                right: "deps/other",
+                format: Format.Framed,
+            ),
+            BuildRequest(
+                id: "gamma",
+                key: "gamma-v1",
+                left: "deps/base",
+                right: "deps/util",
+                format: Format.Framed,
+            ),
+        ],
+    )
+}
+
+test "backend supervised" {
+    serve(
+        [
+            alpha("alpha-v1"),
             BuildRequest(
                 id: "beta",
                 key: "beta-v1",

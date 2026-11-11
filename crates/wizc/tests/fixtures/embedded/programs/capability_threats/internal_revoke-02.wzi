@@ -1,0 +1,6 @@
+fn drop_it(revoker: Revoker) {
+    revoke(revoker)
+    close(revoker)
+}
+
+fn main() {}

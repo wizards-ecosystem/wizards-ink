@@ -66,6 +66,72 @@ fn allocation_only_adapter_runs_the_compiler_fixture() {
     assert_eq!(target.stderr(), "");
 }
 """.replace("__FIXTURE__", f"../../{FIXTURE.removeprefix('crates/')}")
+HOST_TOOLING = frozenset({"cap-std", "libc", "rustix", "windows-sys", "wasmtime"})
+HOST_BUDGET = {
+    "wizc": HOST_TOOLING
+    | {"wizrt", "serde", "serde_json", "unicode-width", "cranelift"},
+    "wzi": HOST_TOOLING
+    | {"wizc", "clap", "serde", "serde_json", "getrandom", "same-file"},
+}
+TARGET_DRIVER_ITEMS = (
+    "pub struct Handle(pub u32);",
+    "pub struct Ticket(pub u64);",
+    """pub enum Request {
+    Handles,
+    RingIo,
+    MonotonicTime,
+    Spawn,
+    Bootstrap,
+}""",
+    """pub enum RingOp {
+    Read { handle: Handle, max: usize },
+    Write { handle: Handle, data: Vec<u8> },
+}""",
+    """pub enum Completion {
+    Read { ticket: Ticket, data: Vec<u8> },
+    Written { ticket: Ticket, len: usize },
+    Cancelled { ticket: Ticket },
+    Failed { ticket: Ticket, kind: FailureKind },
+}""",
+    """pub enum FailureKind {
+    PeerClosed,
+    Exhausted,
+    Other,
+}""",
+    """pub enum Fault {
+    Unsupported(Request),
+    UnknownHandle(Handle),
+    UnknownTicket(Ticket),
+    Busy(Handle),
+    BadImage,
+}""",
+    """pub trait TargetDriver {
+    type Error;
+
+    fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
+    fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
+
+    fn close(&mut self, handle: Handle) -> Result<(), Fault>;
+    fn submit(&mut self, op: RingOp) -> Result<Ticket, Fault>;
+    fn complete(&mut self) -> Result<Option<Completion>, Fault>;
+    fn cancel(&mut self, ticket: Ticket) -> Result<(), Fault>;
+    fn monotonic(&mut self) -> Result<u64, Fault>;
+    fn spawn(&mut self, image: &[u8]) -> Result<Handle, Fault>;
+    fn bootstrap(&mut self) -> Result<Handle, Fault>;
+}""",
+)
+TARGET_DRIVER_EXPORTS = frozenset(
+    {
+        "Completion",
+        "FailureKind",
+        "Fault",
+        "Handle",
+        "Request",
+        "RingOp",
+        "TargetDriver",
+        "Ticket",
+    }
+)
 WINDOWS_BOOTSTRAP = "--internal-windows-job-bootstrap"
 ARTIFACT_MAGIC = b"WIZART\0\0"
 ARTIFACT_MAJOR = 1
@@ -270,6 +336,12 @@ class _WindowsJob:
     kill_on_close = 0x00002000
     process_set_quota = 0x0100
     process_terminate = 0x0001
+    query_limited = 0x1000
+    synchronize = 0x00100000
+    wait_timeout = 0x102
+    active_process_zero = 4
+    associate_completion_port = 7
+    wait_timeout_error = 258
 
     def __init__(self):
         if os.name != "nt":
@@ -326,8 +398,33 @@ class _WindowsJob:
                 ("total_terminated_processes", wintypes.DWORD),
             )
 
+        class AssociateCompletionPort(ctypes.Structure):
+            _fields_ = (
+                ("completion_key", ctypes.c_void_p),
+                ("completion_port", wintypes.HANDLE),
+            )
+
+        class ProcessIdList(ctypes.Structure):
+            _fields_ = (
+                ("assigned", wintypes.DWORD),
+                ("listed", wintypes.DWORD),
+                ("process_ids", ctypes.c_size_t * 256),
+            )
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._ctypes = ctypes
+        self._id_list_type = ProcessIdList
+        self._wait = kernel32.WaitForSingleObject
+        self._wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        self._wait.restype = wintypes.DWORD
+        self._query_image = kernel32.QueryFullProcessImageNameW
+        self._query_image.argtypes = (
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        )
+        self._query_image.restype = wintypes.BOOL
         self._accounting_type = BasicAccountingInformation
         self._close_handle = kernel32.CloseHandle
         self._close_handle.argtypes = (wintypes.HANDLE,)
@@ -362,9 +459,43 @@ class _WindowsJob:
         )
         set_information.restype = wintypes.BOOL
 
+        create_port = kernel32.CreateIoCompletionPort
+        create_port.argtypes = (
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.c_size_t,
+            wintypes.DWORD,
+        )
+        create_port.restype = wintypes.HANDLE
+        self._dequeue = kernel32.GetQueuedCompletionStatus
+        self._dequeue.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(ctypes.c_size_t),
+            ctypes.POINTER(ctypes.c_void_p),
+            wintypes.DWORD,
+        )
+        self._dequeue.restype = wintypes.BOOL
+
+        self._port = None
         self._handle = create(None, None)
         if not self._handle:
             self._raise_last_error("CreateJobObjectW")
+        self._port = create_port(wintypes.HANDLE(-1), None, 0, 1)
+        if not self._port:
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "CreateIoCompletionPort failed")
+        association = AssociateCompletionPort(None, self._port)
+        if not set_information(
+            self._handle,
+            self.associate_completion_port,
+            ctypes.byref(association),
+            ctypes.sizeof(association),
+        ):
+            error = ctypes.get_last_error()
+            self.close()
+            raise OSError(error, "SetInformationJobObject failed")
         limits = ExtendedLimitInformation()
         limits.basic.limit_flags = self.kill_on_close
         if not set_information(
@@ -404,11 +535,70 @@ class _WindowsJob:
             self._raise_last_error("QueryInformationJobObject")
         return accounting.active_processes
 
+    def wait_until_empty(self, timeout_seconds):
+        if self.active_processes() == 0:
+            return True
+        ctypes = self._ctypes
+        message = ctypes.c_uint32()
+        key = ctypes.c_size_t()
+        overlapped = ctypes.c_void_p()
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            if not self._dequeue(
+                self._port,
+                ctypes.byref(message),
+                ctypes.byref(key),
+                ctypes.byref(overlapped),
+                remaining,
+            ):
+                if ctypes.get_last_error() == self.wait_timeout_error:
+                    return self.active_processes() == 0
+                self._raise_last_error("GetQueuedCompletionStatus")
+            if message.value == self.active_process_zero and self.active_processes() == 0:
+                return True
+
+    def live_processes(self):
+        if self.active_processes() == 0:
+            return []
+        ctypes = self._ctypes
+        listing = self._id_list_type()
+        if not self._query(
+            self._handle, 3, ctypes.byref(listing), ctypes.sizeof(listing), None
+        ):
+            self._raise_last_error("QueryInformationJobObject")
+        live = []
+        for process_id in listing.process_ids[: listing.listed]:
+            process = self._open_process(self.query_limited | self.synchronize, False, process_id)
+            if not process:
+                error = ctypes.get_last_error()
+                if error != 87:
+                    live.append({"pid": process_id, "image": None, "open_error": error})
+                continue
+            try:
+                if self._wait(process, 0) == self.wait_timeout:
+                    live.append({"pid": process_id, "image": self._image(process)})
+            finally:
+                self._close_handle(process)
+        return live
+
+    def _image(self, process):
+        ctypes = self._ctypes
+        size = ctypes.c_uint32(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not self._query_image(process, 0, buffer, ctypes.byref(size)):
+            return None
+        return Path(buffer.value).name
+
     def terminate(self):
         if not self._terminate(self._handle, 1):
             self._raise_last_error("TerminateJobObject")
 
     def close(self):
+        port = getattr(self, "_port", None)
+        self._port = None
+        if port:
+            self._close_handle(port)
         if getattr(self, "_handle", None):
             handle = self._handle
             self._handle = None
@@ -465,26 +655,17 @@ def _start_windows_job_process(argv, cwd, environment, stdout, stderr, release):
         raise
 
 
-def _wait_for_empty_windows_job(job, timeout):
-    deadline = time.monotonic() + timeout
-    while job.active_processes() != 0:
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.01)
-    return True
-
-
 def _stop_windows_job(process, job, grace_seconds):
     try:
         os.kill(process.pid, signal.CTRL_BREAK_EVENT)
     except (OSError, ProcessLookupError):
         pass
-    if _wait_for_empty_windows_job(job, grace_seconds):
+    if job.wait_until_empty(grace_seconds):
         if process.poll() is None:
             process.wait()
         return False
     job.terminate()
-    if not _wait_for_empty_windows_job(job, 10):
+    if not job.wait_until_empty(10):
         raise OSError("Windows job did not terminate within ten seconds")
     if process.poll() is None:
         process.wait(timeout=10)
@@ -603,6 +784,8 @@ def run_controlled(
     timed_out = False
     cleanup_required = False
     forced_cleanup = False
+    live_processes = []
+    job_active = 0
     stdout_state = {}
     stderr_state = {}
     try:
@@ -647,12 +830,20 @@ def run_controlled(
                 process, termination_grace_seconds, windows_job
             )
         else:
-            if windows_job is not None and windows_job.active_processes() != 0:
+            live_processes = windows_job.live_processes() if windows_job is not None else []
+            if live_processes:
                 cleanup_required = True
                 forced_cleanup = _stop_process_tree(
                     process, termination_grace_seconds, windows_job
                 )
-            elif os.name != "nt" and _process_group_exists(process.pid):
+            elif windows_job is not None:
+                if not windows_job.wait_until_empty(termination_grace_seconds):
+                    cleanup_required = True
+                    live_processes = windows_job.live_processes()
+                    forced_cleanup = _stop_process_tree(
+                        process, termination_grace_seconds, windows_job
+                    )
+            elif _process_group_exists(process.pid):
                 cleanup_required = True
                 forced_cleanup = _stop_process_tree(process, termination_grace_seconds)
         stdout_thread.join(timeout=termination_grace_seconds + 10)
@@ -712,11 +903,14 @@ def run_controlled(
     finally:
         if windows_job is not None:
             try:
-                if windows_job.active_processes() != 0:
+                active = windows_job.active_processes()
+                if active != 0:
                     cleanup_required = True
+                    job_active = active
+                    live_processes = live_processes or windows_job.live_processes()
                     windows_job.terminate()
                     forced_cleanup = True
-                    if not _wait_for_empty_windows_job(windows_job, 10):
+                    if not windows_job.wait_until_empty(10):
                         raise OSError("Windows job did not close within ten seconds")
             except OSError as error:
                 detail = f"{type(error).__name__}: {error}"
@@ -754,6 +948,8 @@ def run_controlled(
         "control_error": control_error,
         "exit_code": process.returncode if process is not None else None,
         "forced_process_tree_cleanup": forced_cleanup,
+        "job_active_processes": job_active,
+        "live_processes": live_processes,
         "process_tree_cleanup_required": cleanup_required,
         "seconds": round(time.monotonic() - started, 3),
         "spawn_error": spawn_error,
@@ -768,10 +964,25 @@ def run_controlled(
     }
 
 
-def _require_success(run, label):
+def _require_success(run, label, stderr=b""):
     _require_completed(run, label)
     if run["exit_code"] != 0:
-        raise GateFailure(f"{label} exited with status {run['exit_code']}")
+        tail = stderr[-400:].decode("utf-8", "replace").strip()
+        raise GateFailure(
+            f"{label} exited with status {run['exit_code']}" + (f": {tail}" if tail else "")
+        )
+
+
+def _describe_live(live_processes, job_active):
+    parts = []
+    if job_active:
+        parts.append(f"job reported {job_active} active")
+    for item in live_processes:
+        part = f"pid {item['pid']} image {item['image']}"
+        if item.get("open_error") is not None:
+            part += f" OpenProcess error {item['open_error']}"
+        parts.append(part)
+    return ": " + "; ".join(parts) if parts else ""
 
 
 def _require_completed(run, label):
@@ -789,7 +1000,10 @@ def _require_completed(run, label):
                 f"{label} {stream} capture failed: {run[stream]['stream_error']}"
             )
     if run["process_tree_cleanup_required"]:
-        raise GateFailure(f"{label} left a process tree that required cleanup")
+        raise GateFailure(
+            f"{label} left a process tree that required cleanup"
+            + _describe_live(run["live_processes"], run.get("job_active_processes", 0))
+        )
     if run["forced_process_tree_cleanup"]:
         raise GateFailure(f"{label} left a process tree that required forced cleanup")
 
@@ -987,12 +1201,7 @@ def _reject_manifest_target_controls(document, package, label):
         )
 
 
-def _resolved_manifest_dependency(
-    source_root, manifest_path, document, table_name, alias, expected_package, expected_path
-):
-    dependencies = document.get(table_name, {})
-    if not isinstance(dependencies, dict) or alias not in dependencies:
-        raise GateFailure(f"{manifest_path.name} must declare {table_name}.{alias}")
+def _effective_dependency(source_root, manifest_path, table_name, dependencies, alias):
     specification = dependencies[alias]
     base = manifest_path.parent
     if isinstance(specification, dict) and specification.get("workspace") is True:
@@ -1004,6 +1213,18 @@ def _resolved_manifest_dependency(
             raise GateFailure(f"workspace.dependencies does not define {alias}")
         specification = workspace_dependencies[alias]
         base = source_root
+    return specification, base
+
+
+def _resolved_manifest_dependency(
+    source_root, manifest_path, document, table_name, alias, expected_package, expected_path
+):
+    dependencies = document.get(table_name, {})
+    if not isinstance(dependencies, dict) or alias not in dependencies:
+        raise GateFailure(f"{manifest_path.name} must declare {table_name}.{alias}")
+    specification, base = _effective_dependency(
+        source_root, manifest_path, table_name, dependencies, alias
+    )
     if not isinstance(specification, dict):
         raise GateFailure(f"{table_name}.{alias} must be a local path dependency")
     if not set(specification).issubset({"package", "path", "version"}):
@@ -1016,6 +1237,51 @@ def _resolved_manifest_dependency(
     resolved = (base / path).resolve()
     if resolved != (source_root / expected_path).resolve():
         raise GateFailure(f"{table_name}.{alias} resolves to the wrong manifest path")
+
+
+def _verify_host_budget(source_root):
+    for crate, allowed in HOST_BUDGET.items():
+        manifest = source_root / "crates" / crate / "Cargo.toml"
+        if not manifest.is_file() or _is_link(manifest):
+            raise GateFailure(f"host-tooling manifest is missing or linked: {crate}")
+        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for location, table in _dependency_tables(document):
+            for alias in table:
+                specification, _ = _effective_dependency(
+                    source_root, manifest, location, table, alias
+                )
+                name = alias
+                if isinstance(specification, dict):
+                    name = specification.get("package", alias)
+                if name not in allowed:
+                    raise GateFailure(
+                        f"{crate} {location} depends on {name}, outside the host-tooling budget"
+                    )
+
+
+def _compact(code):
+    return "".join(code.split())
+
+
+def _verify_target_driver_contract(driver_code, library_code):
+    compact = _compact(driver_code)
+    for item in TARGET_DRIVER_ITEMS:
+        if _compact(item) not in compact:
+            name = re.split(r"[{(]", item)[0].strip()
+            raise GateFailure(f"wizrt driver.rs does not declare the closed contract item: {name}")
+    exported = re.search(r"^pub use driver::\{([^}]*)\};", library_code, re.MULTILINE)
+    names = {name.strip() for name in exported.group(1).split(",")} - {""} if exported else set()
+    if names != TARGET_DRIVER_EXPORTS:
+        raise GateFailure("wizrt lib.rs does not re-export exactly the TargetDriver contract")
+    if re.search(r"^mod driver;\s*$", library_code, re.MULTILINE) is None:
+        raise GateFailure("wizrt lib.rs must declare the private driver module")
+
+
+def _top_level(code, position):
+    depth = 0
+    for character in code[:position]:
+        depth += {"{": 1, "}": -1}.get(character, 0)
+    return depth == 0
 
 
 def _strict_json(data, label):
@@ -1202,7 +1468,11 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("wizrt is not declared no_std")
     if re.search(r"^extern crate alloc;\s*$", library_code, re.MULTILINE) is None:
         raise GateFailure("wizrt does not declare its alloc seam")
+    forbid = re.search(r"^#!\[forbid\(unsafe_code\)\]\s*$", library_code, re.MULTILINE)
+    if forbid is None or not _top_level(library_code, forbid.start()):
+        raise GateFailure("wizrt does not forbid unsafe code at the crate root")
     tokens = _runtime_tokens(library_source, library_code)
+    _verify_host_budget(source_root)
 
     runtime_manifest = tomllib.loads(manifest.read_text(encoding="utf-8"))
     runtime_package = runtime_manifest.get("package")
@@ -1222,10 +1492,24 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("wizrt has no runtime sources")
     for path in runtime_sources:
         source = path.read_text(encoding="utf-8")
-        if _is_link(path) or forbidden.search(_rust_without_comments(source)):
+        code = _rust_without_comments(source)
+        if _is_link(path) or forbidden.search(code):
             raise GateFailure(
                 f"wizrt source crosses the compiler or std boundary: {path.relative_to(source_root)}"
             )
+        if re.search(r"\bunsafe\b", code):
+            raise GateFailure(f"wizrt source contains unsafe code: {path.relative_to(source_root)}")
+        if re.search(r"#\s*\[\s*path\b|\binclude\s*!", code):
+            raise GateFailure(
+                f"wizrt source redirects module sources: {path.relative_to(source_root)}"
+            )
+
+    driver = source_root / "crates" / "wizrt" / "src" / "driver.rs"
+    if not driver.is_file() or _is_link(driver):
+        raise GateFailure("wizrt does not declare TargetDriver in driver.rs")
+    _verify_target_driver_contract(
+        _rust_without_comments(driver.read_text(encoding="utf-8")), library_code
+    )
 
     runner = tomllib.loads(runner_manifest.read_text(encoding="utf-8"))
     runner_package = runner.get("package")
@@ -1534,9 +1818,10 @@ def run_handoff_gate(
         run["stdout"]["path"] = stdout_path.relative_to(output).as_posix()
         run["stderr"]["path"] = stderr_path.relative_to(output).as_posix()
         report["runs"].append(run)
+        stderr = stderr_path.read_bytes()
         if require_success:
-            _require_success(run, label)
-        return run, stdout_path.read_bytes(), stderr_path.read_bytes()
+            _require_success(run, label, stderr)
+        return run, stdout_path.read_bytes(), stderr
 
     try:
         check_ref, _, _ = execute(

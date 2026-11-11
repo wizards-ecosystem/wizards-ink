@@ -1,0 +1,26 @@
+import std.fs
+
+fn grant(caps: Caps) -> fs.Dir uses fs.read {
+    fs.read_only(caps, "/data").unwrap()
+}
+
+fn main(caps: Caps) uses fs, io {
+    let recipient = grant(caps)
+    print(recipient.read_text("metrics.csv").unwrap())
+    match recipient.write_text("x", "y") {
+        Ok(_) => print("WROTE")
+        Err(fs.Error.Denied(denial)) =>
+            print("denied {denial.required} holding {denial.granted}")
+        Err(_) => print("failed")
+    }
+    match fs.read_write(recipient, ".") {
+        Ok(_) => print("WIDENED")
+        Err(fs.Error.Denied(denial)) => print("denied {denial.required}")
+        Err(_) => print("failed")
+    }
+    match recipient.read_text("../outside") {
+        Ok(_) => print("LEAK")
+        Err(fs.Error.Denied(_)) => print("confined")
+        Err(_) => print("failed")
+    }
+}

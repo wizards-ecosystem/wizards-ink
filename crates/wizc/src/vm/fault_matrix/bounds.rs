@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::interp::Panic;
+use crate::runtime::files::FsRequest;
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
@@ -259,6 +260,37 @@ impl Payload for HostRequest {
                 path.extra(weight)?;
                 text.extra(weight)
             }
+            Self::Fs(request) => request.extra(weight),
+        }
+    }
+}
+
+impl Payload for FsRequest {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        match self {
+            Self::OpenDir { path, bounds, .. } => {
+                path.extra(weight)?;
+                bounds.extra(weight)
+            }
+            Self::ReadFile { path, .. }
+            | Self::ListDir { path, .. }
+            | Self::Open { path, .. }
+            | Self::CreatePrivate { path, .. }
+            | Self::Stat { path, .. }
+            | Self::Mkdir { path, .. }
+            | Self::Remove { path, .. } => path.extra(weight),
+            Self::WriteFile { path, bytes, .. } => {
+                path.extra(weight)?;
+                bytes.extra(weight)
+            }
+            Self::Write { bytes, .. } => bytes.extra(weight),
+            Self::Rename { from, to, .. } => {
+                from.extra(weight)?;
+                to.extra(weight)
+            }
+            Self::Read { .. } | Self::Sync { .. } | Self::Lock { .. } | Self::Close { .. } => {
+                Ok(())
+            }
         }
     }
 }
@@ -281,6 +313,8 @@ impl Payload for SimulationWorld {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.files.extra(weight)?;
         self.directories.extra(weight)?;
+        self.links.extra(weight)?;
+        self.roots.extra(weight)?;
         self.stdin.extra(weight)?;
         self.env.extra(weight)?;
         self.args.extra(weight)
@@ -449,6 +483,79 @@ pub(in crate::vm) fn reserve<T>(
     values
         .try_reserve_exact(additional)
         .map_err(|_| AggregateReason::ReportAllocation)
+}
+
+pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReason> {
+    Ok(match request {
+        FsRequest::OpenDir {
+            parent,
+            path,
+            bounds,
+        } => {
+            let mut copied = Vec::new();
+            reserve(&mut copied, bounds.len())?;
+            for bound in bounds {
+                copied.push(text(bound)?);
+            }
+            FsRequest::OpenDir {
+                parent: *parent,
+                path: text(path)?,
+                bounds: copied,
+            }
+        }
+        FsRequest::ReadFile { dir, path } => FsRequest::ReadFile {
+            dir: *dir,
+            path: text(path)?,
+        },
+        FsRequest::WriteFile {
+            dir,
+            path,
+            bytes: data,
+        } => FsRequest::WriteFile {
+            dir: *dir,
+            path: text(path)?,
+            bytes: bytes(data)?,
+        },
+        FsRequest::ListDir { dir, path } => FsRequest::ListDir {
+            dir: *dir,
+            path: text(path)?,
+        },
+        FsRequest::Open { dir, path, mode } => FsRequest::Open {
+            dir: *dir,
+            path: text(path)?,
+            mode: *mode,
+        },
+        FsRequest::CreatePrivate { dir, path } => FsRequest::CreatePrivate {
+            dir: *dir,
+            path: text(path)?,
+        },
+        FsRequest::Write { file, bytes: data } => FsRequest::Write {
+            file: *file,
+            bytes: bytes(data)?,
+        },
+        FsRequest::Stat { dir, path } => FsRequest::Stat {
+            dir: *dir,
+            path: text(path)?,
+        },
+        FsRequest::Mkdir { dir, path } => FsRequest::Mkdir {
+            dir: *dir,
+            path: text(path)?,
+        },
+        FsRequest::Remove { dir, path, all } => FsRequest::Remove {
+            dir: *dir,
+            path: text(path)?,
+            all: *all,
+        },
+        FsRequest::Rename { dir, from, to } => FsRequest::Rename {
+            dir: *dir,
+            from: text(from)?,
+            to: text(to)?,
+        },
+        FsRequest::Read { .. }
+        | FsRequest::Sync { .. }
+        | FsRequest::Lock { .. }
+        | FsRequest::Close { .. } => request.clone(),
+    })
 }
 
 pub(super) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {

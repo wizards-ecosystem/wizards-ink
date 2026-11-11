@@ -1,6 +1,9 @@
 //! The prelude and `std` primitives, shared by every backend through [`Host`].
 
 mod bytes;
+mod capabilities;
+
+pub use capabilities::CapabilityState;
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -10,9 +13,9 @@ use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
-    Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string, checked_float,
-    compare_values, float_binary, render_debug, render_float, repeat_text, slice_string,
-    values_equal,
+    Fault, Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
+    checked_float, compare_values, float_binary, render_debug, render_float, repeat_text,
+    slice_string, values_equal,
 };
 use crate::numeric::{
     Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
@@ -27,6 +30,8 @@ pub trait Host {
     fn world(&self) -> &World;
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
+    fn capability_state(&mut self) -> &mut CapabilityState;
+    fn root(&self) -> Value;
 }
 
 #[derive(Debug)]
@@ -122,6 +127,14 @@ impl BuiltinArgs {
             unreachable!("a checked Str argument")
         };
         text
+    }
+
+    #[inline(always)]
+    fn fault(&self, index: usize) -> &Fault {
+        let Value::Fault(fault) = &self.values[index] else {
+            unreachable!("a checked Fault argument")
+        };
+        fault
     }
 
     #[inline(always)]
@@ -807,14 +820,7 @@ impl dyn Host + '_ {
             B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
                 Err(self.panic_at(module, span, crate::interp::COMPONENT_VM_ONLY))
             }
-            B::RandomFloat => {
-                // 53 bits of mantissa, the widest draw that stays exact in f64.
-                let bits = self.driver().entropy() >> 11;
-                plain(Value::Float(
-                    checked_float(bits as f64 / (1u64 << 53) as f64)
-                        .expect("random.float constructs a value in [0, 1)"),
-                ))
-            }
+            B::RandomFloat => plain(self.random_unit()),
             B::IoReadLine => match self.driver().read_line() {
                 Ok(None) => plain(self.none_value()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
@@ -828,6 +834,35 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             B::Exit => self.exit(args, module, span),
+            B::FaultKind => {
+                let kind = args.fault(0).kind;
+                plain(Value::Enum {
+                    id: self.world().fault_kind,
+                    variant: kind,
+                    payload: Heap::new(Vec::new()),
+                })
+            }
+            B::FaultMessage => plain(Value::str(args.fault(0).panic.message.clone())),
+            B::FaultSummary => plain(Value::str(args.fault(0).summary.clone())),
+            B::FaultReport => plain(Value::str(args.fault(0).report.clone())),
+            B::FaultSite => plain(Value::str(args.fault(0).site.clone())),
+            B::FaultIncarnation | B::FaultRestarts => {
+                plain(Value::Int(i64::from(args.fault(0).restarts)))
+            }
+            B::FaultSuppressed => plain(Value::List(WzList::new(args.fault(0).suppressed.clone()))),
+            B::FaultPropagate => {
+                let fault = args.fault(0);
+                let mut raised = fault.panic.clone();
+                raised.stack.push(crate::interp::StackEntry {
+                    name: "supervise".to_string(),
+                    module: fault.supervisor.0,
+                    span: fault.supervisor.1,
+                });
+                raised.unwind_module = module;
+                raised.unwind_span = span;
+                Err(Box::new(raised))
+            }
+            B::Cap(op) => self.capability_builtin(op, args, module, span),
         }
     }
 
@@ -888,9 +923,17 @@ impl dyn Host + '_ {
         span: Span,
     ) -> Result<Value, Box<Panic>> {
         let left = args[0].as_integer().expect("an integer argument");
+        if op == IntOp::Pow && args.int(1) < 0 {
+            let exponent = args.int(1);
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("pow exponent {exponent} is negative"),
+            ));
+        }
         let (right, count) = match op {
             IntOp::Neg | IntOp::Abs => (None, None),
-            IntOp::Shl | IntOp::Shr => (None, Some(args.int(1))),
+            IntOp::Shl | IntOp::Shr | IntOp::Pow => (None, Some(args.int(1))),
             _ => (
                 Some(args[1].as_integer().expect("an integer argument")),
                 None,
@@ -1063,8 +1106,10 @@ impl dyn Host + '_ {
     }
 
     fn random_int(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
-        let low = args.int(0);
-        let high = args.int(1);
+        self.random_between(args.int(0), args.int(1), module, span)
+    }
+
+    fn random_between(&mut self, low: i64, high: i64, module: ModuleId, span: Span) -> RawOutcome {
         if low > high {
             return Err(self.panic_at(
                 module,
@@ -1075,6 +1120,15 @@ impl dyn Host + '_ {
         let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
         let draw = u128::from(self.driver().entropy()) % range_width;
         Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
+    }
+
+    fn random_unit(&mut self) -> Value {
+        // 53 bits of mantissa, the widest draw that stays exact in f64.
+        let bits = self.driver().entropy() >> 11;
+        Value::Float(
+            checked_float(bits as f64 / (1u64 << 53) as f64)
+                .expect("random.float constructs a value in [0, 1)"),
+        )
     }
 
     fn none_value(&self) -> Value {

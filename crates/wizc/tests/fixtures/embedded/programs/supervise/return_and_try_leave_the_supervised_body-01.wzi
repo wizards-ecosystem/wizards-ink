@@ -1,0 +1,35 @@
+fn parse(n: Int) -> Result<Int, String> {
+    if n > 0 { Ok(n) } else { Err("not positive") }
+}
+
+fn early(n: Int) -> Int uses io {
+    let result = supervise {
+        if n > 1 {
+            return 10
+        }
+        n
+    }
+    print("after the body")
+    match result {
+        Ok(value) => value + 100
+        Err(_) => -1
+    }
+}
+
+fn tried(n: Int) -> Result<Int, String> uses io {
+    let result = supervise {
+        let value = try parse(n)
+        Ok(value + 1)
+    }
+    print("after the body")
+    match result {
+        Ok(inner) => inner
+        Err(_) => Err("faulted")
+    }
+}
+
+fn main() uses io {
+    print("{early(5)}")
+    print("{tried(2)}")
+    print("{tried(0)}")
+}

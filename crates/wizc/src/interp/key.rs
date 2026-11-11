@@ -391,7 +391,9 @@ impl<'source> KeyBuild<'source> {
             | Value::VariantCtor(..)
             | Value::Closure(_)
             | Value::Task(_)
-            | Value::Chan(_) => return None,
+            | Value::Lease(_)
+            | Value::Chan(_)
+            | Value::Fault(_) => return None,
         }
         Some(())
     }

@@ -1,6 +1,6 @@
 use wizrt::{
     Body, Builtin, CallSite, Callee, ExecutionError, ExecutionLimits, Image, Instruction as I,
-    Platform, ResourceLimit, Trap, ValueType, encode, execute, execute_with_limits,
+    ResourceLimit, TargetDriver, Trap, ValueType, encode, execute, execute_with_limits,
     run_with_limits,
 };
 
@@ -10,8 +10,10 @@ struct Capture {
     stderr: String,
 }
 
-impl Platform for Capture {
+impl TargetDriver for Capture {
     type Error = &'static str;
+
+    wizrt::refuse_all_but_console!();
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
         self.stdout.push_str(text);
@@ -79,11 +81,11 @@ fn finite_calls_admit_entry_reuse_returned_depth_and_attribute_refusal() {
     ] {
         let limits = ExecutionLimits::new(32, limit, 8);
         for encoded in [false, true] {
-            let mut platform = Capture::default();
+            let mut driver = Capture::default();
             let result = if encoded {
-                run_with_limits(&bytes, &mut platform, limits)
+                run_with_limits(&bytes, &mut driver, limits)
             } else {
-                execute_with_limits(&image, &mut platform, limits)
+                execute_with_limits(&image, &mut driver, limits)
             };
             match (expected_failure, result) {
                 (Some(expected), Err(ExecutionError::ResourceLimit(actual))) => {
@@ -93,8 +95,8 @@ fn finite_calls_admit_entry_reuse_returned_depth_and_attribute_refusal() {
                 (None, Ok(_)) => {}
                 (_, actual) => panic!("unexpected limit {limit} result: {actual:?}"),
             }
-            assert_eq!(platform.stdout, expected_stdout);
-            assert!(platform.stderr.is_empty());
+            assert_eq!(driver.stdout, expected_stdout);
+            assert!(driver.stderr.is_empty());
         }
     }
     assert_eq!(encode(&image).unwrap(), bytes);
@@ -116,9 +118,9 @@ fn nested_refusal_names_the_call_instruction_and_unentered_body() {
         ],
     )
     .unwrap();
-    let mut platform = Capture::default();
+    let mut driver = Capture::default();
     let error =
-        execute_with_limits(&image, &mut platform, ExecutionLimits::new(32, 2, 8)).unwrap_err();
+        execute_with_limits(&image, &mut driver, ExecutionLimits::new(32, 2, 8)).unwrap_err();
     assert!(matches!(
         error,
         ExecutionError::ResourceLimit(ResourceLimit {
@@ -128,8 +130,8 @@ fn nested_refusal_names_the_call_instruction_and_unentered_body() {
             callee: 2,
         })
     ));
-    assert_eq!(platform.stdout, "entry\nmiddle\n");
-    assert!(platform.stderr.is_empty());
+    assert_eq!(driver.stdout, "entry\nmiddle\n");
+    assert!(driver.stderr.is_empty());
     assert_eq!(
         error.to_string(),
         "resource limit reached: guest-call-depth (limit 2, attempted 3)\n  at body 1, pc 2 (callee body 2)",
@@ -139,9 +141,9 @@ fn nested_refusal_names_the_call_instruction_and_unentered_body() {
 #[test]
 fn entry_refusal_precedes_body_work_and_has_an_explicit_host_site() {
     let image = Image::new(0, vec!["entry".to_string()], vec![printed_body(0, &[])]).unwrap();
-    let mut platform = Capture::default();
+    let mut driver = Capture::default();
     let error =
-        execute_with_limits(&image, &mut platform, ExecutionLimits::new(0, 0, 0)).unwrap_err();
+        execute_with_limits(&image, &mut driver, ExecutionLimits::new(0, 0, 0)).unwrap_err();
     assert!(matches!(
         error,
         ExecutionError::ResourceLimit(ResourceLimit {
@@ -155,8 +157,8 @@ fn entry_refusal_precedes_body_work_and_has_an_explicit_host_site() {
         error.to_string(),
         "resource limit reached: guest-call-depth (limit 0, attempted 1)\n  at host entry (callee body 0)",
     );
-    assert!(platform.stdout.is_empty());
-    assert!(platform.stderr.is_empty());
+    assert!(driver.stdout.is_empty());
+    assert!(driver.stderr.is_empty());
 }
 
 #[test]

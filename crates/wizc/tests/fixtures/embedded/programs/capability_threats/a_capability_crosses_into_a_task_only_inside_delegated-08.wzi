@@ -1,0 +1,13 @@
+import std.fs
+
+fn count(held: List<fs.Dir>) -> Int {
+    held.len()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let held = [fs.read_only(caps, ".").unwrap()]
+    scope {
+        let task = spawn count(held)
+        print("{task.join()}")
+    }
+}

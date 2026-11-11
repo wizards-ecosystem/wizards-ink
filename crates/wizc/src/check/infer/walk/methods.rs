@@ -135,6 +135,7 @@ impl<'input> Walk<'input> {
         self.place(base, true)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of module member")]
     fn module_call(
         &mut self,
         checker: &mut Checker<'input>,
@@ -208,6 +209,28 @@ impl<'input> Walk<'input> {
                 span,
                 materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
             ),
+            Some(ValueDef::Builtins(set))
+                if args.is_empty()
+                    && set
+                        .iter()
+                        .filter(|id| checker.world.builtin(**id).params.is_empty())
+                        .count()
+                        == 1 =>
+            {
+                let bare = set
+                    .iter()
+                    .copied()
+                    .find(|id| checker.world.builtin(*id).params.is_empty())
+                    .expect("one builtin takes no arguments");
+                self.function_call(
+                    expr,
+                    CallTarget::Builtin(bare),
+                    materialize::copy_args(checker.budget, args)?,
+                    None,
+                    span,
+                    materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
+                )
+            }
             Some(ValueDef::Builtins(set)) => self.module_builtin_overload(
                 expr,
                 copy_text(checker.budget, &name.text)?,

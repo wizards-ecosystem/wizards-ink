@@ -1,0 +1,5 @@
+import mathx.arith
+
+pub fn go() -> Int {
+    arith.twice(21)
+}

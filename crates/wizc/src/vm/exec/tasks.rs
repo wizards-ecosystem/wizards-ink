@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::heap::{TaskActivation, TaskContext};
-use crate::interp::value::{Capture, ChanState, Heap, TaskKey, TaskResult, Value, drain_deferred};
+use crate::interp::value::{
+    Capture, ChanState, ClosureValue, Heap, TaskKey, TaskResult, Value, drain_deferred,
+};
 use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, OwnershipClass, Reg};
@@ -237,6 +239,21 @@ impl ScopeResult {
     }
 }
 
+/// The fault domain a `supervise` drew around its one child.
+pub(super) struct Domain {
+    /// The frame and resume point of the `supervise` instruction that drew it.
+    pub(super) frame: usize,
+    pub(super) pc: usize,
+    pub(super) site: Site,
+    pub(super) limit: u32,
+    pub(super) restarts: u32,
+    /// The thunk a restart enters again, kept only when there is a restart to make.
+    pub(super) thunk: Option<Heap<ClosureValue>>,
+    pub(super) handle: Heap<RefCell<TaskResult>>,
+    /// The recorded failure is a cancelled body's cleanup failure, not the body's own fault.
+    pub(super) cleanup_failed: bool,
+}
+
 /// One `scope { }` block. A retiring child clears its own place, and holes are compacted once they
 /// outnumber the tasks still in the ledger, which keeps cancellation's order and the memory
 /// bounded.
@@ -253,9 +270,16 @@ pub(super) struct Scope {
     /// Every child's result in spawn order, less those already settled.
     pub(super) results: Vec<ScopeResult>,
     pub(super) settled_at: usize,
+    /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
+    pub(super) domain: Option<Domain>,
 }
 
 impl Scope {
+    /// A failed child raises at its owner's next checkpoint, unless a supervisor takes it as a value.
+    fn raises_failure(&self) -> bool {
+        self.failure.is_some() && self.domain.is_none()
+    }
+
     pub(super) fn living_children(&self) -> Vec<TaskKey> {
         self.children.iter().flatten().copied().collect()
     }
@@ -454,6 +478,7 @@ impl Vm<'_> {
             failure: None,
             results: Vec::new(),
             settled_at: 0,
+            domain: None,
         };
         let id = if let Some(id) = self.free_scopes.pop_first() {
             self.scopes[id] = Some(scope);
@@ -483,11 +508,16 @@ impl Vm<'_> {
             self.park(Some(WaitReason::Scope(scope)), site)?;
             return Ok(false);
         }
-        self.task_mut(current).open.pop();
+        self.leave_scope(scope);
+        Ok(true)
+    }
+
+    /// Leaves the quiescent innermost scope, closing the results no join took.
+    pub(super) fn leave_scope(&mut self, scope: usize) {
+        self.task_mut(self.current).open.pop();
         let results = self.scope_mut(scope).exit_results();
         retire_results(results);
         self.free_scope(scope);
-        Ok(true)
     }
 
     /// Whether the current task has a cancellation or failed scope to take, so a yielding
@@ -500,7 +530,23 @@ impl Vm<'_> {
             && ((task.cancelling && !self.cleanup_shielded())
                 || task.open[floor..]
                     .iter()
-                    .any(|scope| self.scope(*scope).failure.is_some()))
+                    .any(|scope| self.scope(*scope).raises_failure()))
+    }
+
+    /// The scope still running under a failed scope, whose raise waits until it ends.
+    pub(super) fn awaited_failure_scope(&self) -> Option<usize> {
+        if !self.dirty.is_empty() {
+            return None;
+        }
+        let open = &self.task(self.current).open;
+        let floor = self.cleanup_floor().min(open.len());
+        let failed = open[floor..]
+            .iter()
+            .position(|scope| self.scope(*scope).raises_failure())?;
+        open[floor + failed..]
+            .iter()
+            .copied()
+            .find(|scope| self.scope(*scope).live > 0)
     }
 
     /// A scope whose child failed raises at its owner's next checkpoint, so a task parked
@@ -520,7 +566,7 @@ impl Vm<'_> {
         let floor = self.cleanup_floor().min(open.len());
         let Some(failed) = open[floor..]
             .iter()
-            .position(|scope| self.scope(*scope).failure.is_some())
+            .position(|scope| self.scope(*scope).raises_failure())
         else {
             self.observe_transition(
                 self.current_key(),
@@ -614,6 +660,9 @@ impl Vm<'_> {
         self.stack = Rc::new(Vec::new());
         let scope = self.task(id).scope.expect("a spawned task has a scope");
         if panic.cause.is_cancellation() {
+            if let Some(domain) = &mut self.scope_mut(scope).domain {
+                domain.cleanup_failed = true;
+            }
             for failure in panic.suppressed {
                 Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
             }
@@ -637,7 +686,7 @@ impl Vm<'_> {
             let Some(task) = self.task_by_key(key) else {
                 continue;
             };
-            if task.cancelling {
+            if task.cancelling || self.is_shielded_body(key) {
                 continue;
             }
             let scopes = task.open.clone();
@@ -778,16 +827,38 @@ impl Vm<'_> {
     }
 
     fn cleanup_floor(&self) -> usize {
-        self.unwind
-            .as_ref()
-            .map(|unwind| unwind.shield_depth)
-            .or_else(|| {
-                self.frames
-                    .iter()
-                    .rev()
-                    .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
-            })
-            .unwrap_or(0)
+        shield_floor(self.unwind.as_ref(), &self.frames).unwrap_or(0)
+    }
+
+    /// Whether `key` is the body of a `supervise` that the owner's running cleanup drew; the
+    /// cleanup's shield keeps its work from cancellation.
+    fn is_shielded_body(&self, key: TaskKey) -> bool {
+        let Some(scope) = self.task_by_key(key).and_then(|task| task.scope) else {
+            return false;
+        };
+        let entry = self.scope(scope);
+        if entry.domain.is_none() {
+            return false;
+        }
+        let Some(owner) = self.task_by_key(entry.owner) else {
+            return false;
+        };
+        let floor = match &owner.state {
+            _ if entry.owner == self.current_key() => {
+                shield_floor(self.unwind.as_ref(), &self.frames)
+            }
+            TaskState::Ready(saved)
+            | TaskState::Blocked(saved, _)
+            | TaskState::Waiting(saved, _) => shield_floor(saved.unwind.as_ref(), &saved.frames),
+            _ => None,
+        };
+        floor.is_some_and(|floor| {
+            owner
+                .open
+                .iter()
+                .position(|open| *open == scope)
+                .is_some_and(|at| at >= floor)
+        })
     }
 
     fn retire_from_scope(&mut self, key: TaskKey) {
@@ -917,6 +988,16 @@ impl Vm<'_> {
         entry.children = kept.into_iter().map(Some).collect();
         entry.retired = 0;
     }
+}
+
+/// The count of scopes a running cleanup found open, or `None` when no cleanup runs.
+fn shield_floor(unwind: Option<&Unwind>, frames: &[Frame]) -> Option<usize> {
+    unwind.map(|unwind| unwind.shield_depth).or_else(|| {
+        frames
+            .iter()
+            .rev()
+            .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
+    })
 }
 
 /// Hands a scope exit's results to the machine, which closes them in order before the task's next

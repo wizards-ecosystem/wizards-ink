@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::check::effects::FnEffects;
+use crate::check::effects::{BehaviorFacet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{BuiltinId, FnId, TypeNames, WithParams, with_display_in};
 use crate::check::world::{
@@ -261,6 +261,7 @@ fn collect_entries(
     push_builtin_entries(budget, world, &builtin_scopes.values, rows)?;
     push_variant_entries(budget, world, rows)?;
     push_function_entries(budget, checked, rows)?;
+    push_declared_type_entries(budget, world, rows)?;
     push_interface_entries(budget, world, rows)
 }
 
@@ -343,14 +344,21 @@ fn push_type_entries(
         )?;
         rows.push(budget, entry)?;
     }
-    let entry = effect_free_entry(
-        budget,
-        "std.fs",
-        "Error",
-        Cow::Borrowed("type Error"),
-        "type",
-    )?;
-    rows.push(budget, entry)
+    for (scope, name, signature) in [
+        ("std.fs", "Error", "type Error"),
+        ("std.fs", "Dir", "pub opaque type Dir"),
+        ("std.fs", "File", "pub opaque resource type File"),
+        ("std.fs", "Metadata", "type Metadata"),
+        ("std.env", "Vars", "pub opaque type Vars"),
+        ("std.time", "Clock", "pub opaque type Clock"),
+        ("std.random", "Source", "pub opaque type Source"),
+        ("std.io", "Console", "pub opaque type Console"),
+    ] {
+        budget.work(1)?;
+        let entry = effect_free_entry(budget, scope, name, Cow::Borrowed(signature), "type")?;
+        rows.push(budget, entry)?;
+    }
+    Ok(())
 }
 
 fn push_builtin_entries(
@@ -424,6 +432,31 @@ fn push_function_entries(
             let entry = function_entry(budget, checked, *id)?;
             rows.push(budget, entry)?;
         }
+    }
+    Ok(())
+}
+
+fn push_declared_type_entries(
+    budget: &dyn Budget,
+    world: &world::World,
+    rows: &mut CollectedEntries<'_>,
+) -> Result<(), CompilerError> {
+    for info in &world.structs {
+        budget.work(1)?;
+        if !world.is_prelude(info.module) || !info.public {
+            continue;
+        }
+        let mut signature = PrepaidTextBuffer::default();
+        signature.append_format(budget, format_args!("type {}", info.name))?;
+        append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
+        let entry = effect_free_entry(
+            budget,
+            "prelude",
+            &info.name,
+            Cow::Owned(signature.into_inner()),
+            "type",
+        )?;
+        rows.push(budget, entry)?;
     }
     Ok(())
 }
@@ -533,9 +566,15 @@ fn type_signature(name: &str) -> &'static str {
         "ParseError" => "type ParseError",
         "Utf8Error" => "type Utf8Error",
         "Desc" => "type Desc<T>",
+        "FaultKind" => "type FaultKind",
         "Task" => "type Task<T: Transfer>",
         "Channel" => "type Channel<T: Transfer>",
         "Caps" => "pub opaque type Caps",
+        "Fault" => "pub opaque type Fault",
+        "Denial" => "type Denial",
+        "Delegated" => "pub opaque type Delegated<C>",
+        "Revoker" => "pub opaque resource type Revoker",
+        "Enforcer" => "type Enforcer",
         _ => unreachable!("the prelude type inventory is closed"),
     }
 }
@@ -981,7 +1020,11 @@ fn function_behavior(
     generic_names: &[String],
 ) -> Result<String, CompilerError> {
     let mut facts = OwnedVec::default();
-    for facet in &effects.facets {
+    for facet in effects
+        .facets
+        .iter()
+        .filter(|facet| **facet != BehaviorFacet::Allocate)
+    {
         budget.work(1)?;
         let fact = copy_prepaid_text(budget, facet.name())?;
         facts.push(budget, fact)?;

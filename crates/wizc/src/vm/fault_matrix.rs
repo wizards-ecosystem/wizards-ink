@@ -5,6 +5,7 @@ pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsa
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::authority::{Allowance, Launch};
 use crate::execution::ExecutionProfile;
 use crate::runtime::{Recording, SimulationDriver};
 
@@ -76,6 +77,10 @@ pub struct SimulationWorld {
     pub files: BTreeMap<String, String>,
     #[serde(deserialize_with = "unique_directories")]
     pub directories: BTreeSet<String>,
+    #[serde(deserialize_with = "unique_text_map")]
+    pub links: BTreeMap<String, String>,
+    #[serde(deserialize_with = "unique_directories")]
+    pub roots: BTreeSet<String>,
     pub stdin: Vec<String>,
     #[serde(deserialize_with = "unique_text_map")]
     pub env: BTreeMap<String, String>,
@@ -119,13 +124,24 @@ impl SimulationWorld {
         for path in self.directories {
             directories.insert(normalized_path(path)?);
         }
+        let mut links = BTreeMap::new();
+        for (path, target) in self.links {
+            links.insert(normalized_path(path)?, target);
+        }
+        let mut roots = BTreeSet::new();
+        for path in self.roots {
+            roots.insert(normalized_path(path)?);
+        }
         Ok(Self {
             files,
             directories,
+            links,
+            roots,
             ..self
         })
     }
 
+    #[expect(clippy::too_many_lines, reason = "one check per world field")]
     fn validate_entries(&self) -> Result<(), WorldError> {
         for path in self.files.keys() {
             let normalized = PathView::checked(path)?;
@@ -191,6 +207,45 @@ impl SimulationWorld {
                 format!("simulated file `{file}` contains another path")
             }));
         }
+        for (link, target) in &self.links {
+            let normalized = PathView::checked(link)?;
+            if target.is_empty() || target.contains('\0') {
+                return Err(WorldError::Invalid(format!(
+                    "simulated link `{}` needs a nonempty target without NUL",
+                    normalized.display()?
+                )));
+            }
+            let taken = self
+                .files
+                .keys()
+                .chain(self.directories.iter())
+                .any(|path| normalized.equals(PathView::new(path)));
+            if taken {
+                return Err(WorldError::Invalid(format!(
+                    "simulated link `{}` is also a file or directory",
+                    normalized.display()?
+                )));
+            }
+        }
+        for root in &self.roots {
+            let normalized = PathView::checked(root)?;
+            let directory = normalized.bytes().eq(b"/".iter().copied())
+                || self
+                    .directories
+                    .iter()
+                    .any(|path| normalized.equals(PathView::new(path)))
+                || self
+                    .files
+                    .keys()
+                    .chain(self.directories.iter())
+                    .any(|path| PathView::new(path).child_of(normalized));
+            if !directory {
+                return Err(WorldError::Invalid(format!(
+                    "simulated root `{}` is not a directory of the world",
+                    normalized.display()?
+                )));
+            }
+        }
         if self
             .env
             .iter()
@@ -211,6 +266,8 @@ impl SimulationWorld {
             .map(|(path, text)| (path.clone(), text.as_bytes().to_vec()))
             .collect();
         driver.directories.clone_from(&self.directories);
+        driver.links.clone_from(&self.links);
+        driver.roots.clone_from(&self.roots);
         driver.stdin = self.stdin.clone().into();
         driver.env.clone_from(&self.env);
         driver.args.clone_from(&self.args);
@@ -479,6 +536,7 @@ pub struct MatrixRequest<'world> {
     pub profile: ExecutionProfile,
     pub world: &'world SimulationWorld,
     pub options: MatrixOptions,
+    pub allowance: &'world Allowance,
     pub assess_publication: Option<fn(&CaseFacts) -> Vec<String>>,
 }
 
@@ -809,6 +867,13 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     for path in &world.directories {
         copy.directories.insert(bounds::text(path)?);
     }
+    for (path, target) in &world.links {
+        copy.links
+            .insert(bounds::text(path)?, bounds::text(target)?);
+    }
+    for path in &world.roots {
+        copy.roots.insert(bounds::text(path)?);
+    }
     bounds::reserve(&mut copy.stdin, world.stdin.len())?;
     for line in &world.stdin {
         copy.stdin.push(bounds::text(line)?);
@@ -1105,7 +1170,11 @@ fn run_in_vm(
             .map_err(|error| error.to_string())?;
     vm.enable_coverage()?;
     vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
-    let failure = vm.call_test(request.test).err().map(|failure| *failure);
+    let launch = Launch::for_test(subject.checked, request.test, request.allowance);
+    let failure = vm
+        .call_test_launched(request.test, &launch)
+        .err()
+        .map(|failure| *failure);
     let quota = vm.matrix_usage().expect("matrix quota");
     ledger.steps(&quota);
     let refusal = vm
@@ -1259,6 +1328,7 @@ fn copy_target(
         HostRequest::ListDirectory { path } => HostRequest::ListDirectory {
             path: bounds::text(path)?,
         },
+        HostRequest::Fs(request) => HostRequest::Fs(bounds::fs_request(request)?),
     };
     Ok(crate::runtime::HostOccurrence {
         index: target.index,

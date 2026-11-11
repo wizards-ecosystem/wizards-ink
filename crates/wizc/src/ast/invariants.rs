@@ -386,6 +386,7 @@ impl ArenaCheck<'_> {
             | ExprKind::Try(_)
             | ExprKind::Spawn(_)
             | ExprKind::Scope { .. }
+            | ExprKind::Supervise { .. }
             | ExprKind::List(_)
             | ExprKind::MapLit(_)
             | ExprKind::Tuple(_) => true,

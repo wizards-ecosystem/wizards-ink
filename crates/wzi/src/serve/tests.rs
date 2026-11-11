@@ -393,7 +393,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
             "serve_widening.wzi",
             BEFORE,
             CEILING,
-            ["changed", "effectBreaking", "unchanged", "widened"],
+            ["changed", "clause-breaking{effect}", "unchanged", "widened"],
         ),
     ] {
         let file = scratch(name, before);
@@ -418,6 +418,46 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         );
         assert_eq!(std::fs::read_to_string(file).unwrap(), before);
     }
+}
+
+#[test]
+fn a_version_check_accepts_a_sufficient_bump_and_refuses_a_mislabelled_one() {
+    const BEFORE: &str = include_str!(
+        "../../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_before.wzi"
+    );
+    const CEILING: &str = include_str!(
+        "../../../wizc/tests/fixtures/embedded/programs/queries/g053_authority_transition_ceiling.wzi"
+    );
+    let root = std::env::temp_dir().join(format!("wzi-version-check-{}", std::process::id()));
+    let mut paths = Vec::new();
+    for (dir, source) in [("base", BEFORE), ("head", CEILING)] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        let path = root.join(dir).join("main.wzi");
+        std::fs::write(&path, source).unwrap();
+        paths.push(path.to_string_lossy().into_owned());
+    }
+    let (base, head) = (paths[0].clone(), paths[1].clone());
+    let check = |id: u64, proposed: &str| json!({"id":id,"method":"versionCheck","params":{"base":base,"file":head,"previous":"1.2.3","proposed":proposed}});
+    let replies = serve(&[
+        json!({"id":1,"method":"open","params":{"file":base}}),
+        json!({"id":2,"method":"open","params":{"file":head}}),
+        check(3, "1.2.4"),
+        check(4, "2.0.0"),
+        json!({"id":5,"method":"shutdown"}),
+    ]);
+    let refusal = replies[3]["error"].as_str().unwrap();
+    assert!(
+        refusal.starts_with("error[mislabelled-version]: 1.2.4 over 1.2.3"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("required: a new major version (2.0.0)"),
+        "{refusal}"
+    );
+    assert_eq!(
+        replies[4]["result"]["verdict"],
+        json!("clause-breaking{effect}")
+    );
 }
 
 #[test]

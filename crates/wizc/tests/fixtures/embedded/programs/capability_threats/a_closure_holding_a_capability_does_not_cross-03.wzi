@@ -1,0 +1,18 @@
+import std.fs
+
+struct Job {
+    work: fn() -> Int uses fs.read
+}
+
+fn run(job: Job) -> Int uses fs.read {
+    (job.work)()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, ".").unwrap()
+    let job = Job(work: fn() -> Int { dir.list_dir(".").unwrap().len() })
+    scope {
+        let task = spawn run(job)
+        print("{task.join()}")
+    }
+}

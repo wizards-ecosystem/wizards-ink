@@ -8,6 +8,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_vec, text_eq};
 use crate::db::queries::CheckedProgram;
 use crate::db::root::{Owned, RootHandle};
+use crate::package::Packages;
 
 use super::arenas::release_with;
 use super::{
@@ -118,9 +119,10 @@ impl ArenaStore {
         modules: &[ModuleHandle],
         entry: usize,
         implicit_prelude: Option<ModuleHandle>,
+        packages: Option<&Arc<Packages>>,
     ) -> Result<ProgramHandle, CompilerError> {
         let mut arenas = self.lease(budget)?;
-        let program = arenas.intern_program(budget, modules, entry, implicit_prelude)?;
+        let program = arenas.intern_program(budget, modules, entry, implicit_prelude, packages)?;
         arenas.adopt(budget, root, Owned::Program(program))?;
         Ok(program)
     }
@@ -210,6 +212,7 @@ impl ArenaStore {
             modules,
             entry: record.entry,
             implicit_prelude: record.implicit_prelude,
+            packages: record.packages.clone(),
         })
     }
 

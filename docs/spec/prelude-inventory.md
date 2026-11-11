@@ -7,6 +7,9 @@ regenerated and reviewed.
 
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |
+| `prelude` | `%release` | `fn %release(read File) -> ()` | primitive | none | state |
+| `prelude` | `%revoke` | `fn %revoke(read Revoker) -> ()` | primitive | none | state |
+| `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
 | `prelude` | `Byte` | `type Byte = Uint8` | type | none | none |
 | `prelude` | `Bytes` | `fn Bytes() -> Bytes` | primitive | none | none |
@@ -14,11 +17,16 @@ regenerated and reviewed.
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none |
 | `prelude` | `Channel` | `type Channel<T: Transfer>` | type | none | none |
 | `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none |
+| `prelude` | `Delegated` | `pub opaque type Delegated<C>` | type | none | none |
+| `prelude` | `Denial` | `type Denial` | type | none | none |
 | `prelude` | `Deque` | `fn Deque<resource T>() -> Deque<T>` | primitive | none | none |
 | `prelude` | `Deque` | `type Deque<T>` | type | none | none |
 | `prelude` | `Desc` | `fn Desc<resource T>(T) -> Desc<T>` | variant | none | none |
 | `prelude` | `Desc` | `type Desc<T>` | type | none | none |
+| `prelude` | `Enforcer` | `type Enforcer` | type | none | none |
 | `prelude` | `Err` | `fn Err<resource T, resource U>(U) -> Result<T, U>` | variant | none | none |
+| `prelude` | `Fault` | `pub opaque type Fault` | type | none | none |
+| `prelude` | `FaultKind` | `type FaultKind` | type | none | none |
 | `prelude` | `Float` | `fn Float(Float32) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Float64) -> Float` | primitive | none | none |
 | `prelude` | `Float` | `fn Float(Int) -> Float` | primitive | none | none |
@@ -106,10 +114,13 @@ regenerated and reviewed.
 | `prelude` | `Option` | `type Option<T>` | type | none | none |
 | `prelude` | `ParseError` | `type ParseError` | type | none | none |
 | `prelude` | `Range` | `type Range` | type | none | none |
+| `prelude` | `Restart` | `type Restart` | type | none | none |
 | `prelude` | `Result` | `type Result<T, E>` | type | none | none |
+| `prelude` | `Revoker` | `pub opaque resource type Revoker` | type | none | none |
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
+| `prelude` | `Stride` | `type Stride` | type | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
 | `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none |
 | `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none |
@@ -278,6 +289,7 @@ regenerated and reviewed.
 | `prelude` | `checked_neg` | `fn checked_neg(Int16) -> Option<Int16>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int32) -> Option<Int32>` | primitive | none | none |
 | `prelude` | `checked_neg` | `fn checked_neg(Int8) -> Option<Int8>` | primitive | none | none |
+| `prelude` | `checked_pow` | `fn checked_pow(Int, Int) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Float, Float) -> Option<Float>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int, Int) -> Option<Int>` | primitive | none | none |
 | `prelude` | `checked_rem` | `fn checked_rem(Int128, Int128) -> Option<Int128>` | primitive | none | none |
@@ -371,6 +383,8 @@ regenerated and reviewed.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint16) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint32) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none |
+| `prelude` | `close` | `fn close(File) -> ()` | Wizzy | none | state |
+| `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
 | `prelude` | `component_call` | `fn component_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
@@ -394,6 +408,12 @@ regenerated and reviewed.
 | `prelude` | `count_ones` | `fn count_ones(Uint64) -> Int` | primitive | none | none |
 | `prelude` | `count_ones` | `fn count_ones(Uint8) -> Int` | primitive | none | none |
 | `prelude` | `decode_utf8` | `fn decode_utf8(Bytes) -> Result<String, Utf8Error>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Caps) -> Delegated<Caps>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Clock) -> Delegated<Clock>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Console) -> Delegated<Console>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Dir) -> Delegated<Dir>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Vars) -> Delegated<Vars>` | primitive | none | none |
 | `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
@@ -404,6 +424,7 @@ regenerated and reviewed.
 | `prelude` | `front` | `fn front<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `get` | `fn get<T>(List<T>, Int) -> Option<T>` | primitive | none | none |
+| `prelude` | `incarnation` | `fn incarnation(Fault) -> Int` | primitive | none | none |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none |
 | `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
@@ -420,6 +441,7 @@ regenerated and reviewed.
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none |
 | `prelude` | `join` | `fn join<resource T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T |
 | `prelude` | `keys` | `fn keys<T: Hash, resource U>(read Map<T, U>) -> List<T>` | primitive | none | none |
+| `prelude` | `kind` | `fn kind(Fault) -> FaultKind` | primitive | none | none |
 | `prelude` | `last` | `fn last<T>(List<T>) -> Option<T>` | Wizzy | none | none |
 | `prelude` | `len` | `fn len(Bytes) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len(String) -> Int` | primitive | none | none |
@@ -431,6 +453,7 @@ regenerated and reviewed.
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none |
 | `prelude` | `map` | `fn map<T, resource U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `map` | `fn map<resource T, resource U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
+| `prelude` | `map` | `fn map<resource U>(Range, fn(Int) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int128, Int128) -> Int128` | primitive | none | none |
@@ -443,6 +466,7 @@ regenerated and reviewed.
 | `prelude` | `max` | `fn max(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `prelude` | `max` | `fn max(Uint8, Uint8) -> Uint8` | primitive | none | none |
 | `prelude` | `max` | `fn max<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `message` | `fn message(Fault) -> String` | primitive | none | none |
 | `prelude` | `min` | `fn min(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `min` | `fn min(Int128, Int128) -> Int128` | primitive | none | none |
@@ -465,19 +489,34 @@ regenerated and reviewed.
 | `prelude` | `pop_back_while` | `fn pop_back_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `pop_front` | `fn pop_front<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop_front_while` | `fn pop_front_while<T>(inout Deque<T>, fn(T) -> Bool) -> ()` | Wizzy | none | forwards callback |
+| `prelude` | `pow` | `fn pow(Int, Int) -> Int` | Wizzy | none | none |
 | `prelude` | `print` | `fn print(String) -> ()` | primitive | io | state |
+| `prelude` | `propagate` | `fn propagate(Fault) -> Never` | primitive | none | none |
 | `prelude` | `push` | `fn push(inout Bytes, Uint8) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<T: Ord>(inout Heap<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push` | `fn push<resource T>(inout List<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push_back` | `fn push_back<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
 | `prelude` | `push_front` | `fn push_front<resource T>(inout Deque<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Caps>) -> Caps` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Clock>) -> Clock` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Console>) -> Console` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Dir>) -> Dir` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Vars>) -> Vars` | primitive | none | none |
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `remove` | `fn remove<resource T>(inout List<T>, Int) -> T` | Wizzy | none | forwards cleanup T |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
+| `prelude` | `report` | `fn report(Fault) -> String` | primitive | none | none |
+| `prelude` | `restart` | `fn restart(Int) -> Restart` | Wizzy | none | none |
+| `prelude` | `restarts` | `fn restarts(Fault) -> Int` | primitive | none | none |
+| `prelude` | `reversed` | `fn reversed(Range) -> Stride` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
+| `prelude` | `revocable` | `fn revocable(Dir) -> (Dir, Revoker)` | primitive | none | state |
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
+| `prelude` | `site` | `fn site(Fault) -> String` | primitive | none | none |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | none | none |
 | `prelude` | `sort_by_key` | `fn sort_by_key<T, K: Ord>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | none | forwards callback |
@@ -486,9 +525,12 @@ regenerated and reviewed.
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | none | none |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `sum` | `fn sum(List<Int>) -> Int` | Wizzy | none | none |
+| `prelude` | `summary` | `fn summary(Fault) -> String` | primitive | none | none |
+| `prelude` | `suppressed` | `fn suppressed(Fault) -> List<Fault>` | primitive | none | none |
 | `prelude` | `swap` | `fn swap<resource T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |
+| `prelude` | `to_list` | `fn to_list<T: Hash>(Set<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none |
 | `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none |
@@ -562,17 +604,54 @@ regenerated and reviewed.
 | `std.bytes` | `write_uint32_le` | `fn write_uint32_le(inout Bytes, Int, Uint32) -> ()` | primitive | none | none |
 | `std.bytes` | `write_uint64_be` | `fn write_uint64_be(inout Bytes, Int, Uint64) -> ()` | primitive | none | none |
 | `std.bytes` | `write_uint64_le` | `fn write_uint64_le(inout Bytes, Int, Uint64) -> ()` | primitive | none | none |
+| `std.env` | `Vars` | `pub opaque type Vars` | type | none | none |
 | `std.env` | `args` | `fn args() -> List<String>` | primitive | env | state, nonportable |
+| `std.env` | `get` | `fn get(Vars, String) -> Option<String>` | primitive | env | state, nonportable |
+| `std.env` | `names` | `fn names(Vars) -> List<String>` | primitive | env | state, nonportable |
+| `std.env` | `only` | `fn only(Vars, List<String>) -> Vars` | primitive | none | none |
 | `std.env` | `var` | `fn var(String) -> Option<String>` | primitive | env | state, nonportable |
+| `std.env` | `vars` | `fn vars(Caps) -> Vars` | primitive | none | none |
+| `std.fs` | `Dir` | `pub opaque type Dir` | type | none | none |
 | `std.fs` | `Error` | `type Error` | type | none | none |
+| `std.fs` | `File` | `pub opaque resource type File` | type | none | none |
+| `std.fs` | `Metadata` | `type Metadata` | type | none | none |
+| `std.fs` | `create_new` | `fn create_new(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `create_private` | `fn create_private(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `exists` | `fn exists(Dir, String) -> Result<Bool, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `exists` | `fn exists(String) -> Bool` | primitive | fs.read | state, nonportable |
+| `std.fs` | `list_dir` | `fn list_dir(Dir, String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `list_dir` | `fn list_dir(String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `mkdir_all` | `fn mkdir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `open_append` | `fn open_append(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `open_read` | `fn open_read(Dir, String) -> Result<File, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `open_write` | `fn open_write(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `read` | `fn read(inout File, Int) -> Result<Bytes, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `read_bytes` | `fn read_bytes(Dir, String) -> Result<Bytes, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `read_bytes` | `fn read_bytes(String) -> Result<Bytes, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `read_only` | `fn read_only(Caps, String) -> Result<Dir, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `read_only` | `fn read_only(Dir, String) -> Result<Dir, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `read_text` | `fn read_text(Dir, String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `read_text` | `fn read_text(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `read_write` | `fn read_write(Caps, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
+| `std.fs` | `read_write` | `fn read_write(Dir, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
+| `std.fs` | `remove_dir_all` | `fn remove_dir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `remove_file` | `fn remove_file(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `stat` | `fn stat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `sync` | `fn sync(inout File) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `try_lock_exclusive` | `fn try_lock_exclusive(inout File) -> Result<Bool, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `write` | `fn write(inout File, Bytes) -> Result<Int, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `write_bytes` | `fn write_bytes(Dir, String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write_bytes` | `fn write_bytes(String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `write_text` | `fn write_text(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write_text` | `fn write_text(String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
+| `std.io` | `Console` | `pub opaque type Console` | type | none | none |
+| `std.io` | `console` | `fn console(Caps) -> Console` | primitive | none | none |
+| `std.io` | `eprint` | `fn eprint(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `eprint` | `fn eprint(String) -> ()` | primitive | io | state |
+| `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
+| `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
 | `std.num` | `from_bits` | `fn from_bits(Uint32) -> Float32` | primitive | none | none |
 | `std.num` | `from_bits` | `fn from_bits(Uint64) -> Float64` | primitive | none | none |
 | `std.num` | `saturating_abs` | `fn saturating_abs(Int) -> Int` | primitive | none | none |
@@ -610,6 +689,7 @@ regenerated and reviewed.
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `saturating_neg` | `fn saturating_neg(Int8) -> Int8` | primitive | none | none |
+| `std.num` | `saturating_pow` | `fn saturating_pow(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `saturating_sub` | `fn saturating_sub(Int16, Int16) -> Int16` | primitive | none | none |
@@ -659,6 +739,7 @@ regenerated and reviewed.
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int16) -> Int16` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int32) -> Int32` | primitive | none | none |
 | `std.num` | `wrapping_neg` | `fn wrapping_neg(Int8) -> Int8` | primitive | none | none |
+| `std.num` | `wrapping_pow` | `fn wrapping_pow(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int, Int) -> Int` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int128, Int128) -> Int128` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Int16, Int16) -> Int16` | primitive | none | none |
@@ -669,9 +750,17 @@ regenerated and reviewed.
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint32, Uint32) -> Uint32` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint8, Uint8) -> Uint8` | primitive | none | none |
+| `std.random` | `Source` | `pub opaque type Source` | type | none | none |
 | `std.random` | `float` | `fn float() -> Float` | primitive | random | state, nondeterministic |
+| `std.random` | `float` | `fn float(Source) -> Float` | primitive | random | state, nondeterministic |
 | `std.random` | `int` | `fn int(Int, Int) -> Int` | primitive | random | state, nondeterministic |
+| `std.random` | `int` | `fn int(Source, Int, Int) -> Int` | primitive | random | state, nondeterministic |
+| `std.random` | `source` | `fn source(Caps) -> Source` | primitive | none | none |
+| `std.time` | `Clock` | `pub opaque type Clock` | type | none | none |
+| `std.time` | `clock` | `fn clock(Caps) -> Clock` | primitive | none | none |
 | `std.time` | `now_ms` | `fn now_ms() -> Int` | primitive | time | state |
+| `std.time` | `now_ms` | `fn now_ms(Clock) -> Int` | primitive | time | state |
+| `std.time` | `sleep_ms` | `fn sleep_ms(Clock, Int) -> ()` | primitive | time | state, suspend |
 | `std.time` | `sleep_ms` | `fn sleep_ms(Int) -> ()` | primitive | time | state, suspend |
 
 `std.random` is **reproducible and not cryptographically secure**. Every draw comes from

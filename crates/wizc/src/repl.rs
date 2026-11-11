@@ -7,7 +7,7 @@ use std::io::Write;
 
 use crate::RootDatabase;
 use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
-use crate::authority::{Allowance, AllowanceError};
+use crate::authority::{Allowance, AllowanceError, Withheld};
 use crate::check::types::FnId;
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
@@ -468,8 +468,9 @@ impl Repl {
             };
             return Err(Rejection::new(lead.code, rendered, taken).into());
         }
-        let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
-        let withheld = self.allowance.missing(&inferred.world, ground);
+        let entry = &inferred.effects.fns[inferred_main.0 as usize];
+        let ground = &entry.ground;
+        let withheld = self.allowance.missing(&inferred.world, entry);
         if !withheld.is_empty() {
             let text = prepare_allowance_text(request, &withheld)?;
             return Err(Rejection::bare(text).into());
@@ -849,12 +850,7 @@ impl From<CompileError> for ReplError {
 impl fmt::Display for ReplError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Allowance(AllowanceError::Scoped(grant)) => {
-                write!(formatter, "scoped grant `{grant}` is not supported")
-            }
-            Self::Allowance(AllowanceError::Unknown(effect)) => {
-                write!(formatter, "unknown effect `{effect}`")
-            }
+            Self::Allowance(error) => error.fmt(formatter),
             Self::Compiler(error) => error.fmt(formatter),
             Self::Rejected(rejection) => rejection.fmt(formatter),
         }
@@ -1325,25 +1321,50 @@ fn render_repl_diagnostics<'diagnostics>(
 
 fn prepare_allowance_text(
     request: &CompilerRequest,
-    withheld: &[String],
+    withheld: &Withheld,
 ) -> Result<String, CompilerError> {
     let mut answer = request.answer()?;
-    answer.push_str("error: this entry uses ")?;
-    for (index, effect) in withheld.iter().enumerate() {
-        if index != 0 {
-            answer.push_str(", ")?;
+    if !withheld.effects.is_empty() {
+        answer.push_str("error: this entry uses ")?;
+        for (index, effect) in withheld.effects.iter().enumerate() {
+            if index != 0 {
+                answer.push_str(", ")?;
+            }
+            answer.push_str(effect)?;
         }
-        answer.push_str(effect)?;
-    }
-    answer.push_str(", which the session was not allowed\n  = help: start the session with ")?;
-    for (index, effect) in withheld.iter().enumerate() {
-        if index != 0 {
-            answer.push_str(" ")?;
+        answer.push_str(
+            ", which the session was not allowed
+  = help: start the session with ",
+        )?;
+        for (index, effect) in withheld.effects.iter().enumerate() {
+            if index != 0 {
+                answer.push_str(" ")?;
+            }
+            answer.push_str("--allow ")?;
+            answer.push_str(effect)?;
         }
-        answer.push_str("--allow ")?;
-        answer.push_str(effect)?;
+        answer.push_str(" to grant it")?;
     }
-    answer.push_str(" to grant it")?;
+    for (index, used) in withheld.ambient.iter().enumerate() {
+        if index != 0 || !withheld.effects.is_empty() {
+            answer.push_str(
+                "
+",
+            )?;
+        }
+        answer.push_str("error: this entry uses ")?;
+        answer.push_str(&used.effect)?;
+        answer.push_str(" ambiently, and `--allow ")?;
+        answer.push_str(&used.grant)?;
+        answer.push_str(
+            "` bounds only a capability
+  = help: pass a capability to the code that needs ",
+        )?;
+        answer.push_str(&used.effect)?;
+        answer.push_str(", or allow `")?;
+        answer.push_str(&used.effect)?;
+        answer.push_str("` without a target")?;
+    }
     answer.finish()
 }
 

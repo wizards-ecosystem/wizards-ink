@@ -70,6 +70,9 @@ impl Compiler<'_> {
             ExprKind::Closure { .. } => self.closure_expr(expr, dst, span),
             ExprKind::Hole => self.hole_expr(expr, span),
             ExprKind::Spawn(thunk) => self.spawn_expr(thunk, dst, span),
+            ExprKind::Supervise { policy, thunk } => {
+                self.supervise_expr(policy, thunk, dst, span);
+            }
             ExprKind::Scope { body, .. } => self.scope_expr(expr, body, dst, span),
             ExprKind::Break => {
                 let jump = self.leave_loop_scopes(span);
@@ -421,20 +424,36 @@ impl Compiler<'_> {
     fn spawn_expr(&mut self, thunk: ExprId, dst: Reg, span: Span) {
         let mark = self.mark();
         self.after_temp(thunk, move |this, closure| {
-            if this.frame_mut().ownership.get(closure as usize)
-                == Some(&Some(OwnershipClass::Linear))
-            {
-                // A refused child leaves what it took with the closure.
-                let resume = this.scope_plan(span);
-                let mut entries = vec![CleanupDrop::intact(closure)];
-                entries.extend(this.program.cleanups[resume as usize].entries.clone());
-                let plan = this.intern_plan(CleanupPlan::pending_call(entries, resume));
-                this.emit_planned(Op::Spawn(dst, closure), span, plan);
-            } else {
-                this.emit(Op::Spawn(dst, closure), span);
-            }
+            this.emit_child(Op::Spawn(dst, closure), closure, span);
             this.release(mark);
         });
+    }
+
+    fn supervise_expr(&mut self, policy: Option<ExprId>, thunk: ExprId, dst: Reg, span: Span) {
+        let mark = self.mark();
+        let run = move |this: &mut Self, closure: Reg, policy: Option<Reg>| {
+            this.emit_child(Op::Supervise(dst, closure, policy), closure, span);
+            this.release(mark);
+        };
+        match policy {
+            None => self.after_temp(thunk, move |this, closure| run(this, closure, None)),
+            Some(policy) => self.after_temp(policy, move |this, policy| {
+                this.after_temp(thunk, move |this, closure| run(this, closure, Some(policy)));
+            }),
+        }
+    }
+
+    fn emit_child(&mut self, op: Op, closure: Reg, span: Span) {
+        if self.frame_mut().ownership.get(closure as usize) == Some(&Some(OwnershipClass::Linear)) {
+            // A refused child leaves what it took with the closure.
+            let resume = self.scope_plan(span);
+            let mut entries = vec![CleanupDrop::intact(closure)];
+            entries.extend(self.program.cleanups[resume as usize].entries.clone());
+            let plan = self.intern_plan(CleanupPlan::pending_call(entries, resume));
+            self.emit_planned(op, span, plan);
+        } else {
+            self.emit(op, span);
+        }
     }
 
     fn scope_expr(&mut self, expr: ExprId, body: ExprId, dst: Reg, span: Span) {

@@ -394,7 +394,9 @@ impl World {
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                if !info.resource || info.module != module_id {
+                let bootstrap =
+                    self.prelude_module == Some(module_id) && info.module.0 < STD_MODULES as u32;
+                if !info.resource || (info.module != module_id && !bootstrap) {
                     continue;
                 }
                 let id = StructId(index as u32);

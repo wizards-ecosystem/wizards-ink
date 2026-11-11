@@ -127,6 +127,7 @@ fn retire_representative_outputs(request: &CompilerRequest) -> Result<(), Compil
         forwards: vec!["callback".to_string()],
         cleanup_forwards: vec!["T".to_string()],
         evidence: Vec::new(),
+        fip: false,
     }
     .retire_with_request(request)?;
     FileDiagnostic {
@@ -236,7 +237,9 @@ fn transition_graph() -> super::super::AuthorityTransition {
             added: vec![origin()],
             removed: vec![origin()],
         },
-        public_compatibility: PublicCompatibility::EffectBreaking,
+        public_compatibility: PublicCompatibility::Assessed(crate::api::Verdict::ClauseBreaking(
+            crate::api::Clause::Effect,
+        )),
         overall: TransitionOverall::Changed,
     }
 }

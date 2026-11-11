@@ -79,6 +79,7 @@ pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
         | Op::Load(_, local_operand!(src, OperandMode::Move))
         | Op::Decompose(_, local_operand!(src, OperandMode::Move), _)
         | Op::Spawn(_, src) => src == reg,
+        Op::Supervise(_, src, policy) => src == reg || policy == Some(reg),
         Op::List(_, start, count) | Op::Tuple(_, start, count) | Op::Call(_, _, start, count, _) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]

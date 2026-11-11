@@ -1,0 +1,6 @@
+import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    let data = fs.read_only(caps, "./data").unwrap()
+    print("{data.exists("x").unwrap()}")
+}

@@ -130,6 +130,10 @@ pub(in crate::check::infer) fn copy_expr_kind(
         },
         ExprKind::Try(value) => ExprKind::Try(*value),
         ExprKind::Spawn(value) => ExprKind::Spawn(*value),
+        ExprKind::Supervise { policy, thunk } => ExprKind::Supervise {
+            policy: *policy,
+            thunk: *thunk,
+        },
         ExprKind::Scope { body } => ExprKind::Scope { body: *body },
         ExprKind::List(values) => ExprKind::List(sequence(budget, values, |value| Ok(*value))?),
         ExprKind::MapLit(values) => ExprKind::MapLit(sequence(budget, values, |value| Ok(*value))?),

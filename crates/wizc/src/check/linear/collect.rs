@@ -272,6 +272,14 @@ fn schedule_children(
                 schedule_body(budget, context, *thunk, *body, Some(parent))?;
             }
         }
+        ExprKind::Supervise { policy, thunk } => {
+            if let ExprKind::Closure { body, .. } = &ast.expr(*thunk).kind {
+                schedule_body(budget, context, *thunk, *body, Some(parent))?;
+            }
+            if let Some(policy) = policy {
+                pending.push(budget, || *policy)?;
+            }
+        }
         ExprKind::Return(value) => {
             if let Some(value) = value {
                 pending.push(budget, || *value)?;

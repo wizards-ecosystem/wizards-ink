@@ -1,0 +1,18 @@
+resource Ledger {
+    name: String
+}
+
+fn close(value: Ledger) uses io {
+    match value {
+        Ledger(name: name) => print("closing {name}")
+    }
+}
+
+fn consume(ledger: Ledger) -> Int uses io {
+    panic("body failed")
+}
+
+fn main() uses io {
+    let ledger = Ledger(name: "M")
+    print("{consume(ledger)}")
+}

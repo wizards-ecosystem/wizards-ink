@@ -1,0 +1,49 @@
+struct Fault {
+    code: Int
+}
+
+fn kind(fault: Fault) -> Int {
+    fault.code + 1
+}
+
+fn message(fault: Fault) -> String {
+    "message {fault.code}"
+}
+
+fn summary(fault: Fault) -> String {
+    "summary {fault.code}"
+}
+
+fn report(fault: Fault) -> String {
+    "report {fault.code}"
+}
+
+fn site(fault: Fault) -> String {
+    "site {fault.code}"
+}
+
+fn incarnation(fault: Fault) -> Int {
+    fault.code + 2
+}
+
+fn restarts(fault: Fault) -> Int {
+    fault.code + 3
+}
+
+fn suppressed(fault: Fault) -> Int {
+    fault.code + 4
+}
+
+fn propagate(fault: Fault) -> Int {
+    fault.code + 5
+}
+
+fn main() uses io {
+    let fault = Fault(code: 10)
+    print(
+        "{fault.kind()} {fault.message()} {fault.summary()} {fault.report()} {fault.site()}",
+    )
+    print(
+        "{fault.incarnation()} {fault.restarts()} {fault.suppressed()} {fault.propagate()}",
+    )
+}

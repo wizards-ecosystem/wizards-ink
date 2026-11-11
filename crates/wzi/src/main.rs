@@ -9,11 +9,13 @@ mod edit;
 mod explain;
 mod fix;
 mod fmt;
+mod interface;
 mod lsp;
 mod mcp;
 mod merge;
 mod observations;
 mod output;
+mod package;
 mod queries;
 mod repl;
 mod run;
@@ -39,15 +41,19 @@ use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
 use fix::fix;
 use fmt::fmt;
+use interface::{def_hash, diff_certificate, interface, interface_diff};
 use merge::merge;
 use repl::repl;
-use run::{RunSettings, allow_flags, allowance_error, build, run};
+use run::{RunSettings, allowance_error, build, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 
 #[derive(Parser)]
 #[command(name = "wzi", version, about = "The Wizzy language toolchain")]
 struct Cli {
+    /// Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`
+    #[arg(long, global = true)]
+    offline: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -267,6 +273,8 @@ enum Command {
     },
     /// Scaffold a new Wizzy project
     New { name: String },
+    #[command(flatten)]
+    Package(package::Package),
     /// Apply the compiler's machine-applicable fixes: above all, `uses` clauses
     Fix {
         #[command(flatten)]
@@ -288,20 +296,41 @@ enum Command {
     },
     /// Compare declaration authority with a replacement source that is never published
     AuthorityTransition {
+        #[command(flatten)]
+        transition: authority::Transition,
+    },
+    /// Show every public item with its signature, `uses` ceiling, inferred `fip` clause and hash
+    Interface {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare two programs' public interfaces: one verdict and which clause moved
+    #[command(name = "interface-diff")]
+    InterfaceDiff {
+        /// Entry file of the earlier program
+        base: PathBuf,
+        /// Entry file of the later program
         file: PathBuf,
-        replacement: PathBuf,
-        /// One-based declaration-name line
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        before_line: u32,
-        /// One-based UTF-16 declaration-name column
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        before_column: u32,
-        /// One-based candidate declaration-name line
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        after_line: u32,
-        /// One-based UTF-16 candidate declaration-name column
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-        after_column: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bound what a change between two programs can do
+    #[command(name = "diff-certificate")]
+    DiffCertificate {
+        /// Entry file of the earlier program
+        base: PathBuf,
+        /// Entry file of the later program
+        file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the content hash of every declaration
+    #[command(name = "def-hash")]
+    DefHash {
+        /// Entry file, or a whole project when omitted
+        file: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -399,7 +428,9 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    package::set_offline(cli.offline);
+    match cli.command {
         Command::Check {
             compiler,
             file,
@@ -440,6 +471,7 @@ fn main() -> ExitCode {
         } => capabilities(file.as_deref(), json, explain_evidence),
         Command::Test { run } => test(&run),
         Command::New { name } => new_project(&name),
+        Command::Package(command) => command.run(),
         Command::Fmt {
             compiler,
             paths,
@@ -453,21 +485,11 @@ fn main() -> ExitCode {
             json,
         } => fix(compiler.profile(), file.as_deref(), check, json),
         Command::Effects { file, json } => effects(file.as_deref(), json),
-        Command::AuthorityTransition {
-            file,
-            replacement,
-            before_line,
-            before_column,
-            after_line,
-            after_column,
-            json,
-        } => authority_transition(
-            &file,
-            &replacement,
-            zero_based_at(before_line, before_column),
-            zero_based_at(after_line, after_column),
-            json,
-        ),
+        Command::AuthorityTransition { transition } => authority_transition(&transition),
+        Command::Interface { file, json } => interface(file.as_deref(), json),
+        Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json),
+        Command::DiffCertificate { base, file, json } => diff_certificate(&base, &file, json),
+        Command::DefHash { file, json } => def_hash(file.as_deref(), json),
         Command::Doc {
             file,
             out,
@@ -529,13 +551,6 @@ fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
         },
     }
     ExitCode::FAILURE
-}
-
-fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
-    wizc::span::At {
-        line: line - 1,
-        column: column - 1,
-    }
 }
 
 // The input is handed over whole, so a frontend may read it from a thread of its own.
@@ -604,6 +619,7 @@ fn open_session_classified_with_request(
     request: &CompilerRequest,
     file: Option<&Path>,
 ) -> Result<(Session, bool), CompilerError> {
+    package::prepare(request, file)?;
     match file {
         Some(path) if project::path_is_directory_with_request(request, path)? => {
             Session::open_project_with_request(request, path).map(|session| (session, true))

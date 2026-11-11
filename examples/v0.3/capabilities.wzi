@@ -1,0 +1,56 @@
+// Capabilities as values: main narrows the root it was handed, and each collaborator
+// holds exactly what it was given, not because a sandbox watches it but because no
+// other authority exists in its world.
+//
+//   wzi run examples/v0.3/capabilities.wzi --allow fs --allow io
+
+import std.fs
+
+fn reach(label: String, dir: fs.Dir) -> String uses fs.read {
+    match dir.read_text("../outside.txt") {
+        Ok(_) => "{label} left its root"
+        Err(fs.Error.Denied(denial)) => "{label} stays inside: {denial.enforcer}"
+        Err(_) => "{label} found nothing"
+    }
+}
+
+fn save(dir: fs.Dir) -> String uses fs.write {
+    match dir.write_text("note.txt", "x") {
+        Ok(_) => "the reader wrote"
+        Err(fs.Error.Denied(denial)) =>
+            "the reader needs {denial.required} and holds {denial.granted}"
+        Err(_) => "the write failed"
+    }
+}
+
+fn watch(handed: Delegated<fs.Dir>) -> String uses fs.read {
+    reach("the worker", receive(handed))
+}
+
+fn visible(view: fs.Dir) -> String uses fs.read {
+    match view.exists("no-such-entry") {
+        Ok(found) => "readable, found {found}"
+        Err(fs.Error.Denied(denial)) => "denied, it holds {denial.granted}"
+        Err(_) => "failed"
+    }
+}
+
+fn main(caps: Caps) uses fs, io {
+    let reader = fs.read_only(caps, ".").unwrap()
+    print(reach("the reader", reader))
+    print(save(reader))
+    scope {
+        let worker = spawn watch(delegate(reader))
+        print(worker.join())
+    }
+    let (view, revoker) = revocable(reader)
+    print("before revoking: {visible(view)}")
+    close(revoker)
+    print("after revoking: {visible(view)}")
+}
+
+test "a narrowed directory cannot write or leave its root" (caps: Caps) {
+    let data = fs.read_only(caps, ".").unwrap()
+    assert data.write_text("note.txt", "x").is_err()
+    assert data.read_text("../outside.txt").is_err()
+}

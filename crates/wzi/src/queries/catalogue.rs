@@ -217,6 +217,93 @@ pub(crate) const QUERIES: &[Query] = &[
         ],
     },
     Query {
+        kind: QueryKind::PublicInterface,
+        name: "publicInterface",
+        summary: "Every `pub` item of the program containing a file: its signature, declared \
+                  `uses` ceiling, conformances, inferred `fip` clause and definition hash.",
+        params: &[text(
+            "file",
+            ParamRule::Required,
+            "path of a file in the program",
+        )],
+    },
+    Query {
+        kind: QueryKind::InterfaceDiff,
+        name: "interfaceDiff",
+        summary: "How the public interface of one open program differs from another's: one \
+                  verdict (additive, compatible, clause-breaking or breaking) and, per changed \
+                  item, which clause moved and in which direction.",
+        params: &[
+            text(
+                "base",
+                ParamRule::Required,
+                "path of a file in the earlier program",
+            ),
+            text(
+                "file",
+                ParamRule::Required,
+                "path of a file in the later program",
+            ),
+        ],
+    },
+    Query {
+        kind: QueryKind::DiffCertificate,
+        name: "diffCertificate",
+        summary: "A bound, never a proof, on what the change from one open program to another \
+                  can do: the effects its changed functions can perform and how many public \
+                  signatures changed.",
+        params: &[
+            text(
+                "base",
+                ParamRule::Required,
+                "path of a file in the earlier program",
+            ),
+            text(
+                "file",
+                ParamRule::Required,
+                "path of a file in the later program",
+            ),
+        ],
+    },
+    Query {
+        kind: QueryKind::VersionCheck,
+        name: "versionCheck",
+        summary: "Whether a proposed version over the previous release is large enough for the                   interface diff from one open program to another: the diff when it is, a                   `mislabelled-version` refusal naming the changed items, the version required                   and the diff certificate when it is not.",
+        params: &[
+            text(
+                "base",
+                ParamRule::Required,
+                "path of a file in the previous release",
+            ),
+            text(
+                "file",
+                ParamRule::Required,
+                "path of a file in the proposed release",
+            ),
+            text(
+                "previous",
+                ParamRule::Required,
+                "the previous release's MAJOR.MINOR.PATCH version",
+            ),
+            text(
+                "proposed",
+                ParamRule::Required,
+                "the proposed MAJOR.MINOR.PATCH version",
+            ),
+        ],
+    },
+    Query {
+        kind: QueryKind::DefHash,
+        name: "defHash",
+        summary: "The content hash of every declaration in the program containing a file: the \
+                  sha256 of its canonical formatted text, tagged with the scheme that formats it.",
+        params: &[text(
+            "file",
+            ParamRule::Required,
+            "path of a file in the program",
+        )],
+    },
+    Query {
         kind: QueryKind::Format,
         name: "format",
         summary: "One file in canonical style.",
@@ -285,6 +372,11 @@ pub(super) enum QueryKind {
     Effects,
     Capabilities,
     AuthorityTransition,
+    PublicInterface,
+    InterfaceDiff,
+    DiffCertificate,
+    VersionCheck,
+    DefHash,
     Format,
     Explain,
     Explained,

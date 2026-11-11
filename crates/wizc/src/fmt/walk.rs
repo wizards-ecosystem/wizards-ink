@@ -61,6 +61,7 @@ pub(super) enum Emit {
 pub(super) enum Flat {
     Flush(Emit),
     Spaced(Emit),
+    Supervise,
     Labeled(Emit),
     OrPattern,
     KeywordStmt,
@@ -77,7 +78,7 @@ pub(super) enum Flat {
 impl Flat {
     fn advance_over_token(&mut self, kind: T) -> TokenSpacing {
         let (before, after) = match self {
-            Self::Spaced(_) => (false, true),
+            Self::Spaced(_) | Self::Supervise => (false, true),
             Self::Labeled(_) => (false, kind == T::Colon),
             Self::OrPattern => (true, true),
             Self::Guard => (true, false),
@@ -327,6 +328,7 @@ impl<'builder> Builder<'builder> {
                 self.push_space(&mut parts)?;
                 (Emit::Expr, ChildFinish::Plain)
             }
+            Flat::Supervise if kind == N::Block => (Emit::Expr, ChildFinish::Plain),
             Flat::Let { equal: true } | Flat::Assign { equal: true } => {
                 (Emit::Expr, ChildFinish::Assigned)
             }
@@ -364,7 +366,7 @@ impl<'builder> Builder<'builder> {
                 self.resume_flat(children, parts, style)?;
                 return self.later(move |this| this.emit_if(child, statement, Grouping::Ungrouped));
             }
-            Flat::If { .. } => (Emit::Expr, ChildFinish::SpaceAfter),
+            Flat::If { .. } | Flat::Supervise => (Emit::Expr, ChildFinish::SpaceAfter),
             Flat::Hole => {
                 let needs_lines = self.hole_needs_lines(child)?;
                 let outer = std::mem::replace(&mut self.in_hole, true);
@@ -464,7 +466,12 @@ impl<'builder> Builder<'builder> {
                 | N::ParenExpr
                 | N::CallExpr
                 | N::Block => return Ok(true),
-                N::UnaryExpr | N::RefExpr | N::TryExpr | N::SpawnExpr | N::ScopeExpr => {
+                N::UnaryExpr
+                | N::RefExpr
+                | N::TryExpr
+                | N::SpawnExpr
+                | N::ScopeExpr
+                | N::SuperviseExpr => {
                     let children = self.significant_children(node)?;
                     let mut inner = None;
                     for child in children.iter().rev() {

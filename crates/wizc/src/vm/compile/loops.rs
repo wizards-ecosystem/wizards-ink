@@ -1,4 +1,5 @@
 use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::check::CallTarget;
 use crate::check::types::Ty;
 use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
@@ -39,6 +40,10 @@ impl Compiler<'_> {
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Struct(id, _)) if *id == self.checked.world.range
         );
+        let stride = matches!(
+            self.tables(module).expr_tys.get(&iterable),
+            Some(Ty::Struct(id, _)) if Some(*id) == self.checked.world.stride()
+        );
         // Only tombstoned containers have positions the cursor steps past ([ADR-0095], [ADR-0097]).
         let tombstoned = matches!(
             self.tables(module).expr_tys.get(&iterable),
@@ -56,16 +61,20 @@ impl Compiler<'_> {
             limit,
             item,
             collection,
-            range,
+            range: range || stride,
             tombstoned,
             linear,
             span,
         };
-        if !range {
+        if let Some(window) = self.literal_reversed_range(iterable) {
+            self.for_literal_descent(window, for_loop);
+        } else if stride {
+            self.for_stride_value(iterable, for_loop);
+        } else if !range {
             self.after_expr(iterable, collection, move |this| {
                 this.emit(Op::Int(index, 0), span);
                 this.emit(Op::IterLen(limit, collection), span);
-                this.enter_for_body(for_loop, LoopLimit::Exclusive);
+                this.enter_for_body(for_loop, LoopLimit::Exclusive, Vec::new());
             });
         } else if literal_range {
             self.for_literal_range(iterable, for_loop);
@@ -104,7 +113,7 @@ impl Compiler<'_> {
         });
     }
 
-    fn enter_for_body(&mut self, for_loop: ForLoop, limit_kind: LoopLimit) {
+    fn enter_for_body(&mut self, for_loop: ForLoop, limit_kind: LoopLimit, mut exits: Vec<usize>) {
         let ForLoop {
             pat,
             body,
@@ -120,7 +129,6 @@ impl Compiler<'_> {
         let module = self.module();
         let top = self.here();
         let test = self.temp();
-        let mut exits = Vec::new();
         // Stepping past a trailing tombstone is what ends the loop, so the cursor moves first.
         if tombstoned {
             self.emit(Op::IterAdvance(index, collection), span);
@@ -140,6 +148,7 @@ impl Compiler<'_> {
                 let enter = self.here();
                 self.patch(before_limit, enter);
             }
+            LoopLimit::Descending => {}
         }
         let ty = &self.tables(module).pat_tys[&pat];
         self.declare_value(item, module, ty);
@@ -194,7 +203,7 @@ impl Compiler<'_> {
                     Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
                     span,
                 );
-                this.enter_for_body(for_loop, limit_kind);
+                this.enter_for_body(for_loop, limit_kind, Vec::new());
             });
         });
     }
@@ -215,8 +224,126 @@ impl Compiler<'_> {
             this.emit_field(index, collection, OperandMode::Copy, 0, span);
             this.emit_field(limit, collection, OperandMode::Copy, 1, span);
             this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
-            this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive));
+            this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive), Vec::new());
         });
+    }
+
+    fn literal_reversed_range(&self, iterable: ExprId) -> Option<ExprId> {
+        let module = self.module();
+        let receiver = match &self.ast(module).expr(iterable).kind {
+            ExprKind::MethodCall {
+                base,
+                args,
+                optional: false,
+                ..
+            } if args.is_empty() => *base,
+            ExprKind::Call { callee, args, .. } if args.is_empty() => {
+                match &self.ast(module).expr(*callee).kind {
+                    ExprKind::Field { base, .. }
+                        if !self.tables(module).name_resolutions.contains_key(callee) =>
+                    {
+                        *base
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let resolution = self.tables(module).call_resolutions.get(&iterable)?;
+        let CallTarget::Fn(function) = resolution.target else {
+            return None;
+        };
+        (self.checked.world.is_range_reversal(function)
+            && matches!(self.ast(module).expr(receiver).kind, ExprKind::Range { .. }))
+        .then_some(receiver)
+    }
+
+    fn for_literal_descent(&mut self, window: ExprId, for_loop: ForLoop) {
+        let ForLoop { limit, span, .. } = for_loop;
+        let ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } = self.ast(self.module()).expr(window).kind
+        else {
+            unreachable!("a literal Range expression")
+        };
+        self.after_temp(start, move |this, start| {
+            this.after_temp(end, move |this, end| {
+                this.emit(
+                    Op::Assign(limit, Operand::local(start, OperandMode::Copy)),
+                    span,
+                );
+                let exit = if inclusive {
+                    this.descend_inclusive(for_loop, end)
+                } else {
+                    this.descend_exclusive(for_loop, end)
+                };
+                this.enter_for_body(for_loop, LoopLimit::Descending, vec![exit]);
+            });
+        });
+    }
+
+    fn for_stride_value(&mut self, iterable: ExprId, for_loop: ForLoop) {
+        let ForLoop {
+            index,
+            limit,
+            collection,
+            span,
+            ..
+        } = for_loop;
+        let window = self.temp();
+        let end = self.temp();
+        let inclusive = self.temp();
+        self.after_expr(iterable, collection, move |this| {
+            let module = this.module();
+            this.note_ownership(window, OwnershipClass::Counted);
+            for bound in [index, limit, end] {
+                this.declare_value(bound, module, &Ty::Int);
+            }
+            this.declare_value(inclusive, module, &Ty::Bool);
+            this.emit_field(window, collection, OperandMode::Copy, 0, span);
+            this.emit_field(limit, window, OperandMode::Copy, 0, span);
+            this.emit_field(end, window, OperandMode::Copy, 1, span);
+            this.emit_field(inclusive, window, OperandMode::Copy, 2, span);
+            this.enter_descent(for_loop, end, inclusive);
+        });
+    }
+
+    fn enter_descent(&mut self, for_loop: ForLoop, end: Reg, inclusive: Reg) {
+        let span = for_loop.span;
+        let closed = self.emit(Op::JumpIfTrue(inclusive, 0), span);
+        let mut exits = vec![self.descend_exclusive(for_loop, end)];
+        let begin = self.emit(Op::Jump(0), span);
+        let at_end = self.here();
+        self.patch(closed, at_end);
+        exits.push(self.descend_inclusive(for_loop, end));
+        let top = self.here();
+        self.patch(begin, top);
+        self.enter_for_body(for_loop, LoopLimit::Descending, exits);
+    }
+
+    // An exclusive walk that ends at its start is empty, and stepping below `end` there would overflow.
+    fn descend_exclusive(&mut self, for_loop: ForLoop, end: Reg) -> usize {
+        let ForLoop {
+            index, limit, span, ..
+        } = for_loop;
+        let exit = self.emit(Op::JumpIfIntGe(limit, end, 0), span);
+        self.emit(Op::SubIntImm(index, end, 1), span);
+        exit
+    }
+
+    fn descend_inclusive(&mut self, for_loop: ForLoop, end: Reg) -> usize {
+        let ForLoop {
+            index, limit, span, ..
+        } = for_loop;
+        let below = self.temp();
+        self.emit(
+            Op::Assign(index, Operand::local(end, OperandMode::Copy)),
+            span,
+        );
+        self.emit(Op::Lt(below, index, limit), span);
+        self.emit(Op::JumpIfTrue(below, 0), span)
     }
 
     fn enter_loop(&mut self) {
@@ -262,7 +389,7 @@ impl Compiler<'_> {
         // The step past an inclusive range's end at `Int.MAX` would overflow, so the loop leaves first.
         let done = match limit_kind {
             LoopLimit::Exclusive => None,
-            LoopLimit::Inclusive => {
+            LoopLimit::Inclusive | LoopLimit::Descending => {
                 let reached = self.temp();
                 self.emit(Op::Eq(reached, index, limit), span);
                 Some(self.emit(Op::JumpIfTrue(reached, 0), span))
@@ -280,6 +407,10 @@ impl Compiler<'_> {
         match limit_kind {
             LoopLimit::Exclusive => {
                 self.emit(Op::IncrementInt(index, top), span);
+            }
+            LoopLimit::Descending => {
+                self.emit(Op::SubIntImm(index, index, 1), span);
+                self.emit(Op::Jump(top), span);
             }
             LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
                 let one = self.temp();

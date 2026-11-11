@@ -19,14 +19,18 @@ The running Wizzy program is the *guest*, and the toolchain or embedding that ru
    root, the program ends with a stack trace and process code 1
    ([ADR-0083](../decisions/0083-one-runtime-driver.md)); a cleanup panic during an `exit`
    request with a nonzero code keeps that code instead
-   ([FD-05 and FD-09](../design/interactions.md)). Panics are **not** catchable in
-   v0.1 and are **not tracked as effects**, because a `throw`/`panics` annotation system
-   would end up on nearly every function and prove nothing (see
+   ([FD-05 and FD-09](../design/interactions.md)). Ordinary code cannot catch a panic:
+   the one construct that draws a fault domain smaller than the process is
+   [`supervise`](#supervised-domains), and what it receives is a `Fault` value, not the
+   failed stack. Panics are **not tracked as effects**, because a `throw`/`panics`
+   annotation system would end up on nearly every function and prove nothing (see
    [brief-audit.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/brief-audit.md), defect 11).
 
 Host execution can also stop through cancellation, termination or the resource limit
 below, row FD-08 of the [fault-domain table](../design/interactions.md). Those outcomes
-use structured unwind; they add no guest catch or `Result` construct.
+use structured unwind; they add no guest catch or `Result` construct. A `supervise`
+expression can receive a panic or a resource limit as a `Fault`
+([Supervised domains](#supervised-domains)); cancellation and termination stay unconvertible.
 
 ## `try`
 
@@ -196,7 +200,8 @@ signals follow ordinary cleanup shielding and first-primary suppression rules.
 Exhaustion is a typed **host execution outcome** in the existing abnormal signal carrier,
 row FD-08 of the [fault-domain table](../design/interactions.md). It is distinct from
 panic, cancellation, termination and `Result.Err`; it adds no catchable guest failure
-channel or `checked_call`. The payload is:
+channel or `checked_call`: a [`supervise`](#supervised-domains) outside the failing task
+receives it as a `Fault`, and the failing call never gets a value. The payload is:
 
 ```text
 ResourceLimit {
@@ -218,8 +223,9 @@ the source clients parse to recover its type. Existing non-budget rendering stan
 A root resource limit gives status 1 and `driver.finish()` still runs once. An already
 primary nonzero termination keeps its status; termination zero plus a non-cancellation
 cleanup failure becomes 1, including a suppressed resource-limit cause. A child limit
-cancels siblings and propagates the first failure after scope quiescence. This does not
-implement future supervision. Different legal schedules can encounter different first
+cancels siblings and propagates the first failure after scope quiescence to the scope's
+owner, where a [`supervise`](#supervised-domains) around the child receives it as
+`FaultKind.ResourceLimit`. Different legal schedules can encounter different first
 failures.
 
 Record the limit in simulation/replay identity and explicitly refuse a changed-limit
@@ -240,6 +246,112 @@ The 65,536 configuration does not promise that every body fits at that depth: al
 register and output limits keep their own meanings. No larger host stack is a correctness
 mechanism; native calls preserve ownership and exact continuation through the guest-call
 trampoline specified in ADR-0137.
+
+## Supervised domains
+
+A panic or a resource limit ends a fault domain, and by default the domain is the process.
+`supervise` is the one construct that draws a smaller one
+([ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md),
+[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md)):
+
+```wzi
+fn handle(req: Request) -> Response {
+    match supervise restart(limit: 2) { route(req) } {
+        Ok(response) => response
+        Err(fault) => http.internal_error(fault.summary())
+    }
+}
+```
+
+`supervise [policy] { body }` evaluates to `Result<T, Fault>`, where `T` is the type of the
+body and must be `Transfer`. The grammar is that of `while`: an optional policy
+expression, then a block. The body runs as the single child task of a fault domain, so it
+crosses the way a `spawn`ed expression does ([chapter 11](11-concurrency.md#supervised-domains)):
+a `Copy` capture is copied, a `Transfer` capture is moved, and the body has a fresh
+guest-call count. A deep recursion in the body spends the body's budget, not the caller's.
+
+When the body returns, the value is `Ok(value)`. When it panics or reaches the call-depth
+limit, the body's stack is unwound and never resumed, every owner it held is closed in
+reverse order in the one shielded unwind, and the value is `Err(fault)` once the domain is
+quiet. Cleanup failures during that unwind are suppressed on the fault. The code that
+holds the `Fault` is the supervisor, outside the failed stack; it cannot catch or resume
+anything inside it.
+
+`supervise` contains a panic and a resource limit, and a component trap. It does not contain cancellation, process termination, a deadlock, a capability
+denial or a native crash. Cancellation delivered to the supervisor reaches the body as it
+reaches a sibling, and the expression yields no value. `supervise` is not an effect, and
+the body's effects count against the enclosing function as a `scope` body's do.
+
+### Policy
+
+With no policy the body runs once and a failure is returned. The one policy is
+`restart(limit: n)`, a call that yields an opaque prelude `Restart` value; `restart` is an
+ordinary function, and a limit below 0 or above 4294967295 panics. The body then runs again as a fresh child
+task, up to `n` more times, entering from its start with fresh copies of the values it
+captured. After `n` restarts the last incarnation's fault is returned with `restarts()`
+equal to `n`. A restarted body cannot capture a linear value, since a moved capture does
+not survive the first run:
+
+```text
+error[restart-needs-copy-captures]: a restarted body runs again, so it cannot take a linear value
+```
+
+A restart never replays an effect the earlier incarnation performed. There is no clock,
+window or backoff: a program that needs one waits for the clock capability. One-for-one and
+one-for-all are not policies. One `supervise` around a `scope` of spawns is one-for-all,
+because the scope already cancels the siblings; one `supervise` per child is one-for-one.
+Supervisors nest as ordinary expressions, and the inner one reports to the outer under its
+own policy.
+
+### `Fault`
+
+`Fault` is a compiler-owned opaque `Data` type, so it may be sent between tasks, returned
+from a `spawn` or an outer `supervise`, and carried through a `Channel<Fault>`. It is `Copy`
+and `Transfer` and has no `Show`, `Eq`, `Ord` or `Hash`. Its methods are built in.
+
+| Method | Answers |
+| --- | --- |
+| `kind()` | `FaultKind.Panic`, `FaultKind.ResourceLimit` or `FaultKind.ComponentTrap` |
+| `message()` | the panic message, or the resource-limit text |
+| `summary()` | one line: `panic: ...` or the resource-limit text |
+| `report()` | the multi-line text the root prints for the same failure: location, stack, suppressed causes |
+| `site()` | `path:line:column` of the failure |
+| `incarnation()` | the number of the run that failed, from 0; the last run's number is the restart count, so it equals `restarts()` |
+| `restarts()` | how many times the body was started again |
+| `suppressed()` | the cleanup failures suppressed on it, as `List<Fault>` |
+| `propagate()` | `Never`: raises the retained failure again, with the `supervise` site added to its stack |
+
+`report()` carries no redaction yet: it renders exactly what the root prints, so a secret in a
+panic message or a path appears in it. The redaction
+[ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) names waits on
+the report privacy rules of G-134, the hold on this row, so do not send `report()` out of the
+process until it lands.
+
+To convert, match: `Err(fault) => Err(AppError.Internal(fault.summary()))`. To make
+`try` read, conform `Fault` to `ConvertsTo`, and `try supervise { ... }` converts on its own.
+To stop, return. To propagate, call `fault.propagate()`.
+
+```wzi
+conform Fault to ConvertsTo<AppError> {
+    fn convert(error: Fault) -> AppError {
+        AppError.Internal(error.summary())
+    }
+}
+
+fn handle(n: Int) -> Result<Int, AppError> {
+    let value = try supervise { risky(n) }
+    Ok(value + 1)
+}
+```
+
+The body is a closure, so `return` and `try` inside it leave the body and not the enclosing
+function: `return 10` makes the body's value `10`, and a failing `try` makes it the `Err`,
+so `supervise { try parse(n) }` is an `Ok` of that `Result`. The trace's `supervised` events
+carry the failed incarnation number and the restart count.
+
+`supervise` needs the bytecode VM. The tree-walking interpreter refuses it with the same
+structured-concurrency error as `scope`, and the native tier does not compile a function
+that contains it: that function runs on the VM.
 
 ## `panic` and `assert`
 

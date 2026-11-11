@@ -450,7 +450,7 @@ impl Lowerer<'_, '_, '_> {
                 let expressions = self.expr_children(node)?;
                 inputs.add(Role::Expr, expressions.first().copied())?;
             }
-            N::TupleExpr | N::ListExpr => {
+            N::TupleExpr | N::ListExpr | N::SuperviseExpr => {
                 let expressions = self.expr_children(node)?;
                 inputs.add_each(Role::Expr, expressions)?;
             }

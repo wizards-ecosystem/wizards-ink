@@ -1,0 +1,83 @@
+//! Packages: the package file, lockfile, resolver, registry, cache and package graph (ADR-0189).
+
+#[cfg(not(target_family = "wasm"))]
+mod activation;
+mod digest;
+mod fields;
+mod file;
+mod graph;
+mod lock;
+#[cfg(not(target_family = "wasm"))]
+mod operations;
+#[cfg(not(target_family = "wasm"))]
+mod registry;
+#[cfg(not(target_family = "wasm"))]
+mod resolution;
+mod resolve;
+mod schema;
+#[cfg(not(target_family = "wasm"))]
+mod store;
+
+use std::fmt;
+
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::project::LoadError;
+
+pub use digest::{is_digest, tree_digest};
+pub use file::{Doc, Entry, Pos, Section, Value, emit};
+pub use graph::{Loaded, Member, PackageScope, Packages};
+pub(crate) use graph::{owner_of, qualify};
+pub use lock::{Lock, LockSource, LockedPackage};
+#[cfg(not(target_family = "wasm"))]
+pub use operations::{
+    Description, Locks, Published, add, describe, load_graph, prepare, program_identity, publish,
+    raise, update, yank,
+};
+pub use resolve::{Disagreement, Identity, Need, reachable, select, verify};
+pub use schema::{
+    DEFAULT_REGISTRY, Dependency, PackageFile, Registry, Requirement, Target, Version,
+    confusable_key, parse_package_file, valid_name,
+};
+#[cfg(not(target_family = "wasm"))]
+pub use store::Project;
+
+pub const PACKAGE_FILE: &str = "wzi.toml";
+pub const LOCK_FILE: &str = "wzi.lock";
+
+pub(crate) fn refuse(
+    code: &'static str,
+    path: &str,
+    at: Option<Pos>,
+    message: fmt::Arguments<'_>,
+) -> CompilerError {
+    CompilerError::Load(refuse_load(code, path, at, message))
+}
+
+pub(crate) fn refuse_load(
+    code: &'static str,
+    path: &str,
+    at: Option<Pos>,
+    message: fmt::Arguments<'_>,
+) -> LoadError {
+    let message = match at {
+        Some(Pos { line, col }) => format!("{code}: {path}:{line}:{col}: {message}"),
+        None => format!("{code}: {path}: {message}"),
+    };
+    LoadError {
+        code,
+        path: path.to_string(),
+        message,
+    }
+}
+
+pub fn parse_doc(request: &CompilerRequest, path: &str, text: &str) -> Result<Doc, CompilerError> {
+    file::parse(request, text).map_err(|failure| match failure {
+        file::Failure::Compiler(error) => error,
+        file::Failure::Syntax(syntax) => refuse(
+            "invalid-package-file",
+            path,
+            Some(syntax.pos),
+            format_args!("{}", syntax.message),
+        ),
+    })
+}

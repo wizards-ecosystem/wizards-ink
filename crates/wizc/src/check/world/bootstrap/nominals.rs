@@ -1,6 +1,8 @@
 use crate::check::traits::TraitSet;
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::materialize::{WorldProducer, leaf, record, text, text_record, unary};
+use crate::check::world::materialize::{
+    WorldProducer, leaf, record, text, text_record, tuple, unary,
+};
 use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::span::Span;
@@ -9,13 +11,17 @@ pub(super) fn nominals<M: WorldProducer>(
     meter: &M,
     storage: &mut WorldStorage,
 ) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {
-    let structs = sequence![
+    let mut structs = sequence![
         meter,
         &mut storage.structs;
         range(meter)?,
         caps(meter)?,
-        utf8_error(meter)?
+        utf8_error(meter)?,
+        fault(meter)?
     ];
+    let capabilities = super::capabilities::structs(meter)?;
+    meter.grow(&mut structs, &mut storage.structs, capabilities.len())?;
+    structs.extend(capabilities);
     let enums = sequence![
         meter,
         &mut storage.enums;
@@ -23,7 +29,9 @@ pub(super) fn nominals<M: WorldProducer>(
         result(meter)?,
         parse_error(meter)?,
         fs_error(meter)?,
-        desc(meter)?
+        desc(meter)?,
+        fault_kind(meter)?,
+        super::capabilities::enforcer(meter)?
     ];
     meter.poll()?;
     Ok((structs, enums))
@@ -81,6 +89,26 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
                             unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?
                         )
                     )
+                )?,
+                record(
+                    meter,
+                    || Ok(
+                        (
+                            text(meter, "bounds")?,
+                            unary(
+                                meter,
+                                tuple(
+                                    meter,
+                                    sequence![
+                                        meter;
+                                        leaf(meter, || Ty::Str)?,
+                                        leaf(meter, || Ty::Str)?
+                                    ]
+                                )?,
+                                Ty::List
+                            )?
+                        )
+                    )
                 )?
             ],
             public: true,
@@ -112,6 +140,30 @@ fn utf8_error<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             ],
             public: true,
             opaque: false,
+            resource: false,
+            task_bound: false,
+            close: None,
+            span: Span::new(0, 0),
+        })
+    })
+}
+
+fn fault<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
+    record(meter, || {
+        Ok(StructInfo {
+            module: ModuleId(0),
+            name: text(meter, "Fault")?,
+            name_span: Span::new(0, 0),
+            docs: text(
+                meter,
+                "What `supervise` returns for a body that panicked or hit a resource limit; its accessors are built in.",
+            )?,
+            generics: 0,
+            generic_names: sequence![meter; ],
+            bounds: sequence![meter; ],
+            fields: sequence![meter; ],
+            public: true,
+            opaque: true,
             resource: false,
             task_bound: false,
             close: None,
@@ -228,6 +280,30 @@ fn parse_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
     })
 }
 
+fn fault_kind<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
+    record(meter, || {
+        Ok(EnumInfo {
+            module: ModuleId(0),
+            name: text(meter, "FaultKind")?,
+            name_span: Span::new(0, 0),
+            docs: text(meter, "Why a supervised body ended.")?,
+            generics: 0,
+            generic_names: sequence![meter; ],
+            bounds: sequence![meter; ],
+            span: Span::new(0, 0),
+            variants: sequence![
+                meter;
+                record(meter, || Ok((text(meter, "Panic")?, sequence![meter; ])))?,
+                record(meter, || Ok((text(meter, "ResourceLimit")?, sequence![meter; ])))?,
+                record(meter, || Ok((text(meter, "ComponentTrap")?, sequence![meter; ])))?
+            ],
+            labels: sequence![meter; ],
+            public: true,
+            opaque: false,
+        })
+    })
+}
+
 fn fs_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
     record(meter, || {
         Ok(EnumInfo {
@@ -264,7 +340,8 @@ fn fs_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
                     || Ok(
                         (text(meter, "Other")?, sequence![meter; leaf(meter, || Ty::Str)?])
                     )
-                )?
+                )?,
+                super::capabilities::denied_variant(meter)?
             ],
             labels: sequence![meter; ],
             public: true,

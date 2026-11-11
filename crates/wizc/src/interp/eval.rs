@@ -5,6 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
 use crate::ast::{self, BinOp, ExprId, PatId};
+use crate::authority::{Allowance, Launch};
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
 use crate::execution::{
@@ -42,6 +43,8 @@ pub struct Interp<'checked> {
     stack: Vec<StackEntry>,
     depth: CallDepth,
     driver: &'checked mut dyn crate::runtime::RuntimeDriver,
+    capability_state: crate::interp::builtins::CapabilityState,
+    root: Option<Value>,
     _separation_pause: crate::interp::heap::SeparationPause,
 }
 
@@ -62,6 +65,8 @@ impl<'checked> Interp<'checked> {
             stack: Vec::new(),
             depth: CallDepth::new(profile),
             driver,
+            capability_state: crate::interp::builtins::CapabilityState::default(),
+            root: None,
             _separation_pause: crate::interp::heap::SeparationPause::new(),
         })
     }
@@ -100,6 +105,12 @@ impl<'checked> Interp<'checked> {
     }
 
     pub fn call_test(&mut self, index: usize) -> Flow<()> {
+        let launch = Launch::for_test(self.checked, index, &Allowance::default());
+        self.call_test_launched(index, &launch)
+    }
+
+    pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Flow<()> {
+        self.root = Some(crate::interp::root_value(self.checked, launch));
         let test = &self.world().tests[index];
         let (module, body, span) = (test.module, test.body, test.span);
         let mut frame = self.new_frame(module, body);
@@ -1081,6 +1092,14 @@ impl crate::interp::builtins::Host for Interp<'_> {
 
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
         self.driver
+    }
+
+    fn capability_state(&mut self) -> &mut crate::interp::builtins::CapabilityState {
+        &mut self.capability_state
+    }
+
+    fn root(&self) -> Value {
+        self.root.clone().expect("a test run mints its root first")
     }
 
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {

@@ -1,0 +1,20 @@
+resource Handle {
+    name: String
+}
+
+fn close(value: Handle) {
+    match value {
+        Handle(name: _) => {}
+    }
+}
+
+fn use_it(handle: Handle) -> Int {
+    1
+}
+
+fn main() {
+    let handle = Handle(name: "a")
+    let _ = supervise {
+        use_it(handle)
+    }
+}

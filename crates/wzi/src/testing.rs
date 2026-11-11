@@ -11,8 +11,8 @@ use wizc::vm::fault_matrix::{
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
 
 use super::{
-    Analyzed, ExecutionArgs, Failure, Format, allow_flags, allowance_error, analyze, exit_code,
-    fail, plural, rendered_diagnostics, units,
+    Analyzed, ExecutionArgs, Failure, Format, allowance_error, analyze, exit_code, fail, plural,
+    rendered_diagnostics, units,
 };
 
 #[derive(clap::Args)]
@@ -107,23 +107,37 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
             ),
         });
     }
-    tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?;
+    let allowance = tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?;
     if !run.json {
         println!("running {running} test{}", plural(running));
     }
     let observations = if run.coverage || run.fault_matrix {
         let matrix = run.fault_matrix.then_some((&world, matrix_options));
-        let observed =
-            wizc::vm::run_tests_observed(&analyzed.checked, &units, seed, filter, profile, matrix)
-                .map_err(execution_preparation)?;
+        let observed = wizc::vm::run_tests_observed_launched(
+            &analyzed.checked,
+            &units,
+            seed,
+            filter,
+            profile,
+            matrix,
+            &allowance,
+        )
+        .map_err(execution_preparation)?;
         Some(observed)
     } else {
         None
     };
     let outcome = match &observations {
         Some(observed) => &observed.outcome,
-        None => &wizc::vm::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
-            .map_err(|error| execution_preparation(error.to_string()))?,
+        None => &wizc::vm::run_tests_launched(
+            &analyzed.checked,
+            &units,
+            seed,
+            filter,
+            profile,
+            &allowance,
+        )
+        .map_err(|error| execution_preparation(error.to_string()))?,
     };
     let complete = observations.as_ref().is_none_or(observations_complete);
     if run.json {
@@ -204,7 +218,7 @@ fn tests_permitted(
     selected: &[usize],
     allow: &[String],
     deny_all: bool,
-) -> Result<(), Failure> {
+) -> Result<wizc::authority::Allowance, Failure> {
     use wizc::authority::Allowance;
     let world = analyzed.checked.world();
     let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
@@ -213,21 +227,19 @@ fn tests_permitted(
             .trim_start_matches("error: ")
             .to_string(),
     })?;
-    let mut needed = wizc::check::effects::EffectSet::new();
+    let mut withheld = wizc::authority::Withheld::default();
     for index in selected {
-        needed.extend(&analyzed.checked.effects().tests[*index].ground);
+        withheld.absorb(allowance.missing(world, &analyzed.checked.effects().tests[*index]));
     }
-    let missing = allowance.missing(world, &needed);
-    if missing.is_empty() {
-        return Ok(());
+    if withheld.is_empty() {
+        return Ok(allowance);
     }
     Err(Failure::Message {
         code: "authority-withheld",
-        message: format!(
-            "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
-            missing.join(", "),
-            allow_flags(&missing)
-        ),
+        message: withheld
+            .explain("these tests", "use")
+            .trim_start_matches("error: ")
+            .to_string(),
     })
 }
 

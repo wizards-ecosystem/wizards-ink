@@ -75,7 +75,9 @@ pub(crate) fn cleanup_plan(
             | Value::StructCtor(_)
             | Value::VariantCtor(_, _)
             | Value::Task(_)
-            | Value::Chan(_) => {}
+            | Value::Lease(_)
+            | Value::Chan(_)
+            | Value::Fault(_) => {}
         }
     }
     leaves

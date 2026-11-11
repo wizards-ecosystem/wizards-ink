@@ -13,7 +13,8 @@ pub use code::Program;
 pub use compile::compile;
 pub use exec::Vm;
 pub use testing::{
-    ObservedTestOutcome, TestMatrix, run_tests, run_tests_observed, run_tests_with_profile,
+    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed,
+    run_tests_observed_launched, run_tests_with_profile,
 };
 
 use std::io::Write;

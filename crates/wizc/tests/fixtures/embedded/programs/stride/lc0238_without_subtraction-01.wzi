@@ -1,0 +1,46 @@
+// WZAUDIT: original solver with comparison input/output protocol.
+
+import std.env
+import std.fs
+
+fn product_except_self(numbers: List<Int>) -> List<Int> {
+    let n = numbers.len()
+    var answer = filled(n, 1)
+    var prefix = 1
+    for i in 0..n {
+        answer[i] = prefix
+        prefix *= numbers[i]
+    }
+    var suffix = 1
+    for i in (0..n).reversed() {
+        answer[i] *= suffix
+        suffix *= numbers[i]
+    }
+    answer
+}
+
+fn main() uses env, fs.read, io {
+    let args = env.args()
+    assert args.len() == 2
+    let text = fs.read_text(args[1]).unwrap()
+    for line in text.lines() {
+        let fields = line.split(" ")
+        let parameter = fields[0].parse_int().unwrap()
+        assert parameter == 0
+        var numbers = List<Int>()
+        for i in 1..fields.len() {
+            numbers.push(fields[i].parse_int().unwrap())
+        }
+        let answer = product_except_self(numbers)
+        var parts = List<String>()
+        for value in answer {
+            parts.push("{value}")
+        }
+        if parts.len() == 0 {
+            print("R")
+        } else {
+            let encoded = parts.join(" ")
+            print("R {encoded}")
+        }
+    }
+}

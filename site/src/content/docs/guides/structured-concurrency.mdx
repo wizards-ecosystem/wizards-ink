@@ -39,6 +39,46 @@ expression. Cancellation is delivered at every suspension point and at every sch
 check, so a task in a tight loop is still cancelled. A task that returns `Result` is
 different: its `Err` comes back through `join()` like any value and cancels nobody.
 
+## Containing a failure with supervise
+
+By default a panic ends the process. `supervise { body }` draws a smaller fault domain: the
+body runs as one task of its own, and the expression is a `Result<T, Fault>`. A panic or a
+call-depth overrun in the body unwinds that body only, closes what it owned in reverse
+order, and comes back as `Err(fault)` once the body has finished cleaning up. The code
+that receives the `Fault` runs outside the failed stack, so the failure is handled and
+never resumed:
+
+```wzi
+fn lookup(items: List<Int>, id: Int) -> Int {
+    items[id]
+}
+
+fn handle(items: List<Int>, id: Int) -> String {
+    match supervise { lookup(items, id) } {
+        Ok(value) => "request {id}: {value}"
+        Err(fault) => "request {id} failed: {fault.message()}"
+    }
+}
+
+fn main() uses io {
+    let items = [10, 20, 30]
+    for id in 1..5 {
+        print(handle(items, id))
+    }
+}
+```
+
+The program prints `request 1: 20`, `request 2: 30`, and then one `failed` line for each of
+requests 3 and 4. Run without `supervise`, the same program stops at request 3 with exit
+code 1. The body captures like a spawned task, and its value must be one that can cross
+between tasks. `supervise restart(limit: n) { ... }` runs the body again, up to `n` more
+times, before it returns the last fault; a restarted body cannot capture a resource,
+because a moved resource does not survive the first run. A `Fault` answers `kind()`,
+`message()`, `summary()`, `report()`, `site()`, `incarnation()`, `restarts()` and
+`suppressed()`, and `propagate()` raises it again. Cancellation, `exit` and a deadlock are
+not faults and pass through. The specification is in
+[chapter 7](../../reference/spec/07-errors/#supervised-domains).
+
 ## Where it runs
 
 Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi test`.

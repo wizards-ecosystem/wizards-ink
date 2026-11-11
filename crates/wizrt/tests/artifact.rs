@@ -1,6 +1,6 @@
 use wizrt::{
     Body, Builtin, Callee, DecodeError, EncodeError, ExecutionError, ExecutionLimits, Image,
-    ImportSet, Instruction as I, MAX_ARTIFACT_BYTES, Platform, Trap, ValidationError,
+    ImportSet, Instruction as I, MAX_ARTIFACT_BYTES, TargetDriver, Trap, ValidationError,
     ValueType as T, decode, encode, execute, execute_with_limits, run,
 };
 
@@ -11,8 +11,10 @@ struct Capture {
     fail: bool,
 }
 
-impl Platform for Capture {
+impl TargetDriver for Capture {
     type Error = &'static str;
+
+    wizrt::refuse_all_but_console!();
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
         if self.fail {
@@ -214,12 +216,12 @@ fn assert_output_is_bounded() {
     .unwrap();
     let limits = ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5);
     assert_eq!(limits.max_output_bytes(), 5);
-    let mut platform = Capture::default();
+    let mut driver = Capture::default();
     assert!(matches!(
-        execute_with_limits(&output_loop, &mut platform, limits),
+        execute_with_limits(&output_loop, &mut driver, limits),
         Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
     ));
-    assert_eq!(platform.stdout, "x\nx\n");
+    assert_eq!(driver.stdout, "x\nx\n");
 }
 
 fn assert_mixed_output_shares_one_bound() {
@@ -240,17 +242,17 @@ fn assert_mixed_output_shares_one_bound() {
         )],
     )
     .unwrap();
-    let mut platform = Capture::default();
+    let mut driver = Capture::default();
     assert!(matches!(
         execute_with_limits(
             &mixed_output,
-            &mut platform,
+            &mut driver,
             ExecutionLimits::new(100, 1, 2).with_max_output_bytes(5)
         ),
         Err(ExecutionError::Trap(Trap::OutputLimitExceeded))
     ));
-    assert_eq!(platform.stdout, "x\nx\n");
-    assert_eq!(platform.stderr, "x");
+    assert_eq!(driver.stdout, "x\nx\n");
+    assert_eq!(driver.stderr, "x");
 }
 
 fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
@@ -376,10 +378,10 @@ fn canonical_bytes_round_trip_and_run_without_compiler_state() {
     let bytes = encode(&image).unwrap();
     assert_eq!(decode(&bytes), Ok(image));
 
-    let mut platform = Capture::default();
-    assert!(run(&bytes, &mut platform).is_ok());
-    assert_eq!(platform.stdout, "hello\n");
-    assert!(platform.stderr.is_empty());
+    let mut driver = Capture::default();
+    assert!(run(&bytes, &mut driver).is_ok());
+    assert_eq!(driver.stdout, "hello\n");
+    assert!(driver.stderr.is_empty());
 }
 
 #[test]
@@ -563,15 +565,15 @@ fn malformed_code_cannot_reach_a_platform_operation_before_refusal() {
     let length = bytes.len() as u32;
     write_u32(&mut bytes, 12, length);
 
-    let mut platform = Capture::default();
+    let mut driver = Capture::default();
     assert!(matches!(
-        run(&bytes, &mut platform),
+        run(&bytes, &mut driver),
         Err(ExecutionError::Decode(DecodeError::InvalidImage(
             ValidationError::UninitializedRegister { body: 0, pc: 2 }
         )))
     ));
-    assert!(platform.stdout.is_empty());
-    assert!(platform.stderr.is_empty());
+    assert!(driver.stdout.is_empty());
+    assert!(driver.stderr.is_empty());
 }
 
 #[test]
@@ -667,14 +669,14 @@ fn arithmetic_faults_are_runtime_traps_in_every_build_mode() {
 }
 
 #[test]
-fn a_platform_refusal_is_not_reported_as_guest_success() {
-    let mut platform = Capture {
+fn a_driver_refusal_is_not_reported_as_guest_success() {
+    let mut driver = Capture {
         fail: true,
         ..Capture::default()
     };
     assert!(matches!(
-        execute(&hello(), &mut platform),
-        Err(ExecutionError::Platform("write refused"))
+        execute(&hello(), &mut driver),
+        Err(ExecutionError::Driver("write refused"))
     ));
 }
 

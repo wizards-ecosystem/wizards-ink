@@ -1,0 +1,4 @@
+pub fn bump(n: Int) -> Int {
+    let xs = [n]
+    xs[0] + 1
+}

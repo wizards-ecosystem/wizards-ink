@@ -1,0 +1,7 @@
+import std.env
+import std.io
+
+fn main(caps: Caps) uses env, io {
+    let seen = env.only(env.vars(caps), ["HOME"])
+    print("{seen.names()}")
+}

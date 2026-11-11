@@ -3,6 +3,20 @@
 // are inferred like any other, and a callback it takes runs on the Wizzy stack,
 // so a callback that blocks parks like anything else.
 
+pub fn close(file: fs.File) {
+    release(file)
+    match file {
+        fs.File(..) => {}
+    }
+}
+
+pub fn close(revoker: Revoker) {
+    revoke(revoker)
+    match revoker {
+        Revoker(..) => {}
+    }
+}
+
 pub fn to_list(window: Range) -> List<Int> {
     var out = List<Int>()
     for i in window {
@@ -75,6 +89,62 @@ pub fn reversed<T>(xs: List<T>) -> List<T> {
     while at > 0 {
         at -= 1
         out.push(xs[at])
+    }
+    out
+}
+
+pub opaque struct Stride {
+    window: Range
+}
+
+pub fn reversed(window: Range) -> Stride {
+    Stride(window: window)
+}
+
+pub fn map<resource U>(window: Range, f: fn(Int) -> U) -> List<U> {
+    var out: List<U> = []
+    for i in window {
+        out.push(f(i))
+    }
+    out
+}
+
+pub fn pow(base: Int, exponent: Int) -> Int {
+    if exponent < 0 {
+        panic("pow exponent {exponent} is negative")
+    }
+    var result = 1
+    var factor = base
+    var left = exponent
+    while left > 0 {
+        if left % 2 == 1 {
+            result = result * factor
+        }
+        left = left / 2
+        if left > 0 {
+            factor = factor * factor
+        }
+    }
+    result
+}
+
+pub fn remove<resource T>(items: inout List<T>, at: Int) -> T {
+    let length = items.len()
+    if at < 0 || at >= length {
+        panic("index {at} is out of bounds (length {length})")
+    }
+    var next = at + 1
+    while next < length {
+        items.swap(next - 1, next)
+        next += 1
+    }
+    items.pop().unwrap()
+}
+
+pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {
+    var out = List<T>()
+    for item in items {
+        out.push(item)
     }
     out
 }
@@ -157,4 +227,19 @@ pub interface ConvertsTo<Target> {
 /// `None` once it is exhausted.
 pub interface Iterator<Item> {
     fn next(items: inout Self) -> Item?
+}
+
+/// The policy `supervise` takes: how many times the body runs again after a fault.
+pub opaque struct Restart {
+    limit: Int
+}
+
+pub fn restart(limit: Int) -> Restart {
+    if limit < 0 {
+        panic("restart(limit:) needs a limit of 0 or more")
+    }
+    if limit > 4294967295 {
+        panic("restart(limit:) needs a limit of 4294967295 or less")
+    }
+    Restart(limit: limit)
 }

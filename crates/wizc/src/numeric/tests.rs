@@ -392,3 +392,34 @@ fn a_population_count_counts_the_pattern_in_its_own_width() {
     }
     assert_eq!(int(IntKind::U8, 0b1011_0001).count_ones(), 4);
 }
+
+#[test]
+fn a_power_answers_wraps_or_saturates_where_the_product_leaves_the_type() {
+    for kind in IntKind::ALL {
+        let (two, one) = (int(kind, 2), int(kind, 1));
+        let width = u64::from(kind.bits());
+        let first_overflow = if kind.is_signed() { width - 1 } else { width };
+        assert_eq!(two.checked_pow(0), Some(one), "{kind:?}");
+        assert!(two.checked_pow(first_overflow - 1).is_some(), "{kind:?}");
+        assert_eq!(two.checked_pow(first_overflow), None, "{kind:?}");
+        assert_eq!(two.saturating_pow(first_overflow), kind.max(), "{kind:?}");
+        let wrapped = if kind.is_signed() {
+            kind.min()
+        } else {
+            int(kind, 0)
+        };
+        assert_eq!(two.wrapping_pow(first_overflow), wrapped, "{kind:?}");
+        assert_eq!(
+            two.wrapping_pow(first_overflow - 1).wrapping_mul(two),
+            wrapped
+        );
+        if kind.is_signed() {
+            let minus_two = int(kind, -2);
+            assert_eq!(minus_two.checked_pow(first_overflow), Some(kind.min()));
+            assert_eq!(minus_two.saturating_pow(width), kind.max(), "{kind:?}");
+            assert_eq!(minus_two.saturating_pow(width + 1), kind.min(), "{kind:?}");
+            assert_eq!(kind.min().checked_pow(1), Some(kind.min()));
+            assert_eq!(kind.min().checked_pow(2), None);
+        }
+    }
+}

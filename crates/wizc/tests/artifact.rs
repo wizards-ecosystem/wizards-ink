@@ -9,8 +9,10 @@ const PORTABLE: &str = include_str!(
 #[derive(Default)]
 struct Capture(String);
 
-impl wizrt::Platform for Capture {
+impl wizrt::TargetDriver for Capture {
     type Error = core::convert::Infallible;
+
+    wizrt::refuse_all_but_console!();
 
     fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
         self.0.push_str(text);

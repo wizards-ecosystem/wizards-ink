@@ -1,9 +1,12 @@
+use wizc::authority::Allowance;
 use wizc::execution::ExecutionProfile;
 use wizc::project;
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::fault_matrix::MatrixOptions;
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, Vm};
+
+static UNFLAGGED: std::sync::LazyLock<Allowance> = std::sync::LazyLock::new(Allowance::default);
 
 fn analyzed(source: &str) -> Vec<project::ModuleData> {
     project::with_prelude(vec![
@@ -26,6 +29,7 @@ fn request(
         seed: 41,
         profile: ExecutionProfile::default(),
         world,
+        allowance: &UNFLAGGED,
         options,
         assess_publication: None,
     }
@@ -61,6 +65,7 @@ fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
         | HostRequest::ListDirectory { path } => path.len(),
         HostRequest::WriteText { path, text } => path.len() + text.len(),
         HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
+        HostRequest::Fs(_) => unreachable!("these programs make no capability requests"),
     }
 }
 
@@ -254,6 +259,8 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
     let SimulationWorld {
         files,
         directories,
+        links,
+        roots,
         stdin,
         env,
         args,
@@ -263,6 +270,9 @@ fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
         + inventory_map(files)
         + directories.len() * size_of::<String>()
         + directories.iter().map(String::len).sum::<usize>()
+        + inventory_map(links)
+        + roots.len() * size_of::<String>()
+        + roots.iter().map(String::len).sum::<usize>()
         + inventory_strings(stdin)
         + inventory_map(env)
         + inventory_strings(args)
@@ -483,6 +493,7 @@ fn supplied_publication_contract_checks_post_failure_writes_only() {
                 profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
+                allowance: &UNFLAGGED,
                 assess_publication: Some(assess),
             },
         )
@@ -556,6 +567,7 @@ fn publication_assertions_keep_guest_failure_separate_from_replay_completion() {
                 profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
+                allowance: &UNFLAGGED,
                 assess_publication: None,
             },
         )
@@ -676,6 +688,7 @@ fn all_six_host_errors_keep_driver_outcomes_distinct_from_guest_mapping() {
             profile: ExecutionProfile::default(),
             world: &world,
             options: MatrixOptions::default(),
+            allowance: &UNFLAGGED,
             assess_publication: None,
         },
     )
@@ -1104,6 +1117,7 @@ fn aggregate_cleanup_refusal_preserves_real_unfinished_owned_bodies() {
             seed: 41,
             profile: ExecutionProfile::default(),
             world: &SimulationWorld::default(),
+            allowance: &UNFLAGGED,
             options: MatrixOptions {
                 steps_per_phase: 200,
                 aggregate_steps_per_phase: 250,
@@ -1445,6 +1459,7 @@ fn aggregate_enabled_failures_keep_typed_outcomes_cleanup_and_publication_separa
                 profile,
                 world: &SimulationWorld::default(),
                 options: MatrixOptions::default(),
+                allowance: &UNFLAGGED,
                 assess_publication: None,
             },
         )
@@ -1510,6 +1525,7 @@ fn aggregate_enabled_failures_keep_typed_outcomes_cleanup_and_publication_separa
                 seed: 41,
                 profile,
                 world: &SimulationWorld::default(),
+                allowance: &UNFLAGGED,
                 options: MatrixOptions {
                     aggregate_steps_per_phase: 1,
                     ..Default::default()
@@ -1575,6 +1591,7 @@ fn aggregate_prefixes_never_certify_omitted_or_forbidden_publication() {
             profile: ExecutionProfile::default(),
             world: &world,
             options: MatrixOptions::default(),
+            allowance: &UNFLAGGED,
             assess_publication: Some(assess),
         };
         ASSESSED.store(0, Ordering::Relaxed);
@@ -1677,6 +1694,7 @@ fn aggregate_storage_refusal_keeps_actual_cleanup_state_without_retaining_unpaid
             seed: 41,
             profile: ExecutionProfile::default(),
             world: &SimulationWorld::default(),
+            allowance: &UNFLAGGED,
             options: MatrixOptions {
                 steps_per_phase: 200,
                 aggregate_steps_per_phase: 250,

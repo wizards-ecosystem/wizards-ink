@@ -396,7 +396,11 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
             .import_target_with(
                 &Controlled(&budget),
                 &import(path, Some("a"), 3),
-                &users,
+                &Modules {
+                    owner: "",
+                    by_name: &users,
+                    packages: None,
+                },
                 &mut diagnostics,
                 &TableStorage::default(),
             )
@@ -592,7 +596,7 @@ fn type_import_values_have_their_own_admissions() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(133, 324));
+    assert_eq!(budget.control.usage(), usage(143, 324));
     assert_eq!(
         typed_world.module(main).types["E"],
         TypeDef::Enum(typed_world.fs_error)
@@ -615,7 +619,7 @@ fn type_import_values_have_their_own_admissions() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(179, 325));
+    assert_eq!(budget.control.usage(), usage(189, 325));
     assert_eq!(
         implicit_world.module(main).types["Error"],
         TypeDef::Enum(implicit_world.fs_error)

@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
+use crate::driver::TargetDriver;
 use crate::image::{MAX_ARTIFACT_BYTES, MAX_ITEMS};
 use crate::{Builtin, Callee, DecodeError, Image, Instruction, decode};
 
@@ -64,13 +65,6 @@ impl Default for ExecutionLimits {
             Self::DEFAULT_MAX_LIVE_REGISTERS,
         )
     }
-}
-
-pub trait Platform {
-    type Error;
-
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -192,7 +186,7 @@ impl fmt::Display for Trap {
                 formatter.write_str("artifact exceeded the live-register bound")
             }
             Self::OutputLimitExceeded => {
-                formatter.write_str("artifact exceeded the platform-output bound")
+                formatter.write_str("artifact exceeded the driver-output bound")
             }
             Self::EntryReturnedValue => {
                 formatter.write_str("artifact entry returned a non-unit value")
@@ -209,7 +203,7 @@ pub enum ExecutionError<E> {
     Decode(DecodeError),
     ResourceLimit(ResourceLimit),
     Trap(Trap),
-    Platform(E),
+    Driver(E),
 }
 
 impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
@@ -218,43 +212,43 @@ impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
             Self::Decode(error) => write!(formatter, "cannot decode artifact: {error}"),
             Self::ResourceLimit(error) => error.fmt(formatter),
             Self::Trap(error) => write!(formatter, "runtime trap: {error}"),
-            Self::Platform(error) => write!(formatter, "platform operation failed: {error}"),
+            Self::Driver(error) => write!(formatter, "driver operation failed: {error}"),
         }
     }
 }
 
 impl<E: fmt::Debug + fmt::Display> core::error::Error for ExecutionError<E> {}
 
-pub fn run<P: Platform>(
+pub fn run<P: TargetDriver>(
     bytes: &[u8],
-    platform: &mut P,
+    driver: &mut P,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
-    run_with_limits(bytes, platform, ExecutionLimits::default())
+    run_with_limits(bytes, driver, ExecutionLimits::default())
 }
 
-pub fn run_with_limits<P: Platform>(
+pub fn run_with_limits<P: TargetDriver>(
     bytes: &[u8],
-    platform: &mut P,
+    driver: &mut P,
     limits: ExecutionLimits,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
     let image = decode(bytes).map_err(ExecutionError::Decode)?;
-    execute_with_limits(&image, platform, limits)
+    execute_with_limits(&image, driver, limits)
 }
 
-pub fn execute<P: Platform>(
+pub fn execute<P: TargetDriver>(
     image: &Image,
-    platform: &mut P,
+    driver: &mut P,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
-    execute_with_limits(image, platform, ExecutionLimits::default())
+    execute_with_limits(image, driver, ExecutionLimits::default())
 }
 
-pub fn execute_with_limits<P: Platform>(
+pub fn execute_with_limits<P: TargetDriver>(
     image: &Image,
-    platform: &mut P,
+    driver: &mut P,
     limits: ExecutionLimits,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
     let (frames, budget) = entry_state(image, limits)?;
-    dispatch(image, platform, frames, budget)
+    dispatch(image, driver, frames, budget)
 }
 
 fn entry_state<E>(
@@ -293,9 +287,9 @@ fn entry_state<E>(
 }
 
 #[expect(clippy::too_many_lines, reason = "one arm per instruction")]
-fn dispatch<P: Platform>(
+fn dispatch<P: TargetDriver>(
     image: &Image,
-    platform: &mut P,
+    driver: &mut P,
     mut frames: Vec<Frame>,
     mut budget: ExecutionBudget,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
@@ -406,7 +400,7 @@ fn dispatch<P: Platform>(
             } => call_builtin(
                 &mut frames,
                 image,
-                platform,
+                driver,
                 dst,
                 builtin,
                 arguments,
@@ -679,10 +673,10 @@ fn call_body<E>(
     Ok(())
 }
 
-fn call_builtin<P: Platform>(
+fn call_builtin<P: TargetDriver>(
     frames: &mut [Frame],
     image: &Image,
-    platform: &mut P,
+    driver: &mut P,
     dst: u32,
     builtin: Builtin,
     arguments: u32,
@@ -704,11 +698,11 @@ fn call_builtin<P: Platform>(
                 .map_err(|_| ExecutionError::Trap(Trap::AllocationFailed))?;
             line.push_str(string);
             line.push('\n');
-            platform.stdout(&line).map_err(ExecutionError::Platform)?;
+            driver.stdout(&line).map_err(ExecutionError::Driver)?;
         }
         Builtin::Eprint => {
             budget.output(string.len()).map_err(ExecutionError::Trap)?;
-            platform.stderr(string).map_err(ExecutionError::Platform)?;
+            driver.stderr(string).map_err(ExecutionError::Driver)?;
         }
         Builtin::Panic => {
             let mut message = String::new();

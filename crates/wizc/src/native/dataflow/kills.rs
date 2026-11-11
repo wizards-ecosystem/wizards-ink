@@ -55,6 +55,11 @@ pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             kill(dst);
             kill(src);
         }
+        Op::Supervise(dst, closure, policy) => {
+            kill(dst);
+            kill(closure);
+            policy.into_iter().for_each(&mut kill);
+        }
         Op::Release(reg) | Op::Return(reg) | Op::Panic(reg) => kill(reg),
         Op::Load(dst, operand!(root, 0, OperandMode::Move)) => {
             kill(dst);

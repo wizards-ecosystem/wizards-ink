@@ -1,5 +1,6 @@
 mod bootstrap;
 mod builtins;
+mod capabilities;
 mod conformances;
 mod declarations;
 mod derived;
@@ -19,10 +20,13 @@ mod visibility;
 
 pub use builtins::{
     Builtin, BuiltinBehavior, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES, STD_EFFECTS,
-    STD_MODULES, builtin_behavior, builtin_bounds, builtin_cleanup_params, builtin_effects,
-    builtin_normal_cleanup_params, builtin_value_cleanup_params,
+    STD_MODULES, builtin_allocates, builtin_behavior, builtin_bounds, builtin_cleanup_params,
+    builtin_effects, builtin_normal_cleanup_params, builtin_value_cleanup_params,
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
+pub use capabilities::{
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
+};
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
@@ -96,14 +100,18 @@ pub struct World {
     pub prelude_module: Option<ModuleId>,
     /// `std.json`, when the program imports it.
     pub json_module: Option<ModuleId>,
+    /// The packages the program's modules belong to; `None` for modules that carry no package graph.
+    pub packages: Option<std::sync::Arc<crate::package::Packages>>,
     pub range: StructId,
     pub caps: StructId,
     pub utf8_error: StructId,
+    pub fault: StructId,
     pub option: EnumId,
     pub result: EnumId,
     pub parse_error: EnumId,
     pub fs_error: EnumId,
     pub desc: EnumId,
+    pub fault_kind: EnumId,
     resource_shapes: ResourceShapes,
     trait_tables: traits::TableCache,
     storage: WorldStorage,
@@ -301,6 +309,10 @@ impl World {
             "Range" => Some(self.range),
             "Caps" => Some(self.caps),
             "Utf8Error" => Some(self.utf8_error),
+            "Fault" => Some(self.fault),
+            "Denial" => Some(DENIAL),
+            "Delegated" => Some(DELEGATED),
+            "Revoker" => Some(REVOKER),
             _ => None,
         }
     }
@@ -476,6 +488,26 @@ impl World {
         row
     }
 
+    pub fn public_prelude_type(&self, name: &str) -> Option<TypeDef> {
+        self.prelude_module
+            .and_then(|prelude| self.declared_type(prelude, name))
+            .filter(|def| self.type_is_pub(*def))
+    }
+
+    pub fn is_range_reversal(&self, id: FnId) -> bool {
+        let info = self.fn_info(id);
+        self.is_prelude(info.module)
+            && info.name == "reversed"
+            && matches!(&info.params[..], [param] if matches!(param.ty, Ty::Struct(range, _) if range == self.range))
+    }
+
+    pub fn stride(&self) -> Option<StructId> {
+        match self.declared_type(self.prelude_module?, "Stride") {
+            Some(TypeDef::Struct(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     pub fn is_prelude(&self, module: ModuleId) -> bool {
         self.prelude_module == Some(module)
     }
@@ -528,11 +560,13 @@ impl fmt::Debug for World {
             .field("range", &self.range)
             .field("caps", &self.caps)
             .field("utf8_error", &self.utf8_error)
+            .field("fault", &self.fault)
             .field("option", &self.option)
             .field("result", &self.result)
             .field("parse_error", &self.parse_error)
             .field("fs_error", &self.fs_error)
             .field("desc", &self.desc)
+            .field("fault_kind", &self.fault_kind)
             .field("resource_shapes", &self.resource_shapes)
             .finish_non_exhaustive()
     }

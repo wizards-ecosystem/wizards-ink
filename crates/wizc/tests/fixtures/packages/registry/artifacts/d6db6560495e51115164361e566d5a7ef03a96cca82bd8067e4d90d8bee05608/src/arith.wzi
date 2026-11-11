@@ -1,0 +1,15 @@
+pub fn double(x: Int) -> Int {
+    x * 2
+}
+
+pub fn triple(x: Int) -> Int {
+    x * 3
+}
+
+pub fn quadruple(x: Int) -> Int {
+    x * 4
+}
+
+pub fn quintuple(x: Int) -> Int {
+    x * 5
+}

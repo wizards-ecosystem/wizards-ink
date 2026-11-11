@@ -234,6 +234,7 @@ impl Compiler<'_> {
             )
             | Op::None(..)
             | Op::Spawn(..)
+            | Op::Supervise(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => None,
             Op::Assign(_, local_operand!(src, _)) | Op::Load(_, local_operand!(src, _)) => self
                 .frames
@@ -472,6 +473,7 @@ fn heap_write(op: Op) -> Option<Reg> {
         | Op::Some(dst, local_operand!(_, OperandMode::Copy | OperandMode::Move))
         | Op::None(dst)
         | Op::Spawn(dst, _)
+        | Op::Supervise(dst, _, _)
         | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => Some(dst),
         _ => None,
     }

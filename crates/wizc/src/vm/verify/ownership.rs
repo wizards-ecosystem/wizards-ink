@@ -872,7 +872,7 @@ fn step(
                 state.read(root, &program.paths[path as usize], site)?;
             }
         }
-        Op::Spawn(_, reg) => {
+        Op::Spawn(_, reg) | Op::Supervise(_, reg, _) => {
             if state.local(reg, site)?.class == Class::Linear {
                 state.take(program, Root::Local(reg), &[], &[], site)?;
             }

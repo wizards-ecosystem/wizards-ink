@@ -313,10 +313,7 @@ fn byte_files_round_trip_and_fail_like_text_files() {
             trace[0],
             "fs.read_bytes:\"image.bin\"=>Ok(Bytes[89 50 4e 47 ff])"
         );
-        assert_eq!(
-            trace[2],
-            "fs.write_bytes:\"copy.bin\":Bytes[89 50 4e 47 ff 00]=>Ok(())"
-        );
+        assert_eq!(trace[2], "fs.write_bytes:\"copy.bin\":6 bytes=>Ok(())");
     }
 
     let failing = include_str!(
@@ -404,7 +401,7 @@ fn byte_files_round_trip_through_the_host_file_system() {
         );
         assert!(
             trace.contains(&format!(
-                "fs.write_bytes:\"{root}/copy.bin\":Bytes[89 50 4e 47 ff 00]=>Ok(())"
+                "fs.write_bytes:\"{root}/copy.bin\":6 bytes=>Ok(())"
             )),
             "{backend}: {trace:?}"
         );

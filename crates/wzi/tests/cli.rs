@@ -87,7 +87,7 @@ fn authority_transition_uses_one_based_declaration_coordinates_without_writing_s
     let output = wzi(&root, &args);
     assert!(output.status.success(), "{}", combined_output(&output));
     assert!(combined_output(&output).contains("Assessment: NoChange"));
-    assert!(combined_output(&output).contains("public authority-bound compatibility: Compatible"));
+    assert!(combined_output(&output).contains("public authority-bound compatibility: compatible"));
     let mut json_args = args.to_vec();
     json_args.push("--json");
     let output = wzi(&root, &json_args);
@@ -129,7 +129,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         (
             BEFORE,
             GROWTH,
-            "Assessment: Audit; public authority-bound compatibility: Compatible\n\
+            "Assessment: Audit; public authority-bound compatibility: compatible\n\
              Inferred authority exercise: Increased; effective authority bound: Unchanged",
             "audit",
             "compatible",
@@ -139,7 +139,7 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         (
             GROWTH,
             BEFORE,
-            "Assessment: Changed; public authority-bound compatibility: Compatible\n\
+            "Assessment: Changed; public authority-bound compatibility: compatible\n\
              Inferred authority exercise: Decreased; effective authority bound: Unchanged",
             "changed",
             "compatible",
@@ -149,10 +149,10 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         (
             BEFORE,
             CEILING,
-            "Assessment: Changed; public authority-bound compatibility: EffectBreaking\n\
+            "Assessment: Changed; public authority-bound compatibility: clause-breaking{effect}\n\
              Inferred authority exercise: Unchanged; effective authority bound: Widened",
             "changed",
-            "effectBreaking",
+            "clause-breaking{effect}",
             "unchanged",
             "widened",
         ),
@@ -177,11 +177,94 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         assert_eq!(value["public_compatibility"], compatibility);
         assert_eq!(value["exercise"]["change"], exercise);
         assert_eq!(value["ceiling"]["change"], ceiling);
+        for (dir, source) in [("base", before), ("head", after)] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("main.wzi"), source).unwrap();
+        }
+        let diff = wzi(
+            &root,
+            &["interface-diff", "base/main.wzi", "head/main.wzi", "--json"],
+        );
+        assert!(diff.status.success(), "{}", combined_output(&diff));
+        let diff: serde_json::Value = serde_json::from_slice(&diff.stdout).unwrap();
+        assert_eq!(diff["verdict"], value["public_compatibility"]);
         assert_eq!(
             std::fs::read_to_string(root.join("before.wzi")).unwrap(),
             before
         );
     }
+}
+
+#[test]
+fn interface_commands_print_the_queries_and_refuse_a_program_that_does_not_check() {
+    let root = std::env::temp_dir().join(format!("wizzy-interface-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let before = "pub fn answer() -> Int {
+    1
+}
+";
+    let after = "pub fn answer() -> Int {
+    1
+}
+
+pub fn extra() -> Int {
+    2
+}
+";
+    for (dir, source) in [("base", before), ("head", after)] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::write(root.join(dir).join("main.wzi"), source).unwrap();
+    }
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = wzi(&root, args);
+        assert!(output.status.success(), "{}", combined_output(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let interface = json(&["interface", "head/main.wzi", "--json"]);
+    let items = interface["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["name"], "answer");
+    assert_eq!(items[0]["fip"], true);
+    assert_eq!(items[0]["def_hash"]["scheme"], "fmt-1");
+    let hashes = json(&["def-hash", "head/main.wzi", "--json"]);
+    assert_eq!(hashes[0]["def_hash"], items[0]["def_hash"]);
+    let certificate = json(&[
+        "diff-certificate",
+        "base/main.wzi",
+        "head/main.wzi",
+        "--json",
+    ]);
+    assert_eq!(
+        certificate["sentence"],
+        "this diff cannot perform effects outside {}, and no public signature changed"
+    );
+    let human = wzi(&root, &["interface-diff", "base/main.wzi", "head/main.wzi"]);
+    assert!(combined_output(&human).starts_with("verdict: additive"));
+
+    std::fs::create_dir_all(root.join("broken")).unwrap();
+    std::fs::write(
+        root.join("broken/main.wzi"),
+        "pub fn answer() -> Int {
+    1 +
+}
+",
+    )
+    .unwrap();
+    let failed = wzi(
+        &root,
+        &[
+            "interface-diff",
+            "base/main.wzi",
+            "broken/main.wzi",
+            "--json",
+        ],
+    );
+    assert!(!failed.status.success());
+    let failure: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(failure["error"]["code"], "invalid-interface");
+    let missing = wzi(&root, &["interface", "absent.wzi", "--json"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("\"error\""));
 }
 
 #[test]

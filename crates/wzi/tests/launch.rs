@@ -110,13 +110,68 @@ fn an_authority_free_capability_entry_survives_deny_all() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+const SCOPED: &str = "import std.fs
+
+fn tell(found: Result<fs.Dir, fs.Error>) -> String {
+    match found {
+        Ok(_) => \"opened\"
+        Err(fs.Error.Denied(denial)) => \"denied {denial.enforcer}\"
+        Err(_) => \"failed\"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print(tell(fs.read_only(caps, \"data\")))
+    print(tell(fs.read_only(caps, \".\")))
+}
+
+test \"the same bound holds in a test block\" (caps: Caps) {
+    assert fs.read_only(caps, \"data\").is_ok()
+    assert fs.read_only(caps, \"..\").is_err()
+}
+";
+
 #[test]
-fn a_scoped_grant_is_still_refused() {
+fn a_scoped_grant_launches_and_bounds_the_narrowing_in_run_and_test() {
+    let dir = program("scoped-bound", SCOPED);
+    std::fs::create_dir_all(dir.join("data")).expect("data directory");
+    let ran = wzi(
+        &dir,
+        &[
+            "run",
+            "main.wzi",
+            "--allow",
+            "fs.read:data",
+            "--allow",
+            "io",
+        ],
+    );
+    assert!(ran.status.success(), "{}", combined_output(&ran));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "opened
+denied HostEnforcement
+"
+    );
+    let open = wzi(&dir, &["run", "main.wzi"]);
+    assert_eq!(
+        String::from_utf8_lossy(&open.stdout),
+        "opened
+opened
+"
+    );
+    let tested = wzi(&dir, &["test", "main.wzi", "--allow", "fs.read:data"]);
+    assert!(tested.status.success(), "{}", combined_output(&tested));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_target_on_an_effect_with_nothing_to_narrow_is_refused() {
     let dir = program("scoped", ROOT);
-    let refused = wzi(&dir, &["run", "main.wzi", "--allow", "net:api.example.com"]);
+    let refused = wzi(&dir, &["run", "main.wzi", "--allow", "time:x"]);
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("narrows an effect to one target"),
+        String::from_utf8_lossy(&refused.stderr).contains("`time` takes no target"),
         "{}",
         combined_output(&refused)
     );
@@ -157,5 +212,59 @@ fn an_existing_artifact_survives_a_refused_build() {
         before,
         "a refused build modified an existing destination"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const AMBIENT: [(&str, &str, &str); 3] = [
+    (
+        "fs.read:data",
+        "import std.fs\n\nfn main(caps: Caps) uses fs.read, io {\n    print(\"{fs.exists(\"/\")}\")\n}\n",
+        "fs.read",
+    ),
+    (
+        "env:HOME",
+        "import std.env\n\nfn main(caps: Caps) uses env, io {\n    print(\"{env.var(\"PATH\")}\")\n}\n",
+        "env",
+    ),
+    (
+        "fs.read:data",
+        "import std.fs\n\nfn exists(path: String) -> Bool uses fs.read {\n    fs.exists(path)\n}\n\nfn main(caps: Caps) uses fs.read, io {\n    let probe = fn() -> Bool { exists(\"/\") }\n    print(\"{probe()}\")\n}\n",
+        "fs.read",
+    ),
+];
+
+#[test]
+fn a_scoped_grant_never_covers_an_ambient_use_of_its_effect() {
+    for (flag, source, effect) in AMBIENT {
+        let dir = program("ambient", source);
+        let refused = wzi(&dir, &["run", "main.wzi", "--allow", flag, "--allow", "io"]);
+        let text = combined_output(&refused);
+        assert!(!refused.status.success(), "{flag}: {text}");
+        assert_eq!(String::from_utf8_lossy(&refused.stdout), "", "{flag}");
+        assert!(
+            text.contains(&format!("uses {effect} ambiently, and `--allow {flag}`")),
+            "{text}"
+        );
+        let unbounded = wzi(
+            &dir,
+            &["run", "main.wzi", "--allow", effect, "--allow", "io"],
+        );
+        assert!(
+            unbounded.status.success(),
+            "{}",
+            combined_output(&unbounded)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_scoped_grant_never_covers_an_ambient_use_in_a_test_block() {
+    let source = "import std.fs\n\ntest \"reads\" {\n    assert fs.exists(\"/\")\n}\n";
+    let dir = program("ambient-test", source);
+    let refused = wzi(&dir, &["test", "main.wzi", "--allow", "fs.read:data"]);
+    let text = combined_output(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains("use fs.read ambiently"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

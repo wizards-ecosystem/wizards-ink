@@ -262,8 +262,7 @@ fn project_name(name: &str) -> Result<(), Failure> {
         Some(_) if !chars.all(|letter| letter.is_ascii_alphanumeric() || letter == '_') => {
             refuse("it may only contain letters, digits and `_`")
         }
-        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
-        Some(_) => Ok(()),
+        Some(_) => wizc::package::valid_name(name).or_else(refuse),
     }
 }
 
@@ -309,8 +308,15 @@ language level in the snapshot metadata.\n\n\
   user approval.\n\
 - Keep changes inside this project unless the user explicitly expands the scope.\n";
     let claude = "@AGENTS.md\n";
+    let package_file = format!(
+        "[package]
+name = \"{name}\"
+version = \"0.1.0\"
+"
+    );
     let progress = scaffold
         .verify_root()
+        .and_then(|()| scaffold.file(root.join("wzi.toml"), package_file.as_bytes()))
         .and_then(|()| scaffold.directory(root.join("src")))
         .and_then(|()| scaffold.directory(root.join("tests")));
     if progress.is_ok() {
