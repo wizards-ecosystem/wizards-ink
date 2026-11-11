@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
-const OUTPUT: &str = "src/generated/records.wzi";
+const OUTPUT: &str = "src/records.wzi";
 const ORDERS: &str = r#"{"record": "Order", "fields": [{"name": "id", "type": "Int"}, {"name": "customer", "type": "String"}]}"#;
 const LINES: &str = r#"{"record": "Line", "fields": [{"name": "sku", "type": "String"}, {"name": "count", "type": "Int"}]}"#;
 const GENERATED: &str = "pub struct Line {\n    sku: String\n    count: Int\n}\n\npub struct Order {\n    id: Int\n    customer: String\n}\n";
@@ -77,7 +77,7 @@ fn locked(world: &World) {
 
 fn set_plugin(world: &World, body: &str) {
     let main = format!(
-        "import std.fs\n\nfn write_records(work: fs.Dir) uses fs.write {{\n    let _ = work.mkdir_all(\"src/generated\")\n    let _ = work.write_text(\"{OUTPUT}\", \"generated\\n\")\n}}\n\npub fn main(caps: Caps) -> Result<(), String> uses fs {{\n    let work = fs.read_write(caps, \".\").unwrap()\n{body}\n}}\n"
+        "import std.fs\n\nfn write_records(work: fs.Dir) uses fs.write {{\n    let _ = work.write_text(\"{OUTPUT}\", \"generated\\n\")\n}}\n\npub fn main(caps: Caps) -> Result<(), String> uses fs {{\n    let work = fs.read_write(caps, \".\").unwrap()\n{body}\n}}\n"
     );
     std::fs::write(world.parent.join("wizzy_schema/src/main.wzi"), main).expect("plugin");
 }
@@ -126,8 +126,14 @@ fn the_schema_plugin_writes_its_output_and_the_lock_trusts_it() {
     assert_eq!(entries(&world.app.join(".wzi/cache/build")), 1);
     assert_eq!(entries(&world.app.join(".wzi/stage")), 0);
 
+    std::fs::write(
+        world.app.join("src/main.wzi"),
+        "import records\n\nfn main() uses io {\n    let order = records.Order(id: 1, customer: \"ada\")\n    print(order.customer)\n}\n",
+    )
+    .expect("main");
     let run = wzi(&world.app, &["run"]);
     assert!(run.status.success(), "{}", text(&run));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ada");
     let again = wzi(&world.app, &["audit", "--trust"]);
     assert!(
         text(&again).contains("from the build cache"),
@@ -270,7 +276,7 @@ fn the_declaration_is_closed_and_a_plugin_runs_only_for_a_step() {
         ),
         (
             app_file(
-                "\n[build.twice]\nplugin = \"wizzy_schema\"\ninputs = [\"schema/*.json\"]\noutputs = [\"src/generated/records.wzi\"]\n",
+                "\n[build.twice]\nplugin = \"wizzy_schema\"\ninputs = [\"schema/*.json\"]\noutputs = [\"src/records.wzi\"]\n",
             ),
             "duplicate-output",
         ),

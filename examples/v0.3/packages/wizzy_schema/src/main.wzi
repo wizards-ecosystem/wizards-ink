@@ -1,5 +1,5 @@
 // A build plugin: it renders every `schema/*.json` record description as a struct in
-// `src/generated/records.wzi`. It holds a `Caps` for the staging directory and nothing else.
+// `src/records.wzi`. It holds a `Caps` for the staging directory and nothing else.
 
 import std.fs
 import std.json
@@ -56,12 +56,8 @@ pub fn main(caps: Caps) -> Result<(), String> uses fs {
     }
     let body = rendered.join("\n\n")
     let text = "{body}\n"
-    match work.mkdir_all("src/generated") {
-        Ok(_) => {}
-        Err(error) => return Err(denied("cannot create src/generated", error))
-    }
-    match work.write_text("src/generated/records.wzi", text) {
+    match work.write_text("src/records.wzi", text) {
         Ok(_) => Ok(())
-        Err(error) => Err(denied("cannot write src/generated/records.wzi", error))
+        Err(error) => Err(denied("cannot write src/records.wzi", error))
     }
 }

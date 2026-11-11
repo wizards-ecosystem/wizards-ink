@@ -157,7 +157,7 @@ wizzy_schema = { path = "../wizzy_schema" }
 [build.schema]
 plugin = "wizzy_schema"
 inputs = ["schema/*.json"]
-outputs = ["src/generated/records.wzi"]
+outputs = ["src/records.wzi"]
 ```
 
 ```sh

@@ -91,7 +91,7 @@ plugin package declares what it needs:
 [build.schema]
 plugin = "wizzy_schema"
 inputs = ["schema/*.json"]
-outputs = ["src/generated/records.wzi"]
+outputs = ["src/records.wzi"]
 ```
 
 ```toml
