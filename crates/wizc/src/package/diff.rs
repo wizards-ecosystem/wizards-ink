@@ -3,7 +3,9 @@ use std::fmt::Write as _;
 
 use crate::sha256::sha256_hex;
 
-use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage};
+#[cfg(not(target_family = "wasm"))]
+use super::lock::Acknowledgment;
+use super::lock::{Lock, LockSource, LockedPackage};
 use super::policy::{Disposition, Fact, Policy};
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -77,6 +79,7 @@ pub fn fact_digest(package: &LockedPackage, fact: Fact) -> String {
 }
 
 /// The rows of `lock` whose digest still names the fact they cover.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn standing(lock: &Lock) -> Vec<Acknowledgment> {
     lock.acknowledgments
         .iter()
