@@ -8,7 +8,7 @@ use crate::check::effects::tests::{exact_boundary, retirement_boundary};
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerLimits};
 
 fn assert_owner_boundaries(
     expected: &[u64],
@@ -256,7 +256,11 @@ fn retirement_walks_match_every_owned_summary_record() {
     retirement_boundary(|budget| ordered.retirement_work_in(budget));
 
     let facets = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
-    retirement_boundary(|budget| facets.retirement_work_with(&Controlled(budget)));
+    retirement_boundary(|budget| {
+        facets
+            .retirement_work_with(&Controlled(budget))
+            .map(|work| work as u64)
+    });
 
     let summary = full_summary();
     retirement_boundary(|budget| summary.retirement_work_in(budget));
