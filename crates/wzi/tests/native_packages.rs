@@ -323,6 +323,121 @@ libraries = {{ libwzk_sqlite = "native/libwzk_sqlite.so" }}
         fails_with(&wzi(&world.app, &["run"]), "missing-trust");
     }
 
+    const CLOCK_PLUGIN: &str = r#"import std.fs
+import std.process
+
+fn stamp(runner: process.Runner) -> Result<String, String> uses process {
+    let command = process.Command(
+        exe: "date",
+        argv: ["date", "+%s%N"],
+        cwd: ".",
+        env: [("LANG", "C")],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Null
+    )
+    var child = match process.spawn(runner, command) {
+        Ok(child) => child
+        Err(error) => return Err("cannot start date: {error}")
+    }
+    var text = ""
+    match process.take_stdout(&child) {
+        Some(pipe) => {
+            var stdout = pipe
+            loop {
+                match process.read(&stdout, 4096) {
+                    Ok(chunk) => {
+                        if chunk.len() == 0 {
+                            break
+                        }
+                        match chunk.decode_utf8() {
+                            Ok(part) => {
+                                text = "{text}{part}"
+                            }
+                            Err(_) => return Err("date wrote bytes that are not UTF-8")
+                        }
+                    }
+                    Err(error) => return Err("cannot read date: {error}")
+                }
+            }
+            close(stdout)
+        }
+        None => {}
+    }
+    match process.wait(child) {
+        Ok(process.Status.Exited(0)) => Ok(text)
+        Ok(status) => Err("date ended with {status}")
+        Err(error) => Err("cannot wait for date: {error}")
+    }
+}
+
+pub fn main(caps: Caps) -> Result<(), String> uses fs, process {
+    let work = match fs.read_write(caps, ".") {
+        Ok(dir) => dir
+        Err(error) => return Err("cannot open the staging directory: {error}")
+    }
+    let text = try stamp(process.runner(caps))
+    match work.write_text("out.txt", text) {
+        Ok(_) => Ok(())
+        Err(error) => Err("cannot write out.txt: {error}")
+    }
+}
+"#;
+
+    #[test]
+    fn a_reproducible_plugin_whose_tool_output_differs_between_runs_is_refused() {
+        let world = new_world("clock");
+        let plugin = world.parent.join("clock_plugin");
+        std::fs::create_dir_all(plugin.join("src")).expect("plugin");
+        std::fs::write(
+            plugin.join("wzi.toml"),
+            "[package]
+name = \"clock_plugin\"
+version = \"0.1.0\"
+
+[plugin]
+entry = \"main\"
+reads = \"inputs\"
+writes = \"outputs\"
+environment = []
+tools = [\"date\"]
+network = false
+native_compiler = false
+determinism = \"reproducible\"
+",
+        )
+        .expect("plugin file");
+        std::fs::write(plugin.join("src/main.wzi"), CLOCK_PLUGIN).expect("plugin source");
+        write(
+            &world,
+            "wzi.toml",
+            "[package]
+name = \"native_app\"
+version = \"0.1.0\"
+
+[dependencies]
+clock_plugin = { path = \"../clock_plugin\" }
+
+[build.clock]
+plugin = \"clock_plugin\"
+inputs = [\"seed.txt\"]
+outputs = [\"out.txt\"]
+",
+        );
+        write(
+            &world, "seed.txt", "seed
+",
+        );
+        succeeds(&wzi(&world.app, &["update"]));
+        fails_with(
+            &wzi(&world.app, &["audit", "--trust"]),
+            "nonreproducible-plugin",
+        );
+        assert!(!world.app.join("out.txt").exists());
+        assert_eq!(entries(&world.app.join(".wzi/cache/build")), 0);
+        assert!(!lock(&world).contains("[[trust]]"));
+    }
+
     #[test]
     fn a_compiler_that_fails_stops_the_step_and_leaves_no_library() {
         let world = new_world("failing");
