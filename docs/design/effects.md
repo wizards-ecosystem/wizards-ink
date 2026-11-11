@@ -154,7 +154,7 @@ host-callback duration.
 - Nominal declarations display as a dotted hierarchy: `fs.read` and `fs.write` roll up to
   `fs`; `uses fs` grants the sealed member set of the compiled module interface.
 - **The design has no built-in effect list.** Effects are *declared* where their
-  primitives live: `std.fs` declares `fs.*`, `std.net` declares `net`. A third-party
+  primitives live: `std.fs` declares `fs.*`, `std.net` declares `net.connect` and `net.listen`. A third-party
   library declares `effect ai` and its `ask` primitives carry `uses ai`, and the language
   never hard-codes `ai` (or anything else), so new domains extend the system without
   compiler changes. Today every primitive is a compiler builtin with its effects in the
@@ -162,7 +162,7 @@ host-callback duration.
   `unperformable-effect`, until capability values give it a primitive. A `pub` signature is
   exempt, because a public clause may reserve an effect
   ([ADR-0034](../decisions/0034-effect-versioning.md)): `effect ai` with
-  `pub fn ask(q: String) -> String uses ai` draws no refusal. `std.net` does not exist.
+  `pub fn ask(q: String) -> String uses ai` draws no refusal.
 - **An effect belongs nominally to the module that declared it.** Equal text in unrelated
   modules is not equal authority. It may be declared once; `pub effect` exports the name,
   and a private one is only nameable where it was written. A local `effect io.extra`

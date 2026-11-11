@@ -21,9 +21,8 @@ Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 The compiler builds nominal capture summaries, whole-effect launch checks, capability
 reporting, opaque representation boundaries, the unified production/simulation/replay
 driver, and the **root capability handed to `main`**, narrowed by the module functions that
-own `fs.Dir`, `env.Vars`, `time.Clock`, `random.Source` and `io.Console`, with scoped
-grants for `fs` and `env`. Narrowing `net` and `process`, and the audit report, are unbuilt
-M2 work.
+own `fs.Dir`, `env.Vars`, `time.Clock`, `random.Source`, `io.Console` and `net.Host`, with scoped
+grants for `fs`, `env`, `process` and `net`. The audit report is unbuilt M2 work.
 
 The [capability-runtime threat model](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-threat-model-2026-10-07.md)
 and [paired fixture contracts](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-adversarial-fixtures-2026-10-07.md)
@@ -57,8 +56,7 @@ What it stands for is fixed by
 [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) and
 stated in [spec/09](../spec/09-modules.md).
 
-Narrowing is built for `fs`, `env`, `time`, `random` and `io`; `net` and `process` are not yet
-declared effects. `fn main()` remains valid and unchanged, and the ambient forms
+Narrowing is built for `fs`, `env`, `time`, `random`, `io`, `process` and `net`. `fn main()` remains valid and unchanged, and the ambient forms
 (`fs.read_text(path)`) stay the convenience mode. A capability-taking primitive takes the
 narrowed value
 ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)):
@@ -122,8 +120,9 @@ outside its inferred ground effect set: receiving a `Caps` adds no effect, and n
 turns one into authority the check did not see, so refusing to start covers everything the
 run could do at effect granularity. This is not an OS sandbox. A scoped grant
 (`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has
-no target form yet (`net` is not a declared effect) is **refused with a message** rather
-than silently widened.
+no target form is **refused with a message** rather than silently widened. A `net` target
+is a host and an optional port (`--allow net.connect:api.example.com:443`), checked when
+`net.host` narrows the root and again at every resolved address.
 
 The same two flags gate `wzi test` and `wzi repl`. A test run starts only when the ground
 effects of the selected test blocks are inside the grant, checked before any test runs; a
@@ -229,7 +228,7 @@ excluded, so a `retry(f)` middleware does not absorb its callers' effects).
 yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
 proposed first analysis, once attenuation lands under G-070, recovers scopes by
 constant-propagating literal arguments to attenuation calls
-(`caps.net.host("api.example.com")`) and labels them observed attenuations,
+(`net.host(caps, "api.example.com")`) and labels them observed attenuations,
 best-effort and never sound. Since effects are capability capture sets at the core
 ([ADR-0023](../decisions/0023-theory-first.md), [effects.md](effects.md)), capture
 tracking can graduate scopes to soundness-backed claims: the future manifest-soundness

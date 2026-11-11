@@ -640,7 +640,9 @@ now | entropy | secret-bytes(count) | exit(code)
 submit(op) | complete(block) | abandon(op)
 process-spawn(spec) | process-close(handle) | process-identity(child)
 process-liveness(id) | process-terminate(id)
+net-listen(host, port) | net-shutdown(socket) | net-close(handle)
 op ::= sleep(milliseconds) | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
+     | net-connect(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
 choose(runnable-task-ids, event)
 ```
 
@@ -697,6 +699,9 @@ does not serve is refused by name, never answered with a default.
   file; `pipe-write(pipe, octets)` completes with the count accepted, which may be fewer than
   given; `child-wait(child)` completes with `Exited(code)` or `Signaled(signal)`; a failed
   process call maps to `NotFound`, `PermissionDenied` or `Other("{what}: {host-message}")`;
+- `net-read(socket, max)` and `net-write(socket, octets)` complete as the pipe operations do; `net-connect`
+  completes with a socket or the failure `NotFound` (the name did not resolve), `Refused`, `TimedOut`,
+  `Other("{what}: {host-message}")` or `Denied`; `net-accept` completes with the next connection;
 - random integer maps one entropy word into the checked inclusive bounds with
   `low + entropy mod (high - low + 1)`;
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
@@ -708,7 +713,7 @@ does not serve is refused by name, never answered with a default.
 
 `[P-CAP]` A capability is a value of a sealed nominal that only its minting function
 builds: `Caps`, `process.Runner`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
-`secrets.Source`, `io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
+`secrets.Source`, `net.Host`, `io.Console`, `Delegated<C>` and `Revoker`. A directory or file carries a driver handle
 number, the rights `{read, write}` it was narrowed to, and the revoker identities between
 it and the root; handle and revoker numbers come from per-run counters, so replay is
 byte-equal. Every capability-taking primitive checks, in the same step as its driver
@@ -748,6 +753,30 @@ checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
 `m` succeeds. An entry that yields a panic or a resource limit `r` traps the guest, and the
 call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
 destructor once.
+
+`[P-NET]` A `net.Host` is a sealed value `(name, rights, chain, ports)` and `net.host(caps, name)`
+builds it without a request: `rights` is the subset of `{connect, listen}` that the root holds
+and that every scoped grant of the right names this `name` for, and `ports` is the intersection of
+the ports those grants name, empty when no grant names one; a name no grant of a held right names
+answers `Err(Denied)`. `net.host(host, port)` keeps the rights and chain and sets `ports` to `{port}`
+when `ports` is empty or holds `port`, and answers `Err(Denied)` otherwise. `net.connect(host, port)`
+and `net.listen(caps, Bind(host, port))` check, in the step that submits their request, that the
+right is held, that no revoker on the chain is closed and that `ports` admits `port`; a failure
+answers `Err(Denied)` and issues no request. A host spelled as an address `a` (`net.host` of a
+name that parses as one) admits exactly `a`; a host spelled as a name admits no loopback,
+link-local, private, unspecified, shared carrier-grade, multicast or reserved address, and an
+IPv4-mapped IPv6 address is admitted as the IPv4 address it carries. `net-connect(host, port)`
+resolves the name to its candidate addresses (one, when `host` is an address), refuses with
+`Denied(address)` if the host admits none of them or any is refused, before any connection is
+attempted, connects to the candidates in order, and admits the peer address it reached, closing
+the connection and refusing if the peer is not admitted. Resolution happens at every
+`net-connect`, so a name that answers differently is checked on each answer. `net-listen`
+applies the same admission to the address it binds and answers the port it bound, which is
+the requested port unless that was 0. A socket or listener is a resource: closing it issues
+`net-close(handle)` once, and a close discards the pending operations on the handle. `net-read`
+completes with at most `max` octets and the empty sequence at end of stream; `net-write`
+completes with the count accepted. `net.Host`, `net.Listener` and `net.Socket` come from per-run
+handle counters, so replay is byte-equal.
 
 `[P-SECRET]` A secret is a value of the sealed nominal `Secret`, which holds a sequence of
 octets and is `Copy` and `Transfer`, with no `Eq`, `Ord`, `Hash`, `Data` or `Json` bound.
@@ -1338,8 +1367,8 @@ propositions.
 ## 9. Deliberate boundary
 
 - Capability values and attenuation extend values, summaries, and `[P-DRIVER]` as
-  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`, and `secrets` has `[P-SECRET]`;
-  `net` has no rule yet, and the ambient primitives keep exercising nominal authority.
+  `[P-CAP]` states for `fs`, `env`, `time`, `random` and `io`, `secrets` has `[P-SECRET]` and `net` has
+  `[P-NET]`; `process` has no rule yet, and the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait

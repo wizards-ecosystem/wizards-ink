@@ -142,7 +142,7 @@ fn internal(address: IpAddr) -> Option<&'static str> {
     match address {
         IpAddr::V4(address) => internal_v4(address),
         IpAddr::V6(address) => address
-            .to_ipv4()
+            .to_ipv4_mapped()
             .map_or_else(|| internal_v6(address), internal_v4),
     }
 }

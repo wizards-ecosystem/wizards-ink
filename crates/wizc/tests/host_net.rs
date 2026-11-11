@@ -360,15 +360,23 @@ fn a_scoped_grant_admits_the_literal_endpoint_and_refuses_every_other_port_and_n
     let lines: Vec<&str> = run.stdout.lines().collect();
     assert_eq!(lines[0], "literal: connected");
     assert_eq!(lines[1], "other port: denied port 1");
-    let refused = host(
-        "import std.net\n\nfn main(caps: Caps) uses net.connect {\n    let _ = net.host(caps, \"example.com\").unwrap()\n}\n",
-        &["net.connect:127.0.0.1".to_string()],
-    );
-    assert!(
-        refused.failure.as_deref().is_some_and(|failure| failure.contains("net:example.com")),
-        "{:?}",
-        refused.failure
-    );
+    let named = r#"
+import std.net
+
+fn main(caps: Caps) uses io, net.connect {
+    match net.host(caps, "example.com") {
+        Ok(host) => match net.connect(host, 80) {
+            Ok(socket) => close(socket)
+            Err(_) => print("failed")
+        }
+        Err(net.Error.Denied(denial)) => print("denied {denial.required}")
+        Err(_) => print("other")
+    }
+}
+"#;
+    let refused = host(named, &["io".to_string(), "net.connect:127.0.0.1".to_string()]);
+    assert_eq!(refused.stdout, "denied net:example.com
+");
 }
 
 fn world(json: &str) -> SimulationWorld {
@@ -604,7 +612,7 @@ fn handle(req: http.Request) -> http.Response {
     http.ok("fine")
 }
 
-fn main(caps: Caps) uses io, net.listen {
+fn main(caps: Caps) uses net.listen {
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(caps, net.Bind(host: host, port: 9000)).unwrap()
     http.serve(listener, handle)
@@ -637,8 +645,8 @@ fn cancellation_during_resolution_abandons_the_connect_and_leaks_nothing() {
     let source = r#"
 import std.net
 
-fn dial(host: net.Host) uses io, net.connect {
-    match net.connect(host, 80) {
+fn dial(handed: Delegated<net.Host>) uses io, net.connect {
+    match net.connect(receive(handed), 80) {
         Ok(socket) => {
             print("unexpected")
             close(socket)
@@ -654,7 +662,7 @@ fn boom() {
 fn main(caps: Caps) uses io, net.connect {
     let host = net.host(caps, "slow.example.com").unwrap()
     scope {
-        let _ = spawn dial(host)
+        let _ = spawn dial(delegate(host))
         let _ = spawn boom()
     }
 }
