@@ -148,8 +148,23 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn now_ms(&mut self) -> i64 {
         self.inner.now_ms()
     }
-    fn sleep_ms(&mut self, ms: u64) {
-        self.inner.sleep_ms(ms);
+    fn submit(&mut self, op: wizc::runtime::host::HostOp) -> wizc::runtime::host::OpId {
+        self.inner.submit(op)
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<wizc::runtime::host::Completion> {
+        self.inner.complete(block)
+    }
+
+    fn abandon(&mut self, op: wizc::runtime::host::OpId) {
+        self.inner.abandon(op);
+    }
+
+    fn process(
+        &mut self,
+        request: wizc::runtime::host::ProcRequest,
+    ) -> wizc::runtime::host::ProcOutcome {
+        self.inner.process(request)
     }
     fn entropy(&mut self) -> u64 {
         self.inner.entropy()

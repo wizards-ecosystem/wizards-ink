@@ -428,6 +428,99 @@ fn a_program_that_cannot_progress_says_so() {
     assert!(panic.starts_with("panic: every task is blocked"), "{panic}");
 }
 
+const SLEEPERS: &str = r#"
+import std.time
+
+fn nap(out: Channel<String>, ms: Int, label: String) uses time {
+    time.sleep_ms(ms)
+    out.send(label)
+}
+
+fn quick(out: Channel<String>) {
+    out.send("quick")
+}
+
+fn main() uses io, time {
+    let out: Channel<String> = channel(4)
+    scope {
+        let _ = spawn nap(out, 300, "slow")
+        let _ = spawn quick(out)
+    }
+    print(out.receive().unwrap())
+    print(out.receive().unwrap())
+}
+"#;
+
+#[test]
+fn a_sleeping_task_parks_so_the_others_run() {
+    let started = std::time::Instant::now();
+    let (output, panic) = run(SLEEPERS);
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(output, "quick\nslow\n");
+    assert!(started.elapsed() >= std::time::Duration::from_millis(250));
+}
+
+#[test]
+fn simulated_sleeps_overlap_on_the_virtual_clock() {
+    let source = r#"
+import std.time
+
+fn nap(out: Channel<String>, label: String) uses time {
+    time.sleep_ms(300)
+    out.send(label)
+}
+
+fn main() uses io, time {
+    let out: Channel<String> = channel(4)
+    scope {
+        let _ = spawn nap(out, "a")
+        let _ = spawn nap(out, "b")
+    }
+    print(out.receive().unwrap())
+    print(out.receive().unwrap())
+    print("{time.now_ms()}")
+}
+"#;
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units = units(&modules);
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut driver = wizc::runtime::SimulationDriver::new(3);
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+    assert_eq!(outcome.failure, None);
+    let mut lines: Vec<&str> = driver.stdout.lines().collect();
+    let clock = lines.pop();
+    lines.sort_unstable();
+    assert_eq!((lines, clock), (vec!["a", "b"], Some("300")));
+}
+
+#[test]
+fn a_root_waiting_on_a_sleeping_task_is_not_a_deadlock() {
+    let source = r#"
+import std.time
+
+fn later(out: Channel<Int>) uses time {
+    time.sleep_ms(50)
+    out.send(7)
+}
+
+fn main() uses io, time {
+    let out: Channel<Int> = channel(1)
+    scope {
+        let _ = spawn later(out)
+        print("{out.receive().unwrap()}")
+    }
+}
+"#;
+    let (output, panic) = run(source);
+    assert!(panic.is_empty(), "{panic}");
+    assert_eq!(output, "7\n");
+}
+
 #[test]
 fn a_callback_may_block_because_it_runs_on_the_wizzy_stack() {
     // `map` is a prelude function, so its callback runs on the Wizzy stack.

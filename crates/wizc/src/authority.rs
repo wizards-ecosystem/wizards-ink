@@ -10,7 +10,7 @@ use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 
 /// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
-const FULL_AUTHORITY: &[&str] = &["proc"];
+const FULL_AUTHORITY: &[&str] = &["process"];
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Requirement {
@@ -57,6 +57,11 @@ pub struct Allowance {
 const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
 
 impl Allowance {
+    /// Whether the launch names its grants, so it mints only those and the open default does not apply.
+    pub fn is_restricted(&self) -> bool {
+        self.effects.is_some()
+    }
+
     /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
     /// `effect:target` narrows the grant to one target, enforced when a capability is narrowed ([ADR-0187]).
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
@@ -246,6 +251,8 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
     }
     match effect {
         "fs" | "fs.read" | "fs.write" => Ok(()),
+        "process" if target.contains(' ') => Err(refuse("an executable cannot contain NUL")),
+        "process" => Ok(()),
         "env" => {
             for name in target.split(',') {
                 let mut chars = name.chars();
@@ -351,6 +358,16 @@ impl Launch {
 
     pub fn root(&self) -> &RootGrant {
         &self.root
+    }
+
+    /// Whether the root holds `effect` or one nested under it.
+    pub fn grants(&self, effect: &str) -> bool {
+        self.root.effects.iter().any(|granted| {
+            granted == effect
+                || granted
+                    .strip_prefix(effect)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        })
     }
 }
 

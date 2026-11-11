@@ -52,6 +52,7 @@ pub enum Wait {
     ScopeFailure { id: u64 },
     ChannelSend { id: u64 },
     ChannelReceive { id: u64 },
+    Host { op: u64 },
 }
 
 impl Wait {
@@ -62,6 +63,7 @@ impl Wait {
             Self::ScopeFailure { .. } => WaitCause::ScopeFailure,
             Self::ChannelSend { .. } => WaitCause::ChannelSend,
             Self::ChannelReceive { .. } => WaitCause::ChannelReceive,
+            Self::Host { .. } => WaitCause::Host,
         }
     }
 }
@@ -407,6 +409,7 @@ pub enum WaitCause {
     ScopeFailure,
     ChannelSend,
     ChannelReceive,
+    Host,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1013,10 +1016,25 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn now_ms(&mut self) -> i64 {
         host!(self, Now, self.inner.now_ms(), |_| HostOutcome::Returned)
     }
-    fn sleep_ms(&mut self, ms: u64) {
-        host!(self, Sleep, self.inner.sleep_ms(ms), |&()| {
-            HostOutcome::Returned
-        });
+    fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
+        if matches!(op, crate::runtime::host::HostOp::Sleep { .. }) {
+            return host!(self, Sleep, self.inner.submit(op), |_| {
+                HostOutcome::Returned
+            });
+        }
+        self.inner.submit(op)
+    }
+    fn complete(&mut self, block: bool) -> Vec<crate::runtime::host::Completion> {
+        self.inner.complete(block)
+    }
+    fn abandon(&mut self, op: crate::runtime::host::OpId) {
+        self.inner.abandon(op);
+    }
+    fn process(
+        &mut self,
+        request: crate::runtime::host::ProcRequest,
+    ) -> crate::runtime::host::ProcOutcome {
+        self.inner.process(request)
     }
     fn entropy(&mut self) -> u64 {
         host!(self, Entropy, self.inner.entropy(), |_| {

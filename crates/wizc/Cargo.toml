@@ -33,6 +33,10 @@ path = "examples/text_bench.rs"
 name = "native_main_thread"
 harness = false
 
+[[test]]
+name = "host_process"
+harness = false
+
 [dependencies]
 wizrt.workspace = true
 serde.workspace = true

@@ -1,5 +1,7 @@
 pub mod files;
+pub mod host;
 pub mod observations;
+mod scripted;
 mod simulated;
 
 use std::borrow::Cow;
@@ -10,6 +12,8 @@ use std::io::{self, Write};
 use crate::execution::{ConfigurationError, ExecutionProfile};
 
 use files::{FsFailure, FsOutcome, FsRequest};
+use host::{Completion, HostIo, HostOp, OpId, ProcOutcome, ProcRequest, render_proc};
+pub use scripted::ScriptedProcess;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct EffectEvent {
@@ -96,6 +100,8 @@ pub enum HostRequest {
     WriteBytes { path: String, bytes: Vec<u8> },
     ListDirectory { path: String },
     Fs(FsRequest),
+    Op(HostOp),
+    Process(ProcRequest),
 }
 
 impl HostRequest {
@@ -112,8 +118,27 @@ impl HostRequest {
             }
             Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
             Self::Fs(request) => request.operation(),
+            Self::Op(op) => op.operation(),
+            Self::Process(request) => request.operation(),
         }
     }
+}
+
+const DELAYED_EXIT_MS: u64 = 60_000;
+
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Error,
+    Short(u64),
+    Delay(u64),
+}
+
+#[derive(Debug)]
+enum Fault {
+    None,
+    Error(io::Error),
+    Short(u64),
+    Delay(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +147,7 @@ pub struct ScriptedFault {
     pub occurrence: u64,
     pub kind: io::ErrorKind,
     pub message: String,
+    shape: Shape,
     fired: bool,
     exact: Option<(u64, HostRequest)>,
 }
@@ -139,9 +165,43 @@ impl ScriptedFault {
             occurrence,
             kind,
             message: message.into(),
+            shape: Shape::Error,
             fired: false,
             exact: None,
         }
+    }
+
+    /// A read or write that completes with at most `limit` bytes.
+    pub fn short(operation: impl Into<String>, occurrence: u64, limit: u64) -> Self {
+        Self {
+            shape: Shape::Short(limit),
+            ..Self::new(operation, occurrence, io::ErrorKind::Other, "short")
+        }
+    }
+
+    /// A completion that arrives `ms` virtual milliseconds late.
+    pub fn delay(operation: impl Into<String>, occurrence: u64, ms: u64) -> Self {
+        Self {
+            shape: Shape::Delay(ms),
+            ..Self::new(operation, occurrence, io::ErrorKind::Other, "delay")
+        }
+    }
+
+    /// The fault the matrix injects at `target`: a short read, a late exit, or an error.
+    pub fn for_occurrence(target: &HostOccurrence) -> Result<Self, String> {
+        let shape = match &target.request {
+            HostRequest::Op(HostOp::Read { .. }) => Shape::Short(1),
+            HostRequest::Op(HostOp::Wait { .. }) => Shape::Delay(DELAYED_EXIT_MS),
+            _ => Shape::Error,
+        };
+        Ok(Self {
+            shape,
+            ..Self::at_host_occurrence(
+                target,
+                io::ErrorKind::PermissionDenied,
+                "deterministic single host fault",
+            )?
+        })
     }
 
     pub fn at_host_occurrence(
@@ -224,7 +284,13 @@ pub trait RuntimeDriver {
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>>;
     fn now_ms(&mut self) -> i64;
-    fn sleep_ms(&mut self, ms: u64);
+    /// Starts a parking host operation; its completion arrives from `complete`.
+    fn submit(&mut self, op: HostOp) -> OpId;
+    /// The operations that finished; with `block`, waits for at least one when any is outstanding.
+    fn complete(&mut self, block: bool) -> Vec<Completion>;
+    /// The operation's task is gone: its completion, if it arrives, is dropped.
+    fn abandon(&mut self, op: OpId);
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome;
     fn entropy(&mut self) -> u64;
     fn request_exit(&mut self, code: u8);
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
@@ -241,12 +307,28 @@ pub trait RuntimeDriver {
     fn finish(&mut self) {}
 }
 
+/// Runs one host operation to completion on the calling thread, for a machine with no scheduler.
+pub fn block_on(driver: &mut dyn RuntimeDriver, op: HostOp) -> io::Result<host::Reply> {
+    let id = driver.submit(op);
+    loop {
+        if let Some(done) = driver
+            .complete(true)
+            .into_iter()
+            .find(|completion| completion.op == id)
+        {
+            return done.result;
+        }
+    }
+}
+
 pub struct ProductionDriver<'stdout> {
     args: Vec<String>,
     stdout: &'stdout mut dyn Write,
     stderr: &'stdout mut dyn Write,
     rng: u64,
     files: files::HostFiles,
+    host: HostIo,
+    leaked_handles: usize,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
 }
@@ -264,6 +346,8 @@ impl<'stdout> ProductionDriver<'stdout> {
             stderr,
             rng: seed,
             files: files::HostFiles::default(),
+            host: HostIo::default(),
+            leaked_handles: 0,
             trace: Vec::new(),
             exits: Vec::new(),
         }
@@ -279,6 +363,15 @@ impl<'stdout> ProductionDriver<'stdout> {
 
     pub fn peak_directories(&self) -> usize {
         self.files.peak_directories()
+    }
+
+    pub fn open_process_handles(&self) -> usize {
+        self.host.open_handles()
+    }
+
+    /// The process handles still open when the run ended; the driver closed them, and a program should have.
+    pub fn leaked_process_handles(&self) -> usize {
+        self.leaked_handles
     }
 
     fn event(&mut self, operation: impl Into<EffectOperation>) {
@@ -423,9 +516,33 @@ impl RuntimeDriver for ProductionDriver<'_> {
         now
     }
 
-    fn sleep_ms(&mut self, ms: u64) {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        self.event(format!("time.sleep_ms:{ms}=>Ok"));
+    fn submit(&mut self, op: HostOp) -> OpId {
+        let id = self.host.submit(&op);
+        self.event(format!("host.submit:#{}:{}", id.0, op.operation()));
+        id
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<Completion> {
+        let done = self.host.complete(block);
+        for completion in &done {
+            self.event(completion.render());
+        }
+        done
+    }
+
+    fn abandon(&mut self, op: OpId) {
+        self.host.abandon(op);
+        self.event(format!("host.abandon:#{}", op.0));
+    }
+
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
+        let outcome = self.host.process(&request);
+        self.event(format!(
+            "{}=>{}",
+            request.operation(),
+            render_proc(&outcome)
+        ));
+        outcome
     }
 
     fn entropy(&mut self) -> u64 {
@@ -458,6 +575,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn finish(&mut self) {
+        self.leaked_handles = self.host.finish();
         self.files.release_directories();
     }
 }
@@ -471,6 +589,7 @@ pub struct SimulationDriver {
     pub links: BTreeMap<String, String>,
     pub roots: BTreeSet<String>,
     pub stdin: VecDeque<String>,
+    pub scripts: Vec<ScriptedProcess>,
     pub stdout: String,
     pub stderr: String,
     pub now_ms: i64,
@@ -478,6 +597,7 @@ pub struct SimulationDriver {
     seed: u64,
     profile: ExecutionProfile,
     handles: simulated::Handles,
+    scripted: scripted::State,
     admission_refused: bool,
     entropy_rng: u64,
     schedule_rng: u64,
@@ -516,6 +636,7 @@ impl SimulationDriver {
             links: BTreeMap::new(),
             roots: BTreeSet::new(),
             stdin: VecDeque::new(),
+            scripts: Vec::new(),
             stdout: String::new(),
             stderr: String::new(),
             now_ms: 0,
@@ -523,6 +644,7 @@ impl SimulationDriver {
             seed,
             profile,
             handles: simulated::Handles::default(),
+            scripted: scripted::State::default(),
             admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
             schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
@@ -607,6 +729,14 @@ impl SimulationDriver {
         self.handles.open_directories()
     }
 
+    pub fn open_process_handles(&self) -> usize {
+        self.scripted.open_handles()
+    }
+
+    pub fn outstanding_operations(&self) -> usize {
+        self.scripted.outstanding()
+    }
+
     pub fn delegations(&self) -> u64 {
         self.delegations
     }
@@ -628,6 +758,24 @@ impl SimulationDriver {
     }
 
     fn record_host_request(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
+        let due = self.due_fault(operation, request)?;
+        Some(self.inject_fault(due))
+    }
+
+    fn record_host_op(&mut self, operation: &str, request: HostRequest) -> Fault {
+        let Some(due) = self.due_fault(operation, request) else {
+            return Fault::None;
+        };
+        let shape = self.faults[due].shape;
+        let error = self.inject_fault(due);
+        match shape {
+            Shape::Error => Fault::Error(error),
+            Shape::Short(limit) => Fault::Short(limit),
+            Shape::Delay(ms) => Fault::Delay(ms),
+        }
+    }
+
+    fn due_fault(&mut self, operation: &str, request: HostRequest) -> Option<usize> {
         let count = self.host_counts.entry(operation.to_string()).or_default();
         *count += 1;
         self.host_occurrences.push(HostOccurrence {
@@ -658,11 +806,10 @@ impl SimulationDriver {
             let count = self.fault_counts.entry(key).or_default();
             *count += 1;
         }
-        let due = matching.into_iter().find(|index| {
+        matching.into_iter().find(|index| {
             let fault = &self.faults[*index];
             fault.exact.is_some() || self.fault_counts[&fault.operation] == fault.occurrence
-        })?;
-        Some(self.inject_fault(due))
+        })
     }
 
     fn inject_fault(&mut self, index: usize) -> io::Error {
@@ -1048,9 +1195,46 @@ impl RuntimeDriver for SimulationDriver {
         now
     }
 
-    fn sleep_ms(&mut self, ms: u64) {
-        self.now_ms = self.now_ms.saturating_add(ms as i64);
-        self.event(format!("time.sleep_ms:{ms}=>Ok"));
+    fn submit(&mut self, op: HostOp) -> OpId {
+        let operation = op.operation();
+        let fault = if matches!(op, HostOp::Sleep { .. }) {
+            Fault::None
+        } else {
+            self.record_host_op(&operation, HostRequest::Op(op.clone()))
+        };
+        let id = self.sim_submit(op, fault);
+        self.event(format!("host.submit:#{}:{operation}", id.0));
+        id
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<Completion> {
+        let done = self.sim_complete(block);
+        for completion in &done {
+            self.event(completion.render());
+        }
+        done
+    }
+
+    fn abandon(&mut self, op: OpId) {
+        self.sim_abandon(op);
+        self.event(format!("host.abandon:#{}", op.0));
+    }
+
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
+        let operation = request.operation();
+        let outcome = if matches!(request, ProcRequest::Spawn(_)) {
+            let outcome =
+                match self.record_host_request(&operation, HostRequest::Process(request.clone())) {
+                    Some(error) => Err(error),
+                    None => self.sim_process(&request),
+                };
+            self.host_result(&outcome);
+            outcome
+        } else {
+            self.sim_process(&request)
+        };
+        self.event(format!("{operation}=>{}", render_proc(&outcome)));
+        outcome
     }
 
     fn entropy(&mut self) -> u64 {

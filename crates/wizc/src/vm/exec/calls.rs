@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::check::world::Builtin;
 use crate::execution::{CallAdmission, CallOwnership};
-use crate::interp::builtins::{Host, RetainMask};
+use crate::interp::builtins::{Host, RetainMask, WaitKind, wait_kind};
 use crate::interp::value::{Capture, ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
 use crate::interp::{Panic, StackEntry};
 use crate::vm::code::{
@@ -107,7 +107,24 @@ impl Vm<'_> {
             Callee::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
                 let retain = self.retained_call_args(frame, callee, start, count, writebacks);
-                let args = self.collect(base, start, count, scheduling(kind));
+                let mut args = self.collect(base, start, count, scheduling(kind));
+                if let Some(wait) = wait_kind(kind) {
+                    let target = DeliveryTarget {
+                        frame,
+                        base,
+                        dst,
+                        site,
+                    };
+                    return self.host_call(
+                        wait,
+                        &mut args,
+                        retain.as_slice(),
+                        target,
+                        start,
+                        count,
+                        writebacks,
+                    );
+                }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let target = DeliveryTarget {
                         frame,
@@ -330,6 +347,43 @@ impl Vm<'_> {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the call's window and its delivery target"
+    )]
+    fn host_call(
+        &mut self,
+        wait: WaitKind,
+        args: &mut Vec<Value>,
+        retain: &[bool],
+        target: DeliveryTarget,
+        start: Reg,
+        count: u32,
+        writebacks: u32,
+    ) -> Trap<Option<Value>> {
+        let DeliveryTarget {
+            frame,
+            base,
+            dst,
+            site,
+        } = target;
+        let outcome = match self.pending_failure(site) {
+            Some(panic) => Err(panic),
+            None => self.host_wait(wait, args, retain, site),
+        };
+        match outcome {
+            Ok(None) => Ok(None),
+            Ok(Some(outcome)) => {
+                self.clear_argument_window(base, start, count);
+                self.finish_builtin(frame, base, dst, writebacks, site, outcome)
+            }
+            Err(panic) => {
+                self.clear_argument_window(base, start, count);
+                self.fail_handoff(target, std::mem::take(args), panic)
+            }
+        }
+    }
+
     fn finish_concurrency(
         &mut self,
         outcome: Trap<Option<Value>>,
@@ -463,6 +517,13 @@ impl Vm<'_> {
             }
             Value::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
+                if wait_kind(kind).is_some() {
+                    return Err(self.raise_boxed(
+                        module,
+                        span,
+                        "a parking host operation runs only where it is called, not through a function value".to_string(),
+                    ));
+                }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let Err(panic) = outcome else {
                         return outcome;
@@ -581,5 +642,5 @@ pub(super) fn scheduling(kind: Builtin) -> bool {
             | Builtin::ChanSend
             | Builtin::ChanReceive
             | Builtin::ChanClose
-    )
+    ) || wait_kind(kind).is_some()
 }

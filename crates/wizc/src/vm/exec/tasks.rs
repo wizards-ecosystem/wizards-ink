@@ -8,6 +8,7 @@ use crate::interp::value::{
     Capture, ChanState, ClosureValue, Heap, TaskKey, TaskResult, Value, drain_deferred,
 };
 use crate::interp::{Panic, StackEntry, heap};
+use crate::runtime::host::{Completion, OpId};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, OwnershipClass, Reg};
 
@@ -59,6 +60,7 @@ pub(super) enum WaitToken {
     ScopeFailure(usize),
     ChannelSend(u64),
     ChannelReceive(u64),
+    Host(OpId),
 }
 
 impl WaitToken {
@@ -75,6 +77,7 @@ impl WaitToken {
             Self::ScopeFailure(id) => Wait::ScopeFailure { id: id as u64 },
             Self::ChannelSend(id) => Wait::ChannelSend { id },
             Self::ChannelReceive(id) => Wait::ChannelReceive { id },
+            Self::Host(op) => Wait::Host { op: op.0 },
         }
     }
 }
@@ -91,6 +94,7 @@ pub(super) enum WaitReason {
         id: u64,
         channel: Heap<RefCell<ChanState>>,
     },
+    Host(OpId),
 }
 
 impl WaitReason {
@@ -101,6 +105,7 @@ impl WaitReason {
             Self::ScopeFailure(scope) => WaitToken::ScopeFailure(*scope),
             Self::ChannelSend { id, .. } => WaitToken::ChannelSend(*id),
             Self::ChannelReceive { id, .. } => WaitToken::ChannelReceive(*id),
+            Self::Host(op) => WaitToken::Host(*op),
         }
     }
 }
@@ -108,6 +113,7 @@ impl WaitReason {
 pub(super) enum TaskResume {
     ChannelSent(u64),
     ChannelReceived(u64, Option<Value>),
+    Host(Completion),
 }
 
 impl TaskResume {
@@ -115,6 +121,7 @@ impl TaskResume {
         match self {
             Self::ChannelSent(id) => WaitToken::ChannelSend(*id),
             Self::ChannelReceived(id, _) => WaitToken::ChannelReceive(*id),
+            Self::Host(completion) => WaitToken::Host(completion.op),
         }
     }
 }
@@ -140,6 +147,8 @@ pub(super) struct Task {
     /// This task's place in its scope's ledger.
     pub(super) child_slot: usize,
     pub(super) resume: Option<TaskResume>,
+    /// The host operation it submitted and has not yet taken the completion of.
+    pub(super) pending_op: Option<OpId>,
     pub(super) observation_wait: u64,
     /// The handle callers hold, which outlives this slot.
     pub(super) handle: SchedulerTaskHandle,
@@ -429,6 +438,7 @@ impl Vm<'_> {
             joiners: VecDeque::new(),
             child_slot: 0,
             resume: None,
+            pending_op: None,
             observation_wait: 0,
             handle: handle.clone(),
             cancelling: false,

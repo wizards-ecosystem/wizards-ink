@@ -122,6 +122,7 @@ fn deep_task_trees_cancel_without_host_recursion() {
             joiners: VecDeque::new(),
             child_slot: 0,
             resume: None,
+            pending_op: None,
             observation_wait: 0,
             handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
                 child_key,
