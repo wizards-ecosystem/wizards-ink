@@ -474,7 +474,7 @@ fn ordinary_and_controlled_bootstraps_preserve_the_complete_declared_projection(
             .map(|id| controlled.effects.path(id))
             .collect::<Vec<_>>(),
         [
-            "env", "fs", "fs.read", "fs.write", "io", "proc", "random", "time"
+            "ambient", "env", "fs", "fs.read", "fs.write", "io", "proc", "random", "time"
         ]
     );
     for id in ordinary.effects.all() {
