@@ -570,6 +570,11 @@ pub(super) fn from_lock(
         members,
     };
     check(request, &resolution)?;
+    check_recorded_imports(&resolution, lock)?;
+    Ok(resolution)
+}
+
+fn check_recorded_imports(resolution: &Resolution, lock: &Lock) -> Result<(), CompilerError> {
     for row in &lock.packages {
         let recorded = resolution
             .members
@@ -583,7 +588,7 @@ pub(super) fn from_lock(
             )));
         }
     }
-    Ok(resolution)
+    Ok(())
 }
 
 fn describe(disagreement: &Disagreement) -> String {
