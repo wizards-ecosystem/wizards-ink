@@ -4,40 +4,11 @@ use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::effects::EffectId;
-use crate::check::effects::tests::limited;
+use crate::check::effects::tests::{exact_boundary, retirement_boundary};
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-fn exact_boundary(
-    work: u64,
-    storage: u64,
-    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
-) {
-    let exact = limited(work, storage);
-    operation(&exact).unwrap();
-    assert_eq!(
-        exact.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-
-    let work_one_under = limited(work - 1, storage);
-    assert!(matches!(
-        operation(&work_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let storage_one_under = limited(work, storage - 1);
-    assert!(matches!(
-        operation(&storage_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-}
 
 fn assert_owner_boundaries(
     expected: &[u64],
@@ -195,46 +166,46 @@ fn authority_freedom_ignores_behavior_facets_and_unknown_bodies() {
 
 #[test]
 fn owned_summary_collections_have_exact_materialization_boundaries() {
-    exact_boundary(3, 64, |budget| {
+    exact_boundary(|budget| {
         let set = OrderedSet::<u32>::new_in(budget)?;
         assert!(set.is_empty());
         Ok(())
     });
-    exact_boundary(2, 96, |budget| {
+    exact_boundary(|budget| {
         let mut set = OrderedSet::<u32>::new();
         assert!(set.insert_in(budget, 4)?);
         assert_eq!(set.as_slice(), [4]);
         Ok(())
     });
-    exact_boundary(7, 224, |budget| {
+    exact_boundary(|budget| {
         let copied = OrderedSet::from([3u32, 1]).copy_with(&Controlled(budget))?;
         assert_eq!(copied.as_slice(), [1, 3]);
         Ok(())
     });
-    exact_boundary(23, 224, |budget| {
+    exact_boundary(|budget| {
         let mut set = OrderedSet::from([1u32]);
         assert!(set.extend_with(&Controlled(budget), &OrderedSet::from([2]), scalar_compare,)?);
         assert_eq!(set.as_slice(), [1, 2]);
         Ok(())
     });
 
-    exact_boundary(2, 64, |budget| {
+    exact_boundary(|budget| {
         let set = FacetSet::new_with(&Controlled(budget))?;
         assert!(set.is_empty());
         Ok(())
     });
-    exact_boundary(2, 64, |budget| {
+    exact_boundary(|budget| {
         let mut set = FacetSet::new();
         assert!(set.insert_in(budget, BehaviorFacet::State)?);
         Ok(())
     });
-    exact_boundary(8, 192, |budget| {
+    exact_boundary(|budget| {
         let source = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
         let copied = source.copy_with(&Controlled(budget))?;
         assert_eq!(copied, source);
         Ok(())
     });
-    exact_boundary(7, 128, |budget| {
+    exact_boundary(|budget| {
         let mut set = FacetSet::new();
         let other = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
         assert!(set.extend_with(&Controlled(budget), &other)?);
@@ -245,7 +216,7 @@ fn owned_summary_collections_have_exact_materialization_boundaries() {
 
 #[test]
 fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
-    exact_boundary(21, 448, |budget| {
+    exact_boundary(|budget| {
         let summary = FnEffects::new_in(budget)?;
         assert!(summary.ground.is_empty());
         assert!(summary.origins.is_empty());
@@ -254,12 +225,12 @@ fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
         assert!(summary.facets.is_empty());
         Ok(())
     });
-    exact_boundary(32, 896, |budget| {
+    exact_boundary(|budget| {
         let source = full_summary();
         assert_eq!(source.copy_in(budget)?, source);
         Ok(())
     });
-    exact_boundary(33, 896, |budget| {
+    exact_boundary(|budget| {
         let source = full_summary();
         let captured = source.captured_in(budget)?;
         assert!(
@@ -270,7 +241,7 @@ fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
         );
         Ok(())
     });
-    exact_boundary(60, 704, |budget| {
+    exact_boundary(|budget| {
         let source = full_summary();
         let mut target = FnEffects::default();
         assert!(target.absorb_in(budget, &source)?);
@@ -282,31 +253,13 @@ fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
 #[test]
 fn retirement_walks_match_every_owned_summary_record() {
     let ordered = OrderedSet::from([1u32, 2]);
-    let exact = limited(4, 0);
-    assert_eq!(ordered.retirement_work_in(&exact), Ok(4));
-    assert_eq!(exact.usage().work, 4);
-    assert!(matches!(
-        ordered.retirement_work_in(&limited(3, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| ordered.retirement_work_in(budget));
 
     let facets = FacetSet::from([BehaviorFacet::State, BehaviorFacet::Suspend]);
-    let exact = limited(3, 0);
-    assert_eq!(facets.retirement_work_with(&Controlled(&exact)), Ok(3));
-    assert_eq!(exact.usage().work, 3);
-    assert!(matches!(
-        facets.retirement_work_with(&Controlled(&limited(2, 0))),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| facets.retirement_work_with(&Controlled(budget)));
 
     let summary = full_summary();
-    let exact = limited(17, 0);
-    assert_eq!(summary.retirement_work_in(&exact), Ok(17));
-    assert_eq!(exact.usage().work, 17);
-    assert!(matches!(
-        summary.retirement_work_in(&limited(16, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| summary.retirement_work_in(budget));
 }
 
 #[test]
