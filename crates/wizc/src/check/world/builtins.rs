@@ -456,7 +456,12 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
     if let Builtin::Cap(op) = kind {
         return !matches!(
             op,
-            CapOp::Delegate | CapOp::Receive | CapOp::Revocable | CapOp::Revoke | CapOp::TestRoot
+            CapOp::Delegate
+                | CapOp::Receive
+                | CapOp::Revocable
+                | CapOp::Revoke
+                | CapOp::FileRelease
+                | CapOp::TestRoot
         );
     }
     matches!(

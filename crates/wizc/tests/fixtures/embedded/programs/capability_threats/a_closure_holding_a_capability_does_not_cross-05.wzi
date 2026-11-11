@@ -1,0 +1,12 @@
+fn main() uses io {
+    let label = "plain"
+    let work =
+        fn() -> Int {
+            print(label)
+            1
+        }
+    scope {
+        let task = spawn work()
+        print("{task.join()}")
+    }
+}

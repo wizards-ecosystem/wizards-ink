@@ -3,7 +3,7 @@
 use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::materialize::Controlled;
-use crate::check::types::{Ty, with_display_in};
+use crate::check::types::{Row, Ty, with_display_in};
 use crate::check::world::{Builtin, DELEGATED};
 use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::budget::Budget;
@@ -59,6 +59,8 @@ pub(super) enum Question {
     Unbounded,
     /// Whether a value holds a capability outside `Delegated`.
     Capability,
+    /// Whether a value holds a function value that may exercise authority, and so may hold a capability.
+    Function,
 }
 
 enum Nominal {
@@ -255,11 +257,18 @@ impl<'budget> Walk<'budget> {
 
     fn scan_for(&self, scan: &mut TypeScan<'budget>, question: Question) -> Result<bool> {
         let unbounded = question == Question::Unbounded;
+        let capability = question == Question::Capability;
         while let Some((ty, frame)) = pop_scalar(self.budget, &mut scan.pending)? {
             self.budget.work(1)?;
             match ty {
                 Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Bytes
                     if unbounded =>
+                {
+                    return Ok(true);
+                }
+                Ty::Fn(_, _, row)
+                    if question == Question::Function
+                        && !matches!(row, Row::Uses(row) if row.effects().is_empty()) =>
                 {
                     return Ok(true);
                 }
@@ -282,7 +291,7 @@ impl<'budget> Walk<'budget> {
                     }
                 }
                 Ty::Struct(id, args) => {
-                    if !unbounded {
+                    if capability {
                         if *id == DELEGATED {
                             continue;
                         }

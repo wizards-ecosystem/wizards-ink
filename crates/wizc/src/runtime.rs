@@ -105,10 +105,10 @@ impl HostRequest {
             Self::Stderr { text } => format!("stderr:{text:?}"),
             Self::ReadLine => "stdin.read_line".to_string(),
             Self::ReadText { path } => format!("fs.read:{path:?}"),
-            Self::WriteText { path, text } => format!("fs.write:{path:?}:{text:?}"),
+            Self::WriteText { path, text } => format!("fs.write:{path:?}:{} bytes", text.len()),
             Self::ReadBytes { path } => format!("fs.read_bytes:{path:?}"),
             Self::WriteBytes { path, bytes } => {
-                format!("fs.write_bytes:{path:?}:{}", hex(bytes))
+                format!("fs.write_bytes:{path:?}:{} bytes", bytes.len())
             }
             Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
             Self::Fs(request) => request.operation(),
@@ -373,7 +373,8 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
         let result = std::fs::write(path, text);
         self.event(format!(
-            "fs.write:{path:?}:{text:?}=>{}",
+            "fs.write:{path:?}:{} bytes=>{}",
+            text.len(),
             io_result(&result)
         ));
         result
@@ -388,8 +389,8 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let result = std::fs::write(path, bytes);
         self.event(format!(
-            "fs.write_bytes:{path:?}:{}=>{}",
-            hex(bytes),
+            "fs.write_bytes:{path:?}:{} bytes=>{}",
+            bytes.len(),
             io_result(&result)
         ));
         result

@@ -116,6 +116,9 @@ struct Walk<'budget> {
     read_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
+    /// Slots bound once to a closure that holds nothing it could pass on.
+    free_closures: Vec<u32>,
+    free_closure_capacity: u64,
     observe: Option<(u32, Span)>,
     observed: Option<Vec<ObservedBinding>>,
     /// The spawned closure whose body is being walked, and its slot count before linear patches.
@@ -172,6 +175,8 @@ impl<'budget> Walk<'budget> {
             read_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
+            free_closures: owned_vec(budget)?,
+            free_closure_capacity: 0,
             observe: None,
             observed: None,
             spawned: None,
@@ -246,6 +251,7 @@ impl<'budget> Walk<'budget> {
         retire::finish(self.budget, self.restores, Ok(()))?;
         assert!(self.read_loans.is_empty(), "settled read loans");
         retire::finish(self.budget, self.read_loans, Ok(()))?;
+        retire::finish(self.budget, self.free_closures, Ok(()))?;
         self.state.finish(self.budget)?;
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;

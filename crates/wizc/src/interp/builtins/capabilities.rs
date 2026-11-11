@@ -19,7 +19,6 @@ const WRITE: i64 = 2;
 pub struct CapabilityState {
     next: i64,
     revoked: BTreeSet<i64>,
-    closed_files: BTreeSet<u64>,
     released: Rc<RefCell<Vec<u64>>>,
 }
 
@@ -165,9 +164,7 @@ impl dyn Host + '_ {
             }
             C::FileRelease => {
                 let handle = int(field(&args[0], 0)) as u64;
-                if self.capability_state().closed_files.insert(handle) {
-                    let _ = self.driver().fs(FsRequest::Close { handle });
-                }
+                let _ = self.driver().fs(FsRequest::Close { handle });
                 plain(Value::unit())
             }
             C::EnvVars => plain(Self::env_vars(args)),

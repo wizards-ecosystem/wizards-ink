@@ -12,7 +12,15 @@ impl<'budget> Walk<'budget> {
     ) -> Result<()> {
         match &statement.kind {
             StmtKind::RejectedFunction(_) => {}
-            StmtKind::Let { target, value, .. } => {
+            StmtKind::Let {
+                mutable,
+                target,
+                value,
+                ..
+            } => {
+                if !*mutable {
+                    self.note_free_closure(*target, *value)?;
+                }
                 let usage = self.destructuring_use(*value, std::iter::once(*target))?;
                 work.push(|| Frame::Let {
                     target: *target,

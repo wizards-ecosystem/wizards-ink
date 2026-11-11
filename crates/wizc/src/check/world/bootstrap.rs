@@ -66,7 +66,8 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "delegate",
     "receive",
     "revocable",
-    "revoke",
+    "%revoke",
+    "%release",
     "print",
     "List",
     "Map",
@@ -485,7 +486,6 @@ fn modules<M: Producer>(
                 B::Cap(C::FileWrite),
                 B::Cap(C::FileSync),
                 B::Cap(C::TryLock),
-                B::Cap(C::FileRelease),
             ],
             &[
                 ("Error", TypeDef::Enum(FS_ERROR)),

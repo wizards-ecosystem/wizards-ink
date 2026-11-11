@@ -4,7 +4,7 @@
 // so a callback that blocks parks like anything else.
 
 pub fn close(file: fs.File) {
-    fs.release(file)
+    release(file)
     match file {
         fs.File(..) => {}
     }

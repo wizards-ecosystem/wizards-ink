@@ -208,6 +208,11 @@ a channel cannot own a function, task, channel, or capability, or a value contai
 and a resource it carries moves through it. A capability crosses only inside `Delegated<C>`
 (`spawn work(delegate(dir))`): a capability named in a `spawn`, or any value holding one outside
 `Delegated` (an `Option`, a tuple, a collection, a struct field), is `capability-crossing`.
+So is a function value that may hold one. A spawned task may capture a function value only when
+its type has an empty effect row, or when it is bound once with `let` to a closure literal that
+captures no capability and no such function value. A parameter, a `var`, a field, or a closure
+that captures one of those has unknown provenance and is refused. A channel cannot carry a
+function value at all, so a send needs no separate rule.
 
 | Operation | Meaning |
 | --- | --- |

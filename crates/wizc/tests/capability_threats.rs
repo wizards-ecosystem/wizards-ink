@@ -560,3 +560,51 @@ fn the_trace_records_how_much_was_written_and_never_what() {
         run.trace
     );
 }
+
+#[test]
+fn internal_builtins_cannot_be_named_by_user_code() {
+    for (source, code) in [
+        (
+            include_str!("fixtures/embedded/programs/capability_threats/internal_release-01.wzi"),
+            "unknown-name",
+        ),
+        (
+            include_str!("fixtures/embedded/programs/capability_threats/internal_revoke-02.wzi"),
+            "unknown-name",
+        ),
+        (
+            include_str!("fixtures/embedded/programs/capability_threats/internal_release-03.wzi"),
+            "unknown-method",
+        ),
+    ] {
+        assert_eq!(codes_of(source), [code], "{source}");
+    }
+}
+
+#[test]
+fn a_function_value_that_may_hold_a_capability_cannot_be_spawned() {
+    for held in [
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_closure_holding_a_capability_does_not_cross-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_closure_holding_a_capability_does_not_cross-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_closure_holding_a_capability_does_not_cross-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_closure_holding_a_capability_does_not_cross-04.wzi"
+        ),
+    ] {
+        let codes = codes_of(held);
+        assert!(
+            !codes.is_empty() && codes.iter().all(|code| code == "capability-crossing"),
+            "{codes:?}\n{held}"
+        );
+    }
+    let free = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_closure_holding_a_capability_does_not_cross-05.wzi"
+    );
+    assert_eq!(codes_of(free), Vec::<String>::new());
+}

@@ -588,8 +588,8 @@ choose(runnable-task-ids, event)
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
 seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
-trace event; the event for `fs-write-file` and `fs-write` records the octet count and never
-the octets, so a trace holds nothing a private file was given. Replay requires byte-equal events and the recorded chosen task; the first
+trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
+byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
 divergence. The immutable declared limit `L` is part of simulation/replay input identity;
 a replay configured with a different limit is refused before execution, never retried or

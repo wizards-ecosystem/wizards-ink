@@ -7,6 +7,8 @@ regenerated and reviewed.
 
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |
+| `prelude` | `%release` | `fn %release(read File) -> ()` | primitive | none | state |
+| `prelude` | `%revoke` | `fn %revoke(read Revoker) -> ()` | primitive | none | state |
 | `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
 | `prelude` | `Byte` | `type Byte = Uint8` | type | none | none |
@@ -494,7 +496,6 @@ regenerated and reviewed.
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `revocable` | `fn revocable(Dir) -> (Dir, Revoker)` | primitive | none | state |
-| `prelude` | `revoke` | `fn revoke(read Revoker) -> ()` | primitive | none | state |
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | none | none |
@@ -610,7 +611,6 @@ regenerated and reviewed.
 | `std.fs` | `read_text` | `fn read_text(String) -> Result<String, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `read_write` | `fn read_write(Caps, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
 | `std.fs` | `read_write` | `fn read_write(Dir, String) -> Result<Dir, Error>` | primitive | fs.read, fs.write | state, nonportable |
-| `std.fs` | `release` | `fn release(read File) -> ()` | primitive | none | state |
 | `std.fs` | `remove_dir_all` | `fn remove_dir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `remove_file` | `fn remove_file(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |

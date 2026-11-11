@@ -531,14 +531,3 @@ fn link_directory(target: &Path, link: &Path) -> std::io::Result<()> {
         std::os::unix::fs::symlink(target, link)
     }
 }
-
-#[test]
-fn a_file_released_by_hand_still_closes_exactly_once() {
-    let run = on_both_engines(
-        "release",
-        include_str!("fixtures/embedded/programs/host_files/release_by_hand-01.wzi"),
-        |root| std::fs::write(root.join("in.txt"), "data").unwrap(),
-    );
-    assert_eq!(run.stdout, "released\n");
-    assert_eq!((run.closes, run.open), (1, 0));
-}
