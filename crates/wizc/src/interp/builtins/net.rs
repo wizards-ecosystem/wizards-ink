@@ -1,6 +1,7 @@
 use std::io;
 
-use crate::authority::net_target;
+use crate::authority::audit::{CapabilityEvent, EventKind};
+use crate::authority::{Enforcer, net_target};
 use crate::check::types::ModuleId;
 use crate::check::world::{CapOp, HOST, LISTENER, NET_ERROR, SOCKET};
 use crate::interp::value::{Heap, Value, WzBytes, WzList};
@@ -8,7 +9,7 @@ use crate::runtime::host::{HostOp, Reply};
 use crate::runtime::network::{self, AddressDenied, GrantDenied, NetReply, NetRequest};
 use crate::span::Span;
 
-use super::capabilities::{Denial, Enforcer, field, int, items, structure, text};
+use super::capabilities::{Denial, field, int, items, structure, text};
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
 
@@ -61,13 +62,14 @@ fn host_ports(host: &Value) -> Vec<i64> {
 }
 
 impl dyn Host + '_ {
-    fn net_denied(&self, denial: Denial) -> Value {
+    fn net_denied(&mut self, denial: Denial) -> Value {
         self.denial_value(NET_ERROR, DENIED, denial)
     }
 
-    fn net_error(&self, error: &io::Error, what: &str) -> Value {
+    fn net_error(&mut self, error: &io::Error, what: &str) -> Value {
         if let Some(denied) = AddressDenied::of(error) {
             return self.net_denied(Denial {
+                capability: "net.Host",
                 operation: what.to_string(),
                 required: denied.address.to_string(),
                 granted: format!("{}, which does not admit {}", denied.host, denied.reason),
@@ -76,6 +78,7 @@ impl dyn Host + '_ {
         }
         if let Some(GrantDenied { required, granted }) = GrantDenied::of(error) {
             return self.net_denied(Denial {
+                capability: "net.Host",
                 operation: what.to_string(),
                 required: required.clone(),
                 granted: granted.clone(),
@@ -226,6 +229,7 @@ impl dyn Host + '_ {
         }
         if rights == 0 || ports.as_ref().is_some_and(Vec::is_empty) {
             return self.net_denied(Denial {
+                capability: "net.Host",
                 operation: format!("net.host {name:?}"),
                 required: format!("net:{name}"),
                 granted: if limits.is_empty() {
@@ -236,6 +240,12 @@ impl dyn Host + '_ {
                 enforcer: Enforcer::HostEnforcement,
             });
         }
+        self.minted_from_root(
+            "net.Host",
+            &rights_text(rights),
+            Some(name.clone()),
+            "net.host",
+        );
         self.ok_value(host_value(
             name,
             rights,
@@ -251,12 +261,22 @@ impl dyn Host + '_ {
         }
         if let Some(GrantDenied { required, granted }) = self.net_refusal(host, 0, port) {
             return self.net_denied(Denial {
+                capability: "net.Host",
                 operation: format!("net.host {name:?} port {port}"),
                 required,
                 granted,
                 enforcer: Enforcer::HostEnforcement,
             });
         }
+        self.audit(CapabilityEvent {
+            kind: EventKind::Attenuated,
+            effect: rights_text(int(field(host, 1))),
+            capability: "net.Host",
+            from: Some("net.Host"),
+            target: Some(format!("{name}:{port}")),
+            operation: "net.host".to_string(),
+            enforcer: Enforcer::HostEnforcement,
+        });
         self.ok_value(host_value(
             name,
             int(field(host, 1)),
@@ -282,6 +302,7 @@ impl dyn Host + '_ {
         };
         if let Some(GrantDenied { required, granted }) = refusal {
             return self.net_denied(Denial {
+                capability: "net.Host",
                 operation,
                 required,
                 granted,

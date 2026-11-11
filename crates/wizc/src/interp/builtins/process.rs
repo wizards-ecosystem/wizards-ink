@@ -1,5 +1,6 @@
 use std::io;
 
+use crate::authority::Enforcer;
 use crate::check::types::ModuleId;
 use crate::check::world::{
     Builtin, CHILD, CapOp, IDENTITY, LIVENESS, PIPE, PROCESS_ERROR, RUNNER, STATUS,
@@ -11,7 +12,7 @@ use crate::runtime::host::{
 };
 use crate::span::Span;
 
-use super::capabilities::{Denial, Enforcer, field, int, items, structure, text};
+use super::capabilities::{Denial, field, int, items, structure, text};
 use super::{BuiltinArgs, BuiltinFailure, BuiltinSuccess, Host, Outcome, RawOutcome};
 
 const DENIED: u32 = 4;
@@ -106,7 +107,10 @@ impl dyn Host + '_ {
         use CapOp as C;
         let plain = |value: Value| Ok((value, None));
         match op {
-            C::ProcRunner => plain(Self::runner(args)),
+            C::ProcRunner => {
+                self.minted_from_root("process.Runner", "process", None, "process.runner");
+                plain(Self::runner(args))
+            }
             C::ProcSpawn => plain(self.spawn(args)),
             C::ProcTakeStdin | C::ProcTakeStdout | C::ProcTakeStderr => {
                 let at = match op {
@@ -236,6 +240,7 @@ impl dyn Host + '_ {
                 PROCESS_ERROR,
                 DENIED,
                 Denial {
+                    capability: "process.Runner",
                     operation: format!("process.spawn {exe:?}"),
                     required: format!("process:{exe}"),
                     granted: if held.is_empty() {

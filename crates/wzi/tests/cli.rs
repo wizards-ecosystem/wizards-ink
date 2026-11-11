@@ -2378,3 +2378,277 @@ fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
     assert!(get(&port, "/elsewhere").starts_with("HTTP/1.1 404 Not Found\r\n"));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
+
+const CAPABILITIES: &str = include_str!("../../../examples/v0.3/capabilities.wzi");
+const CANCELLATION: &str = include_str!(
+    "../../wizc/tests/fixtures/embedded/programs/concurrency/a_failing_child_cancels_its_siblings_and_re_raises-01.wzi"
+);
+
+fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("wizzy-audit-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp");
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).expect("write");
+    }
+    dir
+}
+
+fn audit_report(dir: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(dir.join("audit.json")).expect("the audit was written");
+    serde_json::from_str(&text).expect("the audit is JSON")
+}
+
+fn kinds(report: &serde_json::Value) -> std::collections::BTreeSet<&str> {
+    report["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|event| event["kind"].as_str().expect("kind"))
+        .collect()
+}
+
+fn assert_complete(report: &serde_json::Value) {
+    let events = report["events"].as_array().expect("events");
+    assert!(!events.is_empty(), "{report}");
+    for (index, event) in events.iter().enumerate() {
+        assert_eq!(event["index"], index, "{event}");
+        for field in ["effect", "operation", "module", "boundary", "enforcer"] {
+            assert!(event[field].is_string(), "{field} is missing from {event}");
+        }
+    }
+    assert_eq!(report["summary"]["events"], events.len());
+    assert!(report["static"]["program"].is_object());
+}
+
+#[test]
+fn an_audit_records_each_admission_with_its_enforcer_and_matches_the_manifest() {
+    let dir = scratch("kinds", &[("capabilities.wzi", CAPABILITIES)]);
+    let plain = wzi(&dir, &["run", "capabilities.wzi"]);
+    let audited = wzi(&dir, &["run", "capabilities.wzi", "--audit", "audit.json"]);
+    assert!(plain.status.success(), "{}", combined_output(&plain));
+    assert_eq!(plain.status.code(), audited.status.code());
+    assert_eq!(plain.stdout, audited.stdout);
+
+    let report = audit_report(&dir);
+    assert_complete(&report);
+    assert_eq!(report["mode"], "open");
+    assert_eq!(
+        kinds(&report),
+        [
+            "attenuated",
+            "delegated",
+            "denied",
+            "exercised",
+            "minted",
+            "received",
+            "revoked"
+        ]
+        .into()
+    );
+    let events = report["events"].as_array().expect("events");
+    assert!(events.iter().any(|event| event["boundary"] == "task"));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "denied" && event["enforcer"] == "host-enforcement")
+    );
+
+    let manifest = wzi(&dir, &["capabilities", "capabilities.wzi", "--json"]);
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest.stdout).expect("JSON");
+    assert_eq!(report["static"], manifest);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_restricted_audit_names_its_root_and_changes_no_outcome() {
+    let dir = scratch("restricted", &[("capabilities.wzi", CAPABILITIES)]);
+    let flags = [
+        "--allow",
+        "io",
+        "--allow",
+        "fs.read:.",
+        "--allow",
+        "fs.write:.",
+    ];
+    let mut plain = vec!["run", "capabilities.wzi"];
+    plain.extend(flags);
+    let mut audited = plain.clone();
+    audited.extend(["--audit", "audit.json"]);
+    let plain = wzi(&dir, &plain);
+    let audited = wzi(&dir, &audited);
+    assert!(plain.status.success(), "{}", combined_output(&plain));
+    assert_eq!(plain.status.code(), audited.status.code());
+    assert_eq!(plain.stdout, audited.stdout);
+
+    let report = audit_report(&dir);
+    assert_complete(&report);
+    assert_eq!(report["mode"], "restricted");
+    let root = report["root"].as_array().expect("root");
+    assert!(root.contains(&serde_json::json!({ "effect": "fs.read", "target": "." })));
+    assert!(root.contains(&serde_json::json!({ "effect": "io" })));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_abnormal_exit_still_writes_a_complete_report() {
+    let cases: [(&str, &str, &[&str]); 4] = [
+        (
+            "panic",
+            "fn main() uses io {\n    print(\"before\")\n    panic(\"boom\")\n}\n",
+            &[],
+        ),
+        (
+            "exit",
+            "fn main() uses io, proc {\n    print(\"before\")\n    exit(3)\n}\n",
+            &[],
+        ),
+        (
+            "limit",
+            "fn down(n: Int) -> Int {\n    down(n + 1) + 1\n}\n\nfn main() uses io {\n    print(\"before\")\n    print(\"{down(0)}\")\n}\n",
+            &["--max-call-depth", "8"],
+        ),
+        ("cancellation", CANCELLATION, &[]),
+    ];
+    for (name, program, flags) in cases {
+        let dir = scratch(name, &[("main.wzi", program)]);
+        let mut plain = vec!["run", "main.wzi"];
+        plain.extend(flags);
+        let mut audited = plain.clone();
+        audited.extend(["--audit", "audit.json"]);
+        let plain = wzi(&dir, &plain);
+        let audited = wzi(&dir, &audited);
+        assert_ne!(plain.status.code(), Some(0), "{name} ended cleanly");
+        assert_eq!(plain.status.code(), audited.status.code(), "{name}");
+        assert_eq!(plain.stdout, audited.stdout, "{name}");
+        assert_complete(&audit_report(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_test_audit_aggregates_per_block() {
+    let tests = "import std.fs
+
+test \"a narrowed directory cannot write\" (caps: Caps) {
+    let data = fs.read_only(caps, \".\").unwrap()
+    assert data.write_text(\"x\", \"y\").is_err()
+}
+
+test \"a narrowed directory reads\" (caps: Caps) {
+    let data = fs.read_only(caps, \".\").unwrap()
+    assert data.exists(\"tests.wzi\").unwrap()
+}
+";
+    let dir = scratch("tests", &[("tests.wzi", tests)]);
+    let plain = wzi(&dir, &["test", "tests.wzi"]);
+    let audited = wzi(&dir, &["test", "tests.wzi", "--audit", "audit.json"]);
+    assert!(plain.status.success(), "{}", combined_output(&plain));
+    assert_eq!(plain.status.code(), audited.status.code());
+    assert_eq!(plain.stdout, audited.stdout);
+
+    let report = audit_report(&dir);
+    assert_complete(&report);
+    let blocks = report["summary"]["blocks"].as_array().expect("blocks");
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0]["test"], "a narrowed directory cannot write");
+    assert_eq!(blocks[0]["first"], 0);
+    let total: u64 = blocks.iter().map(|b| b["events"].as_u64().unwrap()).sum();
+    assert_eq!(total, report["summary"]["events"]);
+    assert_eq!(blocks[1]["first"], blocks[0]["events"]);
+    for kind in ["minted", "attenuated", "denied", "exercised"] {
+        assert!(kinds(&report).contains(kind), "{kind}: {report}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_session_audit_is_written_when_the_session_ends() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = scratch("session", &[]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .current_dir(&dir)
+        .args(["repl", "--audit", "audit.json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the repl starts");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"print(\"hello\")\n")
+        .expect("write");
+    let output = child.wait_with_output().expect("the repl ends");
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let report = audit_report(&dir);
+    assert_complete(&report);
+    assert_eq!(report["mode"], "open");
+    assert!(
+        report["events"]
+            .as_array()
+            .expect("events")
+            .iter()
+            .any(|event| event["kind"] == "exercised" && event["effect"] == "io")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_existing_audit_file_is_never_replaced() {
+    let dir = scratch(
+        "existing",
+        &[("main.wzi", "fn main() uses io {\n    print(\"x\")\n}\n")],
+    );
+    std::fs::write(dir.join("audit.json"), "mine").expect("write");
+    let output = wzi(&dir, &["run", "main.wzi", "--audit", "audit.json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(combined_output(&output).contains("audit report"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("audit.json")).expect("read"),
+        "mine"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_launch_path_reads_standard_input() {
+    use std::process::Stdio;
+    let dir = scratch(
+        "stdin",
+        &[(
+            "main.wzi",
+            "fn main() uses io {\n    print(\"ran\")\n}\n\ntest \"runs\" {\n    assert true\n}\n",
+        )],
+    );
+    let launches: [&[&str]; 7] = [
+        &["run", "main.wzi"],
+        &["run", "main.wzi", "--deny-all"],
+        &["run", "main.wzi", "--allow", "nonsense"],
+        &["run", "main.wzi", "--allow", "io", "--audit", "audit.json"],
+        &["test", "main.wzi", "--deny-all"],
+        &["test", "main.wzi", "--audit", "audit-tests.json"],
+        &["repl", "--allow", "nonsense"],
+    ];
+    for args in launches {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .current_dir(&dir)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the toolchain runs");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        while child.try_wait().expect("wait").is_none() {
+            if std::time::Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("{args:?} waited on standard input");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,17 +1,20 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use wizc::authority::Launch;
+use wizc::authority::audit::{Mode, audited};
+use wizc::authority::{AuditLog, Launch};
 use wizc::interp::RunOutcome;
 
 use super::{
-    Analyzed, ExecutionArgs, Format, analyze, fail, observations, output, report_clean, units,
+    Analyzed, ExecutionArgs, Format, analyze, analyze_with_manifest, audit, fail, observations,
+    output, report_clean, units,
 };
 
 pub(super) struct RunSettings<'directory> {
     pub(super) seed: Option<u64>,
     pub(super) execution: ExecutionArgs,
     pub(super) observation_directory: Option<&'directory Path>,
+    pub(super) audit: Option<&'directory Path>,
 }
 
 pub(super) fn run(
@@ -25,6 +28,7 @@ pub(super) fn run(
         seed,
         execution,
         observation_directory,
+        audit: audit_path,
     } = settings;
     let profile = match execution.profile() {
         Ok(profile) => profile,
@@ -32,21 +36,28 @@ pub(super) fn run(
     };
     // Every run has a seed ([ADR-0030]).
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
-    let analyzed = match analyze(file, Format::Human) {
-        Ok(analyzed) => analyzed,
-        Err(code) => return code,
+    let (analyzed, manifest) = if audit_path.is_some() {
+        match analyze_with_manifest(file, Format::Human) {
+            Ok((analyzed, manifest)) => (analyzed, Some(manifest)),
+            Err(code) => return code,
+        }
+    } else {
+        match analyze(file, Format::Human) {
+            Ok(analyzed) => (analyzed, None),
+            Err(code) => return code,
+        }
     };
     match report_clean(&analyzed) {
         Ok(true) => {}
         Ok(false) => return ExitCode::FAILURE,
         Err(error) => return fail(Format::Human, error),
     }
-    let launch = match permitted(&analyzed, allow, deny_all) {
-        Ok((launch, restricted)) => {
-            if restricted && launch.grants("process") {
+    let (launch, mode) = match permitted(&analyzed, allow, deny_all) {
+        Ok((launch, mode)) => {
+            if mode == Mode::Restricted && launch.grants("process") {
                 eprintln!("{UNCONFINED_CHILD}");
             }
-            launch
+            (launch, mode)
         }
         Err(message) => {
             eprintln!("{message}");
@@ -74,6 +85,11 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
+    let mut log = audit_path.map(|_| {
+        let mut log = AuditLog::new(mode, &units);
+        log.minted(&launch, analyzed.checked.entry());
+        log
+    });
     let mut observation_error = None;
     let outcome = {
         let mut stdout = std::io::stdout();
@@ -91,27 +107,24 @@ pub(super) fn run(
                 Limits::default(),
             );
             let mut observed = ObservedDriver::new(&mut driver, collector);
-            let outcome = wizc::vm::run_main_with_profile(
-                &analyzed.checked,
-                &units,
-                &launch,
-                &mut observed,
-                profile,
-            );
+            let outcome = audited(&mut observed, log.as_mut(), |driver| {
+                wizc::vm::run_main_with_profile(&analyzed.checked, &units, &launch, driver, profile)
+            });
             observed.collector.finish(&outcome);
             observation_error = destination.publish(&observed.collector).err();
             outcome
         } else {
-            wizc::vm::run_main_with_profile(
-                &analyzed.checked,
-                &units,
-                &launch,
-                &mut driver,
-                profile,
-            )
+            audited(&mut driver, log.as_mut(), |driver| {
+                wizc::vm::run_main_with_profile(&analyzed.checked, &units, &launch, driver, profile)
+            })
         }
     };
-    report_outcome(&analyzed, &outcome, seed, observation_error.as_ref())
+    let audit_failed = audit::publish(audit_path, log, manifest);
+    let code = report_outcome(&analyzed, &outcome, seed, observation_error.as_ref());
+    if audit_failed && outcome.code == 0 && observation_error.is_none() {
+        return ExitCode::FAILURE;
+    }
+    code
 }
 
 pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
@@ -160,12 +173,12 @@ fn permitted(
     analyzed: &Analyzed,
     allow: &[String],
     deny_all: bool,
-) -> Result<(Launch, bool), String> {
+) -> Result<(Launch, Mode), String> {
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
         .map_err(|error| allowance_error(&error))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
-        Ok(launch) => Ok((launch, allowance.is_restricted())),
+        Ok(launch) => Ok((launch, allowance.mode())),
         Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
     }
 }
