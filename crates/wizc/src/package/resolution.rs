@@ -582,7 +582,7 @@ pub(super) fn from_lock(
     };
     check(request, &resolution)?;
     check_recorded_imports(&resolution, lock)?;
-    enforce_evidence(&root.policy, lock)?;
+    enforce_evidence(root.policy, lock)?;
     Ok(resolution)
 }
 
@@ -622,7 +622,7 @@ fn check_provenance(
 }
 
 /// `max_evidence`: no locked package reaches a class above the root's bound.
-pub(super) fn enforce_evidence(policy: &Policy, lock: &Lock) -> Result<(), CompilerError> {
+pub(super) fn enforce_evidence(policy: Policy, lock: &Lock) -> Result<(), CompilerError> {
     let bound = policy.max_evidence();
     for package in &lock.packages {
         for class in &package.native {
@@ -696,7 +696,7 @@ fn check(request: &CompilerRequest, resolution: &Resolution) -> Result<(), Compi
             ));
         }
         if !member.identity.is_path() {
-            check_registry_member(&resolution.root.policy, member)?;
+            check_registry_member(resolution.root.policy, member)?;
         }
         let major = member.identity.major;
         if let Some(other) = identities.insert((name, major), &member.identity.registry) {
@@ -724,7 +724,15 @@ fn check(request: &CompilerRequest, resolution: &Resolution) -> Result<(), Compi
     cycle(request, resolution)
 }
 
-fn check_registry_member(policy: &Policy, member: &Member) -> Result<(), CompilerError> {
+/// A file of a package tree that is Wizzy source or the package file itself.
+fn is_source(path: &str) -> bool {
+    path == PACKAGE_FILE
+        || path
+            .strip_prefix("src/")
+            .is_some_and(|name| name.strip_suffix(".wzi").is_some())
+}
+
+fn check_registry_member(policy: Policy, member: &Member) -> Result<(), CompilerError> {
     let (name, version) = (&member.identity.name, member.version);
     if policy.requires_signed() && member.provenance.is_none() {
         return Err(refuse(
@@ -738,9 +746,7 @@ fn check_registry_member(policy: &Policy, member: &Member) -> Result<(), Compile
         ));
     }
     if policy.builds_from_source()
-        && let Some((path, _)) = member.files.iter().find(|(path, _)| {
-            path != PACKAGE_FILE && !(path.starts_with("src/") && path.ends_with(".wzi"))
-        })
+        && let Some((path, _)) = member.files.iter().find(|(path, _)| !is_source(path))
     {
         return Err(refuse(
             "prebuilt-artifact",

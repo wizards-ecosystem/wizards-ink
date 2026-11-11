@@ -92,6 +92,8 @@ pub(super) fn owners_message(name: &str, owners: &[Owner<'_>]) -> Vec<u8> {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     const SEED_TEXT: &str = "ed25519-seed:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
@@ -115,11 +117,13 @@ mod tests {
         let signer = Signer::parse(&text).expect("a seed");
         let signature = signer.sign(b"");
         let hex = |text: &str| {
-            let bytes = decode::<64>(PUBLIC, text).unwrap();
-            bytes
+            decode::<64>(PUBLIC, text)
+                .unwrap()
                 .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
+                .fold(String::new(), |mut hex, byte| {
+                    let _ = write!(hex, "{byte:02x}");
+                    hex
+                })
         };
         assert_eq!(
             hex(&signature),

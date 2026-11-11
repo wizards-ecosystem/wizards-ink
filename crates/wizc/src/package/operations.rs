@@ -499,7 +499,7 @@ fn lock_project(
         .unwrap_or_default();
     held.extend_from_slice(acknowledged);
     let mut lock = resolution.lock(TOOLCHAIN, &facts, held);
-    enforce_evidence(&root.policy, &lock)?;
+    enforce_evidence(root.policy, &lock)?;
     let before = previous.as_ref().map_or_else(
         || Lock::new(TOOLCHAIN, &root.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),

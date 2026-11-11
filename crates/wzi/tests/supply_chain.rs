@@ -383,11 +383,11 @@ fn a_pinned_registry_refuses_what_it_cannot_verify() {
     std::fs::write(&index, &rows).unwrap();
     assert!(wzi(&world.app, &["add", "kit"]).status.success());
 
-    let stripped: String = rows
+    let stripped = rows
         .lines()
         .filter(|line| !line.starts_with("publisher") && !line.starts_with("signature"))
-        .map(|line| format!("{line}\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .join("\n");
     std::fs::write(&index, stripped).unwrap();
     refused_with(&wzi(&world.app, &["update"]), "unsigned-release");
 }
