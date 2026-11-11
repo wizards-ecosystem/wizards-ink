@@ -4,6 +4,7 @@
 - Date: 2026-11-09
 - Extends: [ADR-0009](0009-layered-authority.md), [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md),
   [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
 
 ## Problem
 
@@ -194,3 +195,10 @@ can serve and the easiest to hash identically on every host.
 A real package set needs a version the minimum rule cannot express without a root-level bump on every
 update, or a second registry transport arrives that cannot serve a directory. Either would be evidence to
 supersede the resolver or the protocol; a git source or `language-level` is a new record, not a revisit.
+
+**Amended 2026-11-10.** The lock is the source of truth for the build list, and resolution runs only
+in `wzi add` and `wzi update` (owner decision 2026-11-10). A consuming command does not replay the
+resolution offline: it checks, from locked artifacts alone, that the lock satisfies every need of the
+root and of every locked member and that every member is reachable, because a superseded version's
+requirement can raise a pin and superseded versions are not locked. Two majors of one package coexist
+under `name@major` module labels.

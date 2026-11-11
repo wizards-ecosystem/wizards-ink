@@ -15,6 +15,5 @@ export const diagnosticExamples = [
 ];
 
 export const authorityArtifacts = {
-  capabilities: "expected/authority.capabilities.txt",
   denied: "expected/authority.denied.txt",
 };
