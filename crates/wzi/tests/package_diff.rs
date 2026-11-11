@@ -42,7 +42,7 @@ fn app_file(policy: &str, dependencies: &[(&str, &str)]) -> String {
     if !dependencies.is_empty() {
         file.push_str("\n[dependencies]\n");
         for (name, version) in dependencies {
-            let _ = write!(file, "{name} = {{ version = \"{version}\" }}\n");
+            let _ = writeln!(file, "{name} = {{ version = \"{version}\" }}");
         }
     }
     if !policy.is_empty() {
@@ -74,7 +74,7 @@ fn publish(world: &World, name: &str, version: &str, needs: &[(&str, &str)], sou
     if !needs.is_empty() {
         file.push_str("\n[dependencies]\n");
         for (need, minimum) in needs {
-            let _ = write!(file, "{need} = {{ version = \"{minimum}\" }}\n");
+            let _ = writeln!(file, "{need} = {{ version = \"{minimum}\" }}");
         }
     }
     std::fs::write(dir.join("wzi.toml"), file).expect("package file");
@@ -114,7 +114,7 @@ fn each_policy_decides_each_fact_it_keys() {
             let mut policy = String::new();
             for key in ["declared", "inferred", "native", "provenance", "artifacts"] {
                 let chosen = if key == fact { disposition } else { "allow" };
-                let _ = write!(policy, "{key} = \"{chosen}\"\n");
+                let _ = writeln!(policy, "{key} = \"{chosen}\"");
             }
             let file = app_file(&policy, &[]);
             std::fs::write(world.app.join("wzi.toml"), &file).expect("policy");
