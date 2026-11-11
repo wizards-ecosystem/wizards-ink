@@ -189,6 +189,29 @@ fn a_secret_is_minted_exposed_and_compared() {
 }
 
 #[test]
+fn the_native_tier_declines_the_bodies_that_touch_a_secret() {
+    let source = MINTED[0].to_owned();
+    let declined = std::thread::spawn(move || {
+        let (modules, checked) = backends::checked(&source);
+        let units = backends::units(&modules);
+        let program = vm::compile(&checked, &units).expect("an executable program");
+        let native = wizc::native::NativeProgram::compile(&program).expect("a native program");
+        let main = program
+            .bodies()
+            .iter()
+            .position(|body| body.name == "main")
+            .expect("a main body");
+        !native.supports(vm::code::BodyId(main as u32))
+    })
+    .join()
+    .expect("the tier answers");
+    assert!(
+        declined,
+        "the native tier compiled a body that draws and compares secrets"
+    );
+}
+
+#[test]
 fn a_secret_is_copy_and_transfer() {
     backends::assert_everywhere(MOVES, "7 7 <redacted>\n7\n7", None);
 }
