@@ -1,3 +1,4 @@
 fn main() uses io {
     print("{pow(2, -1)}")
+    print("{checked_pow(2, -1)}")
 }

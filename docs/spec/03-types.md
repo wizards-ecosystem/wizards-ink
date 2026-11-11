@@ -170,8 +170,8 @@ bound. Those two families are in `std.num` and are called `num.wrapping_add(a, b
 `pow(base, exponent)` is `base` multiplied by itself `exponent` times on `Int`, so `pow(b, 0)`
 is `1`. It panics where the multiplications overflow, as `*` does. `checked_pow` answers `None`
 there, `wrapping_pow` answers the product modulo the width and `saturating_pow` the nearer
-bound. A negative exponent has no integer answer, which is not one of the cases `None` stands
-for, so all four panic on it. The `pow` family exists on `Int` only.
+bound. The exponent is a `Uint32`, so a negative power cannot be written and `pow(2, -1)` is a
+type error. The `pow` family exists on `Int` only.
 
 The integer forms exist at every integer type, `Int` included. `wrapping_div`,
 `saturating_div`, and the negation and absolute-value forms exist on signed types only,
