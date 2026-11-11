@@ -257,9 +257,8 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
         return Err(refuse("the target is empty"));
     }
     match effect {
-        "fs" | "fs.read" | "fs.write" => Ok(()),
         "process" if target.contains(' ') => Err(refuse("an executable cannot contain NUL")),
-        "process" => Ok(()),
+        "fs" | "fs.read" | "fs.write" | "process" => Ok(()),
         "net" | "net.connect" | "net.listen" => match net_target(target) {
             None => Err(refuse(
                 "`net` takes a host, `host:port` or `[address]:port`",

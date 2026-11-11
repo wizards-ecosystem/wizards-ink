@@ -119,19 +119,18 @@ impl Net {
     pub(super) fn request(&mut self, request: &NetRequest) -> io::Result<NetReply> {
         match request {
             NetRequest::Listen { host, port } => {
-                let address = match network::literal(host) {
-                    Some(address) => SocketAddr::new(address, *port),
-                    None => {
-                        let found = (host.as_str(), *port)
-                            .to_socket_addrs()
-                            .map_err(|error| {
-                                io::Error::new(io::ErrorKind::NotFound, format!("{host}: {error}"))
-                            })?
-                            .next();
-                        found.ok_or_else(|| {
-                            io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
+                let address = if let Some(address) = network::literal(host) {
+                    SocketAddr::new(address, *port)
+                } else {
+                    let found = (host.as_str(), *port)
+                        .to_socket_addrs()
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::NotFound, format!("{host}: {error}"))
                         })?
-                    }
+                        .next();
+                    found.ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
+                    })?
                 };
                 network::admit(host, address.ip())?;
                 let listener = TcpListener::bind(address)?;

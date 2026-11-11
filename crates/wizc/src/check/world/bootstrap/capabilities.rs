@@ -558,6 +558,10 @@ fn sig<M: WorldProducer>(
     signature(meter, name, 0, params, ret, Builtin::Cap(op))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one signature per capability operation"
+)]
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
     signatures: &mut Vec<BuiltinSig>,
