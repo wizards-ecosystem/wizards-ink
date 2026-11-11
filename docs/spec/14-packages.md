@@ -187,8 +187,8 @@ package change? The facts are, per package:
 5. **provenance**: the registry or path it came from.
 6. **artifacts**: its tree digest.
 
-Facts 1 to 3 are read from the checked program with the whole build list loaded, so the program must check
-before its dependencies can be assessed (`unassessable-authority`). A first install of a package shows all six;
+Facts 1 to 3 are read from the checked program with the whole build list loaded. A `pub` function that
+reaches code that does not resolve has no known authority, and the install is `unassessable-authority`. A first install of a package shows all six;
 an upgrade shows only the facts that changed, with what was added (`+`) and removed (`-`), and an install that
 changes none says so. Every package is attributed by the path from a direct dependency
 (`required by: inventory -> alpha -> beta`), and the output closes with the sentence "unchanged permissions

@@ -30,17 +30,6 @@ pub(super) fn assess(
     let loaded = finish(resolution, &graph, None)?;
     let session = Session::open_project_staged_with_request(request, &project.root, &loaded)?;
     let manifest = crate::authority::manifest_with_request(&session, request)?;
-    if let Some(reason) = manifest.unsound.clone() {
-        manifest.retire_with_request(request)?;
-        return Err(refuse(
-            "unassessable-authority",
-            &project.root.display().to_string(),
-            None,
-            format_args!(
-                "the authority of the dependencies cannot be read until the program checks: {reason}"
-            ),
-        ));
-    }
     let mut facts = vec![Facts::default(); resolution.members.len()];
     for (active, member) in graph.active.iter().zip(&loaded.members) {
         request.work(1)?;
@@ -52,6 +41,18 @@ pub(super) fn assess(
                 continue;
             }
             request.work(1)?;
+            if declaration.callable.unknown {
+                manifest.retire_with_request(request)?;
+                return Err(refuse(
+                    "unassessable-authority",
+                    &project.root.display().to_string(),
+                    None,
+                    format_args!(
+                        "the authority of `{}.{}` cannot be read: it reaches code that does not resolve",
+                        declaration.module, declaration.name
+                    ),
+                ));
+            }
             declared.extend(declaration.callable.declared.iter().flatten().cloned());
             inferred.extend(declaration.callable.inferred.iter().cloned());
             native.extend(

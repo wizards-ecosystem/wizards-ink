@@ -142,7 +142,7 @@ version that gains more authority needs a new one. In a terminal, `wzi add` and 
 `--non-interactive` never asks, and a CI job never does, so the accepted lines stay in the repository you
 review. `wzi audit` prints the same report for the whole lock and exits 1 while a `deny` is unacknowledged;
 it also lists locked versions that were yanked and refuses a lock whose recorded facts are not what the
-packages declare and exercise. The program has to check for its dependencies to be assessed.
+packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
 
 ## Program identity
 
@@ -208,7 +208,7 @@ in the registry. `--undo` allows the version again.
 | `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's                                                  |
 | `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
 | `policy-denied`                            | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
-| `unassessable-authority`                   | The program does not check, so its dependencies' authority cannot be read                         |
+| `unassessable-authority`                   | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the
 [CLI reference](../../reference/cli/) lists the commands.
