@@ -139,7 +139,8 @@ fn required_arguments(
         let value = match key {
             "file" => serde_json::json!(file),
             "base" => serde_json::json!(file),
-            "previous" | "proposed" => serde_json::json!("1.0.0"),
+            "previous" => serde_json::json!("1.0.0"),
+            "proposed" => serde_json::json!("1.0.1"),
             "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
             "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
             "code" => serde_json::json!("missing-effect"),
