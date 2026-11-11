@@ -589,7 +589,9 @@ fn read_libraries(
             sha256: sha256.to_string(),
             path: library_path.to_string(),
         };
-        if held.last().is_some_and(|last| last >= &library) {
+        if held.last().is_some_and(|last| {
+            (&last.library, &last.triple) >= (&library.library, &library.triple)
+        }) {
             return Err(fields.invalid(*at, format_args!("libraries are out of order or repeated")));
         }
         held.push(library);
@@ -611,4 +613,39 @@ fn inline_string(
     let table = format!("`{key}`");
     let fields = Fields::new(request, path, LOCK_CODES, &table, at, entries, &[inner])?;
     Ok(fields.require_string(inner)?.0.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler_control::CompilerProfile;
+
+    fn text(libraries: &str) -> String {
+        let digest = "ab".repeat(32);
+        format!(
+            "lock = \"{HEADER}\"\ntoolchain = {{ version = \"1\" }}\nroot = {{ name = \"app\" }}\n\n[[trust]]\nstep = \"zstd\"\nplugin = \"p@0.1.0\"\nartifact = \"{digest}\"\ninputs = \"{digest}\"\ntools = []\noutputs = \"{digest}\"\nlibraries = [{libraries}]\n"
+        )
+    }
+
+    fn library(path: &str) -> String {
+        let digest = "cd".repeat(32);
+        format!(
+            "{{ library = \"libzstd\", triple = \"x86_64-linux\", sha256 = \"{digest}\", path = \"{path}\" }}"
+        )
+    }
+
+    #[test]
+    fn a_library_row_round_trips_and_one_that_leaves_the_project_is_refused() {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let parse = |source: &str| Lock::parse(&request, "wzi.lock", source);
+        let lock = parse(&text(&library("native/libzstd.so"))).expect("a library row");
+        assert_eq!(lock.trust[0].libraries[0].path, "native/libzstd.so");
+        assert_eq!(parse(&lock.emit()).expect("emitted rows read back"), lock);
+
+        let escaping = parse(&text(&library("../libzstd.so"))).expect_err("outside the project");
+        assert_eq!(escaping.code(), "invalid-lockfile");
+        let twice = format!("{}, {}", library("native/a.so"), library("native/b.so"));
+        let repeated = parse(&text(&twice)).expect_err("the same library and target twice");
+        assert_eq!(repeated.code(), "invalid-lockfile");
+    }
 }

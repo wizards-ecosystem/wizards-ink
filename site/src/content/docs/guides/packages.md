@@ -176,6 +176,29 @@ The plugin sees its staging directory and nothing else, and `wzi` refuses to sta
 authority, and the trust row pins its sha256 and nothing else confines it. The example plugin is
 `examples/v0.3/packages/wizzy_schema`.
 
+## Use a native library
+
+A native package is a binding that Wizzy source declares and a library that the consumer builds. Two example
+plugins do the work. `wizzy_binding` renders the contract you write in `native/zstd.json`, clause by clause, as
+`src/zstd_binding.wzi`; nothing is read from a C header. `wizzy_native_build` compiles the C sources a
+`native/zstd.build.json` names with `cc`, and the step says which output is the library a binding loads:
+
+```toml
+[build.zstd]
+plugin = "wizzy_native_build"
+inputs = ["native/zstd.build.json", "native/zstd/lib/common/*.c", "native/zstd/lib/common/*.h"]
+outputs = ["native/libzstd.so"]
+libraries = { libzstd = "native/libzstd.so" }
+```
+
+`wzi audit --trust` builds the library and records its sha256 and target in the step's trust row, next to the sha256
+of `cc` as `PATH` resolves it. **`cc` is an external program and inherits your authority:** the plugin may start only
+the tools it declares, and nothing confines what they do. `wzi run` hands the locked libraries to the launch, which
+opens a library only if its bytes hash to the row, so a rebuilt or replaced file is `missing-trust` until you trust
+it again. The install diff lists each `binding` a dependency declares and the library it loads, so a dependency that
+changes its library shows a `native` change under the same class, and `max_evidence` and `build_from_source` bound
+the graph: a native package ships its binding as source and never its library.
+
 ## Sign releases and pin the registry
 
 A signature says who published a release. A registry has a key, each package has a publisher, and the
