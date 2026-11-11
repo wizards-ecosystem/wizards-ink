@@ -138,10 +138,11 @@ fn over_corpus<T: Send>(
                 break;
             }
             assert!(
-                case < DRAWS,
-                "seed {seed}: {relation:?} fits only {} of {DRAWS} programs: \
+                case < DRAWS_PER_CASE * cases,
+                "seed {seed}: {relation:?} fits only {} of {} programs: \
                  the generator has stopped writing what it rewrites",
-                checked.len()
+                checked.len(),
+                DRAWS_PER_CASE * cases
             );
             let pieces = program(&mut programs);
             let Some(target) = relation.choose(&pieces, &mut choices) else {
