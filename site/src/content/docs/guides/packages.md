@@ -150,20 +150,20 @@ in the registry. `--undo` allows the version again.
 
 ## What is refused
 
-| Code | When |
-| --- | --- |
-| `unknown-package-field` | `wzi.toml` has a key or table outside the schema, reported at its line and column |
-| `lockfile-stale` | The lock is absent or disagrees with `wzi.toml` or a path dependency |
-| `not-cached` | A locked artifact is not in `.wzi/cache` and `--offline` forbids fetching it |
-| `artifact-mismatch` | A cached or served file does not hash to its name |
-| `unknown-version`, `yanked-version` | A requirement names a version the registry lacks, or one that was yanked |
-| `dependency-cycle`, `self-dependency` | Packages depend on each other or on themselves |
-| `dependency-shadows-module` | A package has a module named like one of its dependencies |
-| `two-majors-in-one-importer` | One package names a dependency at two major versions |
-| `invalid-package-path` | A file of a package has a name some host cannot hold, or two names that differ only in case |
-| `registry-busy` | Another publish or yank holds the package's index entry |
-| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's |
-| `unknown-module` | An import names a package this package does not depend on, reported by the checker on that import |
+| Code                                       | When                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `unknown-package-field`                    | `wzi.toml` has a key or table outside the schema, reported at its line and column                 |
+| `lockfile-stale`                           | The lock is absent or disagrees with `wzi.toml` or a path dependency                              |
+| `not-cached`                               | A locked artifact is not in `.wzi/cache` and `--offline` forbids fetching it                      |
+| `artifact-mismatch`                        | A cached or served file does not hash to its name                                                 |
+| `unknown-version`, `yanked-version`        | A requirement names a version the registry lacks, or one that was yanked                          |
+| `dependency-cycle`, `self-dependency`      | Packages depend on each other or on themselves                                                    |
+| `dependency-shadows-module`                | A package has a module named like one of its dependencies                                         |
+| `two-majors-in-one-importer`               | One package names a dependency at two major versions                                              |
+| `invalid-package-path`                     | A file of a package has a name some host cannot hold, or two names that differ only in case       |
+| `registry-busy`                            | Another publish or yank holds the package's index entry                                           |
+| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's                                                  |
+| `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the
 [CLI reference](../../reference/cli/) lists the commands.

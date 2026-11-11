@@ -283,7 +283,7 @@ fn holding_a_region(budget: &dyn Budget) -> Pending<'_> {
         .push(move || Step::Closure {
             expr: ExprId(3),
             position: None,
-            outer,
+            outer: Box::new(outer),
         })
         .unwrap();
     pending
@@ -601,7 +601,7 @@ fn closure_steps_transfer_existing_effect_owners() {
         .push(move || Step::Closure {
             expr: ExprId(3),
             position: None,
-            outer,
+            outer: Box::new(outer),
         })
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), &[1]);

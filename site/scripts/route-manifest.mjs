@@ -167,6 +167,7 @@ const excludedPrefixes = [
 for (const name of [
   "evals/agents/README.md",
   "evals/backend-artifact-store/README.md",
+  "evals/large-file/README.md",
   "evals/leetcode/AUTHORING.md",
   "evals/leetcode/README.md",
   "evals/leetcode/harness/README.md",
