@@ -30,45 +30,47 @@ pub(super) fn assess(
     let loaded = finish(resolution, &graph, None)?;
     let session = Session::open_project_staged_with_request(request, &project.root, &loaded)?;
     let manifest = crate::authority::manifest_with_request(&session, request)?;
-    let mut facts = vec![Facts::default(); resolution.members.len()];
-    for (active, member) in graph.active.iter().zip(&loaded.members) {
-        request.work(1)?;
-        let mut declared = BTreeSet::new();
-        let mut inferred = BTreeSet::new();
-        let mut native = BTreeSet::new();
-        for declaration in &manifest.package.declarations {
-            if owner_of(&declaration.module) != member.scope.label {
-                continue;
-            }
+    let read = (|| {
+        let mut facts = vec![Facts::default(); resolution.members.len()];
+        for (active, member) in graph.active.iter().zip(&loaded.members) {
             request.work(1)?;
-            if declaration.callable.unknown {
-                manifest.retire_with_request(request)?;
-                return Err(refuse(
-                    "unassessable-authority",
-                    &project.root.display().to_string(),
-                    None,
-                    format_args!(
-                        "the authority of `{}.{}` cannot be read: it reaches code that does not resolve",
-                        declaration.module, declaration.name
-                    ),
-                ));
+            let mut declared = BTreeSet::new();
+            let mut inferred = BTreeSet::new();
+            let mut native = BTreeSet::new();
+            for declaration in &manifest.package.declarations {
+                if owner_of(&declaration.module) != member.scope.label {
+                    continue;
+                }
+                request.work(1)?;
+                if declaration.callable.unknown {
+                    return Err(refuse(
+                        "unassessable-authority",
+                        &project.root.display().to_string(),
+                        None,
+                        format_args!(
+                            "the authority of `{}.{}` cannot be read: it reaches code that does not resolve",
+                            declaration.module, declaration.name
+                        ),
+                    ));
+                }
+                declared.extend(declaration.callable.declared.iter().flatten().cloned());
+                inferred.extend(declaration.callable.inferred.iter().cloned());
+                native.extend(
+                    declaration
+                        .callable
+                        .evidence
+                        .iter()
+                        .map(|fact| fact.class.clone()),
+                );
             }
-            declared.extend(declaration.callable.declared.iter().flatten().cloned());
-            inferred.extend(declaration.callable.inferred.iter().cloned());
-            native.extend(
-                declaration
-                    .callable
-                    .evidence
-                    .iter()
-                    .map(|fact| fact.class.clone()),
-            );
+            facts[active.member] = Facts {
+                declared: declared.into_iter().collect(),
+                inferred: inferred.into_iter().collect(),
+                native: native.into_iter().collect(),
+            };
         }
-        facts[active.member] = Facts {
-            declared: declared.into_iter().collect(),
-            inferred: inferred.into_iter().collect(),
-            native: native.into_iter().collect(),
-        };
-    }
+        Ok(facts)
+    })();
     manifest.retire_with_request(request)?;
-    Ok(facts)
+    read
 }

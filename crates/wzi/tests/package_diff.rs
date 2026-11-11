@@ -427,21 +427,35 @@ fn audit_reports_the_lock_and_refuses_one_that_hides_authority() {
 #[test]
 fn a_dependency_that_does_not_resolve_cannot_be_assessed_but_an_unchecked_root_can() {
     let world = world("unresolved", "");
-    publish(&world, "kit", "1.0.0", &[], "pub fn bad() -> Int {
+    publish(
+        &world,
+        "kit",
+        "1.0.0",
+        &[],
+        "pub fn bad() -> Int {
     missing_function()
 }
-");
+",
+    );
     let refused = wzi(&world.app, &["add", "kit"]);
     assert!(!refused.status.success());
-    assert!(text(&refused).contains("unassessable-authority"), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("unassessable-authority"),
+        "{}",
+        text(&refused)
+    );
     assert!(lock_text(&world).is_none());
 
     publish(&world, "kit", "1.1.0", &[], SAY);
-    std::fs::write(world.app.join("src/main.wzi"), "import kit.api
+    std::fs::write(
+        world.app.join("src/main.wzi"),
+        "import kit.api
 import nothing.else
 
 fn main() {}
-").unwrap();
+",
+    )
+    .unwrap();
     let added = wzi(&world.app, &["add", "kit", "--version", "1.1.0"]);
     assert!(added.status.success(), "{}", text(&added));
 }
