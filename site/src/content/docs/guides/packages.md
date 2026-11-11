@@ -144,6 +144,54 @@ review. `wzi audit` prints the same report for the whole lock and exits 1 while 
 it also lists locked versions that were yanked and refuses a lock whose recorded facts are not what the
 packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
 
+## Sign releases and pin the registry
+
+A signature says who published a release. A registry has a key, each package has a publisher, and the
+registry's signed `owners.toml` says which publisher answers for which versions. Make a seed with any
+random source; the file holds `ed25519-seed:` and the base64 of 32 random bytes, and nothing else:
+
+```sh
+printf 'ed25519-seed:%s\n' "$(head -c 32 /dev/urandom | base64)" > publisher.key
+printf 'ed25519-seed:%s\n' "$(head -c 32 /dev/urandom | base64)" > registry.key
+wzi publish --registry ../registry --key publisher.key --registry-key registry.key
+```
+
+```text
+published mathx 0.1.0 (eac51252...) signed by ed25519:Zm9v... (registry key ed25519:YmFy...)
+```
+
+`--registry-key` is needed only when the registry must list a new owner, the first time a name is published or
+when it changes hands. The consumer pins the registry's public key, which `--registry-key` prints, in its `wzi.toml`, a reviewed
+change to a file in the repository:
+
+```toml
+[registries]
+main = { path = "../registry", key = "ed25519:..." }
+```
+
+With the key pinned, every release that registry serves must be signed by the publisher its owner list names,
+or the install stops (`unsigned-release`, `publisher-not-owner`, `signature-invalid`). The lock records the
+registry key, the publisher key and the signature, and every command re-verifies them offline. A publisher
+change shows as a `provenance` change in the diff, so `provenance = "deny"` turns a namespace transfer into
+an acknowledgment. Three more `[policy]` keys bound the whole graph:
+
+```toml
+[policy]
+require_provenance = "signed"       # every registry package verified under a pinned key
+max_evidence = "component-enforced" # nothing in the lock reaches trusted or opaque native code
+build_from_source = true            # registry packages hold Wizzy source and nothing prebuilt
+```
+
+### What the lock verifies and what it does not
+
+It verifies that the bytes are the ones the lock names (the tree digest), that they were signed by the key the
+registry's signed list names for that version, and that the registry key is the one you pinned. It does not
+verify that the publisher published the right thing: a stolen publisher key signs a malicious release as validly
+as an honest one, and the diff then shows an unchanged publisher, unchanged authority and a new tree. Read the
+`artifacts` line, set `artifacts = "deny"` for packages that matter, and review the diff. A yank stops new
+installs of a version and leaves a locked one building, and `wzi publish` refuses a name that is one edit from,
+or reads like, a name the registry holds. No SLSA, OIDC or transparency-log claim is made.
+
 ## Program identity
 
 `wzi capabilities --json` reports a `dependencies` section that names every package in the
@@ -205,7 +253,10 @@ in the registry. `--undo` allows the version again.
 | `two-majors-in-one-importer`               | One package names a dependency at two major versions                                              |
 | `invalid-package-path`                     | A file of a package has a name some host cannot hold, or two names that differ only in case       |
 | `registry-busy`                            | Another publish or yank holds the package's index entry                                           |
-| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's                                                  |
+| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's or is one edit from it                           |
+| `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists |
+| `owner-not-listed`, `registry-key-mismatch`, `owner-order` | A publish would sign as an unlisted owner, or with another registry key |
+| `provenance-required`, `evidence-exceeds-policy`, `prebuilt-artifact` | The graph breaks `require_provenance`, `max_evidence` or `build_from_source` |
 | `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
 | `policy-denied`                            | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
 | `unassessable-authority`                   | A dependency's public function reaches code that does not resolve, so its authority is unknown    |

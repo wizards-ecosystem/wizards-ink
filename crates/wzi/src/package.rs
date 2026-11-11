@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -364,23 +365,22 @@ fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> 
             let publisher = key.map(signer).transpose()?;
             let operator = registry_key.map(signer).transpose()?;
             let Some(publisher) = &publisher else {
-                return Ok(package::publish(request, Path::new("."), registry)?);
+                return Ok((package::publish(request, Path::new("."), registry)?, None));
             };
             let keys = Keys {
                 publisher,
                 registry: operator.as_ref(),
             };
-            Ok(package::publish_signed(
-                request,
-                Path::new("."),
-                registry,
-                &keys,
-            )?)
+            let published = package::publish_signed(request, Path::new("."), registry, &keys)?;
+            Ok((published, operator.map(|operator| operator.public())))
         },
-        |published| {
-            let signed = published
+        |(published, registry_key)| {
+            let mut signed = published
                 .publisher
                 .map_or_else(String::new, |key| format!(" signed by {key}"));
+            if let Some(key) = registry_key {
+                let _ = write!(signed, " (registry key {key})");
+            }
             println!(
                 "{} {} {} ({}){signed}",
                 if published.already {

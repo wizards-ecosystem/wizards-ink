@@ -628,7 +628,7 @@ value to that declaration.
 | `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
 | `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)), after showing the six-fact diff and applying the root `[policy]`. |
 | `wzi update [pkg]` | Resolve again and rewrite `wzi.lock`, showing the same diff; with a name, raise that dependency's minimum. `--non-interactive` never prompts. |
-| `wzi publish --registry <dir>` | Publish the package to a directory registry: artifact first, index last. |
+| `wzi publish --registry <dir> [--key <file>] [--registry-key <file>]` | Publish the package to a directory registry: artifact first, index last. `--key` signs the release with the publisher's Ed25519 seed; `--registry-key` signs a new owner list. |
 | `wzi yank <pkg> <version> --registry <dir>` | Stop new resolutions from choosing a version; a locked one still builds. |
 | `wzi audit` | The six facts of every locked package under the root `[policy]`, the yanked versions and the program identity; exits 1 on an unacknowledged `deny`. `--json` serves the same query; `--acknowledge <package@version> <fact> <digest>` records a reviewed change. |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, and how each channel send and spawned capture crosses to another task. |
