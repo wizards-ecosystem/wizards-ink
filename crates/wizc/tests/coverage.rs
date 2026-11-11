@@ -304,6 +304,7 @@ fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
                 profile: ExecutionProfile::default(),
                 world: &SimulationWorld::default(),
                 options: MatrixOptions::default(),
+                allowance: &wizc::authority::Allowance::default(),
                 assess_publication: None,
             }
         )

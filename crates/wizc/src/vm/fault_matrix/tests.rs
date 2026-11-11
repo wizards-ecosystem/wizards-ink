@@ -22,6 +22,7 @@ fn uncovered_fixture_reports() -> Vec<MatrixReport> {
                 profile: ExecutionProfile::default(),
                 world: &world,
                 options: MatrixOptions::default(),
+                allowance: &crate::authority::Allowance::default(),
                 assess_publication: None,
             };
             run(&program, &checked, &units, request)

@@ -3,7 +3,7 @@ import std.fs
 fn tell(found: Result<fs.Dir, fs.Error>) -> String {
     match found {
         Ok(_) => "opened"
-        Err(fs.Error.Denied(denial)) => "denied {denial.required}"
+        Err(fs.Error.Denied(denial)) => "denied {denial.operation}"
         Err(_) => "failed"
     }
 }

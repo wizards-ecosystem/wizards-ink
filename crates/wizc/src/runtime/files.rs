@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
-use super::hex;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
+
+#[cfg(windows)]
+mod owner_only;
 
 pub type Handle = u64;
 
@@ -110,7 +112,7 @@ impl FsRequest {
             },
             Self::ReadFile { dir, path } => format!("fs.read_file:#{dir}:{path:?}"),
             Self::WriteFile { dir, path, bytes } => {
-                format!("fs.write_file:#{dir}:{path:?}:{}", hex(bytes))
+                format!("fs.write_file:#{dir}:{path:?}:{} bytes", bytes.len())
             }
             Self::ListDir { dir, path } => format!("fs.list_dir:#{dir}:{path:?}"),
             Self::Open { dir, path, mode } => {
@@ -118,7 +120,7 @@ impl FsRequest {
             }
             Self::CreatePrivate { dir, path } => format!("fs.create_private:#{dir}:{path:?}"),
             Self::Read { file, max } => format!("fs.read:#{file}:{max}"),
-            Self::Write { file, bytes } => format!("fs.write:#{file}:{}", hex(bytes)),
+            Self::Write { file, bytes } => format!("fs.write:#{file}:{} bytes", bytes.len()),
             Self::Sync { file } => format!("fs.sync:#{file}"),
             Self::Stat { dir, path } => format!("fs.stat:#{dir}:{path:?}"),
             Self::Mkdir { dir, path } => format!("fs.mkdir:#{dir}:{path:?}"),
@@ -202,9 +204,30 @@ fn is_escape(error: &io::Error) -> bool {
 pub fn lexically_beneath(path: &str) -> bool {
     let path = Path::new(path);
     !path.has_root()
-        && path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        && path.components().all(|part| match part {
+            Component::Normal(name) => !cfg!(windows) || !is_device_name(&name.to_string_lossy()),
+            Component::CurDir => true,
+            _ => false,
+        })
+}
+
+/// Windows resolves `CON`, `nul.txt` and the like to a device whatever directory names them.
+fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+        .is_some_and(|digit| {
+            let mut digit = digit.chars();
+            matches!(
+                digit.next(),
+                Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')
+            ) && digit.next().is_none()
+        })
 }
 
 /// The part of `path` below `bound`, both read from `base`, or `None` when `path` leaves it.
@@ -251,6 +274,9 @@ pub struct HostFiles {
     next: Handle,
     dirs: BTreeMap<Handle, Dir>,
     files: BTreeMap<Handle, std::fs::File>,
+    peak_dirs: usize,
+    base: Option<PathBuf>,
+    bound_roots: BTreeMap<String, Dir>,
 }
 
 impl std::fmt::Debug for HostFiles {
@@ -264,12 +290,33 @@ impl std::fmt::Debug for HostFiles {
 }
 
 impl HostFiles {
+    /// Bounds name directories below `base`; unset, the working directory when a bound is first opened.
+    pub fn below(base: PathBuf) -> Self {
+        Self {
+            base: Some(base),
+            ..Self::default()
+        }
+    }
+
     pub fn open_files(&self) -> usize {
         self.files.len()
     }
 
+    pub fn open_directories(&self) -> usize {
+        self.dirs.len()
+    }
+
+    pub fn peak_directories(&self) -> usize {
+        self.peak_dirs
+    }
+
+    pub fn release_directory(&mut self, handle: Handle) {
+        self.dirs.remove(&handle);
+    }
+
     pub fn release_directories(&mut self) {
         self.dirs.clear();
+        self.bound_roots.clear();
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per driver request")]
@@ -283,7 +330,7 @@ impl HostFiles {
                 let dir = match parent {
                     Some(parent) => self.dir(*parent)?.open_dir(path)?,
                     None if bounds.is_empty() => Dir::open_ambient_dir(path, ambient_authority())?,
-                    None => open_bound(path, bounds)?,
+                    None => self.open_bound(path, bounds)?,
                 };
                 Ok(FsReply::Handle(self.adopt_dir(dir)))
             }
@@ -387,6 +434,7 @@ impl HostFiles {
     fn adopt_dir(&mut self, dir: Dir) -> Handle {
         self.next += 1;
         self.dirs.insert(self.next, dir);
+        self.peak_dirs = self.peak_dirs.max(self.dirs.len());
         self.next
     }
 
@@ -411,28 +459,37 @@ fn unknown(handle: Handle) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
 }
 
-fn open_bound(path: &str, bounds: &[String]) -> Result<Dir, FsFailure> {
-    let base = std::env::current_dir()?;
-    let text = base.to_str().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the working directory is not UTF-8",
-        )
-    })?;
-    for bound in bounds {
-        let Some(rest) = bound_remainder(text, bound, path) else {
-            continue;
+impl HostFiles {
+    fn open_bound(&mut self, path: &str, bounds: &[String]) -> Result<Dir, FsFailure> {
+        let base = match &self.base {
+            Some(base) => base.clone(),
+            None => self.base.insert(std::env::current_dir()?).clone(),
         };
-        let root = Dir::open_ambient_dir(base.join(bound), ambient_authority())?;
-        return Ok(if rest.is_empty() {
-            root.try_clone()?
-        } else {
-            root.open_dir(rest)?
-        });
+        let text = base.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the working directory is not UTF-8",
+            )
+        })?;
+        for bound in bounds {
+            let Some(rest) = bound_remainder(text, bound, path) else {
+                continue;
+            };
+            if !self.bound_roots.contains_key(bound) {
+                let root = Dir::open_ambient_dir(base.join(bound), ambient_authority())?;
+                self.bound_roots.insert(bound.clone(), root);
+            }
+            let root = &self.bound_roots[bound];
+            return Ok(if rest.is_empty() {
+                root.try_clone()?
+            } else {
+                root.open_dir(rest)?
+            });
+        }
+        Err(FsFailure::Escape(format!(
+            "{path:?} is outside every granted directory"
+        )))
     }
-    Err(FsFailure::Escape(format!(
-        "{path:?} is outside every granted directory"
-    )))
 }
 
 #[cfg(unix)]
@@ -443,7 +500,12 @@ fn create_private(dir: &Dir, path: &str) -> Result<std::fs::File, FsFailure> {
     Ok(dir.open_with(path, &options)?.into_std())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn create_private(dir: &Dir, path: &str) -> Result<std::fs::File, FsFailure> {
+    Ok(owner_only::create(dir, path)?)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn create_private(_dir: &Dir, _path: &str) -> Result<std::fs::File, FsFailure> {
     Err(FsFailure::Unsupported(
         "owner-only creation is not available on this host",

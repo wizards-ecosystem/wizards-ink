@@ -4,7 +4,7 @@ use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{Ty, with_display_in};
-use crate::check::world::Builtin;
+use crate::check::world::{Builtin, DELEGATED};
 use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
@@ -51,6 +51,14 @@ impl Retirement for SeenNominal<'_> {
         budget.work(1)?;
         Ok(1)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Question {
+    /// Whether a value can hold any number of values.
+    Unbounded,
+    /// Whether a value holds a capability outside `Delegated`.
+    Capability,
 }
 
 enum Nominal {
@@ -182,7 +190,7 @@ impl<'budget> Walk<'budget> {
         let Some(ty) = self.tables.expr_tys.get(&payload) else {
             return Ok(());
         };
-        if !self.unbounded(ty)? {
+        if !self.scan_type(ty, Question::Unbounded)? {
             return Ok(());
         }
         let span = self.expr_span(payload)?;
@@ -216,8 +224,8 @@ impl<'budget> Walk<'budget> {
         Ok(false)
     }
 
-    /// Whether a value of `ty` can hold any number of values: a collection, `Bytes`, or a nominal type with one.
-    fn unbounded(&self, ty: &'budget Ty) -> Result<bool> {
+    /// Whether a value of `ty` is what `question` asks of it, looking through every collection, tuple and nominal field.
+    pub(super) fn scan_type(&self, ty: &'budget Ty, question: Question) -> Result<bool> {
         let mut frames: Vec<ScanFrame<'budget>> = owned_vec(self.budget)?;
         let mut frame_capacity = 0;
         push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
@@ -239,18 +247,28 @@ impl<'budget> Walk<'budget> {
             frame_capacity,
         };
         scan.queue(ty, 0)?;
-        let result = self.scan_for_unbounded(&mut scan);
+        let result = self.scan_for(&mut scan, question);
         let result = retire::finish(self.budget, scan.seen, result);
         let result = retire::finish(self.budget, scan.pending, result);
         retire::finish(self.budget, scan.frames, result)
     }
 
-    fn scan_for_unbounded(&self, scan: &mut TypeScan<'budget>) -> Result<bool> {
+    fn scan_for(&self, scan: &mut TypeScan<'budget>, question: Question) -> Result<bool> {
+        let unbounded = question == Question::Unbounded;
         while let Some((ty, frame)) = pop_scalar(self.budget, &mut scan.pending)? {
             self.budget.work(1)?;
             match ty {
-                Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Bytes => {
+                Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Bytes
+                    if unbounded =>
+                {
                     return Ok(true);
+                }
+                Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+                    scan.queue(inner, frame)?;
+                }
+                Ty::Map(key, value) => {
+                    scan.queue(key, frame)?;
+                    scan.queue(value, frame)?;
                 }
                 Ty::Tuple(parts) => {
                     for part in parts {
@@ -264,13 +282,21 @@ impl<'budget> Walk<'budget> {
                     }
                 }
                 Ty::Struct(id, args) => {
+                    if !unbounded {
+                        if *id == DELEGATED {
+                            continue;
+                        }
+                        if self.holds_authority(*id) {
+                            return Ok(true);
+                        }
+                    }
                     let info = self.world.struct_info(*id);
-                    if info.opaque && info.module != self.module {
+                    if unbounded && info.opaque && info.module != self.module {
                         continue;
                     }
                     match scan.enter((true, id.0), args, frame)? {
-                        Nominal::Unbounded => return Ok(true),
-                        Nominal::AlreadyScanned => {}
+                        Nominal::Unbounded if unbounded => return Ok(true),
+                        Nominal::Unbounded | Nominal::AlreadyScanned => {}
                         Nominal::Entered(inner) => {
                             for (_, field) in &info.fields {
                                 scan.queue(field, inner)?;
@@ -280,12 +306,12 @@ impl<'budget> Walk<'budget> {
                 }
                 Ty::Enum(id, args) => {
                     let info = self.world.enum_info(*id);
-                    if info.opaque && info.module != self.module {
+                    if unbounded && info.opaque && info.module != self.module {
                         continue;
                     }
                     match scan.enter((false, id.0), args, frame)? {
-                        Nominal::Unbounded => return Ok(true),
-                        Nominal::AlreadyScanned => {}
+                        Nominal::Unbounded if unbounded => return Ok(true),
+                        Nominal::Unbounded | Nominal::AlreadyScanned => {}
                         Nominal::Entered(inner) => {
                             for part in info.variants.iter().flat_map(|(_, payload)| payload) {
                                 scan.queue(part, inner)?;

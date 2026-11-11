@@ -260,11 +260,14 @@ capability holds the rights it was narrowed to, and an operation outside them is
 absolute or contains `..` is denied before any host call, a symlink that leaves the
 directory is denied by the host (`HostEnforcement`), and a host that cannot give that
 guarantee answers `Unsupported`. A launch flag `--allow fs.read:./data` bounds what the root
-may narrow to. `fs.File` is an opaque resource opened through a directory and closed
+may narrow to, and refuses a program that also reaches `fs.read` through an ambient form. `fs.File` is an opaque resource opened through a directory and closed
 exactly once on every exit. A capability crosses into another task only inside
 `Delegated<C>`: `delegate(cap)` wraps it and `receive(d)` unwraps it, and
 `revocable(dir)` answers a forwarding view and a `Revoker` resource whose `close` revokes
-every copy of the view. Portable bytecode v1 has a closed scalar
+every copy of the view. Only an `fs.Dir` is revocable today: it is the one capability whose
+primitives check a revoker chain, and the other capabilities hold no per-use state a caretaker
+could withdraw. ADR-0184 names `revocable` for every capability, which is an open
+amendment question. Portable bytecode v1 has a closed scalar
 entry contract and refuses this signature with a dedicated build error
 ([portable bytecode](../design/portable-bytecode.md)); `wzi run` executes such a program,
 and a zero-parameter `main` remains portable.

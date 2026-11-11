@@ -1,11 +1,11 @@
 //! A capability crosses into a spawned task only as `delegate(...)` ([ADR-0184]).
 
 use crate::ast::{ExprId, ExprKind};
-use crate::check::types::Ty;
-use crate::check::world::{CLOCK, CONSOLE, CapOp, DIR, SOURCE, VARS};
+use crate::check::world::{CLOCK, CONSOLE, CapOp, DIR, REVOKER, SOURCE, VARS};
 use crate::check::{CallTarget, NameRes};
 use crate::span::Span;
 
+use super::sends::Question;
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
@@ -67,6 +67,10 @@ impl Walk<'_> {
         })
     }
 
+    pub(super) fn holds_authority(&self, id: crate::check::types::StructId) -> bool {
+        id == self.world.caps || [DIR, VARS, CLOCK, SOURCE, CONSOLE, REVOKER].contains(&id)
+    }
+
     fn is_captured_capability(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
         if !matches!(
@@ -76,11 +80,9 @@ impl Walk<'_> {
             return Ok(false);
         }
         self.budget.lookup(4)?;
-        Ok(match self.tables.expr_tys.get(&expr) {
-            Some(Ty::Struct(id, _)) => {
-                *id == self.world.caps || [DIR, VARS, CLOCK, SOURCE, CONSOLE].contains(id)
-            }
-            _ => false,
-        })
+        match self.tables.expr_tys.get(&expr) {
+            Some(ty) => self.scan_type(ty, Question::Capability),
+            None => Ok(false),
+        }
     }
 }

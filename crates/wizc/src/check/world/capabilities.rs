@@ -69,8 +69,7 @@ impl CapOp {
             | Self::ListDir
             | Self::Stat
             | Self::OpenRead
-            | Self::FileRead
-            | Self::TryLock => &["fs.read"],
+            | Self::FileRead => &["fs.read"],
             Self::OpenDir { write: true } => &["fs.read", "fs.write"],
             Self::WriteText
             | Self::WriteBytes
@@ -83,7 +82,8 @@ impl CapOp {
             | Self::CreateNew
             | Self::CreatePrivate
             | Self::FileWrite
-            | Self::FileSync => &["fs.write"],
+            | Self::FileSync
+            | Self::TryLock => &["fs.write"],
             Self::EnvGet | Self::EnvNames => &["env"],
             Self::TimeNow | Self::TimeSleep => &["time"],
             Self::RandomInt | Self::RandomFloat => &["random"],

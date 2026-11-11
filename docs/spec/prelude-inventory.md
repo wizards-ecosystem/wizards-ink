@@ -616,7 +616,7 @@ regenerated and reviewed.
 | `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `stat` | `fn stat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `sync` | `fn sync(inout File) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
-| `std.fs` | `try_claim_exclusive` | `fn try_claim_exclusive(inout File) -> Result<Bool, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `try_lock_exclusive` | `fn try_lock_exclusive(inout File) -> Result<Bool, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write` | `fn write(inout File, Bytes) -> Result<Int, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write_bytes` | `fn write_bytes(Dir, String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write_bytes` | `fn write_bytes(String, Bytes) -> Result<(), Error>` | primitive | fs.write | state, nonportable |

@@ -1,0 +1,17 @@
+import std.fs
+
+fn tell(found: Result<String, fs.Error>) -> String {
+    match found {
+        Ok(_) => "opened"
+        Err(fs.Error.Denied(denial)) => "denied {denial.enforcer}"
+        Err(_) => "failed"
+    }
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    for name in ["CON", "NUL", "con.txt", "Aux", "com1", "nested/PRN"] {
+        print("{name} {tell(dir.read_text(name))}")
+    }
+    print("plain {tell(dir.read_text("plain.txt"))}")
+}

@@ -321,7 +321,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "read", sequence![meter; strukt(meter, FILE)?, int(meter)?], fs_result(meter, bytes(meter)?)?, C::FileRead)?,
         sig(meter, "write", sequence![meter; strukt(meter, FILE)?, bytes(meter)?], fs_result(meter, int(meter)?)?, C::FileWrite)?,
         sig(meter, "sync", sequence![meter; strukt(meter, FILE)?], fs_result(meter, unit(meter)?)?, C::FileSync)?,
-        sig(meter, "try_claim_exclusive", sequence![meter; strukt(meter, FILE)?], fs_result(meter, boolean(meter)?)?, C::TryLock)?,
+        sig(meter, "try_lock_exclusive", sequence![meter; strukt(meter, FILE)?], fs_result(meter, boolean(meter)?)?, C::TryLock)?,
         sig(meter, "release", sequence![meter; strukt(meter, FILE)?], unit(meter)?, C::FileRelease)?,
         sig(meter, "vars", sequence![meter; caps(meter)?], strukt(meter, VARS)?, C::EnvVars)?,
         sig(meter, "only", sequence![meter; strukt(meter, VARS)?, list_of(meter, str_ty(meter)?)?], strukt(meter, VARS)?, C::EnvOnly)?,

@@ -1,0 +1,8 @@
+import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    let file = fs.open_read(dir, "in.txt").unwrap()
+    fs.release(file)
+    print("released")
+}

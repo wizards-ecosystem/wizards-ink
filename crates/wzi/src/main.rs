@@ -41,7 +41,7 @@ use fix::fix;
 use fmt::fmt;
 use merge::merge;
 use repl::repl;
-use run::{RunSettings, allow_flags, allowance_error, build, run};
+use run::{RunSettings, allowance_error, build, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 

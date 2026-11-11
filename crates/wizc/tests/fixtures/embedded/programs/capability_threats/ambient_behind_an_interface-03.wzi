@@ -1,0 +1,23 @@
+import std.fs
+
+interface Probe {
+    fn probe(value: Self) -> Bool uses fs.read
+}
+
+struct Root {
+    path: String
+}
+
+conform Root to Probe {
+    fn probe(value: Root) -> Bool uses fs.read {
+        fs.exists(value.path)
+    }
+}
+
+fn ask<T: Probe>(value: T) -> Bool uses fs.read {
+    value.probe()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print("{ask(Root(path: "/"))}")
+}

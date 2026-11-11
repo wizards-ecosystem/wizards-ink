@@ -1,6 +1,7 @@
 //! The root capability: one unforgeable value, handed to `main` by an authorized launch.
 
 use wizc::authority::{Allowance, Launch};
+use wizc::check::types::Ty;
 use wizc::check::{Checked, MainAbi};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -88,7 +89,7 @@ fn granted(source: &str, allow: &[&str], deny_all: bool) -> Result<Vec<String>, 
         Allowance::parse(checked.world(), &flags, deny_all).expect("the flags are effect names");
     match Launch::authorize(&checked, &allowance) {
         Ok(launch) => Ok(launch.root().effects().to_vec()),
-        Err(wizc::authority::LaunchRefusal { withheld: missing }) => Err(missing),
+        Err(wizc::authority::LaunchRefusal { withheld }) => Err(withheld.effects),
     }
 }
 
@@ -417,9 +418,22 @@ fn a_test_block_receives_the_root_its_own_body_needs() {
     );
 }
 
+fn carries(ty: &Ty, capability: &dyn Fn(&Ty) -> bool) -> bool {
+    match ty {
+        Ty::Tuple(parts) => parts.iter().any(|part| carries(part, capability)),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+            carries(inner, capability)
+        }
+        Ty::Map(key, value) => carries(key, capability) || carries(value, capability),
+        Ty::Struct(_, args) | Ty::Enum(_, args) => {
+            capability(ty) || args.iter().any(|arg| carries(arg, capability))
+        }
+        other => capability(other),
+    }
+}
+
 #[test]
 fn no_path_leads_from_an_absent_capability_to_an_effect() {
-    use wizc::check::types::Ty;
     use wizc::check::world::{
         Builtin, CLOCK, CONSOLE, DELEGATED, DIR, FILE, REVOKER, SOURCE, VARS, builtin_effects,
     };
@@ -431,10 +445,6 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
                 || [DIR, FILE, VARS, CLOCK, SOURCE, CONSOLE, DELEGATED, REVOKER].contains(id)
         }
         _ => false,
-    };
-    let carries = |ty: &Ty| match ty {
-        Ty::Tuple(parts) => parts.iter().any(capability),
-        other => capability(other),
     };
     let ambient = |kind: Builtin| {
         matches!(
@@ -458,7 +468,7 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
         )
     };
     let mut effectful = 0;
-    let mut minting = 0;
+    let mut minting: Vec<&str> = Vec::new();
     for builtin in &world.builtins {
         let first_is_capability = builtin.params.first().is_some_and(capability);
         if !builtin_effects(builtin.kind).is_empty() {
@@ -469,8 +479,8 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
                 builtin.name
             );
         }
-        if carries(&builtin.return_type) {
-            minting += 1;
+        if carries(&builtin.return_type, &capability) {
+            minting.push(builtin.name);
             assert!(
                 first_is_capability || builtin.name == "%test_root",
                 "{} returns a capability without taking one",
@@ -478,5 +488,92 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             );
         }
     }
-    assert!(effectful > 30 && minting > 15, "{effectful} {minting}");
+    minting.sort_unstable();
+    assert!(effectful > 30, "{effectful}");
+    assert_eq!(
+        minting,
+        [
+            "%test_root",
+            "clock",
+            "console",
+            "create_new",
+            "create_private",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "delegate",
+            "only",
+            "open_append",
+            "open_read",
+            "open_write",
+            "read_only",
+            "read_only",
+            "read_write",
+            "read_write",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "receive",
+            "revocable",
+            "source",
+            "vars",
+        ]
+    );
+}
+
+#[test]
+fn the_fault_matrix_runs_a_test_under_the_launch_flags() {
+    const TESTS: &str = include_str!("fixtures/embedded/programs/capability_values/tests-01.wzi");
+    let (modules, checked) = checked(TESTS);
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).unwrap();
+    let world = wizc::vm::fault_matrix::SimulationWorld::from_json(WORLD).unwrap();
+    let baseline_failed = |flags: &[&str]| {
+        let flags: Vec<String> = flags.iter().map(|flag| (*flag).to_string()).collect();
+        let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+        vm::fault_matrix::run(
+            &program,
+            &checked,
+            &units,
+            vm::fault_matrix::MatrixRequest {
+                test: 0,
+                seed: 1,
+                profile: wizc::execution::ExecutionProfile::default(),
+                world: &world,
+                options: vm::fault_matrix::MatrixOptions::default(),
+                allowance: &allowance,
+                assess_publication: None,
+            },
+        )
+        .unwrap()
+        .report
+        .unwrap()
+        .baseline
+        .facts
+        .failure
+        .is_some()
+    };
+    assert!(!baseline_failed(&[]));
+    assert!(!baseline_failed(&["fs.read:/data"]));
+    assert!(baseline_failed(&["fs.read:/elsewhere"]));
+}
+
+#[test]
+fn the_environment_trace_holds_only_the_names_the_capability_may_see() {
+    const NAMES: &str =
+        include_str!("fixtures/embedded/programs/capability_values/env_names-01.wzi");
+    for use_vm in [false, true] {
+        let (_, stdout, failure, trace) = simulated(NAMES, WORLD, use_vm);
+        assert_eq!(failure, "");
+        assert_eq!(stdout, "[\"HOME\"]\n", "vm={use_vm}");
+        let listed: Vec<_> = trace
+            .iter()
+            .filter(|operation| operation.starts_with("env.names"))
+            .collect();
+        assert_eq!(listed, ["env.names=>[\"HOME\"]"], "vm={use_vm}");
+    }
 }

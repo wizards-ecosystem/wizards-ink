@@ -935,8 +935,8 @@ impl RuntimeDriver for ObservedDriver<'_> {
         interval.finish(HostOutcome::Returned);
         result
     }
-    fn env_names(&mut self) -> std::io::Result<Vec<String>> {
-        self.inner.env_names()
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<String>> {
+        self.inner.env_names(allowed)
     }
     fn fs(
         &mut self,
@@ -946,6 +946,12 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn revoked(&mut self, revoker: i64) {
         self.inner.revoked(revoker);
+    }
+    fn release_directory(&mut self, handle: u64) {
+        self.inner.release_directory(handle);
+    }
+    fn delegated(&mut self) {
+        self.inner.delegated();
     }
     fn env_var(&mut self, name: &str) -> Option<String> {
         host!(self, EnvVar, self.inner.env_var(name), |_| {

@@ -154,7 +154,7 @@ pub fn run_tests_observed_launched(
         units,
     };
     let matrix_runs = matrix
-        .map(|scenario| run_matrices(subject, &selected, seed, profile, scenario))
+        .map(|scenario| run_matrices(subject, &selected, (seed, profile, allowance), scenario))
         .transpose()?
         .unwrap_or_default();
     Ok(ObservedTestOutcome {
@@ -187,8 +187,7 @@ fn test_run(
 fn run_matrices(
     subject: MatrixProgram<'_>,
     selected: &[usize],
-    seed: u64,
-    profile: crate::execution::ExecutionProfile,
+    (seed, profile, allowance): (u64, crate::execution::ExecutionProfile, &Allowance),
     (world, options): (&SimulationWorld, MatrixOptions),
 ) -> Result<MatrixRuns, String> {
     let mut runs = MatrixRuns::default();
@@ -204,6 +203,7 @@ fn run_matrices(
                 profile,
                 world,
                 options,
+                allowance,
                 assess_publication: None,
             },
             &mut ledger,

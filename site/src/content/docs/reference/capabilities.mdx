@@ -92,7 +92,9 @@ check decides what the root stands for. The record is
 
 Holding the root is not an enforcement mechanism on its own: the ambient forms
 (`fs.read_text(path)`) still reach the host, so a program that ignores its `caps` parameter
-reaches the same surface as one that uses it. A collaborator handed only a narrowed value,
+reaches the same surface as one that uses it. A scoped grant is the exception: a launch
+with `--allow fs.read:./data` refuses a program that also reads through `fs.read_text(path)`,
+because the bound limits a capability and an ambient form carries none. A collaborator handed only a narrowed value,
 such as an `fs.Dir`, holds exactly that and no root to widen it with.
 
 Those missing pieces are the v0.3 package and authority exit gate. Before making a

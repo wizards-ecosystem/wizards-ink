@@ -206,7 +206,8 @@ let ch: Channel<Int> = channel(capacity)
 context, which is why the annotation above is written. Its payload must satisfy `Transfer`:
 a channel cannot own a function, task, channel, or capability, or a value containing one,
 and a resource it carries moves through it. A capability crosses only inside `Delegated<C>`
-(`spawn work(delegate(dir))`): a bare capability named in a `spawn` is `capability-crossing`.
+(`spawn work(delegate(dir))`): a capability named in a `spawn`, or any value holding one outside
+`Delegated` (an `Option`, a tuple, a collection, a struct field), is `capability-crossing`.
 
 | Operation | Meaning |
 | --- | --- |

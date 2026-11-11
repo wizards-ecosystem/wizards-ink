@@ -139,7 +139,11 @@ A scoped grant is `--allow fs.read:./data` (or `fs.write:`, `fs:`, `env:NAME[,NA
 effect with nothing to narrow (`io`, `time`, `random`, `proc`, `secrets`) takes no target and
 a target on one is refused. The launch stores the bound as text on the root entry and
 touches no host state; `fs.read_only(caps, path)` is `Denied` for a path outside the bound,
-and the first narrowing opens the bound once and the requested path through it. One
+and the first narrowing opens the bound once and the requested path through it. The run keeps
+that handle, so a later narrowing never resolves the bound's name again. A scoped grant
+bounds a capability and nothing else: a program that reaches the same effect through an
+ambient form (`fs.read_text(path)`, `env.var(name)`), in `main`, in a function it calls, in a
+callback, or in a test block, is refused before it runs, naming the ambient use and the flag. One
 attenuation semantics, one scope syntax, one error shape ("the capability you hold does not
 include X; it holds Y"), two entry points. `caps.with` and `caps.fs.read_only` left the
 design ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)).

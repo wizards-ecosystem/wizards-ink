@@ -150,14 +150,6 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
     }
 }
 
-pub(super) fn allow_flags(missing: &[String]) -> String {
-    missing
-        .iter()
-        .map(|effect| format!("--allow {effect}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]).
 fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
     use wizc::authority::{Allowance, LaunchRefusal};
@@ -165,11 +157,7 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
         .map_err(|error| allowance_error(&error))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
         Ok(launch) => Ok(launch),
-        Err(LaunchRefusal { withheld: missing }) => Err(format!(
-            "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
-            missing.join(", "),
-            allow_flags(&missing)
-        )),
+        Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
     }
 }
 

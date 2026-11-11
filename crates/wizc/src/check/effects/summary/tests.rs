@@ -245,7 +245,7 @@ fn owned_summary_collections_have_exact_materialization_boundaries() {
 
 #[test]
 fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
-    exact_boundary(17, 384, |budget| {
+    exact_boundary(21, 448, |budget| {
         let summary = FnEffects::new_in(budget)?;
         assert!(summary.ground.is_empty());
         assert!(summary.origins.is_empty());
@@ -254,12 +254,12 @@ fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
         assert!(summary.facets.is_empty());
         Ok(())
     });
-    exact_boundary(28, 832, |budget| {
+    exact_boundary(32, 896, |budget| {
         let source = full_summary();
         assert_eq!(source.copy_in(budget)?, source);
         Ok(())
     });
-    exact_boundary(29, 832, |budget| {
+    exact_boundary(33, 896, |budget| {
         let source = full_summary();
         let captured = source.captured_in(budget)?;
         assert!(
@@ -270,7 +270,7 @@ fn function_summaries_have_exact_construction_copy_and_merge_boundaries() {
         );
         Ok(())
     });
-    exact_boundary(59, 704, |budget| {
+    exact_boundary(60, 704, |budget| {
         let source = full_summary();
         let mut target = FnEffects::default();
         assert!(target.absorb_in(budget, &source)?);
@@ -300,11 +300,11 @@ fn retirement_walks_match_every_owned_summary_record() {
     ));
 
     let summary = full_summary();
-    let exact = limited(15, 0);
-    assert_eq!(summary.retirement_work_in(&exact), Ok(15));
-    assert_eq!(exact.usage().work, 15);
+    let exact = limited(17, 0);
+    assert_eq!(summary.retirement_work_in(&exact), Ok(17));
+    assert_eq!(exact.usage().work, 17);
     assert!(matches!(
-        summary.retirement_work_in(&limited(14, 0)),
+        summary.retirement_work_in(&limited(16, 0)),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 }
@@ -354,10 +354,10 @@ fn every_facet_owner_is_admitted_before_construction_or_mutation() {
 
 #[test]
 fn every_function_summary_owner_is_admitted_before_aggregation() {
-    assert_owner_boundaries(&[2, 2, 2, 2, 1, 1], |budget| {
+    assert_owner_boundaries(&[2, 2, 2, 2, 2, 1, 1], |budget| {
         FnEffects::new_in(budget).map(drop)
     });
-    let copied = [2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1];
+    let copied = [2, 1, 2, 2, 1, 2, 1, 2, 1, 1, 1, 1];
     assert_owner_boundaries(&copied, |budget| full_summary().copy_in(budget).map(drop));
     assert_owner_boundaries(&copied, |budget| {
         full_summary().captured_in(budget).map(drop)

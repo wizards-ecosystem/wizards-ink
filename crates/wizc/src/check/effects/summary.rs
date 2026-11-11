@@ -63,6 +63,8 @@ pub struct CaptureOrigin {
 pub struct FnEffects {
     /// The authority projection retained for source clauses.
     pub ground: EffectSet,
+    /// The subset of `ground` reached through an ambient primitive, however its closure was held or passed.
+    pub ambient: EffectSet,
     pub origins: OrderedSet<CaptureOrigin>,
     pub params: OrderedSet<u32>,
     pub cleanup_params: OrderedSet<u32>,
@@ -81,6 +83,10 @@ impl FnEffects {
         for effect in self.ground.iter() {
             budget.work(1)?;
             rebound.ground.insert_in(budget, rebind.effect(effect)?)?;
+        }
+        for effect in self.ambient.iter() {
+            budget.work(1)?;
+            rebound.ambient.insert_in(budget, rebind.effect(effect)?)?;
         }
         for origin in &self.origins {
             budget.work(1)?;
@@ -152,6 +158,7 @@ impl FnEffects {
 
     pub(super) fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         let ground = EffectSet::new_with(meter)?;
+        let ambient = EffectSet::new_with(meter)?;
         let origins = OrderedSet::new_with(meter)?;
         let params = OrderedSet::new_with(meter)?;
         let cleanup_params = OrderedSet::new_with(meter)?;
@@ -161,6 +168,7 @@ impl FnEffects {
         meter.prepay_retirement(1)?;
         Ok(Self {
             ground,
+            ambient,
             origins,
             params,
             cleanup_params,
@@ -182,6 +190,7 @@ impl FnEffects {
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
         let mut changed = self.ground.extend_with(meter, &other.ground)?;
+        changed |= self.ambient.extend_with(meter, &other.ambient)?;
         changed |= self
             .origins
             .extend_with(meter, &other.origins, origin_compare)?;
@@ -211,6 +220,7 @@ impl FnEffects {
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
         let equal = self.ground.equal_with(meter, &other.ground)?
+            && self.ambient.equal_with(meter, &other.ambient)?
             && self
                 .origins
                 .equal_with(meter, &other.origins, origin_compare)?
@@ -237,6 +247,7 @@ impl FnEffects {
     ) -> Result<usize, M::Error> {
         meter.work(1)?;
         let mut work = meter.add(1, self.ground.retirement_work_with(meter)?)?;
+        work = meter.add(work, self.ambient.retirement_work_with(meter)?)?;
         work = meter.add(work, self.origins.retirement_work_with(meter)?)?;
         work = meter.add(work, self.params.retirement_work_with(meter)?)?;
         work = meter.add(work, self.cleanup_params.retirement_work_with(meter)?)?;
@@ -247,6 +258,7 @@ impl FnEffects {
 
     fn copy_with_origins<M: Producer>(&self, meter: &M, captured: bool) -> Result<Self, M::Error> {
         let ground = self.ground.copy_with(meter)?;
+        let ambient = self.ambient.copy_with(meter)?;
         let origins = if captured {
             let mut origins = OrderedSet::new_with(meter)?;
             for index in 0..self.origins.len() {
@@ -272,6 +284,7 @@ impl FnEffects {
         meter.prepay_retirement(1)?;
         Ok(Self {
             ground,
+            ambient,
             origins,
             params,
             cleanup_params,

@@ -1,5 +1,9 @@
 import std.fs
 
-fn hold(values: HELD) {}
+struct Holder {
+    dir: fs.Dir
+}
 
-fn main(caps: Caps) {}
+fn hold(_held: HELD) {}
+
+fn main() {}

@@ -1,0 +1,12 @@
+fn count(held: (Int, String)) -> Int {
+    let (number, _) = held
+    number
+}
+
+fn main() uses io {
+    let held = (1, "plain")
+    scope {
+        let task = spawn count(held)
+        print("{task.join()}")
+    }
+}

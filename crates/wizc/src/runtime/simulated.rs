@@ -27,6 +27,7 @@ pub(super) struct Handles {
     next: Handle,
     open: BTreeMap<Handle, Open>,
     nodes: BTreeMap<String, u64>,
+    peak_directories: usize,
 }
 
 impl Handles {
@@ -35,6 +36,23 @@ impl Handles {
             .values()
             .filter(|open| matches!(open, Open::File { .. }))
             .count()
+    }
+
+    pub(super) fn open_directories(&self) -> usize {
+        self.open
+            .values()
+            .filter(|open| matches!(open, Open::Dir(_)))
+            .count()
+    }
+
+    pub(super) fn peak_directories(&self) -> usize {
+        self.peak_directories
+    }
+
+    pub(super) fn release_directory(&mut self, handle: Handle) {
+        if matches!(self.open.get(&handle), Some(Open::Dir(_))) {
+            self.open.remove(&handle);
+        }
     }
 
     pub(super) fn release_directories(&mut self) {
@@ -311,6 +329,10 @@ impl SimulationDriver {
     fn adopt(&mut self, open: Open) -> Handle {
         self.handles.next += 1;
         self.handles.open.insert(self.handles.next, open);
+        self.handles.peak_directories = self
+            .handles
+            .peak_directories
+            .max(self.handles.open_directories());
         self.handles.next
     }
 

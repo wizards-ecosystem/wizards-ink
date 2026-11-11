@@ -320,7 +320,7 @@ impl<'program> Vm<'program> {
             separation_origin: None,
             instrumented: observing,
             matrix_control: None,
-            revocations: crate::interp::builtins::Revocations::default(),
+            capability_state: crate::interp::builtins::CapabilityState::default(),
             root: None,
             consts: vec![None; checked.world.consts.len()],
             literals: vec![None; program.strings.len()],

@@ -237,7 +237,10 @@ impl Machine<'_, '_> {
                 }
             }
             ast::StmtKind::Expr(expr) => {
-                self.conts.push(Cont::Discard(statement.span));
+                self.conts.push(Cont::Discard {
+                    span: statement.span,
+                    expr,
+                });
                 Action::Eval(expr)
             }
             ast::StmtKind::Loop(loop_) => match loop_ {

@@ -43,7 +43,7 @@ pub struct Interp<'checked> {
     stack: Vec<StackEntry>,
     depth: CallDepth,
     driver: &'checked mut dyn crate::runtime::RuntimeDriver,
-    revocations: crate::interp::builtins::Revocations,
+    capability_state: crate::interp::builtins::CapabilityState,
     root: Option<Value>,
     _separation_pause: crate::interp::heap::SeparationPause,
 }
@@ -65,7 +65,7 @@ impl<'checked> Interp<'checked> {
             stack: Vec::new(),
             depth: CallDepth::new(profile),
             driver,
-            revocations: crate::interp::builtins::Revocations::default(),
+            capability_state: crate::interp::builtins::CapabilityState::default(),
             root: None,
             _separation_pause: crate::interp::heap::SeparationPause::new(),
         })
@@ -1094,8 +1094,8 @@ impl crate::interp::builtins::Host for Interp<'_> {
         self.driver
     }
 
-    fn revocations(&mut self) -> &mut crate::interp::builtins::Revocations {
-        &mut self.revocations
+    fn capability_state(&mut self) -> &mut crate::interp::builtins::CapabilityState {
+        &mut self.capability_state
     }
 
     fn root(&self) -> Value {

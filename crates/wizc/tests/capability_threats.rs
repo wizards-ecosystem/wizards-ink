@@ -1,4 +1,4 @@
-use wizc::authority::{Allowance, Launch, LaunchRefusal};
+use wizc::authority::{Allowance, Launch, LaunchRefusal, Withheld};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 
@@ -55,7 +55,10 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         assert_eq!(
             Launch::authorize(&checked, &denied),
             Err(LaunchRefusal {
-                withheld: vec!["io".to_string()]
+                withheld: Withheld {
+                    effects: vec!["io".to_string()],
+                    ambient: Vec::new(),
+                }
             })
         );
         for flags in [
@@ -159,7 +162,10 @@ fn cleanup_runs_once_on_success_and_panic() {
         assert_eq!(
             Launch::authorize(&checked, &denied),
             Err(LaunchRefusal {
-                withheld: vec!["io".to_string()]
+                withheld: Withheld {
+                    effects: vec!["io".to_string()],
+                    ambient: Vec::new(),
+                }
             })
         );
         let allowance = Allowance::parse(checked.world(), &["io".to_string()], false).unwrap();
@@ -204,6 +210,7 @@ struct Simulated {
     stdout: String,
     failure: String,
     trace: Vec<String>,
+    delegations: u64,
 }
 
 fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
@@ -231,6 +238,7 @@ fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Sim
             .iter()
             .map(|event| event.operation.to_string())
             .collect(),
+        delegations: driver.delegations(),
     }
 }
 
@@ -279,6 +287,40 @@ fn a_path_leaving_the_root_is_denied_before_any_forbidden_read() {
 }
 
 #[test]
+fn delegating_a_capability_is_one_audit_event_and_no_trace_event() {
+    const WORLD: &str = r#"{"directories":["/data"],"files":{"/data/a":"x"},"roots":["/"]}"#;
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-02.wzi"
+    );
+    let run = simulate(SOURCE, WORLD, None, true);
+    assert_eq!(run.failure, "");
+    assert_eq!(run.stdout, "1\n");
+    assert_eq!(run.delegations, 1);
+    assert!(
+        !run.trace
+            .iter()
+            .any(|operation| operation.contains("delegate")),
+        "{:?}",
+        run.trace
+    );
+}
+
+#[test]
+fn a_denial_reads_as_the_right_it_lacked_and_the_right_it_holds() {
+    const WORLD: &str = r#"{"directories":["/data"],"files":{"/data/a":"x"},"roots":["/data"]}"#;
+    const SOURCE: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/denial_message-01.wzi");
+    let run = both(SOURCE, WORLD);
+    assert_eq!(run.failure, "");
+    assert_eq!(
+        run.stdout,
+        "opened\nthe capability you hold does not include fs.write; it holds fs.read\n\
+         the capability you hold does not include fs.read; it holds fs.read beneath its directory\n\
+         fs.read_text \"../a\"\n"
+    );
+}
+
+#[test]
 fn a_scoped_grant_bounds_what_the_root_can_narrow() {
     const SCOPED: &str =
         include_str!("fixtures/embedded/programs/capability_threats/scoped-01.wzi");
@@ -291,7 +333,7 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
         assert_eq!(run.failure, "");
         assert_eq!(
             run.stdout,
-            "opened\ndenied \"/sandbox\"\ndenied \"/sandbox/data/../secret\"\ndenied \"/elsewhere\"\n"
+            "opened\ndenied fs.read_only \"/sandbox\"\ndenied fs.read_only \"/sandbox/data/../secret\"\ndenied fs.read_only \"/elsewhere\"\n"
         );
     }
 }
@@ -401,17 +443,43 @@ fn a_capability_crosses_into_a_task_only_inside_delegated() {
         "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-02.wzi"
     );
     assert_eq!(codes_of(wrapped), Vec::<String>::new());
-    for held in ["Channel<fs.Dir>", "Channel<Caps>"] {
+    for hidden in [
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-06.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-07.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-08.wzi"
+        ),
+    ] {
+        assert_eq!(codes_of(hidden), ["capability-crossing"], "{hidden}");
+    }
+    let plain = include_str!(
+        "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-09.wzi"
+    );
+    assert_eq!(codes_of(plain), Vec::<String>::new());
+    for held in [
+        "Channel<fs.Dir>",
+        "Channel<Caps>",
+        "Channel<Option<fs.Dir>>",
+        "Channel<(Caps, Int)>",
+        "Channel<Holder>",
+    ] {
         let source = include_str!(
             "fixtures/embedded/programs/capability_threats/a_capability_crosses_into_a_task_only_inside_delegated-04.wzi"
         )
         .replace("HELD", held);
-        assert!(!codes_of(&source).is_empty(), "{held}");
+        assert_eq!(codes_of(&source), ["missing-bound"], "{held}");
     }
 }
 
 #[test]
-fn decoding_never_yields_a_capability_a_handle_or_a_secret() {
+fn decoding_never_yields_a_capability_or_a_handle() {
     for target in [
         "Caps",
         "fs.Dir",
@@ -425,15 +493,70 @@ fn decoding_never_yields_a_capability_a_handle_or_a_secret() {
         "Holder",
     ] {
         let source = include_str!(
-            "fixtures/embedded/programs/capability_threats/decoding_never_yields_a_capability_a_handle_or_a_secret-01.wzi"
+            "fixtures/embedded/programs/capability_threats/decoding_never_yields_a_capability_or_a_handle-01.wzi"
         )
         .replace("TARGET", target);
-        let codes = codes_of(&source);
-        assert!(
-            codes
-                .iter()
-                .any(|code| code == "missing-bound" || code == "no-json"),
-            "{target}: {codes:?}"
+        assert_eq!(codes_of(&source), ["missing-bound"], "{target}");
+    }
+}
+
+#[test]
+fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
+    let flags = ["fs.read:./data".to_string(), "io".to_string()];
+    for ambient in [
+        include_str!("fixtures/embedded/programs/capability_threats/ambient_in_a_closure-01.wzi"),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/ambient_through_a_callback-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/ambient_behind_an_interface-03.wzi"
+        ),
+    ] {
+        let (_, checked) = clean(ambient);
+        let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+        let refused = Launch::authorize(&checked, &allowance).unwrap_err();
+        assert!(refused.withheld.effects.is_empty(), "{ambient}");
+        assert_eq!(
+            refused.withheld.ambient,
+            [wizc::authority::AmbientUse {
+                effect: "fs.read".to_string(),
+                grant: "fs.read:./data".to_string()
+            }],
+            "{ambient}"
         );
     }
+    let (_, checked) = clean(include_str!(
+        "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
+    ));
+    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+    assert!(Launch::authorize(&checked, &allowance).is_ok());
+}
+
+#[test]
+fn the_trace_records_how_much_was_written_and_never_what() {
+    const WORLD: &str = r#"{"directories":["/data"],"roots":["/data"]}"#;
+    const SOURCE: &str =
+        include_str!("fixtures/embedded/programs/capability_threats/trace_write-01.wzi");
+    let run = both(SOURCE, WORLD);
+    assert_eq!(run.failure, "");
+    assert_eq!(run.stdout, "done\n");
+    let writes: Vec<_> = run
+        .trace
+        .iter()
+        .filter(|operation| operation.starts_with("fs.write"))
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            "fs.write_file:#1:\"a\":6 bytes=>Ok",
+            "fs.write:#2:6 bytes=>Ok(6)"
+        ]
+    );
+    assert!(
+        !run.trace
+            .iter()
+            .any(|operation| operation.contains("S3CRET") || operation.contains("533343524554")),
+        "{:?}",
+        run.trace
+    );
 }

@@ -1,10 +1,12 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use crate::check::types::{ModuleId, StructId};
 use crate::check::world::{
     CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
 };
-use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
 use crate::span::Span;
 
@@ -14,12 +16,14 @@ const READ: i64 = 1;
 const WRITE: i64 = 2;
 
 #[derive(Default, Debug)]
-pub struct Revocations {
+pub struct CapabilityState {
     next: i64,
     revoked: BTreeSet<i64>,
+    closed_files: BTreeSet<u64>,
+    released: Rc<RefCell<Vec<u64>>>,
 }
 
-impl Revocations {
+impl CapabilityState {
     fn issue(&mut self) -> i64 {
         self.next += 1;
         self.next
@@ -43,6 +47,23 @@ enum Enforcer {
     Unsupported,
 }
 
+#[derive(Clone, Copy)]
+struct Held {
+    needs: i64,
+    rights: i64,
+}
+
+impl Held {
+    fn outside(self, operation: &str, path: &str, enforcer: Enforcer) -> Denial {
+        Denial {
+            operation: format!("{operation} {path:?}"),
+            required: rights_text(self.needs),
+            granted: format!("{} beneath its directory", rights_text(self.rights)),
+            enforcer,
+        }
+    }
+}
+
 struct Denial {
     operation: String,
     required: String,
@@ -55,6 +76,13 @@ fn field(value: &Value, index: usize) -> &Value {
         unreachable!("a checked capability argument")
     };
     &fields[index]
+}
+
+fn lease(value: &Value) -> u64 {
+    let Value::Lease(lease) = value else {
+        unreachable!("a directory field that holds a Lease")
+    };
+    lease.handle()
 }
 
 fn int(value: &Value) -> i64 {
@@ -106,6 +134,10 @@ impl dyn Host + '_ {
     ) -> RawOutcome {
         use CapOp as C;
         let plain = |value: Value| Ok((value, None));
+        let released = std::mem::take(&mut *self.capability_state().released.borrow_mut());
+        for handle in released {
+            self.driver().release_directory(handle);
+        }
         match op {
             C::OpenDir { write } => plain(self.open_dir(write, args)),
             C::ReadText
@@ -132,10 +164,10 @@ impl dyn Host + '_ {
                 Ok((reply, Some(args.swap_remove(0))))
             }
             C::FileRelease => {
-                let handle = int(field(&args[0], 0));
-                let _ = self.driver().fs(FsRequest::Close {
-                    handle: handle as u64,
-                });
+                let handle = int(field(&args[0], 0)) as u64;
+                if self.capability_state().closed_files.insert(handle) {
+                    let _ = self.driver().fs(FsRequest::Close { handle });
+                }
                 plain(Value::unit())
             }
             C::EnvVars => plain(Self::env_vars(args)),
@@ -150,11 +182,15 @@ impl dyn Host + '_ {
                 plain(self.option_value(value.map(Value::str)))
             }
             C::EnvNames => {
-                let names = self.driver().env_names().map_err(|error| {
-                    self.panic_at(module, span, format!("environment listing failed: {error}"))
-                })?;
-                let shown = names.into_iter().filter(|name| visible(&args[0], name));
-                plain(Value::List(WzList::new(shown.map(Value::str).collect())))
+                let names = self
+                    .driver()
+                    .env_names(&|name| visible(&args[0], name))
+                    .map_err(|error| {
+                        self.panic_at(module, span, format!("environment listing failed: {error}"))
+                    })?;
+                plain(Value::List(WzList::new(
+                    names.into_iter().map(Value::str).collect(),
+                )))
             }
             C::TimeClock => plain(structure(CLOCK, Vec::new())),
             C::TimeNow => plain(Value::Int(self.driver().now_ms())),
@@ -189,10 +225,13 @@ impl dyn Host + '_ {
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
             },
-            C::Delegate => plain(structure(DELEGATED, vec![args.swap_remove(0)])),
+            C::Delegate => {
+                self.driver().delegated();
+                plain(structure(DELEGATED, vec![args.swap_remove(0)]))
+            }
             C::Receive => plain(field(&args[0], 0).clone()),
             C::Revocable => {
-                let id = self.revocations().issue();
+                let id = self.capability_state().issue();
                 let Value::Struct { id: kind, fields } = &args[0] else {
                     unreachable!("a checked directory argument")
                 };
@@ -212,7 +251,7 @@ impl dyn Host + '_ {
             C::TestRoot => plain(self.root()),
             C::Revoke => {
                 let id = int(field(&args[0], 0));
-                if self.revocations().revoke(id) {
+                if self.capability_state().revoke(id) {
                     self.driver().revoked(id);
                 }
                 plain(Value::unit())
@@ -251,7 +290,7 @@ impl dyn Host + '_ {
     fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
         let rights = int(field(held, 1));
         let chain = items(field(held, 2));
-        let (required, granted) = if self.revocations().revoked(chain) {
+        let (required, granted) = if self.capability_state().revoked(chain) {
             (rights_text(needs), "nothing: it was revoked".to_string())
         } else if rights & needs == needs {
             return Ok(());
@@ -266,36 +305,29 @@ impl dyn Host + '_ {
         }))
     }
 
-    fn beneath(&self, operation: &str, path: &str) -> Result<(), Value> {
+    fn beneath(&self, operation: &str, path: &str, held: Held) -> Result<(), Value> {
         if files::lexically_beneath(path) {
             return Ok(());
         }
-        Err(self.denied(Denial {
-            operation: operation.to_string(),
-            required: format!("{path:?}"),
-            granted: "the directory and what lies beneath it".to_string(),
-            enforcer: Enforcer::HostEnforcement,
-        }))
+        Err(self.denied(held.outside(operation, path, Enforcer::HostEnforcement)))
     }
 
-    fn failed(&self, operation: &str, path: &str, failure: FsFailure) -> Value {
+    fn failed(&self, operation: &str, path: &str, held: Held, failure: FsFailure) -> Value {
         match failure {
             FsFailure::Io(error) => self.err_value(self.fs_error(&error, path)),
-            FsFailure::Escape(_) => self.denied(Denial {
-                operation: operation.to_string(),
-                required: format!("{path:?}"),
-                granted: "the directory and what lies beneath it".to_string(),
-                enforcer: Enforcer::HostEnforcement,
-            }),
+            FsFailure::Escape(_) => {
+                self.denied(held.outside(operation, path, Enforcer::HostEnforcement))
+            }
             FsFailure::Unsupported(what) => self.denied(Denial {
-                operation: operation.to_string(),
-                required: what.to_string(),
-                granted: "a host that cannot give it".to_string(),
+                operation: format!("{operation} {path:?}"),
+                required: rights_text(held.needs),
+                granted: format!("nothing on this host: {what}"),
                 enforcer: Enforcer::Unsupported,
             }),
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one branch per narrowing source")]
     fn open_dir(&mut self, write: bool, args: &BuiltinArgs) -> Value {
         let operation = if write {
             "fs.read_write"
@@ -312,12 +344,16 @@ impl dyn Host + '_ {
             if let Err(denial) = self.admit(operation, held, wanted) {
                 return denial;
             }
-            if let Err(denial) = self.beneath(operation, &path) {
+            let held_rights = Held {
+                needs: wanted,
+                rights: int(field(held, 1)),
+            };
+            if let Err(denial) = self.beneath(operation, &path, held_rights) {
                 return denial;
             }
             let rights = wanted | (int(field(held, 1)) & READ);
             (
-                Some(int(field(held, 0)) as u64),
+                Some(lease(field(held, 0))),
                 Vec::new(),
                 rights,
                 field(held, 2).clone(),
@@ -381,12 +417,27 @@ impl dyn Host + '_ {
             bounds,
         };
         match self.driver().fs(request) {
-            Ok(FsReply::Handle(handle)) => self.ok_value(structure(
-                DIR,
-                vec![Value::Int(handle as i64), Value::Int(rights), chain],
-            )),
+            Ok(FsReply::Handle(handle)) => {
+                let released = Rc::clone(&self.capability_state().released);
+                self.ok_value(structure(
+                    DIR,
+                    vec![
+                        Value::Lease(Rc::new(Lease::new(handle, released))),
+                        Value::Int(rights),
+                        chain,
+                    ],
+                ))
+            }
             Ok(_) => unreachable!("opening a directory answers a handle"),
-            Err(failure) => self.failed(operation, &path, failure),
+            Err(failure) => self.failed(
+                operation,
+                &path,
+                Held {
+                    needs: wanted,
+                    rights,
+                },
+                failure,
+            ),
         }
     }
 
@@ -416,17 +467,21 @@ impl dyn Host + '_ {
         if let Err(denial) = self.admit(operation, held, needs) {
             return denial;
         }
+        let held_rights = Held {
+            needs,
+            rights: int(field(held, 1)),
+        };
         let path = args.text(1).to_string();
         let mut paths = vec![path.as_str()];
         if matches!(op, C::RenameReplace) {
             paths.push(args.text(2));
         }
         for path in paths {
-            if let Err(denial) = self.beneath(operation, path) {
+            if let Err(denial) = self.beneath(operation, path, held_rights) {
                 return denial;
             }
         }
-        let dir = int(field(held, 0)) as u64;
+        let dir = lease(field(held, 0));
         let request = match op {
             C::ReadText | C::ReadBytes => FsRequest::ReadFile {
                 dir,
@@ -481,7 +536,7 @@ impl dyn Host + '_ {
             {
                 return self.ok_value(Value::Bool(false));
             }
-            Err(failure) => return self.failed(operation, &path, failure),
+            Err(failure) => return self.failed(operation, &path, held_rights, failure),
         };
         match (op, reply) {
             (C::ReadText, FsReply::Bytes(bytes)) => match String::from_utf8(bytes) {
@@ -539,7 +594,7 @@ impl dyn Host + '_ {
             C::FileRead => ("fs.read", READ),
             C::FileWrite => ("fs.write", WRITE),
             C::FileSync => ("fs.sync", WRITE),
-            _ => ("fs.try_claim_exclusive", 0),
+            _ => ("fs.try_lock_exclusive", WRITE),
         };
         let held = &args[0];
         if let Err(denial) = self.admit(operation, held, needs) {
@@ -563,7 +618,15 @@ impl dyn Host + '_ {
             Ok(FsReply::Count(count)) => self.ok_value(Value::Int(count as i64)),
             Ok(FsReply::Flag(flag)) => self.ok_value(Value::Bool(flag)),
             Ok(_) => self.ok_value(Value::unit()),
-            Err(failure) => self.failed(operation, "", failure),
+            Err(failure) => self.failed(
+                operation,
+                "",
+                Held {
+                    needs,
+                    rights: int(field(held, 1)),
+                },
+                failure,
+            ),
         }
     }
 

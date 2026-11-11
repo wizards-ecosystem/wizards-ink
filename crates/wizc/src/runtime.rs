@@ -202,7 +202,8 @@ pub trait RuntimeDriver {
     fn read_line(&mut self) -> io::Result<Option<String>>;
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
-    fn env_names(&mut self) -> io::Result<Vec<String>> {
+    /// The names `allowed` admits; the trace holds only those.
+    fn env_names(&mut self, _allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "this driver has no environment",
@@ -212,6 +213,10 @@ pub trait RuntimeDriver {
         Err(FsFailure::Unsupported("this driver has no filesystem"))
     }
     fn revoked(&mut self, _revoker: i64) {}
+    /// A capability was wrapped to cross a task boundary: an event for an observer, not an effect, so no trace event.
+    fn delegated(&mut self) {}
+    /// The last reference to a directory handle dropped; no request, no trace event.
+    fn release_directory(&mut self, _handle: u64) {}
     fn fs_read_text(&mut self, path: &str) -> io::Result<String>;
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()>;
     fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>>;
@@ -268,6 +273,14 @@ impl<'stdout> ProductionDriver<'stdout> {
         self.files.open_files()
     }
 
+    pub fn open_directories(&self) -> usize {
+        self.files.open_directories()
+    }
+
+    pub fn peak_directories(&self) -> usize {
+        self.files.peak_directories()
+    }
+
     fn event(&mut self, operation: impl Into<EffectOperation>) {
         self.trace.push(EffectEvent {
             index: self.trace.len() as u64,
@@ -320,10 +333,13 @@ impl RuntimeDriver for ProductionDriver<'_> {
         value
     }
 
-    fn env_names(&mut self) -> io::Result<Vec<String>> {
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         for (name, _) in std::env::vars_os() {
-            names.push(directory_entry_name(name)?);
+            let name = directory_entry_name(name)?;
+            if allowed(&name) {
+                names.push(name);
+            }
         }
         names.sort();
         self.event(format!("env.names=>{names:?}"));
@@ -332,6 +348,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn revoked(&mut self, revoker: i64) {
         self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn release_directory(&mut self, handle: u64) {
+        self.files.release_directory(handle);
     }
 
     fn fs(&mut self, request: FsRequest) -> FsOutcome {
@@ -462,6 +482,7 @@ pub struct SimulationDriver {
     schedule_rng: u64,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
+    delegations: u64,
     decisions: Vec<usize>,
     replay_at: usize,
     expected_effects: Option<Vec<EffectEvent>>,
@@ -506,6 +527,7 @@ impl SimulationDriver {
             schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
             trace: Vec::new(),
             exits: Vec::new(),
+            delegations: 0,
             decisions: Vec::new(),
             replay_at: 0,
             expected_effects: None,
@@ -578,6 +600,18 @@ impl SimulationDriver {
 
     pub fn open_files(&self) -> usize {
         self.handles.open_files()
+    }
+
+    pub fn open_directories(&self) -> usize {
+        self.handles.open_directories()
+    }
+
+    pub fn delegations(&self) -> u64 {
+        self.delegations
+    }
+
+    pub fn peak_directories(&self) -> usize {
+        self.handles.peak_directories()
     }
 
     pub fn applied_faults(&self) -> usize {
@@ -901,10 +935,23 @@ impl RuntimeDriver for SimulationDriver {
         value
     }
 
-    fn env_names(&mut self) -> io::Result<Vec<String>> {
-        let names: Vec<String> = self.env.keys().cloned().collect();
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
+        let names: Vec<String> = self
+            .env
+            .keys()
+            .filter(|name| allowed(name))
+            .cloned()
+            .collect();
         self.event(format!("env.names=>{names:?}"));
         Ok(names)
+    }
+
+    fn release_directory(&mut self, handle: u64) {
+        self.handles.release_directory(handle);
+    }
+
+    fn delegated(&mut self) {
+        self.delegations += 1;
     }
 
     fn revoked(&mut self, revoker: i64) {

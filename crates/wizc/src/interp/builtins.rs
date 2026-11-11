@@ -3,7 +3,7 @@
 mod bytes;
 mod capabilities;
 
-pub use capabilities::Revocations;
+pub use capabilities::CapabilityState;
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
@@ -30,7 +30,7 @@ pub trait Host {
     fn world(&self) -> &World;
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
-    fn revocations(&mut self) -> &mut Revocations;
+    fn capability_state(&mut self) -> &mut CapabilityState;
     fn root(&self) -> Value;
 }
 

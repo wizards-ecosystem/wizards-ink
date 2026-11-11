@@ -180,7 +180,7 @@ pub struct Vm<'program> {
     /// Coverage or separations need the instrumented dispatch.
     instrumented: bool,
     matrix_control: Option<super::fault_matrix::Control>,
-    revocations: crate::interp::builtins::Revocations,
+    capability_state: crate::interp::builtins::CapabilityState,
     root: Option<Value>,
     checked: &'program Checked,
     driver: super::coverage::Driver<'program>,
@@ -1571,8 +1571,8 @@ impl Host for Vm<'_> {
         self.raise_boxed(module, span, message)
     }
 
-    fn revocations(&mut self) -> &mut crate::interp::builtins::Revocations {
-        &mut self.revocations
+    fn capability_state(&mut self) -> &mut crate::interp::builtins::CapabilityState {
+        &mut self.capability_state
     }
 
     fn root(&self) -> Value {

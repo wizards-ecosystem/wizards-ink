@@ -18,7 +18,7 @@ fn main(caps: Caps) uses fs, io {
     var held = fs.open_write(dir, "lock").unwrap()
     var other = fs.open_write(dir, "lock").unwrap()
     print(
-        "lock {fs.try_claim_exclusive(&held).unwrap()} {fs.try_claim_exclusive(&other).unwrap()}",
+        "lock {fs.try_lock_exclusive(&held).unwrap()} {fs.try_lock_exclusive(&other).unwrap()}",
     )
     close(other)
     close(held)

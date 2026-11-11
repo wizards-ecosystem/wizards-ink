@@ -1,0 +1,13 @@
+import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    let root = fs.read_only(caps, "ROOT").unwrap()
+    var total = 0
+    var count = 0
+    while count < 2000 {
+        let narrowed = fs.read_only(root, "sub").unwrap()
+        total += fs.list_dir(narrowed, ".").unwrap().len()
+        count += 1
+    }
+    print("{total}")
+}

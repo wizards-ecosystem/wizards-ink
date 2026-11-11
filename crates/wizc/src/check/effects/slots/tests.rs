@@ -174,7 +174,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
         Ok(())
     });
 
-    exact_boundary(91, 1_184, |budget| {
+    exact_boundary(96, 1_248, |budget| {
         let mut slots = empty_slots();
         let found = full_summary();
         assert!(slots.absorb_in(budget, KEY, &found)?);
@@ -182,7 +182,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
         Ok(())
     });
 
-    exact_boundary(90, 1_184, |budget| {
+    exact_boundary(95, 1_248, |budget| {
         let mut slots = empty_slots();
         let found = full_summary();
         assert!(slots.absorb_in(budget, NONE_KEY, &found)?);
@@ -190,7 +190,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
         Ok(())
     });
 
-    exact_boundary(100, 1_056, |budget| {
+    exact_boundary(109, 1_120, |budget| {
         let found = full_summary();
         let mut slots = slots_with(KEY, &found);
         assert!(slots.absorb_in(budget, KEY, &additional_param())?);
@@ -202,7 +202,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
 #[test]
 fn resource_refusals_leave_slot_entries_unchanged() {
     let found = full_summary();
-    for (work, storage) in [(90, 1_184), (91, 1_183)] {
+    for (work, storage) in [(95, 1_248), (96, 1_247)] {
         let mut slots = empty_slots();
         assert!(matches!(
             slots.absorb_in(&limited(work, storage), KEY, &found),
@@ -212,7 +212,7 @@ fn resource_refusals_leave_slot_entries_unchanged() {
     }
 
     let added = additional_param();
-    for (work, storage) in [(99, 1_056), (100, 1_055)] {
+    for (work, storage) in [(108, 1_120), (109, 1_119)] {
         let mut slots = slots_with(KEY, &found);
         assert!(matches!(
             slots.absorb_in(&limited(work, storage), KEY, &added),
@@ -277,20 +277,20 @@ fn retirement_walk_matches_the_slot_record_map_entries_and_summaries() {
     ));
 
     let populated = slots_with(KEY, &full_summary());
-    let exact = limited(22, 0);
-    assert_eq!(populated.retirement_work_in(&exact), Ok(22));
-    assert_eq!(exact.usage().work, 22);
+    let exact = limited(24, 0);
+    assert_eq!(populated.retirement_work_in(&exact), Ok(24));
+    assert_eq!(exact.usage().work, 24);
     assert!(matches!(
-        populated.retirement_work_in(&limited(21, 0)),
+        populated.retirement_work_in(&limited(23, 0)),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 
     let populated = slots_with(NONE_KEY, &full_summary());
-    let exact = limited(21, 0);
-    assert_eq!(populated.retirement_work_in(&exact), Ok(21));
-    assert_eq!(exact.usage().work, 21);
+    let exact = limited(23, 0);
+    assert_eq!(populated.retirement_work_in(&exact), Ok(23));
+    assert_eq!(exact.usage().work, 23);
     assert!(matches!(
-        populated.retirement_work_in(&limited(20, 0)),
+        populated.retirement_work_in(&limited(22, 0)),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 }
@@ -331,13 +331,16 @@ fn every_slot_owner_is_admitted_before_construction() {
 
 #[test]
 fn every_new_entry_owner_is_admitted_before_publication() {
-    assert_new_entry_owner_boundaries(KEY, &[2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 5]);
-    assert_new_entry_owner_boundaries(NONE_KEY, &[2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 4]);
+    assert_new_entry_owner_boundaries(KEY, &[2, 2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 5]);
+    assert_new_entry_owner_boundaries(
+        NONE_KEY,
+        &[2, 2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 4],
+    );
 }
 
 #[test]
 fn every_replacement_owner_is_admitted_before_the_old_summary_changes() {
-    const ADMISSIONS: &[u64] = &[2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 2, 1, 1];
+    const ADMISSIONS: &[u64] = &[2, 1, 2, 2, 1, 2, 1, 2, 1, 1, 1, 1, 2, 1, 1];
     let found = full_summary();
     let added = additional_param();
     let success = AdmissionBudget::new(None);

@@ -93,6 +93,7 @@ fn matrix(
             profile: ExecutionProfile::default(),
             world,
             options,
+            allowance: &wizc::authority::Allowance::default(),
             assess_publication: Some(scenario.assess()),
         },
     )
@@ -670,6 +671,7 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
                         profile: ExecutionProfile::default(),
                         world: &world,
                         options,
+                        allowance: &wizc::authority::Allowance::default(),
                         assess_publication: Some(reject_incomplete_assessment),
                     },
                 )

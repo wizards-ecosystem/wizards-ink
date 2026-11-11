@@ -11,8 +11,8 @@ use wizc::vm::fault_matrix::{
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
 
 use super::{
-    Analyzed, ExecutionArgs, Failure, Format, allow_flags, allowance_error, analyze, exit_code,
-    fail, plural, rendered_diagnostics, units,
+    Analyzed, ExecutionArgs, Failure, Format, allowance_error, analyze, exit_code, fail, plural,
+    rendered_diagnostics, units,
 };
 
 #[derive(clap::Args)]
@@ -227,21 +227,19 @@ fn tests_permitted(
             .trim_start_matches("error: ")
             .to_string(),
     })?;
-    let mut needed = wizc::check::effects::EffectSet::new();
+    let mut withheld = wizc::authority::Withheld::default();
     for index in selected {
-        needed.extend(&analyzed.checked.effects().tests[*index].ground);
+        withheld.absorb(allowance.missing(world, &analyzed.checked.effects().tests[*index]));
     }
-    let missing = allowance.missing(world, &needed);
-    if missing.is_empty() {
+    if withheld.is_empty() {
         return Ok(allowance);
     }
     Err(Failure::Message {
         code: "authority-withheld",
-        message: format!(
-            "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
-            missing.join(", "),
-            allow_flags(&missing)
-        ),
+        message: withheld
+            .explain("these tests", "use")
+            .trim_start_matches("error: ")
+            .to_string(),
     })
 }
 

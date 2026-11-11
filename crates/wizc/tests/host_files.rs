@@ -36,6 +36,7 @@ struct Run {
     failure: Option<String>,
     closes: usize,
     open: usize,
+    peak_directories: usize,
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -75,6 +76,7 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
             interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
         };
         let (closes, open) = (closes(driver.effect_trace()), driver.open_files());
+        let peak_directories = driver.peak_directories();
         drop(driver);
         Run {
             stdout: String::from_utf8(stdout).unwrap(),
@@ -82,53 +84,77 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
             failure: outcome.failure,
             closes,
             open,
+            peak_directories,
         }
     })
     .join()
     .unwrap()
 }
 
-fn both(source: &str) -> Run {
-    let walked = host(source, false, ExecutionProfile::default());
-    let compiled = host(source, true, ExecutionProfile::default());
-    assert_eq!(walked.stdout, compiled.stdout, "the backends disagreed");
-    assert_eq!(walked.failure, compiled.failure);
-    assert_eq!(
-        (walked.closes, walked.open),
-        (compiled.closes, compiled.open)
-    );
-    compiled
-}
-
 const OPERATIONS: &str = include_str!("fixtures/embedded/programs/host_files/operations-01.wzi");
 
-#[test]
-fn files_open_read_write_lock_move_and_close_on_the_real_host() {
-    let root = scratch("operations");
-    let run = both(&OPERATIONS.replace("ROOT", &text(&root)));
-    let private = if cfg!(unix) {
-        "private ok"
-    } else {
-        "private Unsupported"
-    };
-    assert_eq!(run.failure, None);
-    assert_eq!(
-        run.stdout,
-        format!(
-            "wrote 11\nfirst 5\nrest 7\neof 0\nlock true false\nmoved true false\nlisted b.txt,deeper\n{private}\nstat 12 false\ngone false\n"
-        )
-    );
-    assert_eq!((run.open, run.closes), (0, 5 + usize::from(cfg!(unix))));
+/// Only the creating user can open `path`: mode 0600, or a protected DACL of one entry for this user.
+fn assert_owner_only(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(root.join("private.key"))
-            .unwrap()
-            .permissions()
-            .mode();
+        let mode = std::fs::metadata(path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    let _ = std::fs::remove_dir_all(root);
+    #[cfg(windows)]
+    {
+        let script = "$acl = Get-Acl -LiteralPath $env:A1_PATH; \
+            $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User; \
+            $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])); \
+            'protected=' + $acl.AreAccessRulesProtected; \
+            'count=' + $rules.Count; \
+            'inherited=' + @($rules | Where-Object { $_.IsInherited }).Count; \
+            'owner=' + @($rules | Where-Object { $_.IdentityReference -eq $me -and $_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq 'FullControl' }).Count";
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("A1_PATH", path)
+            .output()
+            .unwrap();
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            report.lines().collect::<Vec<_>>(),
+            ["protected=True", "count=1", "inherited=0", "owner=1"],
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn files_open_read_write_lock_move_and_close_on_the_real_host() {
+    let roots = [scratch("operations-tree"), scratch("operations-vm")];
+    let runs = [false, true].map(|use_vm| {
+        let root = &roots[usize::from(use_vm)];
+        host(
+            &OPERATIONS.replace("ROOT", &text(root)),
+            use_vm,
+            ExecutionProfile::default(),
+        )
+    });
+    assert_eq!(runs[0].stdout, runs[1].stdout, "the backends disagreed");
+    let run = &runs[1];
+    assert_eq!(run.failure, None);
+    assert_eq!(
+        run.stdout,
+        "wrote 11\nfirst 5\nrest 7\neof 0\nlock true false\nmoved true false\nlisted b.txt,deeper\nprivate ok\nstat 12 false\ngone false\n"
+    );
+    assert_eq!((run.open, run.closes), (0, 6));
+    for root in &roots {
+        assert_owner_only(&root.join("private.key"));
+    }
+    for root in roots {
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 const OPEN: &str = include_str!("fixtures/embedded/programs/host_files/open-01.wzi");
@@ -321,8 +347,7 @@ fn a_file_larger_than_a_chunk_is_transformed_exactly_in_fixed_chunks() {
     let hash = shifted.iter().fold(0x811c_9dc5_u32, |hash, byte| {
         (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
     });
-    {
-        let use_vm = true;
+    for use_vm in [false, true] {
         let _ = std::fs::remove_file(root.join("output.bin"));
         let args = vec!["main.wzi".to_string(), text(&root)];
         let run = host_with(PROGRAM, use_vm, ExecutionProfile::default(), args);
@@ -342,32 +367,178 @@ fn a_file_larger_than_a_chunk_is_transformed_exactly_in_fixed_chunks() {
 }
 
 #[test]
-fn a_symlink_leaving_the_directory_is_denied_by_the_host_before_its_target_is_read() {
+fn a_link_leaving_the_directory_is_denied_by_the_host_before_its_target_is_read() {
     const PROGRAM: &str = include_str!("fixtures/embedded/programs/host_files/program-01.wzi");
     let root = scratch("symlink");
     std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::create_dir_all(root.join("vault")).unwrap();
     std::fs::write(root.join("data/ok.txt"), "ok").unwrap();
     std::fs::write(root.join("secret.txt"), "S3CRET").unwrap();
+    std::fs::write(root.join("vault/secret.txt"), "S3CRET").unwrap();
+    link_directory(&root.join("vault"), &root.join("data/jump"))
+        .expect("a junction or a directory symlink needs no privilege here");
     #[cfg(unix)]
     let linked = std::os::unix::fs::symlink("../secret.txt", root.join("data/out"));
     #[cfg(windows)]
     let linked = std::os::windows::fs::symlink_file(r"..\secret.txt", root.join("data/out"));
-    if let Err(error) = linked {
-        eprintln!("skipped: this host cannot create a symlink here: {error}");
-        let _ = std::fs::remove_dir_all(root);
-        return;
-    }
+    let file_link = match linked {
+        Ok(()) => "denied HostEnforcement",
+        Err(error) => {
+            eprintln!(
+                "SKIPPED the file-symlink case: creating one needs a privilege here: {error}"
+            );
+            "other"
+        }
+    };
     let source = PROGRAM.replace("ROOT", &text(&root));
     for use_vm in [false, true] {
         let run = host(&source, use_vm, ExecutionProfile::default());
         assert_eq!(run.failure, None);
         assert_eq!(
             run.stdout,
-            "read ok
-denied HostEnforcement
-denied HostEnforcement
-"
+            format!("read ok\n{file_link}\ndenied HostEnforcement\ndenied HostEnforcement\n")
         );
     }
     let _ = std::fs::remove_dir_all(root);
+}
+
+fn on_both_engines(name: &str, source: &str, prepare: impl Fn(&Path)) -> Run {
+    let root = scratch(name);
+    prepare(&root);
+    let source = source.replace("ROOT", &text(&root));
+    let walked = host(&source, false, ExecutionProfile::default());
+    let compiled = host(&source, true, ExecutionProfile::default());
+    assert_eq!(
+        walked.stdout, compiled.stdout,
+        "{name}: the backends disagreed"
+    );
+    assert_eq!(walked.failure, compiled.failure, "{name}");
+    assert_eq!(compiled.failure, None, "{name}");
+    assert_eq!(
+        (walked.closes, walked.open),
+        (compiled.closes, compiled.open),
+        "{name}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+    Run {
+        peak_directories: walked.peak_directories.max(compiled.peak_directories),
+        ..compiled
+    }
+}
+
+#[test]
+fn a_directory_handle_is_released_when_its_last_reference_drops() {
+    let run = on_both_engines(
+        "attenuations",
+        include_str!("fixtures/embedded/programs/host_files/many_attenuations-01.wzi"),
+        |root| {
+            std::fs::create_dir_all(root.join("sub")).unwrap();
+            std::fs::write(root.join("sub/one.txt"), "x").unwrap();
+        },
+    );
+    assert_eq!(run.stdout, "2000\n");
+    assert!(
+        run.peak_directories < 8,
+        "{} directory handles were open at once",
+        run.peak_directories
+    );
+}
+
+#[test]
+fn a_file_that_cannot_write_cannot_take_the_lock() {
+    let run = on_both_engines(
+        "lock",
+        include_str!("fixtures/embedded/programs/host_files/lock_needs_write-01.wzi"),
+        |root| std::fs::write(root.join("in.txt"), "data").unwrap(),
+    );
+    assert_eq!(run.stdout, "denied fs.write\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_windows_device_name_is_denied_and_never_opened() {
+    let run = on_both_engines(
+        "devices",
+        include_str!("fixtures/embedded/programs/host_files/device_names-01.wzi"),
+        |root| {
+            std::fs::create_dir_all(root.join("nested")).unwrap();
+            std::fs::write(root.join("plain.txt"), "data").unwrap();
+        },
+    );
+    assert_eq!(
+        run.stdout,
+        "CON denied HostEnforcement\nNUL denied HostEnforcement\ncon.txt denied HostEnforcement\n\
+         Aux denied HostEnforcement\ncom1 denied HostEnforcement\nnested/PRN denied HostEnforcement\n\
+         plain opened\n"
+    );
+}
+
+#[test]
+fn a_bound_is_opened_once_and_a_later_attenuation_never_follows_a_replaced_name() {
+    use wizc::runtime::files::{FsReply, FsRequest, HostFiles};
+    let root = scratch("bound");
+    std::fs::create_dir_all(root.join("data/inner")).unwrap();
+    std::fs::write(root.join("data/inner/which"), "original").unwrap();
+    std::fs::create_dir_all(root.join("elsewhere/inner")).unwrap();
+    std::fs::write(root.join("elsewhere/inner/which"), "swapped").unwrap();
+    let mut files = HostFiles::below(root.clone());
+    let open = |files: &mut HostFiles, path: &str| {
+        files.handle(&FsRequest::OpenDir {
+            parent: None,
+            path: path.to_string(),
+            bounds: vec!["data".to_string()],
+        })
+    };
+    assert!(matches!(open(&mut files, "data"), Ok(FsReply::Handle(_))));
+    match std::fs::rename(root.join("data"), root.join("data.old")) {
+        Ok(()) => link_directory(&root.join("elsewhere"), &root.join("data")).unwrap(),
+        Err(error) if cfg!(windows) => eprintln!("Windows pins an open directory's name: {error}"),
+        Err(error) => panic!("only Windows pins the name of an open directory: {error}"),
+    }
+    let Ok(FsReply::Handle(inner)) = open(&mut files, "data/inner") else {
+        panic!("the retained bound opens what lies beneath it");
+    };
+    let Ok(FsReply::Bytes(bytes)) = files.handle(&FsRequest::ReadFile {
+        dir: inner,
+        path: "which".to_string(),
+    }) else {
+        panic!("the file reads");
+    };
+    assert_eq!(String::from_utf8(bytes).unwrap(), "original");
+    drop(files);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A directory link that needs no privilege: a junction on Windows, a symlink elsewhere.
+fn link_directory(target: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link.components().collect::<PathBuf>())
+            .arg(target.components().collect::<PathBuf>())
+            .output()?;
+        if made.status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                String::from_utf8_lossy(&made.stdout).into_owned(),
+            ))
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+    }
+}
+
+#[test]
+fn a_file_released_by_hand_still_closes_exactly_once() {
+    let run = on_both_engines(
+        "release",
+        include_str!("fixtures/embedded/programs/host_files/release_by_hand-01.wzi"),
+        |root| std::fs::write(root.join("in.txt"), "data").unwrap(),
+    );
+    assert_eq!(run.stdout, "released\n");
+    assert_eq!((run.closes, run.open), (1, 0));
 }

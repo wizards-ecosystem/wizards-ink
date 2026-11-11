@@ -1,6 +1,6 @@
 use wizc::api::Session;
 use wizc::authority::{Allowance, manifest};
-use wizc::check::effects::EffectSet;
+use wizc::check::effects::FnEffects;
 use wizc::project;
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");
@@ -46,7 +46,7 @@ fn declaration<'category>(
         .unwrap()
 }
 
-fn ground(session: &Session, name: &str) -> EffectSet {
+fn ground(session: &Session, name: &str) -> FnEffects {
     let index = session
         .checked
         .world()
@@ -54,7 +54,7 @@ fn ground(session: &Session, name: &str) -> EffectSet {
         .iter()
         .position(|function| function.name == name)
         .expect("a function");
-    session.checked.effects().fns[index].ground.clone()
+    session.checked.effects().fns[index].clone()
 }
 
 fn inferred_effects(category: &wizc::authority::ManifestCategory) -> Vec<&str> {
@@ -326,7 +326,7 @@ fn deny_all_grants_nothing() {
     let world = session.checked.world();
     let allowance = Allowance::parse(world, &[], true).expect("a denial");
     assert_eq!(
-        allowance.missing(world, &ground(&session, "main")),
+        allowance.missing(world, &ground(&session, "main")).effects,
         vec!["io".to_string()]
     );
 }

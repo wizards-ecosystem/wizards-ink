@@ -1,0 +1,7 @@
+import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    let probe = fn() -> Bool { fs.exists("/") }
+    let again = fn() -> Bool { probe() }
+    print("{again()}")
+}
