@@ -50,6 +50,10 @@ fn child(mode: &str) {
                     libc::signal(libc::SIGTERM, libc::SIG_IGN);
                 }
             }
+            #[expect(
+                clippy::zombie_processes,
+                reason = "ending the child must end this grandchild"
+            )]
             let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                 .env(MODE, "stall")
                 .stdin(std::process::Stdio::null())
@@ -185,7 +189,7 @@ fn number(text: &str, key: &str) -> i64 {
         .unwrap()
 }
 
-const REPORT: &str = r##"
+const REPORT: &str = r#"
 import std.process
 
 fn main(caps: Caps) uses io, process {
@@ -213,7 +217,7 @@ fn main(caps: Caps) uses io, process {
     print(text)
     print("status: {process.wait(child).unwrap()}")
 }
-"##;
+"#;
 
 fn the_child_gets_the_exact_arguments_directory_and_environment() {
     let run = host(REPORT, ExecutionProfile::default());
@@ -234,7 +238,7 @@ fn the_child_gets_the_exact_arguments_directory_and_environment() {
 
 fn program(mode: &str, stdin: &str, uses: &str, body: &str) -> String {
     format!(
-        r##"
+        r#"
 import std.process
 
 fn drain(source: process.Pipe, label: String, out: Channel<String>) uses process {{
@@ -286,7 +290,7 @@ fn main(caps: Caps) uses {uses} {{
     var child = process.spawn(runner, cmd).unwrap()
 {body}
 }}
-"##
+"#
     )
 }
 
@@ -371,11 +375,11 @@ fn read_first_report(mode: &str, uses: &str, rest: &str) -> Run {
             "Null",
             uses,
             &format!(
-                r#"
+                r"
     var out = process.take_stdout(&child).unwrap()
     let first = process.read(&out, 64).unwrap()
     print(first.decode_utf8().unwrap())
-{rest}"#
+{rest}"
             ),
         ),
         ExecutionProfile::default(),
@@ -397,11 +401,11 @@ fn cancellation_abandons_a_parked_read_and_ends_the_child_and_its_descendants() 
     let run = read_first_report(
         "tree",
         "io, process",
-        r#"
+        r"
     scope {
         let _ = spawn reader(out)
         let _ = spawn boom()
-    }"#,
+    }",
     );
     assert!(
         run.failure.as_deref().is_some_and(|f| f.contains("boom")),
@@ -553,7 +557,7 @@ fn main(caps: Caps) uses io, process {
     assert_eq!(run.leaked, 0);
 }
 
-const EMIT: &str = r##"
+const EMIT: &str = r#"
 import std.process
 
 fn drain(source: process.Pipe, label: String, out: Channel<String>) uses process {
@@ -604,7 +608,7 @@ fn main(caps: Caps) uses io, process {
     }
     print("status: {process.wait(child).unwrap()}")
 }
-"##;
+"#;
 
 const WORLD: &str = r#"{"processes":[{"exe":"./emit","stdout":["abcd","efg"],"stderr":["warning"],"code":3,"delayMs":5}]}"#;
 
@@ -820,12 +824,11 @@ fn main() -> ExitCode {
         if !filters.is_empty() && !filters.iter().any(|filter| name.contains(filter.as_str())) {
             continue;
         }
-        match catch_unwind(AssertUnwindSafe(test)) {
-            Ok(()) => println!("test {name} ... ok"),
-            Err(_) => {
-                println!("test {name} ... FAILED");
-                failed.push(name);
-            }
+        if let Ok(()) = catch_unwind(AssertUnwindSafe(test)) {
+            println!("test {name} ... ok");
+        } else {
+            println!("test {name} ... FAILED");
+            failed.push(name);
         }
     }
     if failed.is_empty() {
