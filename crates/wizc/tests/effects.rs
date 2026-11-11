@@ -1562,6 +1562,18 @@ const ALLOCATION: &str = include_str!(
     "fixtures/embedded/programs/effects/a_function_is_fip_exactly_when_the_machine_builds_no_heap_value-01.wzi"
 );
 
+// Operations on a granted capability value return only a unit or a scalar; every other one builds its result.
+const CAP_BUILDS_NOTHING: &[&str] = &[
+    "FileRelease",
+    "TimeNow",
+    "TimeSleep",
+    "RandomInt",
+    "RandomFloat",
+    "IoPrint",
+    "IoEprint",
+    "Revoke",
+];
+
 #[test]
 fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
     use std::collections::{HashMap, HashSet};
@@ -1743,17 +1755,6 @@ fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
         assert_eq!(builtin_allocates(kind), *allocates, "{name}");
         covered.insert(class(kind));
     }
-    // Operations on a granted capability value return only a unit or a scalar; every other one builds its result.
-    const CAP_BUILDS_NOTHING: &[&str] = &[
-        "FileRelease",
-        "TimeNow",
-        "TimeSleep",
-        "RandomInt",
-        "RandomFloat",
-        "IoPrint",
-        "IoEprint",
-        "Revoke",
-    ];
     for sig in &world.builtins {
         if let Builtin::Cap(operation) = sig.kind {
             let name = format!("{operation:?}");
