@@ -510,6 +510,87 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    /// A binding call exercises the `uses` row its contract writes and carries the evidence class its `trust` clause names.
+    pub(super) fn native_summary(
+        &self,
+        call: ExprId,
+        kind: world::Builtin,
+        found: &mut FnEffects,
+    ) -> Result<(), CompilerError> {
+        if kind != world::Builtin::NativeCall {
+            return Ok(());
+        }
+        self.budget.work(4)?;
+        let operands = self.component_operands(call);
+        let module = self
+            .scopes
+            .first()
+            .and_then(|scope| scope.fn_id)
+            .map(|id| self.world.fn_info(id).module);
+        let (Some(operands), Some(module)) = (operands, module) else {
+            return Ok(());
+        };
+        let (Some(item), Some(member)) = (
+            self.component_number(operands, 0),
+            self.component_number(operands, 1),
+        ) else {
+            return Ok(());
+        };
+        let Some(ast::Item::Foreign(def)) = self.ast.items.get(item as usize) else {
+            return Ok(());
+        };
+        if let Some(uses) = def
+            .members
+            .get(member as usize)
+            .and_then(|member| member.uses.as_ref())
+        {
+            for path in &uses.effects {
+                self.budget.work(1)?;
+                let text = path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let Some(effect) = self.world.effects.lookup_in(self.budget, &text)? else {
+                    continue;
+                };
+                found.ground.insert_in(self.budget, effect)?;
+                found.origins.insert_in(
+                    self.budget,
+                    CaptureOrigin {
+                        effect,
+                        provenance: CaptureProvenance::Supplied,
+                    },
+                )?;
+            }
+        }
+        let opaque = def.clauses.iter().any(|clause| {
+            clause.key.text == "trust"
+                && clause
+                    .words
+                    .first()
+                    .is_some_and(|w| w.text == "opaque-native")
+        });
+        found.evidence.insert_in(
+            self.budget,
+            EvidenceEntry {
+                class: if opaque {
+                    EvidenceClass::OpaqueNative
+                } else {
+                    EvidenceClass::TrustedNative
+                },
+                via: ForeignId {
+                    module: module.0,
+                    item,
+                    member,
+                    method: None,
+                },
+            },
+        )?;
+        Ok(())
+    }
+
     pub(super) fn primitive_summary(
         &self,
         kind: world::Builtin,

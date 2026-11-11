@@ -151,7 +151,8 @@ impl Ret for f64 {
 }
 
 pub fn in_table(args: &[Class]) -> bool {
-    args.len() <= MAX_ARGUMENTS && args.iter().filter(|class| **class != Class::I).count() <= MAX_FLOATS
+    args.len() <= MAX_ARGUMENTS
+        && args.iter().filter(|class| **class != Class::I).count() <= MAX_FLOATS
 }
 
 // `$at(k)` names the class at slot k; `[f f]` is the float budget; `$leaf!($r, [{type slot name}...])` expands once per shape.
@@ -230,7 +231,11 @@ mod tests {
     use super::*;
 
     fn weigh(values: &[f64]) -> f64 {
-        values.iter().enumerate().map(|(at, value)| value * (at + 1) as f64 * 10.0).sum()
+        values
+            .iter()
+            .enumerate()
+            .map(|(at, value)| value * (at + 1) as f64 * 10.0)
+            .sum()
     }
 
     macro_rules! weighed {
@@ -287,7 +292,13 @@ mod tests {
         let value = unsafe { call(half as *const (), &[Arg::F32(9.0), Arg::I(2)], Returns::F32) };
         assert_eq!(value.unwrap(), Value::F32(4.5));
         // SAFETY: `record` is (u64, f64) -> ().
-        let value = unsafe { call(record as *const (), &[Arg::I(40), Arg::F64(2.0)], Returns::Void) };
+        let value = unsafe {
+            call(
+                record as *const (),
+                &[Arg::I(40), Arg::F64(2.0)],
+                Returns::Void,
+            )
+        };
         assert_eq!(value.unwrap(), Value::Void);
         assert_eq!(SEEN.load(Ordering::Relaxed), 42);
     }
@@ -311,7 +322,8 @@ mod tests {
             level = level
                 .iter()
                 .flat_map(|shape: &Vec<Class>| {
-                    [Class::I, Class::F32, Class::F64].map(|class| [shape.as_slice(), &[class]].concat())
+                    [Class::I, Class::F32, Class::F64]
+                        .map(|class| [shape.as_slice(), &[class]].concat())
                 })
                 .filter(|shape| in_table(shape))
                 .collect();

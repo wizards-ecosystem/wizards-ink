@@ -431,8 +431,9 @@ are recorded only while the observed machine executes an instruction or a native
 another VM or tree walker on the same thread, even one running inside an observed host
 callback, contributes none. Under the test-only library route, the tree walker reports host callbacks and lists scheduling, waits, cancellation, copy-on-write separations and
 native continuations as unsupported. Its ordinary refusal of concurrent programs remains.
-Foreign calls and Wasm component calls are unsupported categories on every current
-backend; they require the later foreign-boundary implementations.
+A native or component call is recorded as `foreignBegin` and `foreignEnd` with its boundary
+(`native`, `component`, or `dirty` for each entry a callback makes under it), and the driver's
+answer to a native call is a `native` host interval. The tree walker reports them unsupported.
 
 CLI reports use a monotonic observation clock independent of the guest clock and
 effect trace. Their durations include instrumentation overhead and describe this run.
@@ -623,7 +624,7 @@ value to that declaration.
 | --- | --- |
 | `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
 | `wzi build --wasm` | Core WebAssembly module whose imports are exactly the `TargetDriver` requests ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Format decided, not built: there is no code generator before G-109 and no Bedrock revision is bound (2026-11-09). |
-| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)). |
+| `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)), and one that reaches a binding prints `trusted-native (binding zstd.compress)`. `wzi doc` prints the same class beside every function that reaches foreign code. |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
 | `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
 | `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)). The capability diff it will show is planned, not built. |

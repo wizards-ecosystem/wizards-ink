@@ -52,14 +52,27 @@ pub fn with_context<R>(
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     // SAFETY: the registration removes the context before this function returns or unwinds, so the erased borrow never outlives `run`.
     let run = unsafe {
-        mem::transmute::<NonNull<dyn FnMut(&[Arg]) -> Result<Value, ()> + '_>, NonNull<Run>>(NonNull::from(run))
+        mem::transmute::<NonNull<dyn FnMut(&[Arg]) -> Result<Value, ()> + '_>, NonNull<Run>>(
+            NonNull::from(run),
+        )
     };
     CONTEXTS.with_borrow_mut(|contexts| {
-        contexts.push(Context { token, run, returns, abort, faulted: false, busy: false });
+        contexts.push(Context {
+            token,
+            run,
+            returns,
+            abort,
+            faulted: false,
+            busy: false,
+        });
     });
     let _registration = Registration(token);
     let result = outer(token);
-    let faulted = CONTEXTS.with_borrow(|contexts| contexts.iter().any(|context| context.token == token && context.faulted));
+    let faulted = CONTEXTS.with_borrow(|contexts| {
+        contexts
+            .iter()
+            .any(|context| context.token == token && context.faulted)
+    });
     (result, faulted)
 }
 
@@ -80,7 +93,10 @@ fn claim(token: usize, returns: Returns) -> Claim {
 
 fn settle(token: usize, outcome: Result<Value, ()>) -> Value {
     CONTEXTS.with_borrow_mut(|contexts| {
-        let context = contexts.iter_mut().find(|context| context.token == token).expect("a running context stays registered");
+        let context = contexts
+            .iter_mut()
+            .find(|context| context.token == token)
+            .expect("a running context stays registered");
         context.busy = false;
         outcome.unwrap_or_else(|()| {
             context.faulted = true;
@@ -147,25 +163,55 @@ mod tests {
             Ok(Value::I(77))
         };
         let thunk = thunk(&[Class::I, Class::F32, Class::F64], Returns::I).unwrap();
-        let (value, faulted) = with_context(&mut run, Returns::I, Value::I(0), |token| mixed(thunk)(token, 3, 1.5, 2.5));
+        let (value, faulted) = with_context(&mut run, Returns::I, Value::I(0), |token| {
+            mixed(thunk)(token, 3, 1.5, 2.5)
+        });
         assert_eq!((value, faulted), (77, false));
         assert_eq!(seen, [vec![Arg::I(3), Arg::F32(1.5), Arg::F64(2.5)]]);
     }
 
     #[test]
     fn every_return_class_and_a_wide_param_list_cross() {
-        let mut run = |args: &[Arg]| Ok(Value::F64(args.iter().map(|arg| if let Arg::I(v) = arg { *v as f64 } else { 0.0 }).sum()));
-        let wide = thunk(&[Class::F64, Class::I, Class::I, Class::I, Class::I, Class::I, Class::F32], Returns::F64).unwrap();
+        let mut run = |args: &[Arg]| {
+            Ok(Value::F64(
+                args.iter()
+                    .map(|arg| if let Arg::I(v) = arg { *v as f64 } else { 0.0 })
+                    .sum(),
+            ))
+        };
+        let wide = thunk(
+            &[
+                Class::F64,
+                Class::I,
+                Class::I,
+                Class::I,
+                Class::I,
+                Class::I,
+                Class::F32,
+            ],
+            Returns::F64,
+        )
+        .unwrap();
         // SAFETY: the address is a thunk for (F64, I x5, F32) -> F64.
-        let wide: extern "C" fn(usize, f64, u64, u64, u64, u64, u64, f32) -> f64 = unsafe { mem::transmute(pointer(wide)) };
-        let (value, _) = with_context(&mut run, Returns::F64, Value::F64(-1.0), |token| wide(token, 9.0, 1, 2, 3, 4, 5, 9.0));
+        let wide: extern "C" fn(usize, f64, u64, u64, u64, u64, u64, f32) -> f64 =
+            unsafe { mem::transmute(pointer(wide)) };
+        let (value, _) = with_context(&mut run, Returns::F64, Value::F64(-1.0), |token| {
+            wide(token, 9.0, 1, 2, 3, 4, 5, 9.0)
+        });
         assert_eq!(value.to_bits(), 15.0_f64.to_bits());
 
         let mut run = |_: &[Arg]| Ok(Value::F32(0.25));
         let single = thunk(&[], Returns::F32).unwrap();
         // SAFETY: the address is a thunk for () -> F32.
         let single: extern "C" fn(usize) -> f32 = unsafe { mem::transmute(pointer(single)) };
-        assert_eq!(with_context(&mut run, Returns::F32, Value::F32(0.0), |token| single(token)).0.to_bits(), 0.25_f32.to_bits());
+        assert_eq!(
+            with_context(&mut run, Returns::F32, Value::F32(0.0), |token| single(
+                token
+            ))
+            .0
+            .to_bits(),
+            0.25_f32.to_bits()
+        );
 
         let mut calls = 0;
         let mut run = |_: &[Arg]| {
@@ -175,7 +221,9 @@ mod tests {
         let void = thunk(&[Class::F32], Returns::Void).unwrap();
         // SAFETY: the address is a thunk for (F32) -> ().
         let void: extern "C" fn(usize, f32) = unsafe { mem::transmute(pointer(void)) };
-        with_context(&mut run, Returns::Void, Value::Void, |token| void(token, 1.0));
+        with_context(&mut run, Returns::Void, Value::Void, |token| {
+            void(token, 1.0)
+        });
         assert_eq!(calls, 1);
     }
 
@@ -187,8 +235,9 @@ mod tests {
             Err(())
         };
         let thunk = thunk(&[Class::I], Returns::I).unwrap();
-        let (values, faulted) =
-            with_context(&mut run, Returns::I, Value::I(99), |token| [count(thunk)(token, 1), count(thunk)(token, 2)]);
+        let (values, faulted) = with_context(&mut run, Returns::I, Value::I(99), |token| {
+            [count(thunk)(token, 1), count(thunk)(token, 2)]
+        });
         assert_eq!((values, faulted, calls), ([99, 99], true, 1));
     }
 
@@ -204,7 +253,9 @@ mod tests {
         assert_eq!(count(thunk)(token, 1), 0);
         assert_eq!(count(thunk)(0, 1), 0);
         assert!(take_retained_use());
-        let other_thread = std::thread::spawn(move || count(thunk)(token, 1)).join().unwrap();
+        let other_thread = std::thread::spawn(move || count(thunk)(token, 1))
+            .join()
+            .unwrap();
         assert_eq!(other_thread, 0);
         assert_eq!(calls, 0);
     }
@@ -218,8 +269,12 @@ mod tests {
         };
         let outer_token = Cell::new(0);
         let mut outer = |args: &[Arg]| {
-            let [Arg::I(value)] = args else { return Err(()) };
-            let (doubled, faulted) = with_context(&mut inner, Returns::I, Value::I(0), |token| count(thunk)(token, *value));
+            let [Arg::I(value)] = args else {
+                return Err(());
+            };
+            let (doubled, faulted) = with_context(&mut inner, Returns::I, Value::I(0), |token| {
+                count(thunk)(token, *value)
+            });
             let reentered = count(thunk)(outer_token.get(), 1);
             Ok(Value::I(doubled + u64::from(faulted) + reentered * 1000))
         };
@@ -240,8 +295,12 @@ mod tests {
         let thunk = thunk(&[], Returns::F64).unwrap();
         // SAFETY: the address is a thunk for () -> F64.
         let thunk: extern "C" fn(usize) -> f64 = unsafe { mem::transmute(pointer(thunk)) };
-        let (value, faulted) = with_context(&mut run, Returns::I, Value::F64(-2.0), |token| thunk(token));
-        assert_eq!((value.to_bits(), faulted, calls), ((-2.0_f64).to_bits(), true, 0));
+        let (value, faulted) =
+            with_context(&mut run, Returns::I, Value::F64(-2.0), |token| thunk(token));
+        assert_eq!(
+            (value.to_bits(), faulted, calls),
+            ((-2.0_f64).to_bits(), true, 0)
+        );
     }
 
     #[test]

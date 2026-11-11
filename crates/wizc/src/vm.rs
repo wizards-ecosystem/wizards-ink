@@ -118,16 +118,33 @@ pub fn run_main_on(
         Some(tier) => Vm::new_native_with_profile(program, checked, driver, tier.native, profile),
         _ => Vm::new_with_profile(program, checked, driver, profile),
     };
+    #[cfg(not(target_family = "wasm"))]
+    let mut refused = None;
     let prepared = machine.map(|mut vm| {
         #[cfg(not(target_family = "wasm"))]
-        if let Some(sources) = launch.components() {
-            vm.set_components(sources.clone());
+        {
+            if let Some(sources) = launch.components() {
+                vm.set_components(sources.clone());
+            }
+            if let Err(refusal) = vm.link_bindings(launch.components()) {
+                refused = Some(refusal);
+                return None;
+            }
         }
         let args = crate::interp::entry_args(checked, main, launch);
-        vm.call_named_fn_with(main.function, args)
+        Some(vm.call_named_fn_with(main.function, args))
     });
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(refusal) = refused {
+        driver.finish();
+        return crate::interp::RunOutcome::failed(format!(
+            "error[{}]: {}",
+            refusal.code, refusal.message
+        ));
+    }
     match prepared {
-        Ok(result) => crate::interp::main_outcome(result, checked, units, driver),
+        Ok(Some(result)) => crate::interp::main_outcome(result, checked, units, driver),
+        Ok(None) => unreachable!("a refused launch returned above"),
         Err(error) => {
             driver.finish();
             match error {

@@ -32,14 +32,21 @@ mod os {
             return "unknown dynamic loader error".into();
         }
         // SAFETY: host-loader: checked non-null above.
-        unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(message) }
+            .to_string_lossy()
+            .into_owned()
     }
 
     pub(super) fn open(path: &Path) -> Result<*mut c_void, String> {
-        let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| "library path contains a NUL".to_string())?;
+        let path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| "library path contains a NUL".to_string())?;
         // SAFETY: host-loader: `path` is a valid NUL-terminated string.
         let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if handle.is_null() { Err(last_error()) } else { Ok(handle) }
+        if handle.is_null() {
+            Err(last_error())
+        } else {
+            Ok(handle)
+        }
     }
 
     pub(super) fn symbol(handle: *mut c_void, name: &CStr) -> Result<*const (), String> {
@@ -47,7 +54,11 @@ mod os {
         unsafe { libc::dlerror() };
         // SAFETY: host-loader: `handle` came from dlopen and `name` is NUL-terminated.
         let address = unsafe { libc::dlsym(handle, name.as_ptr()) };
-        if address.is_null() { Err(last_error()) } else { Ok(address.cast_const().cast()) }
+        if address.is_null() {
+            Err(last_error())
+        } else {
+            Ok(address.cast_const().cast())
+        }
     }
 }
 
@@ -74,7 +85,11 @@ mod os {
         }
         // SAFETY: host-loader: `wide` is a NUL-terminated UTF-16 string and the reserved file handle is null.
         let handle = unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0) };
-        if handle.is_null() { Err(last_error()) } else { Ok(handle) }
+        if handle.is_null() {
+            Err(last_error())
+        } else {
+            Ok(handle)
+        }
     }
 
     pub(super) fn symbol(handle: *mut c_void, name: &CStr) -> Result<*const (), String> {
@@ -87,12 +102,16 @@ mod os {
 }
 
 pub fn open(path: &Path) -> Result<Library, String> {
-    Ok(Library { handle: os::open(path)?, loader: thread::current().id() })
+    Ok(Library {
+        handle: os::open(path)?,
+        loader: thread::current().id(),
+    })
 }
 
 impl Library {
     pub fn symbol(&self, name: &str) -> Result<*const (), String> {
-        let name = std::ffi::CString::new(name).map_err(|_| "symbol name contains a NUL".to_string())?;
+        let name =
+            std::ffi::CString::new(name).map_err(|_| "symbol name contains a NUL".to_string())?;
         os::symbol(self.handle, &name)
     }
 }

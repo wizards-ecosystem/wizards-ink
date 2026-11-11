@@ -1,5 +1,9 @@
-use wizc::ast::Item;
+use wizc::ast::{ForeignKind, Item};
+use wizc::foreign::binding::Binding;
 use wizc::foreign::contract::{Reason, validate};
+use wizc::foreign::native::call::{argument_classes, prepare};
+use wizc::foreign::native::shapes::in_table;
+use wizc::interp::value::Value;
 
 fn main() {
     let data = wizards_ink_fuzz::input();
@@ -13,7 +17,11 @@ fn main() {
             continue;
         };
         let findings = validate(def, unit.ast);
-        assert_eq!(findings, validate(def, unit.ast), "validation is a function");
+        assert_eq!(
+            findings,
+            validate(def, unit.ast),
+            "validation is a function"
+        );
         for finding in &findings {
             assert!(!finding.code.is_empty() && !finding.message.is_empty());
             assert!(finding.span.start <= finding.span.end);
@@ -22,11 +30,41 @@ fn main() {
                 Some(reason) => {
                     assert!(Reason::ALL.contains(&reason));
                     assert_eq!(finding.code, "unsupported-boundary");
-                    assert!(finding.message.contains(&format!("reason `{}`", reason.name())));
+                    assert!(
+                        finding
+                            .message
+                            .contains(&format!("reason `{}`", reason.name()))
+                    );
                 }
                 None => assert_ne!(finding.code, "unsupported-boundary"),
             }
             assert_eq!(finding.diagnostic().code, finding.code);
+        }
+        if findings.is_empty() && def.kind == ForeignKind::Binding {
+            let binding = Binding::read(def, unit.ast).expect("a clean binding reads");
+            for function in &binding.functions {
+                assert!(
+                    in_table(&argument_classes(function)),
+                    "the table holds every clean shape"
+                );
+                let values: Vec<Value> = data
+                    .iter()
+                    .cycle()
+                    .take(function.params.len())
+                    .map(|byte| match byte % 5 {
+                        0 => Value::Int(i64::from(*byte) - 100),
+                        1 => Value::Bool(byte & 1 == 1),
+                        2 => Value::Float(f64::from(*byte)),
+                        3 => Value::str(
+                            source
+                                .get(..usize::from(*byte).min(source.len()))
+                                .unwrap_or(""),
+                        ),
+                        _ => Value::unit(),
+                    })
+                    .collect();
+                let _ = prepare(function, &values);
+            }
         }
     }
 }

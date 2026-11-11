@@ -50,7 +50,7 @@ pub(super) fn source(
     Ok(blocks)
 }
 
-fn plain(def: &ForeignDef) -> bool {
+pub(super) fn plain(def: &ForeignDef) -> bool {
     let word = |text: &str| {
         text.chars()
             .all(|character| character.is_ascii_alphanumeric() || character == '_')
@@ -85,7 +85,7 @@ fn misplaced_self(def: &ForeignDef, declaration: &Declaration) -> Option<Diagnos
     None
 }
 
-fn camel(name: &str) -> String {
+pub(super) fn camel(name: &str) -> String {
     name.split('_')
         .map(|part| {
             let mut characters = part.chars();

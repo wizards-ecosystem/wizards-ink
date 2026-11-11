@@ -261,6 +261,10 @@ impl Payload for HostRequest {
                 text.extra(weight)
             }
             Self::Fs(request) => request.extra(weight),
+            Self::Native { call, digest } => {
+                call.extra(weight)?;
+                digest.extra(weight)
+            }
         }
     }
 }

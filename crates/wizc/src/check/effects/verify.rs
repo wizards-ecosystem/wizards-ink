@@ -139,7 +139,7 @@ pub(super) fn ceilings(
     budget.poll()
 }
 
-/// A callable handed to a component's `instantiate` runs without a scheduler turn, so one that may park is refused where it is handed over ([ADR-0195], [ADR-0196]).
+/// A callable handed to a generated wrapper (a component's `instantiate`, a binding's callback) runs without a scheduler turn, so one that may park is refused where it is handed over ([ADR-0195], [ADR-0196]).
 pub(super) fn callbacks(
     budget: &dyn Budget,
     world: &World,
@@ -173,7 +173,7 @@ pub(super) fn callbacks(
                 };
                 let sig = world.builtin(*builtin);
                 let span = ast.expr(*expr).span;
-                if is_component_primitive(sig.kind) && !ast.is_wrapped_span(span) {
+                if is_wrapper_primitive(sig.kind) && !ast.is_wrapped_span(span) {
                     refusals.push((id, reserved(sig.name, span)));
                 }
             }
@@ -184,7 +184,7 @@ pub(super) fn callbacks(
                 if let CallTarget::Builtin(builtin) = call.target {
                     let sig = world.builtin(builtin);
                     let span = ast.expr(*expr).span;
-                    if is_component_primitive(sig.kind)
+                    if is_wrapper_primitive(sig.kind)
                         && !ast.is_wrapped_span(span)
                         && !refusals.iter().any(|(_, seen)| seen.span == span)
                     {
@@ -199,7 +199,7 @@ pub(super) fn callbacks(
                 let Some(callee_ast) = module(info.module) else {
                     continue;
                 };
-                if info.name != "instantiate" || !callee_ast.is_derived_span(info.name_span) {
+                if !callee_ast.is_wrapped_span(info.name_span) {
                     continue;
                 }
                 let arguments: Vec<ExprId> = match &ast.expr(*expr).kind {
@@ -240,21 +240,28 @@ pub(super) fn callbacks(
 }
 
 fn reserved(name: &str, span: crate::span::Span) -> Diagnostic {
+    let (code, declaration) = if name.starts_with("native") {
+        ("native-primitive", "binding")
+    } else {
+        ("component-primitive", "component")
+    };
     Diagnostic::error(
-        "component-primitive",
+        code,
         span,
         format!(
-            "`{name}` is what the wrappers of a `component` declaration call, and nothing written by hand may"
+            "`{name}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may"
         ),
     )
 }
 
-fn is_component_primitive(kind: world::Builtin) -> bool {
+fn is_wrapper_primitive(kind: world::Builtin) -> bool {
     matches!(
         kind,
         world::Builtin::ComponentInstantiate
             | world::Builtin::ComponentCall
             | world::Builtin::ComponentClose
+            | world::Builtin::NativeCall
+            | world::Builtin::NativeTwin
     )
 }
 

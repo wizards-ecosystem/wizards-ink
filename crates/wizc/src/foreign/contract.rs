@@ -382,8 +382,15 @@ fn native_params(
                 ));
                 0
             }
-            Shape::Path if resources.contains(&text.as_str()) => 1,
-            Shape::Optional(handle) if resources.contains(&handle.as_str()) => 1,
+            Shape::Path if resources.contains(&text.as_str()) && param.read => 1,
+            Shape::Path if resources.contains(&text.as_str()) => {
+                found.push(Finding::new(
+                    "foreign-clause-shape",
+                    ty.span,
+                    format!("a `{text}` parameter is `read {text}`: only the resource's own `cleanup` consumes it"),
+                ));
+                0
+            }
             Shape::Aggregate => {
                 found.push(Finding::unsupported(
                     Reason::AggregateByValue,

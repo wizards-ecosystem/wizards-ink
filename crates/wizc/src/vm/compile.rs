@@ -473,6 +473,8 @@ fn new_compiler<'checked>(
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
+            #[cfg(not(target_family = "wasm"))]
+            bindings: binding_sites(units),
             locations: crate::interp::Locations::of(units),
             ..Program::default()
         },
@@ -503,6 +505,28 @@ fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> 
                     ),
                     item: item as u32,
                     declaration: std::sync::Arc::new(declaration),
+                });
+            }
+        }
+    }
+    sites
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::BindingSite> {
+    let mut sites = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        for (item, def) in unit.ast.items.iter().enumerate() {
+            let crate::ast::Item::Foreign(def) = def else {
+                continue;
+            };
+            if let Some(binding) = crate::foreign::binding::Binding::read(def, unit.ast) {
+                sites.push(super::code::BindingSite {
+                    module: crate::check::types::ModuleId(
+                        (index + crate::check::world::STD_MODULES) as u32,
+                    ),
+                    item: item as u32,
+                    binding: std::sync::Arc::new(binding),
                 });
             }
         }

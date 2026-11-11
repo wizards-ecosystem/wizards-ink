@@ -16,10 +16,13 @@ Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 **Status.** The declarations parse, format and validate (`implemented`, `tested` by
 `crates/wizc/tests/foreign_spine.rs`), and the dirty entry, the evidence set and the
 `component-trap` failure cause exist. A `component` declaration produces its wrappers and
-runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`); native
-code is not called yet, so an accepted `binding` is checked and otherwise unused. A launch that
-holds no lock for a component's artifact refuses to run it (`component-unlocked`): the lock file
-itself is the package lane's.
+runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
+declaration produces its wrappers and calls the library through the closed shape table on the
+bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
+SQLite, zstd and a callback fixture). The lock file that holds the digests of components and
+libraries is the package lane's, and until it lands a launcher passes them as `Sources`. A launch
+that holds no lock for a component's artifact or a binding's library refuses to run
+(`component-unlocked`, `native-unlocked`).
 
 ## Declarations
 
@@ -79,6 +82,90 @@ A function parameter is a callback only where the function's `callbacks` clause 
 per function. It crosses as two C arguments, the thunk and then its context, and `via n` is the
 index of the context, the argument after the thunk. The callback's own parameters and result are
 scalars, and it returns nothing or a scalar.
+
+### Calling a binding
+
+The declaration generates ordinary Wizzy items beside it, so `binding zstd` above is used like this:
+
+```wzi no-parse
+fn pack(out: inout Bytes, body: Bytes) -> Result<Int, ZstdError> {
+    zstd.compress(&out, body, 3)
+}
+```
+
+| Generated item | Is |
+| --- | --- |
+| `struct Zstd` and `let zstd` | The value `zstd.compress(...)` is called on |
+| One `fn` per declared function | Takes `read Zstd` first, so a call reads `zstd.compress(...)` |
+| `resource R` and `fn close(owner: R)` | One per `resource R cleanup "symbol"` clause: a linear `Int` handle, and the cleanup symbol as its only consumer |
+
+The wrapper is the only code that reaches native code, and it does so through two primitives,
+`native_twin` and `native_call`; writing one by hand is `error[native-primitive]`. Every
+resource is a task-bound nominal unless its clause ends `transfer yes`, as a component's are.
+Arguments cross by the table below. A resource parameter must be `read` and crosses as its handle;
+one that is not `read` is `foreign-clause-shape`, because only `cleanup` consumes a resource.
+
+| Wizzy | C |
+| --- | --- |
+| `Bool`, `Int8` to `Int64`, `Int`, `Uint8` to `Uint64` | One integer argument, widened to 64 bits by its declared signedness |
+| `Float`, `Float64` / `Float32` | `double` / `float`; a `Float` refuses `NaN` and infinity both ways |
+| `read Bytes`, `inout Bytes` | A pointer and a length (`size_t`); the region is a copy for the call, and an `inout` one comes back as the argument's new value |
+| `read String` | A NUL-terminated copy; an embedded NUL is a wrapper refusal |
+| a `read` resource | Its handle, never null |
+| a callback | Two arguments, its thunk and then its context |
+
+**Results.** The wrapper reads the C return by the `returns` clause. `value` is read at the
+declared width (a register's upper bits are not trusted). `status` is a C `int`: zero is `Ok(())`
+and anything else is `Err(E.from_code(code))`. `size-or-error` is a signed 64-bit `size_t`: a
+negative value is `Err(E.from_code(value))` with the value as returned (zstd's `-70`), and a
+non-negative one is `Ok` and may not exceed the length of the first `inout Bytes` argument. `handle`
+is a pointer that is never null, and `nullable-handle` is `None` for null. `from_code` is a
+module-level `pub fn from_code(Int64) -> E` of the enum's module; when the enum is imported, the
+binding's module imports that module too (`import errors` and `import errors.E`) and the wrapper
+calls `errors.from_code`.
+
+**Checks.** Every check belongs to the wrapper, and a violation is a panic whose message begins
+`native contract violated:`, which a supervisor can contain: the width of each argument, a NUL in
+a `String`, a null or closed handle, a result larger than its region, a null `handle` result,
+reentrancy, affinity and a retained callback. `reentrancy none` refuses a binding call made from
+inside a callback of another. `affinity loader` refuses a call from an OS thread other than the one
+that opened the library. A C error code is not a violation: it is an `Err`.
+
+**Callbacks.** A callback parameter is held to its own row (`fn(Int) -> Int uses io`, authority-free
+when none is written), the wrapper declares the union of those rows, and a closure or named
+function that may suspend is `error[callback-suspends]` where it is passed. `callbacks <p> via <n>
+abort <a>` fixes the C layout: the callback is the pair of adjacent arguments, the thunk at
+`n - 1` and its context at `n`. The thunk's own C parameters are the context first, then the
+callback's parameters, as in `sqlite3_exec`'s `int (*)(void *, int, char **, char **)`. The thunk
+enters Wizzy through the dirty entry. A panic or a resource limit inside the callback is stored,
+the thunk returns `a` to foreign code (and returns it without entering Wizzy again for the rest of
+the call), and the wrapper raises the stored failure at its call site on return with the callback's
+chain intact. Cancellation requested during the call is delivered at the next checkpoint after
+it. A callback used after its call returned is a violation naming `callback duration`.
+
+**Lock and launch.** The launch holds, for each library, its target, sha256 and path
+(`LockedLibrary` in `Sources`, the same carrier as a component's digest). A target is written
+`<architecture>-<os>`, such as `x86_64-linux`. Before `main` runs the launcher reads each declared
+binding's file, checks its digest (`error[native-digest-mismatch]` names the library, target and
+both digests), opens it (`dlopen(RTLD_NOW | RTLD_LOCAL)` on Unix, `LoadLibraryExW` on Windows) and
+looks up every `symbol` and `cleanup` (`error[native-symbol-missing]`). A library is never
+unloaded. A binding with no lock entry is `error[native-unlocked]`.
+
+**Simulation.** Under `SimulationDriver` no library is opened. Each call asks the driver, which
+records the driver request `native(binding.fn, args-digest)`, honours a `ScriptedFault` on
+`native:<binding>.<fn>` as a panic, and answers from the binding's `twin`: a module whose public
+functions have the binding's names and signatures, imported by the binding's module and sharing
+its error enum through a third module. A twin whose signatures differ is an ordinary type error at
+the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
+binding.
+
+**Backends.** A body that calls native code is VM-only: the native tier's eligibility does not admit
+the primitives, the portable image refuses them as builtins outside its runtime, and the tree walker
+panics with "a native binding runs only on the bytecode VM".
+
+**Callers.** "C calling a Wizzy export" is this: a C library invoking a Wizzy callable through a
+thunk during a binding call, the only form that exists before G-109; `cb_export` is its acceptance
+program. A native crash is FD-13 and is not supervisable.
 
 ### Component clauses
 
@@ -205,10 +292,12 @@ reach is `error[unsupported-boundary]`, and its message names one closed reason:
 
 The checker produces `shape`, `aggregate-by-value`, `callback-context` and `import-kind`
 from the declaration; `async-canonical-abi` and the `import-kind` of an artifact import are
-produced where the component runtime reads the artifact, and `variadic` and
-`callback-duration` where the native loader does. The component runtime's other refusals are
-`component-import-denied`, `component-world-mismatch`, `component-digest-mismatch`,
-`component-unlocked` and `component-invalid`.
+produced where the component runtime reads the artifact. A retained callback is reported at run
+time as a contract violation naming `callback duration`, and `variadic` has no spelling a
+signature can reach. The component runtime's other refusals are `component-import-denied`,
+`component-world-mismatch`, `component-digest-mismatch`, `component-unlocked` and
+`component-invalid`; the native runtime's are `native-unlocked`, `native-digest-mismatch`,
+`native-library-invalid`, `native-symbol-missing`, `native-twin-none` and `native-primitive`.
 
 ## Evidence
 

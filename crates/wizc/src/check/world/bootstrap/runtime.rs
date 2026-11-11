@@ -514,6 +514,22 @@ fn components<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Param(0))?],
             tuple(meter, sequence![meter; ])?,
             B::ComponentClose
+        )?,
+        signature(
+            meter,
+            "native_call",
+            2,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Param(1))?,
+            B::NativeCall
+        )?,
+        signature(
+            meter,
+            "native_twin",
+            1,
+            sequence![meter; leaf(meter, || Ty::Param(0))?],
+            leaf(meter, || Ty::Bool)?,
+            B::NativeTwin
         )?
     ];
     Ok(())

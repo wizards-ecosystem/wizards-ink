@@ -428,6 +428,7 @@ impl<'budget> Walk<'budget> {
                 let kind = self.world.builtin(id).kind;
                 let mut found = self.primitive_summary(kind)?;
                 self.component_summary(expr, kind, &mut found)?;
+                self.native_summary(expr, kind, &mut found)?;
                 self.apply_call_summary(expr, &found)?;
                 retire_effects(self.budget, found)?;
             }

@@ -96,6 +96,7 @@ pub enum HostRequest {
     WriteBytes { path: String, bytes: Vec<u8> },
     ListDirectory { path: String },
     Fs(FsRequest),
+    Native { call: String, digest: String },
 }
 
 impl HostRequest {
@@ -112,6 +113,7 @@ impl HostRequest {
             }
             Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
             Self::Fs(request) => request.operation(),
+            Self::Native { call, digest } => format!("native:{call}:{digest}"),
         }
     }
 }
@@ -177,6 +179,13 @@ impl ScriptedFault {
     }
 }
 
+/// Who answers a binding call: the library, or the twin the binding declares.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NativeAnswer {
+    Library,
+    Twin,
+}
+
 #[derive(Clone, Debug)]
 pub enum ScheduleStrategy {
     Fifo,
@@ -213,6 +222,14 @@ pub trait RuntimeDriver {
         Err(FsFailure::Unsupported("this driver has no filesystem"))
     }
     fn revoked(&mut self, _revoker: i64) {}
+    /// Whether a program's native libraries are opened; a driver that answers every binding call from a twin never opens one.
+    fn loads_native(&self) -> bool {
+        true
+    }
+    /// A binding call is about to run: the driver records it and says who answers; an error is the call failing before it starts.
+    fn native(&mut self, _call: &str, _digest: &str) -> io::Result<NativeAnswer> {
+        Ok(NativeAnswer::Library)
+    }
     /// A capability was wrapped to cross a task boundary: an event for an observer, not an effect, so no trace event.
     fn delegated(&mut self) {}
     /// The last reference to a directory handle dropped; no request, no trace event.
@@ -348,6 +365,11 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn revoked(&mut self, revoker: i64) {
         self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+        self.event(format!("native:{call}:{digest}"));
+        Ok(NativeAnswer::Library)
     }
 
     fn release_directory(&mut self, handle: u64) {
@@ -957,6 +979,23 @@ impl RuntimeDriver for SimulationDriver {
 
     fn revoked(&mut self, revoker: i64) {
         self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn loads_native(&self) -> bool {
+        false
+    }
+
+    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+        let request = HostRequest::Native {
+            call: call.to_string(),
+            digest: digest.to_string(),
+        };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => Ok(NativeAnswer::Twin),
+        };
+        self.finish_host(&operation, result)
     }
 
     fn fs(&mut self, request: FsRequest) -> FsOutcome {

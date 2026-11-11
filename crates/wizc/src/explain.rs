@@ -1281,6 +1281,56 @@ See docs/spec/15-foreign-boundaries.md.",
 See docs/spec/15-foreign-boundaries.md.",
     ),
     (
+        "native-primitive",
+        "A program calls one of the primitives that a `binding` declaration's generated wrappers use.
+
+`native_call` and `native_twin` are how the wrappers reach the runtime. They are not part of the language, because a forged call could address a symbol the contract never named.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "native-unlocked",
+        "A program declares a `binding` and is launched with no lock entry for its library on this target.
+
+The launch says which file may be loaded for a library and a target by its sha256; without an entry nothing is opened. The message names the library and the target.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "native-digest-mismatch",
+        "A native library is not the file the lock names.
+
+The library's sha256 is checked against the lock for this target before it is opened, so a replaced file is refused before any of its code runs. The message names the library, the target and both digests.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "native-library-invalid",
+        "A native library named by the lock cannot be read or loaded.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "native-symbol-missing",
+        "A native library has no symbol a `binding` contract names.
+
+Every `symbol` and `cleanup` string is looked up when the library is opened, before `main` runs, so a contract that names something the library lacks is refused at launch rather than at the first call.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "native-twin-none",
+        "A simulated run reached a binding that declares `twin none`.
+
+A simulation never loads native code. A binding whose calls must answer under simulation names a `twin`, a module of Wizzy functions with the binding's signatures; one that declares `twin none` is refused when its first function is called.
+
+    binding clock from \"libclock\" {
+        twin none                  // native-twin-none in a simulated run
+    }
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
         "no-pointers",
         "\
 Wizzy has no pointer or reference types and nothing to dereference.

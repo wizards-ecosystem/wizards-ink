@@ -298,7 +298,8 @@ impl World {
                 public: def.public,
                 opaque: def.opaque,
                 resource: def.resource,
-                task_bound: module.is_wrapped_span(def.name.span),
+                task_bound: module.is_wrapped_span(def.name.span)
+                    && !module.transfers(&def.name.text, def.name.span),
                 close: None,
                 span: def.span,
             })

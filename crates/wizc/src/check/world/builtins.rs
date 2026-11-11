@@ -234,6 +234,9 @@ pub enum Builtin {
     ComponentInstantiate,
     ComponentCall,
     ComponentClose,
+    /// The two primitives a binding declaration's generated wrappers call ([ADR-0195]).
+    NativeCall,
+    NativeTwin,
     FaultKind,
     FaultMessage,
     FaultSummary,
@@ -443,7 +446,9 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::ChanClose
         | B::ComponentInstantiate
         | B::ComponentCall
-        | B::ComponentClose => false,
+        | B::ComponentClose
+        | B::NativeCall
+        | B::NativeTwin => false,
     }
 }
 
@@ -526,6 +531,8 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         B::ComponentInstantiate
         | B::ComponentCall
         | B::ComponentClose
+        | B::NativeCall
+        | B::NativeTwin
         | B::ListNew
         | B::MapNew
         | B::SetNew
@@ -750,9 +757,11 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ChanNew => local(state, &[(0, Trait::Transfer)], &[]),
         B::ChanSend | B::ChanReceive => local(state_suspend, &[], &[0]),
         B::ChanClose => local(state, &[], &[]),
-        B::ComponentInstantiate | B::ComponentCall | B::ComponentClose => {
-            local(state_nonportable, &[], &[])
-        }
+        B::ComponentInstantiate
+        | B::ComponentCall
+        | B::ComponentClose
+        | B::NativeCall
+        | B::NativeTwin => local(state_nonportable, &[], &[]),
         B::ListSort
         | B::HeapNew
         | B::HeapPush

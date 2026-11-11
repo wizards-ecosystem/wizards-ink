@@ -615,6 +615,16 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn revoked(&mut self, revoker: i64) {
         self.inner.revoked(revoker);
     }
+    fn loads_native(&self) -> bool {
+        self.inner.loads_native()
+    }
+    fn native(
+        &mut self,
+        call: &str,
+        digest: &str,
+    ) -> std::io::Result<crate::runtime::NativeAnswer> {
+        self.inner.native(call, digest)
+    }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);
     }

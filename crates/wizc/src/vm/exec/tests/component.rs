@@ -70,6 +70,7 @@ fn cancellation_requested_during_a_call_is_held_inside_and_delivered_after() {
     let sources = Sources {
         root,
         digests: [("formatter.wasm".to_string(), Sources::digest_of(&bytes))].into(),
+        libraries: Vec::new(),
     };
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", SOURCE.to_string()).unwrap(),
