@@ -1,3 +1,6 @@
 fn main() {
-    print!("{}", wizc::inventory::standard_inventory_markdown().unwrap());
+    print!(
+        "{}",
+        wizc::inventory::standard_inventory_markdown().unwrap()
+    );
 }
