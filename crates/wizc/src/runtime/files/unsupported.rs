@@ -1,7 +1,7 @@
 use super::{FsFailure, FsOutcome, FsRequest, Handle};
 
 #[derive(Debug, Default)]
-pub struct HostFiles;
+pub struct HostFiles {}
 
 impl HostFiles {
     pub fn open_files(&self) -> usize {
