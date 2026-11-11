@@ -135,7 +135,17 @@ pub(super) fn run(
     inputs: &Files,
 ) -> Result<Files, CompilerError> {
     let stage = Stage::create(project)?;
-    store::write_files(request, &stage.dir()?, STAGES, inputs)?;
+    let dir = stage.dir()?;
+    store::write_files(request, &dir, STAGES, inputs)?;
+    for parent in step
+        .outputs
+        .iter()
+        .filter_map(|output| output.rsplit_once('/'))
+    {
+        dir.create_dir_all(parent.0)
+            .map_err(|error| store::cannot_write(STAGES, &error))?;
+    }
+    drop(dir);
     let session = Session::open_project_with_request(request, plugin_root)?;
     if let Some(error) = session
         .diagnostics_with_request(request)?

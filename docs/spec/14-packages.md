@@ -122,7 +122,7 @@ nonempty, `process` when `tools` is, and `net` when `network` is true. `Allowanc
 `Launch::authorize` check it before `main`, so a plugin that uses more is `undeclared-effect`, naming the effect,
 and a declaration that implies an effect this toolchain lacks is refused the same way. **Path scope is enforced
 per path:** both file grants are bound to the staging directory, a fresh directory under `.wzi/stage/` that holds
-a copy of the files the inputs name. The plugin reads its inputs and writes beside them through
+a copy of the files the inputs name and the empty directories of the declared outputs. The plugin reads and writes there through
 `fs.read_write(caps, ".")` and sees nothing else. After the run, a file the plugin wrote that `outputs` do not
 declare, or an input it changed, is `error[undeclared-output]`, and a declared output it did not write is
 `missing-output`. A nonzero exit, a panic, a resource limit (each `plugin-failed`) or a cancelled request
