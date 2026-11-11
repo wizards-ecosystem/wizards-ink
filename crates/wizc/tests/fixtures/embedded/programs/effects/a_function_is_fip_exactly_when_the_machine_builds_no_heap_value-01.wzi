@@ -1987,6 +1987,16 @@ fn time_now_ms_run() uses time {
     let _ = time_now_ms_call()
 }
 
+fn time_monotonic_ms_call() -> Int uses time {
+    time.monotonic_ms()
+}
+
+fn time_monotonic_ms_base() {}
+
+fn time_monotonic_ms_run() uses time {
+    let _ = time_monotonic_ms_call()
+}
+
 fn time_sleep_ms_call() uses time {
     time.sleep_ms(0)
 }
