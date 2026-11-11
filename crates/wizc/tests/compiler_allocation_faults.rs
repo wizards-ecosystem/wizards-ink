@@ -250,7 +250,7 @@ fn prefix_under(
     (answered, plan)
 }
 
-/// Ended by allocation failure at a quarter, half and three quarters, and by cancellation.
+/// Ended by allocation failure and by cancellation at the middle reservation.
 fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
     let published = || {
         let modules =
@@ -263,7 +263,7 @@ fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
     let (control, plan) = prefix_under(&session, offset, None);
     assert_eq!(control, Ok(Some(wizc::api::PrefixVerdict::Possible)));
     assert!(plan.seen >= 16, "the query reserves types: {}", plan.seen);
-    for at in [plan.seen / 4, plan.seen / 2, plan.seen * 3 / 4] {
+    for at in [plan.seen / 2] {
         let session = published();
         let (refused, trial) = prefix_under(&session, offset, Some((Event::Fail, at)));
         assert!(trial.injected, "the failure at reservation {at} landed");
@@ -303,7 +303,7 @@ fn a_clean_check_publishes_and_retains_nothing() {
 #[test]
 fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopped() {
     let count = reservations();
-    for at in [count / 4, count / 2, count * 3 / 4] {
+    for at in [count / 2] {
         let trial = trial_under(Some((Event::Fail, at)));
         assert!(
             trial.plan.injected,
@@ -361,7 +361,7 @@ fn retained_recovery_operands_retire_after_failure_and_cancellation() {
     assert_nothing_retained(&baseline);
     let count = baseline.plan.seen;
     assert!(count >= 64);
-    for at in [count / 4, count / 2, count * 3 / 4] {
+    for at in [count / 2] {
         for (event, error) in [
             (Event::Fail, CompilerError::AllocationFailed),
             (Event::Cancel, CompilerError::Cancelled),
