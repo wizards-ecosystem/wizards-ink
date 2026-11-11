@@ -158,7 +158,7 @@ fn child_entry() {
             if mode == "tree" {
                 #[expect(
                     clippy::zombie_processes,
-                    reason = "the test checks the grandchild outlives its parent"
+                    reason = "the grandchild must outlive its parent"
                 )]
                 let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", ENTRY, "--nocapture"])

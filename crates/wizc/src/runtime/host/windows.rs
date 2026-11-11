@@ -267,6 +267,10 @@ impl Os {
     }
 
     /// Our overlapped end of a pipe and the child's inheritable end, which `reading` says we read from.
+    #[expect(
+        clippy::unused_self,
+        reason = "the platform backends share one signature"
+    )]
     fn pipe_pair(&mut self, reading: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let name = format!(
             r"\\.\pipe\wizzy-{}-{}",
@@ -320,6 +324,10 @@ impl Os {
         Ok(self.next)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one CreateProcess call and the handles it needs"
+    )]
     pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
         let exe = resolve_executable(&spec.exe)?;
         let application = wide(exe.as_os_str())?;
@@ -669,6 +677,10 @@ impl Os {
         })
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "the platform backends share one signature"
+    )]
     pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
             return Liveness::Unavailable;
@@ -704,6 +716,10 @@ impl Os {
         }
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "the platform backends share one signature"
+    )]
     pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
         let pid = u32::try_from(id.pid)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a process id"))?;

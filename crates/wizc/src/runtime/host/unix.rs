@@ -324,7 +324,7 @@ impl Os {
 
     #[expect(
         clippy::unused_self,
-        reason = "every platform's Os answers the same calls"
+        reason = "the platform backends share one signature"
     )]
     pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
@@ -343,7 +343,7 @@ impl Os {
 
     #[expect(
         clippy::unused_self,
-        reason = "every platform's Os answers the same calls"
+        reason = "the platform backends share one signature"
     )]
     pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
         let pid = i32::try_from(id.pid)

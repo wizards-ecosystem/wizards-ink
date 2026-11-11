@@ -66,7 +66,7 @@ impl Vm<'_> {
         self.drive_frame_cleanup(target.frame)
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per call target")]
+    #[expect(clippy::too_many_lines, reason = "one arm per callee kind")]
     pub(super) fn call(
         &mut self,
         frame: usize,

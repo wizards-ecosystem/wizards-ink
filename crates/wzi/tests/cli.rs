@@ -2314,7 +2314,7 @@ fn get(port: &str, target: &str, headers: &str) -> String {
     let mut stream =
         std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+        .set_read_timeout(Some(std::time::Duration::from_mins(1)))
         .unwrap();
     let request = format!("GET {target} HTTP/1.1\r\nhost: x\r\n{headers}\r\n");
     stream.write_all(request.as_bytes()).unwrap();
@@ -2361,7 +2361,7 @@ fn the_preview_service_serves_and_verifies_its_session_token_in_both_modes() {
             for _ in lines {}
         });
         let announced = heard
-            .recv_timeout(std::time::Duration::from_secs(120))
+            .recv_timeout(std::time::Duration::from_mins(2))
             .expect("the service says where it listens");
         let port = announced[0]
             .strip_prefix("listening on :")
