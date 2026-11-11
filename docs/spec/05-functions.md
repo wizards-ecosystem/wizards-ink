@@ -402,7 +402,7 @@ effect ai                   // and `pub effect ai` to export the name
 ```
 
 `std.io` declares `io`, `std.fs` declares `fs.read` and `fs.write`, `std.env` declares
-`env`, `std.time` declares `time`, `std.random` declares `random`. Declaring `fs.read`
+`env`, `std.time` declares `time`, `std.random` declares `random`, `std.secrets` declares `secrets`. Declaring `fs.read`
 also declares the namespace `fs`, which is what makes `uses fs` mean "everything under
 `fs`", and only an effect namespace rolls up that way, so a declared `ai.ask` never
 renders as `ai`.

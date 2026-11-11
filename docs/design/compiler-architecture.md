@@ -42,7 +42,7 @@ and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-ru
 
 ### Standard sources
 
-The compiler carries a table of standard sources: the prelude and `std.json`, each a
+The compiler carries a table of standard sources: the prelude, `std.json` and `std.crypto`, each a
 Wizzy file embedded in the compiler (`crates/wizc/src/standard.rs`). A module the table
 supplies is marked as standard where it enters the incremental database, and the mark is
 set only from the table, so a host path or a module's name cannot claim it. The loader

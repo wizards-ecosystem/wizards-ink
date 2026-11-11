@@ -1,12 +1,12 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::check::types::{ModuleId, StructId};
 use crate::check::world::{
     CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
 };
-use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList};
+use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
 use crate::span::Span;
 
@@ -20,9 +20,45 @@ pub struct CapabilityState {
     next: i64,
     revoked: BTreeSet<i64>,
     released: Rc<RefCell<Vec<u64>>>,
+    texts: VecDeque<ZeroedBytes>,
 }
 
+/// The shortest text a report redacts: `<redacted>` itself is ten bytes, so nothing shorter is told from its own mark.
+const MIN_REDACTED: usize = 12;
+const MAX_REMEMBERED: usize = 1024;
+
 impl CapabilityState {
+    /// Remembers text a secret was made from or turned into, so a failure report can leave it out.
+    pub(super) fn remember_text(&mut self, text: &str) {
+        if text.len() < MIN_REDACTED
+            || self
+                .texts
+                .iter()
+                .any(|known| known.as_slice() == text.as_bytes())
+        {
+            return;
+        }
+        if self.texts.len() == MAX_REMEMBERED {
+            self.texts.pop_front();
+        }
+        self.texts
+            .push_back(ZeroedBytes::new(text.as_bytes().to_vec()));
+    }
+
+    /// `message` with every remembered secret text replaced by `<redacted>`, the longest first.
+    pub(crate) fn redact(&self, message: String) -> String {
+        let mut known: Vec<&str> = self
+            .texts
+            .iter()
+            .filter_map(|text| std::str::from_utf8(text.as_slice()).ok())
+            .filter(|text| message.contains(text))
+            .collect();
+        known.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        known
+            .into_iter()
+            .fold(message, |message, text| message.replace(text, "<redacted>"))
+    }
+
     fn issue(&mut self) -> i64 {
         self.next += 1;
         self.next
@@ -202,6 +238,15 @@ impl dyn Host + '_ {
             C::RandomSource => plain(structure(SOURCE, Vec::new())),
             C::RandomInt => self.random_between(args.int(1), args.int(2), module, span),
             C::RandomFloat => plain(self.random_unit()),
+            C::SecretsSource
+            | C::SecretToken { .. }
+            | C::SecretBytes { .. }
+            | C::SecretInt { .. }
+            | C::SecretWrap
+            | C::SecretWrapBytes
+            | C::SecretEqual
+            | C::SecretExpose
+            | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
             C::IoConsole => plain(structure(CONSOLE, Vec::new())),
             C::IoPrint => {
                 let line = format!("{}\n", args.text(1));

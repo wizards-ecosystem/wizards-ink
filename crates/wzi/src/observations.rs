@@ -66,14 +66,16 @@ impl Destination {
     pub(super) fn publish(&self, collector: &Collector) -> Result<(), Error> {
         let json = collector.json().map_err(Error::Io)?;
         let summary = collector.summary().map_err(Error::Io)?;
-        self.verify()?;
-        super::output::publish_new(&self.json, &json)
-            .map_err(Error::Publication)?
-            .report();
-        self.verify()?;
-        super::output::publish_new(&self.summary, &summary)
-            .map_err(Error::Publication)?
-            .report();
+        for (path, contents) in [(&self.json, json), (&self.summary, summary)] {
+            self.verify()?;
+            if collector.drew_secrets() {
+                wizc::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
+            } else {
+                super::output::publish_new(path, &contents)
+                    .map_err(Error::Publication)?
+                    .report();
+            }
+        }
         Ok(())
     }
 

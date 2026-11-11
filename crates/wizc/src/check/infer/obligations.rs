@@ -9,7 +9,7 @@ use crate::check::types::materialize::Controlled;
 use crate::check::types::{
     BuiltinId, EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
 };
-use crate::check::world::{BoundScope, BoundWitness, Entailment, TypeLoweringScope, World};
+use crate::check::world::{BoundScope, BoundWitness, Entailment, SECRET, TypeLoweringScope, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_text, copy_text, format_text, text_eq};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
@@ -713,6 +713,19 @@ impl Context<'_> {
             return Ok(());
         }
         let culprit = self.culprit(ty, wanted)?;
+        if wanted == Trait::Eq && matches!(culprit, Ty::Struct(id, _) if id == SECRET) {
+            let mut diagnostic = self.error(
+                "secret-equality",
+                span,
+                "`==` on a `Secret` is refused: `secrets.equal(a, b)` reads both operands in full, whatever the first difference",
+            )?;
+            retire::push_lone_fixit(
+                self.budget,
+                &mut diagnostic,
+                format_args!("write `secrets.equal(a, b)`"),
+            )?;
+            return self.append(diagnostics, diagnostic);
+        }
         let named = WithParams {
             names: self.world,
             params: self.names,

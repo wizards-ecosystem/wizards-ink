@@ -1,6 +1,6 @@
 use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::{DELEGATED, EnumInfo, FILE, StructInfo, World};
+use crate::check::world::{DELEGATED, EnumInfo, FILE, SECRET, StructInfo, World};
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
@@ -99,6 +99,9 @@ impl Table {
         }
         if info.opaque && info.module != self.from {
             let (file, delegated) = (FILE.0 as usize, DELEGATED.0 as usize);
+            if index == SECRET.0 as usize && matches!(self.wanted, Trait::Transfer | Trait::Show) {
+                return Formula::new(false, meter);
+            }
             if self.wanted == Trait::Transfer && (index == file || index == delegated) {
                 return Formula::new(false, meter);
             }

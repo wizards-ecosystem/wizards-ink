@@ -1,0 +1,35 @@
+// A session token minted and verified without a network: `std.secrets` draws it, the
+// holder never shows its bytes, and the comparison reads both sides in full.
+//
+//   wzi run examples/v0.3/session_token.wzi --allow io --allow secrets
+
+import std.secrets
+
+struct Session {
+    id: String
+    token: Secret
+}
+
+fn open_session(source: secrets.Source, id: String) -> Session uses secrets {
+    Session(id: id, token: secrets.token(source, 32))
+}
+
+fn verify(session: Session, presented: String) -> Bool {
+    secrets.equal(session.token, secrets.wrap(presented))
+}
+
+fn main(caps: Caps) uses io, secrets {
+    let session = open_session(secrets.source(caps), "s-1")
+    let presented = secrets.expose(session.token).unwrap()
+    print("{session}")
+    print("the token is {presented.len()} characters")
+    print("the token verifies: {verify(session, presented)}")
+    print("a guess verifies: {verify(session, "not-the-token")}")
+}
+
+test "a presented token verifies only against its session" (caps: Caps) {
+    let session = open_session(secrets.source(caps), "s-1")
+    let good = secrets.expose(session.token).unwrap()
+    assert verify(session, good)
+    assert !verify(session, "not-the-token")
+}

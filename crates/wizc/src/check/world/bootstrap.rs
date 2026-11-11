@@ -50,7 +50,7 @@ use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
-use super::{CLOCK, CONSOLE, CapOp, DIR, FILE, METADATA, SOURCE, VARS};
+use super::{CLOCK, CONSOLE, CapOp, DIR, FILE, METADATA, SECRETS_SOURCE, SOURCE, VARS};
 
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);
@@ -368,6 +368,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
         json_module: None,
+        crypto_module: None,
         packages: None,
         range: RANGE,
         caps: CAPS,
@@ -569,7 +570,27 @@ fn modules<M: Producer>(
             &[("Source", TypeDef::Struct(SOURCE))],
         )?,
         module(meter, builtins, "bytes", &encoded, &[])?,
-        module(meter, builtins, "num", &NUM_BUILTINS, &[])?
+        module(meter, builtins, "num", &NUM_BUILTINS, &[])?,
+        module(
+            meter,
+            builtins,
+            "secrets",
+            &[
+                B::Cap(C::SecretsSource),
+                B::Cap(C::SecretToken { source: false }),
+                B::Cap(C::SecretToken { source: true }),
+                B::Cap(C::SecretBytes { source: false }),
+                B::Cap(C::SecretBytes { source: true }),
+                B::Cap(C::SecretInt { source: false }),
+                B::Cap(C::SecretInt { source: true }),
+                B::Cap(C::SecretWrap),
+                B::Cap(C::SecretWrapBytes),
+                B::Cap(C::SecretEqual),
+                B::Cap(C::SecretExpose),
+                B::Cap(C::SecretExposeBytes),
+            ],
+            &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
+        )?
     ])
 }
 

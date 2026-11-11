@@ -2115,3 +2115,116 @@ fn a_failed_test_run_prints_the_seed_that_replays_it() {
     assert!(passed.status.success(), "{}", combined_output(&passed));
     assert!(!String::from_utf8_lossy(&passed.stdout).contains("seed:"));
 }
+
+fn write_main(root: &Path, source: &str) {
+    std::fs::write(root.join("src/main.wzi"), source).unwrap();
+}
+
+const MINTS: &str = "import std.secrets\n\nfn main() uses io, secrets {\n    let token = secrets.token(32)\n    print(\"minted {token}\")\n    print(secrets.expose(token).unwrap())\n}\n";
+
+#[test]
+fn a_secret_prints_redacted_and_two_runs_draw_differently() {
+    let root = project("secret-run");
+    write_main(&root, MINTS);
+    let first = wzi(&root, &["run"]);
+    let second = wzi(&root, &["run"]);
+    assert!(first.status.success(), "{}", combined_output(&first));
+    let (first, second) = (
+        String::from_utf8_lossy(&first.stdout).into_owned(),
+        String::from_utf8_lossy(&second.stdout).into_owned(),
+    );
+    let lines: Vec<_> = first.lines().collect();
+    assert_eq!(lines[0], "minted <redacted>");
+    assert_eq!(lines[1].len(), 43);
+    assert_eq!(second.lines().next(), Some("minted <redacted>"));
+    assert_ne!(first, second);
+
+    let denied = wzi(&root, &["run", "--deny-all"]);
+    assert!(!denied.status.success());
+    assert!(combined_output(&denied).contains("secrets"));
+    let wrong = wzi(&root, &["run", "--allow", "io", "--allow", "random"]);
+    assert!(!wrong.status.success());
+    assert!(combined_output(&wrong).contains("secrets"));
+}
+
+#[test]
+fn the_manifest_lists_secrets_apart_from_random() {
+    let root = project("secret-manifest");
+    write_main(
+        &root,
+        "import std.random\nimport std.secrets\n\npub fn roll() -> Int uses random {\n    random.int(1, 6)\n}\n\npub fn mint() -> Secret uses secrets {\n    secrets.token(8)\n}\n\nfn main() uses io, random, secrets {\n    let _ = mint()\n    print(\"{roll()}\")\n}\n",
+    );
+    let output = wzi(&root, &["capabilities", "--json"]);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = value["package"]["declarations"].as_array().unwrap();
+    let effects = |name: &str| {
+        let row = rows.iter().find(|row| row["name"] == name).unwrap();
+        row["callable"]["inferred"].clone()
+    };
+    assert_eq!(effects("roll"), serde_json::json!(["random"]));
+    assert_eq!(effects("mint"), serde_json::json!(["secrets"]));
+    let inferred: Vec<_> = value["package"]["inferred"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["effect"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(inferred.contains(&"secrets".to_owned()) && inferred.contains(&"random".to_owned()));
+}
+
+#[test]
+fn comparing_secrets_with_equals_is_refused_naming_the_fixed_time_function() {
+    let root = project("secret-equality");
+    write_main(
+        &root,
+        "import std.secrets\n\nfn main() uses secrets {\n    let a = secrets.wrap(\"x\")\n    let same = a == secrets.wrap(\"x\")\n}\n",
+    );
+    let output = wzi(&root, &["check"]);
+    assert!(!output.status.success());
+    let text = combined_output(&output);
+    assert!(text.contains("secret-equality"), "{text}");
+    assert!(text.contains("secrets.equal"), "{text}");
+}
+
+#[test]
+fn a_failed_test_never_shows_the_secret_it_held() {
+    let root = project("secret-test");
+    write_main(
+        &root,
+        "import std.secrets\n\nfn main() {}\n\ntest \"leaks\" (caps: Caps) {\n    let secret = secrets.token(secrets.source(caps), 16)\n    panic(\"lost {secret} {secrets.expose(secret).unwrap()}\")\n}\n",
+    );
+    let output = wzi(&root, &["test", "--seed", "7"]);
+    assert!(!output.status.success());
+    let text = combined_output(&output);
+    assert!(text.contains("lost <redacted> <redacted>"), "{text}");
+}
+
+#[test]
+fn observations_of_a_run_that_drew_secrets_are_readable_by_their_owner_only() {
+    let root = project("secret-observations");
+    write_main(&root, MINTS);
+    let output = wzi(&root, &["run", "--observations", "obs"]);
+    assert!(output.status.success(), "{}", combined_output(&output));
+    let token = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    for name in ["observations.json", "summary.txt"] {
+        let path = root.join("obs").join(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&token), "{name} holds the token");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{name} is {mode:o}");
+        }
+    }
+    assert!(
+        std::fs::read_to_string(root.join("obs/observations.json"))
+            .unwrap()
+            .contains("secretBytes")
+    );
+}

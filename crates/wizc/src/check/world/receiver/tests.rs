@@ -736,9 +736,9 @@ fn receiver_viability_owns_every_outcome_admission_and_poll_abnormal_exit() {
         };
         assert!(admitted.starts_with(prefix));
         let expected: &[(u64, usize)] = match case {
-            ReceiverCase::Viable => &[(1, 168), (2, 7), (4, 2), (5, 166)],
+            ReceiverCase::Viable => &[(1, 168), (2, 7), (4, 2), (5, 172)],
             ReceiverCase::Mismatch => &[(1, 85), (4, 1)],
-            ReceiverCase::MissingBound => &[(1, 123), (2, 7), (4, 2), (5, 166)],
+            ReceiverCase::MissingBound => &[(1, 123), (2, 7), (4, 2), (5, 172)],
         };
         assert_eq!(
             admitted.len(),

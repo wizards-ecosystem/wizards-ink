@@ -904,6 +904,7 @@ impl World {
             "Fault" => self.fault,
             "Denial" => super::DENIAL,
             "Revoker" => super::REVOKER,
+            "Secret" => super::SECRET,
             _ => self.utf8_error,
         };
         nominal(meter, id, args, Ty::Struct)
@@ -1073,7 +1074,7 @@ impl World {
                 output,
             );
         }
-        if !interface && name == "Fault" {
+        if !interface && matches!(name, "Fault" | "Secret") {
             return self.lower_standard_struct(meter, name, args, span, output);
         }
         if interface {

@@ -54,6 +54,7 @@ cap-std.workspace = true
 cranelift.workspace = true
 wasmtime.workspace = true
 wasmparser.workspace = true
+getrandom.workspace = true
 
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
 libc.workspace = true

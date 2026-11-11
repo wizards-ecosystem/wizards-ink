@@ -393,6 +393,7 @@ impl<'source> KeyBuild<'source> {
             | Value::Task(_)
             | Value::Lease(_)
             | Value::Chan(_)
+            | Value::Secret(_)
             | Value::Fault(_) => return None,
         }
         Some(())

@@ -62,7 +62,7 @@ impl Vm<'_> {
 
     pub(super) fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
         Box::new(Panic::new(
-            message,
+            self.capability_state.redact(message),
             FailureCause::Panic,
             module,
             span,

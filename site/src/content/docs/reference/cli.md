@@ -116,7 +116,8 @@ Retained 23 / observed 23; omitted 0; refusal None
 ```
 
 The command creates the directory when its parent exists. An existing directory is
-accepted only when it holds neither report: a report is never replaced. Both reports name the backend and the categories it cannot observe. The VM
+accepted only when it holds neither report: a report is never replaced. A run that drew
+secrets writes both reports readable by their owner only, and fails where the host cannot. Both reports name the backend and the categories it cannot observe. The VM
 observes every category above. Foreign and component calls are unobserved on every
 backend. Durations come from a monotonic clock and include instrumentation overhead;
 they describe this run, not a latency bound. Collection stops at 65,536 events, and

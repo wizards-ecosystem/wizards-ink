@@ -12,14 +12,13 @@ summary and its authority projection, with
 Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
-`fs.read`, `fs.write`, `env`, `time`, `random`, and `net` when `std.net` arrives with it
+`fs.read`, `fs.write`, `env`, `time`, `random`, `secrets`, and `net` when `std.net` arrives with it
 ([chapter 9](09-modules.md#standard-surface-inventory)). A function's `uses` clause names
 the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all. `random` is the authority to draw
 from a seeded, replayable generator, never a secure one: what `std.random` promises is
 stated with its inventory ([prelude inventory](prelude-inventory.md)). The secure source
-is decided and not yet built: `std.secrets` under the sibling effect `secrets`, which
-never rolls up under `random`, lands with the standard library's outer ring at M2
+is `std.secrets` under the sibling effect `secrets`, which never rolls up under `random`
 ([ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md)).
 
 ```wzi
@@ -309,6 +308,69 @@ It may be declared once per owning module, and `pub` exports the name. A dotted 
 creates prefixes in that module's nominal effect tree; it does not extend an equal-spelled
 tree from `std` or another module. This lets a third-party library extend the system
 without impersonating another module's authority or requiring a compiler change.
+
+## Secrets
+
+`std.secrets` mints and handles `Secret` values, and `secrets` is a top-level effect beside
+`random`: no clause, manifest or `wzi capabilities` row folds one into the other, and
+`--allow random` does not cover it. `token(n)`, `bytes(n)` and `int(low, high)` carry
+`secrets`; each also takes a `secrets.Source` first, which `secrets.source(caps)` narrows
+from the root like any capability ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)).
+`wrap`, `wrap_bytes`, `equal`, `expose` and `expose_bytes` handle a value and carry no
+effect.
+
+| Call | Answers |
+| --- | --- |
+| `token(n)` | a `Secret` holding the URL-safe text (RFC 4648 section 5, no padding) of `n` host random bytes |
+| `bytes(n)` | a `Secret` holding `n` host random bytes |
+| `int(low, high)` | an `Int` in `low..=high`, every value equally likely; `low > high` panics |
+| `wrap(text)`, `wrap_bytes(data)` | a `Secret` holding a value that arrived from outside |
+| `equal(a, b)` | whether the bytes agree; it reads every position of the longer operand whatever the first difference |
+| `expose(secret)` | `Result<String, Utf8Error>`, the only way a secret becomes text, so a review can find every such place |
+| `expose_bytes(secret)` | the bytes as `Bytes` |
+
+`n` runs from 0 to 1,048,576; outside that the draw panics. `Secret` is `Copy` and
+`Transfer`, so a handler closure captures it and a task receives it. It is not `Eq`, `Ord`
+or `Hash`, and it is neither `Data` nor `Json`, so it cannot be compared, ordered, keyed
+or serialized. `{secret}` renders `<redacted>`, as does every other place a value is shown.
+`==` and `!=` on one is `error[secret-equality]`, which names `secrets.equal`. A last
+reference to a secret zeroes its bytes behind a compiler fence, on every backend.
+
+```wzi
+import std.secrets
+
+struct Session {
+    id: String
+    token: Secret
+}
+
+fn open_session(source: secrets.Source, id: String) -> Session uses secrets {
+    Session(id: id, token: secrets.token(source, 32))
+}
+
+fn verify(session: Session, presented: String) -> Bool {
+    secrets.equal(session.token, secrets.wrap(presented))
+}
+```
+
+The simulation twin draws from a stream seeded by `--seed` and independent of both the
+`random` stream and the scheduler's, so a seeded run replays its secrets; a production run
+reads the host's secure source and never repeats. The effect trace names a draw as
+`secrets.bytes:32=><redacted>`. A run whose observation reports hold a draw publishes them
+readable by their owner only: a mode `0600` file on Unix and a protected owner-only DACL on
+Windows, and on a host with neither the publication fails as `Unsupported`.
+
+A panic's report leaves out secret text. The runtime remembers the last 1,024 texts of at
+least 12 bytes that were wrapped into a `Secret` or exposed from one, and every panic
+message, `Fault.message()`, `summary()`, `report()` and `site()` shows `<redacted>` where
+one occurs. Text that never passed through `wrap` or `expose` is not known to be secret.
+
+`std.crypto` is ordinary Wizzy on `Uint32` wrapping arithmetic: `sha256(data)`,
+`hmac_sha256(key, data)` and an incremental `Sha256` from `sha256_start()` with
+`update(&hash, data)` and `finish(hash)`. It carries no effect and makes no timing
+promise, so compare a MAC with `secrets.equal(secrets.wrap_bytes(mac), secrets.wrap_bytes(expected))`.
+The FIPS 180-4, RFC 6234 and RFC 4231 vectors are `test` blocks in the module and are
+checked whole and in pieces.
 
 ## What is not here yet
 

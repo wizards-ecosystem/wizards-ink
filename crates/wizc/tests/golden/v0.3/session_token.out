@@ -1,0 +1,4 @@
+Session(id: "s-1", token: <redacted>)
+the token is 43 characters
+the token verifies: true
+a guess verifies: false
