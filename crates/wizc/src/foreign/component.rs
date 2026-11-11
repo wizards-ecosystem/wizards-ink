@@ -29,6 +29,16 @@ pub type Digest32 = [u8; 32];
 pub struct Sources {
     pub root: PathBuf,
     pub digests: BTreeMap<String, Digest32>,
+    pub libraries: Vec<LockedLibrary>,
+}
+
+/// A native library as the lock holds it for one target: the file to open and the digest it must have.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LockedLibrary {
+    pub library: String,
+    pub triple: String,
+    pub sha256: Digest32,
+    pub path: PathBuf,
 }
 
 impl Sources {
@@ -242,7 +252,7 @@ fn confined(root: &Path, artifact: &str) -> Option<PathBuf> {
         .then(|| root.join(relative))
 }
 
-fn hex(digest: &Digest32) -> String {
+pub(crate) fn hex(digest: &Digest32) -> String {
     use std::fmt::Write as _;
     digest.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");

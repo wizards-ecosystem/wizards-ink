@@ -7,7 +7,7 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
-use super::{EffectEvent, RuntimeDriver};
+use super::{EffectEvent, NativeAnswer, RuntimeDriver};
 
 macro_rules! host {
     ($self:ident, $operation:ident, $call:expr, $outcome:expr) => {{
@@ -101,6 +101,7 @@ pub enum HostOperation {
     Entropy,
     SecretBytes,
     Exit,
+    Native,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -148,6 +149,8 @@ pub enum Boundary {
     Dirty,
     /// A call into a Wasm component or one of its resources.
     Component,
+    /// A call into a native library, which holds the dirty entries of its callbacks.
+    Native,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -1006,6 +1009,12 @@ impl RuntimeDriver for ObservedDriver<'_> {
     }
     fn revoked(&mut self, revoker: i64) {
         self.inner.revoked(revoker);
+    }
+    fn loads_native(&self) -> bool {
+        self.inner.loads_native()
+    }
+    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+        host!(self, Native, self.inner.native(call, digest), io_outcome)
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);

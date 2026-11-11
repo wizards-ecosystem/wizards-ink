@@ -11,6 +11,7 @@ use crate::syntax::lexer::hidden;
 use super::Lowerer;
 
 mod components;
+mod natives;
 
 struct Writer<'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
@@ -302,7 +303,7 @@ impl Writer<'_, '_> {
     }
 }
 
-/// The module and diagnostics with the codecs of the types it declares and the wrappers of its components, their functions numbered from `next_item`.
+/// The module and diagnostics with the codecs of the types it declares and the wrappers of its components and bindings, their functions numbered from `next_item`.
 pub(super) fn codecs(
     mut lowerer: Lowerer<'_, '_, '_>,
     next_item: u32,
@@ -314,7 +315,12 @@ pub(super) fn codecs(
         text: String::new(),
         capacity: 0,
     };
-    let blocks = components::source(&mut writer, &lowerer.module, &mut lowerer.diagnostics)?;
+    let mut blocks = components::source(&mut writer, &lowerer.module, &mut lowerer.diagnostics)?;
+    blocks.extend(natives::source(
+        &mut writer,
+        &lowerer.module,
+        &mut lowerer.diagnostics,
+    )?);
     let mut text = writer.text;
     if lowerer.imports_json {
         text.push_str(&codec_source(meter, &lowerer.module)?);

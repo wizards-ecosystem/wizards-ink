@@ -300,7 +300,10 @@ reads again may copy it; the `large-send` warning names that send.
 - **Suspending inside a builtin's callback: closed.** `map` and `filter` are prelude
   functions written in Wizzy, on `List` and on `Option` alike, so a callback that blocks
   parks like anything else. No builtin calls back into Wizzy any more, and the host-stack
-  edge is gone rather than narrowed.
+  edge is gone rather than narrowed. A native binding's callback is the one entry back in,
+  and it is closed the same way: it runs through the dirty entry with no scheduler turn, only
+  a callable that cannot suspend is accepted (`callback-suspends`), and a failure inside it is
+  raised at the binding call that made the entry ([chapter 15](15-foreign-boundaries.md)).
 - **Cancellation delivery and shielded cleanup are implemented.** Cancellation is
   level-triggered; one re-entrant unwind machine runs every structural cleanup plan under
   a shield and preserves later cleanup failures as suppressed reasons.

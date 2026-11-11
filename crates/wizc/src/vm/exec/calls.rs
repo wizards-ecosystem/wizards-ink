@@ -303,6 +303,10 @@ impl Vm<'_> {
         ) {
             return self.component(kind, &args, site);
         }
+        #[cfg(not(target_family = "wasm"))]
+        if matches!(kind, Builtin::NativeCall | Builtin::NativeTwin) {
+            return self.native(kind, &args, site);
+        }
         let host: &mut dyn Host = self;
         host.builtin(kind, args, retain, site.module, site.span)
     }

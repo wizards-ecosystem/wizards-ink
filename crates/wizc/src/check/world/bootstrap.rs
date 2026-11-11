@@ -188,6 +188,8 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "component_instantiate",
     "component_call",
     "component_close",
+    "native_call",
+    "native_twin",
     "kind",
     "message",
     "summary",

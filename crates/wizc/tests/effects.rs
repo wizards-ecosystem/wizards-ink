@@ -1607,6 +1607,8 @@ fn a_function_is_fip_exactly_when_the_machine_builds_no_heap_value() {
         ("FsWriteBytes", true),
         ("FsWriteText", true),
         ("IoReadLine", true),
+        ("NativeCall", true),
+        ("NativeTwin", true),
         ("TaskJoin", true),
     ];
     // The probes that are no one builtin call, with whether the machine builds a value for them.

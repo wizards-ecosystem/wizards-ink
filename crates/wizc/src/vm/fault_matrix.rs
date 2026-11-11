@@ -1329,6 +1329,10 @@ fn copy_target(
             path: bounds::text(path)?,
         },
         HostRequest::Fs(request) => HostRequest::Fs(bounds::fs_request(request)?),
+        HostRequest::Native { call, digest } => HostRequest::Native {
+            call: bounds::text(call)?,
+            digest: bounds::text(digest)?,
+        },
     };
     Ok(crate::runtime::HostOccurrence {
         index: target.index,
