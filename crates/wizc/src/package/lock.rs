@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::digest::is_digest;
@@ -225,13 +227,14 @@ impl Lock {
             }
             packages.push(package);
         }
+        let held: HashSet<String> = packages
+            .iter()
+            .map(|package| format!("{}@{}", package.name, package.version))
+            .collect();
         for package in &packages {
             for dependency in &package.dependencies {
                 request.work(1)?;
-                if !packages
-                    .iter()
-                    .any(|held| format!("{}@{}", held.name, held.version) == *dependency)
-                {
+                if !held.contains(dependency) {
                     return Err(refuse(
                         LOCK_CODES.invalid,
                         path,

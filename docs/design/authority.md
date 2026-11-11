@@ -173,8 +173,8 @@ the primitives G-070 and G-134 deliver in their own stages.
 ## Layer 4: manifests (computed, never promised)
 
 `wzi capabilities [file]` reports inferred requirements and source-located declarations
-for the current checked program. This report is `implemented`; installed-package
-manifests and upgrade approval remain designed. `--json` exposes the same completed
+for the current checked program. This report is `implemented`, and so is the
+install diff over installed packages' manifests ([chapter 14](../spec/14-packages.md#the-install-diff)). `--json` exposes the same completed
 report as the human output.
 
 | Category | Inferred requirements | Declarations |
@@ -240,28 +240,44 @@ theorem in [formal.md](formal.md).
 reports as **⊤ full-authority-equivalent**, never as a peer of
 `fs.read`; the NDSS 2025 Deno study (`cited` in
 [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)) found that gap in Deno's permissions.
-Silencing it in the diff requires an explicit audit entry. `wzi capabilities` already marks
-a `proc` requirement "full-authority equivalent"; the audit entry needs the package system.
+Silencing it in the diff requires an explicit acknowledgment row (`wzi audit --acknowledge`).
+`wzi capabilities` already marks a `proc` requirement "full-authority equivalent".
 
-Scopes and the install-time diff below are not built. The package system they need exists
-([chapter 14](../spec/14-packages.md)); the diff over it does not.
+Scopes are not built. The install-time diff below is: it reads the package system of
+[chapter 14](../spec/14-packages.md) and writes the lockfile.
 
 Approval is **diff-based, never list-based**: Android users grant about 84% of permission
 requests and rarely read them (`cited` in [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)),
-so the design shows what changed rather than the whole list. `wzi add` does not exist yet;
-this is the designed prompt:
+so `wzi add` and `wzi update` show what changed rather than the whole list. The install diff has six
+facts per package (declared ceilings, inferred exercise, native evidence classes, build steps, provenance and
+artifact identity), three dispositions and one hard line
+([ADR-0190](../decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md),
+[chapter 14](../spec/14-packages.md#the-install-diff)). For a project whose `[policy]` sets
+`inferred = "deny"`, a first install of a package that exercises `fs.write` reads:
 
 ```text
-$ wzi add image-tools
-image-tools 2.1, changes since approved 2.0:
-+ fs.write        NEW
-+ proc.spawn      NEW  ⚠ full-authority equivalent
-Approve? [y/N]
+$ wzi add image_tools
+image_tools 2.1.0 (new)  required by: inventory -> image_tools
+  declared   +fs.write
+  inferred   +fs.write  DENY
+  native     none
+  build      none
+  provenance +registry main  WARN
+  artifacts  +tree 91be...07
+unchanged permissions never imply benign behavior
+error: policy-denied: a `deny` policy refuses these changes until each is acknowledged; to accept one, run:
+  wzi audit --acknowledge image_tools@2.1.0 inferred 7d2c...e0
 ```
 
-In this design, first install shows the full manifest once, upgrades show only deltas,
-acknowledgments are recorded in the lockfile, and CI fails on unacknowledged deltas, so a
-dependency update that gains authority would be visible before any code runs.
+A first install shows the full set once and an upgrade shows only deltas. `allow` applies a change, `warn`
+shows it and goes on, and `deny` refuses it until an acknowledgment row in the lockfile matches the digest of
+the fact, so a changed fact needs a new acknowledgment. A narrowing is always `allow`. The default is `warn`
+for facts 1 to 3 and 5 and `allow` for artifacts; `deny` is a project's choice, and under the `deny` policy a
+CI step fails on any change without a matching row. A prompt appears only when stdin is a terminal and
+`--non-interactive` is absent; otherwise the command exits 1 and lists the exact commands, so the acceptance
+is a reviewed line in the repository and CI never prompts. The diff informs and never replaces the launch
+grant: an `allow` does not widen a restricted run. Build-time code has no policy key and needs a trust row
+(ADR-0129).
 
 ## How the four layers compose
 

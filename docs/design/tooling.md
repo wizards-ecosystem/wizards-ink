@@ -173,8 +173,8 @@ serve and MCP `capabilities` operation returns that report for the program conta
 `file`, and `wzi capabilities --json` prints the same structure, so every client reads
 `inferred` and `declared` as separate fields. Each declaration also prints an `Evidence`
 line, `proved` unless it reaches foreign code, and `wzi capabilities --explain-evidence`
-prints what each class proves. Installed-package update auditing remains
-later work.
+prints what each class proves. Installed-package updates are audited by the
+install diff and `wzi audit` ([chapter 14](../spec/14-packages.md#the-install-diff)).
 
 The `suspend` fact describes possible suspension, not a measured wait. A task may yield
 at a fuel checkpoint without parking, and a synchronous host callback may take time
@@ -626,19 +626,21 @@ value to that declaration.
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)). |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |
 | `wzi interface`, `wzi interface-diff`, `wzi diff-certificate`, `wzi def-hash` | The [interface queries](#interface-queries). |
-| `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)). The capability diff it will show is planned, not built. |
-| `wzi update [pkg]` | Resolve again and rewrite `wzi.lock`; with a name, raise that dependency's minimum. |
+| `wzi add <pkg>` | Require a dependency in `wzi.toml` and pin the resolved build in `wzi.lock` ([chapter 14](../spec/14-packages.md)), after showing the six-fact diff and applying the root `[policy]`. |
+| `wzi update [pkg]` | Resolve again and rewrite `wzi.lock`, showing the same diff; with a name, raise that dependency's minimum. `--non-interactive` never prompts. |
 | `wzi publish --registry <dir>` | Publish the package to a directory registry: artifact first, index last. |
 | `wzi yank <pkg> <version> --registry <dir>` | Stop new resolutions from choosing a version; a locked one still builds. |
-| `wzi audit` | Effect/capability/unsafe deltas across dependency updates. Planned, not built. |
+| `wzi audit` | The six facts of every locked package under the root `[policy]`, the yanked versions and the program identity; exits 1 on an unacknowledged `deny`. `--json` serves the same query; `--acknowledge <package@version> <fact> <digest>` records a reviewed change. |
 | `wzi explain-memory [path]` | Show uniqueness/reuse/allocation decisions ([memory.md](memory.md)), or `--json` for the same as data. It reports what the engine decides today: which places are ownership-threaded rather than copied, how many hops of a path each write uniquifies, which slices keep their source's storage alive, and how each channel send and spawned capture crosses to another task. |
 
 A command that loads a project reads `wzi.toml` and `wzi.lock` first and refuses before it launches
 anything when they disagree, with `lockfile-stale`, `artifact-mismatch` or `not-cached`. `--offline` is
 accepted by every command and never reaches a registry. `wzi capabilities --json` carries a
 `dependencies` section for a package project with the program identity
-([chapter 14](../spec/14-packages.md#program-identity)); the install diff and `wzi audit` that
-print it as well are planned, not built.
+([chapter 14](../spec/14-packages.md#program-identity)), and `wzi audit --json` prints it beside the
+facts. The install diff is one query over the lock and the graph after the change
+([chapter 14](../spec/14-packages.md#the-install-diff)): `wzi add`, `wzi update` and `wzi audit` render and
+record it, and a `deny` the lock holds no acknowledgment for exits 1 with the exact commands that accept it.
 
 `wzi build` publishes only a new destination through the shared output transaction. Its
 random create-new stage is synchronized before a no-clobber link, cleanup verifies the

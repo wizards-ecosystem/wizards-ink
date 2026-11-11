@@ -259,3 +259,6 @@ fn line(out: &mut String, delta: &Delta) {
     };
     let _ = writeln!(out, "  {:<10} {}{mark}", delta.fact.name(), shown.join(", "));
 }
+
+#[cfg(test)]
+mod tests;

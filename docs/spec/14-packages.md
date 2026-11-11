@@ -14,7 +14,7 @@ Decisions: [ADR-0189](../decisions/0189-a-package-is-a-directory-resolved-by-min
 The **package file** is the hand-written `wzi.toml`. The **authority manifest** is the report
 `wzi capabilities` derives from the effect system and is never hand-written
 ([chapter 13](13-effects.md)). The **lockfile** is `wzi.lock`, written only by `wzi add` and
-`wzi update`.
+`wzi update` and `wzi audit --acknowledge`.
 
 A package is a directory with a `wzi.toml` and a `src/`. A directory with no `wzi.toml` is the
 single-package project of [chapter 9](09-modules.md) and keeps working as it did.
@@ -25,7 +25,7 @@ The file is a strict subset of TOML read by an in-tree parser: `key = value` lin
 and `[[table]]` headers, comments, and the values below. A multi-line value, a dotted key or
 header, a date, a float, and a signed or underscored integer are `invalid-package-file`, with
 the line and column. A file is at most 1 MiB, a string 4,096 bytes, and an array or inline
-table 64 elements.
+table 256 elements.
 
 | Value | Spelling |
 | --- | --- |
@@ -52,6 +52,9 @@ local_util = { path = "../local_util" }
 
 [registries]
 main = { path = "../registry" }
+
+[policy]
+inferred = "deny"
 ```
 
 - `[package]` holds `name` and `version`. A name is a Wizzy identifier: a letter, then letters,
@@ -68,8 +71,11 @@ main = { path = "../registry" }
   of one registry. The same key twice is `duplicate-package-field`, and
   `two-majors-in-one-importer` when its versions differ in major.
 - `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package.
+- `[policy]` holds up to five keys, `declared`, `inferred`, `native`, `provenance` and `artifacts`, each
+  `"allow"`, `"warn"` or `"deny"` ([The install diff](#the-install-diff)). Any other key, including one for
+  build steps, is `unknown-package-field`, and any other value is `invalid-package-field`.
 
-`[registries]` belongs to the root package: in a dependency's file it is `root-only-table`, never
+`[registries]` and `[policy]` belong to the root package: in a dependency's file each is `root-only-table`, never
 ignored. A path dependency belongs to the root too: elsewhere it is `path-dependency-not-root`.
 Registry names are those of the root package's table for the whole build.
 
@@ -131,10 +137,26 @@ name = "mathx"
 version = "1.1.0"
 source = "registry:main"
 tree = "01572f94e301405ddd760ae2fdb1b00b695b56fe485fba137292a7eb7df50b1e"
+dependencies = ["textutil@1.2.0"]
+authority = { declared = ["io"], inferred = ["io"] }
+native = []
+plugins = []
+
+[[acknowledgment]]
+package = "mathx"
+version = "1.1.0"
+fact = "inferred"
+digest = "7d2c4e0a91b8f3d65a2c0e17b94d8f6a35c1e2b07d9a48f6c3e5b1a02d7f9c68"
 ```
 
 Rows are ordered by name, major and source. A `source` is `registry:<name>` or `path:<directory>`.
 The lock lists every package of the graph, whatever the host, so the graph does not depend on it.
+`dependencies` names the locked packages a package imports, as `name@version`, and a command that loads
+the lock refuses it (`lockfile-stale`) when they are not the ones the package file says. `authority`,
+`native` and `plugins` record the facts of [The install diff](#the-install-diff): the effects the package's
+`pub` functions declare and infer, the evidence classes of its foreign reaches, and its build steps.
+`yanked = true` marks a locked version its registry has since yanked. Rows of `[[acknowledgment]]` follow the
+packages, ordered by package, version, fact and digest.
 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
@@ -143,13 +165,60 @@ from the root through them, and the lock names this package as its root. A misma
 fix, `wzi update`. The check does not replay the resolution, so it reads no version the lock does not
 pin, and it does not require a pin to equal the greatest requirement on it: a superseded version's
 requirement can raise a pin, and no superseded version is locked. A cached file that does not hash to its name is `artifact-mismatch`. A package with no dependencies
-needs no lock. A lock that exists must hold up. `wzi add` and `wzi update` are the only commands that
-write it. `wzi add` of a name that is already a path dependency is `dependency-form-conflict`, naming
+needs no lock. A lock that exists must hold up. `wzi add`, `wzi update` and `wzi audit --acknowledge` are
+the only commands that write it, each by replacing the file whole, so a call that stops leaves the old lock. `wzi add` of a name that is already a path dependency is `dependency-form-conflict`, naming
 both forms, and edits nothing.
 
 The lock records the toolchain that wrote it, and the program identity includes the running toolchain.
 Neither makes a lock stale: an upgraded toolchain builds from a full cache without the registry. The
 toolchain string is the `wizc` crate version, which names a release and not a build.
+
+## The install diff
+
+`wzi add` and `wzi update` ask one question before they write the lock: what do the six facts of every
+package change? The facts are, per package:
+
+1. **declared**: the effects its `pub` functions' `uses` clauses declare.
+2. **inferred**: the effects the compiler infers its `pub` functions can exercise (the `package` category of
+   the authority manifest, [chapter 13](13-effects.md)).
+3. **native**: the [evidence classes](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) of its
+   foreign reaches.
+4. **build**: its build steps.
+5. **provenance**: the registry or path it came from.
+6. **artifacts**: its tree digest.
+
+Facts 1 to 3 are read from the checked program with the whole build list loaded, so the program must check
+before its dependencies can be assessed (`unassessable-authority`). A first install of a package shows all six;
+an upgrade shows only the facts that changed, with what was added (`+`) and removed (`-`), and an install that
+changes none says so. Every package is attributed by the path from a direct dependency
+(`required by: inventory -> alpha -> beta`), and the output closes with the sentence "unchanged permissions
+never imply benign behavior", beside facts 5 and 6.
+
+`[policy]` in the root `wzi.toml` gives each of `declared`, `inferred`, `native`, `provenance` and
+`artifacts` a disposition. `allow` applies the change, `warn` also prints `WARN` beside it, and `deny`
+refuses it. The defaults are `warn` for the first four and `allow` for `artifacts`; `deny` is a project's
+choice. A change that only removes from a fact is a narrowing and is always `allow`. Build steps have no key:
+code that runs during a build needs a trust row, which no policy can stand in for.
+
+A refused change is accepted by an `[[acknowledgment]]` row: the package, the version, the fact, and the
+SHA-256 `digest` of that fact as it stands for that version (`wizzy.fact-v1`, the package, version, fact name
+and the sorted values). A fact that changes has a new digest, so its old row stops matching and is dropped at
+the next lock write. `wzi add` or `wzi update` that meets a refused change prints the diff and then:
+
+- asks `acknowledge <package> <version> <fact>? [y/N]` for each, only when stdin is a terminal and
+  `--non-interactive` is absent, and records the `y` answers in the lock it writes;
+- otherwise exits 1 with `policy-denied`, listing `wzi audit --acknowledge <package@version> <fact> <digest>`
+  for each change, and writes nothing, including `wzi.toml`.
+
+No terminal and `--non-interactive` are the same path, there is no flag or environment variable that accepts
+a change for you, and a CI run never prompts.
+
+`wzi audit` prints the same report for the whole lock, as a first install would show it, and exits 1 under the
+same condition. It recomputes the facts of every locked package and refuses a lock that records others
+(`lockfile-stale`), lists the locked versions marked `yanked`, and prints the program identity; `--json` prints
+the same as data. `wzi audit --acknowledge <package@version> <fact> <digest>` adds a row: `invalid-acknowledgment`
+for a malformed argument or a fact with no policy key, `acknowledgment-mismatch` when the lock holds that version
+with another digest.
 
 ## The directory registry
 
@@ -245,10 +314,9 @@ it changes when any of its inputs does.
 
 ## What this chapter does not decide
 
-Git sources, network registries, features, and a `language-level` key are not decided. The
-policy, acknowledgment and trust tables, build plugins, signatures, and the authority facts a lock
-row may carry belong to the records
+Git sources, network registries, features, and a `language-level` key are not decided. Trust
+rows, build plugins and signatures belong to the records
 [ADR-0190](../decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md),
 [ADR-0191](../decisions/0191-a-build-plugin-is-a-wizzy-program-with-a-declared-sandbox.md) and
 [ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md), and the
-schema above rejects them until they land.
+schema above rejects their tables until they land.
