@@ -37,7 +37,7 @@ samples beside it, so the cost of parsing, checking and compiling is visible.
   not a difference.
 - A row where Wizzy loses is published with its cause, never dropped or normalised. The VM is the
   product column. A VM sample is one `wzi run` launch minus parse and check: it includes compiling the
-  program to bytecode (`setup.compile_ns` in the record), and the Rust sample has no such step.
+  program to bytecode (`setup.compile`, in nanoseconds in the record), and the Rust sample has no such step.
 - The record holds host, load average at start and end of every row, revision and whether the tree was
   clean, toolchain, parameters and the hashes of both binaries. A record taken while the machine is busy
   says so; its numbers are noisy and are compared only within that record.

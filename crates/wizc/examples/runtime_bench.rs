@@ -18,9 +18,9 @@ mod native {
 
     #[derive(serde::Serialize)]
     struct Setup {
-        parse_ns: u64,
-        check_ns: u64,
-        compile_ns: u64,
+        parse: u64,
+        check: u64,
+        compile: u64,
     }
 
     #[derive(serde::Serialize)]
@@ -82,7 +82,9 @@ mod native {
                 "--library" => {
                     let value = args.next().ok_or("--library takes name=path")?;
                     let (name, path) = value.split_once('=').ok_or("--library takes name=path")?;
-                    options.libraries.push((name.to_string(), PathBuf::from(path)));
+                    options
+                        .libraries
+                        .push((name.to_string(), PathBuf::from(path)));
                 }
                 _ => options.positional.push(arg),
             }
@@ -97,7 +99,8 @@ mod native {
         let started = Instant::now();
         let mut modules = Vec::new();
         for (index, file) in options.positional.iter().enumerate() {
-            let source = std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+            let source =
+                std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
             let name = if index == 0 {
                 "main".to_string()
             } else {
@@ -117,10 +120,20 @@ mod native {
         let checked = project::check_modules(&modules, 0).map_err(|error| error.to_string())?;
         let mut diagnostics: Vec<String> = Vec::new();
         for module in &modules {
-            diagnostics.extend(module.syntax_diagnostics().iter().map(|d| d.message.clone()));
+            diagnostics.extend(
+                module
+                    .syntax_diagnostics()
+                    .iter()
+                    .map(|d| d.message.clone()),
+            );
         }
         for tables in checked.module_tables() {
-            diagnostics.extend(tables.diagnostics.iter().map(|d| format!("{}: {}", d.code, d.message)));
+            diagnostics.extend(
+                tables
+                    .diagnostics
+                    .iter()
+                    .map(|d| format!("{}: {}", d.code, d.message)),
+            );
         }
         if !diagnostics.is_empty() {
             return Err(format!("workload does not check clean: {diagnostics:?}"));
@@ -156,9 +169,9 @@ mod native {
         };
         let mut report = measure("wizzy-vm", &options.positional[0], options, run)?;
         report.setup = Some(Setup {
-            parse_ns,
-            check_ns,
-            compile_ns,
+            parse: parse_ns,
+            check: check_ns,
+            compile: compile_ns,
         });
         Ok(report)
     }
@@ -169,7 +182,8 @@ mod native {
         }
         let mut locked = Vec::new();
         for (name, path) in libraries {
-            let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let bytes =
+                std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
             locked.push(LockedLibrary {
                 library: name.clone(),
                 triple: host_triple(),
@@ -321,7 +335,9 @@ mod native {
         for i in 0..100_000 {
             table.insert(i * 7919 % 100_003, i);
         }
-        let mut total: i64 = (0..100_000).map(|i| table.get(&i).copied().unwrap_or(0)).sum();
+        let mut total: i64 = (0..100_000)
+            .map(|i| table.get(&i).copied().unwrap_or(0))
+            .sum();
         let mut names: HashMap<String, i64> = HashMap::new();
         for i in 0..50_000 {
             *names.entry(format!("key{}", i % 5000)).or_insert(0) += i;
@@ -366,7 +382,9 @@ mod native {
     fn interfaces() -> String {
         let squares: Vec<Square> = (0..20000).map(|i| Square(i % 13 + 1)).collect();
         let rects: Vec<Rect> = (0..20000).map(|i| Rect(i % 7 + 1, i % 11 + 1)).collect();
-        let triangles: Vec<Triangle> = (0..20000).map(|i| Triangle(i % 17 + 1, i % 5 + 1)).collect();
+        let triangles: Vec<Triangle> = (0..20000)
+            .map(|i| Triangle(i % 17 + 1, i % 5 + 1))
+            .collect();
         let mut total = 0;
         for _ in 0..10 {
             total += total_area(&squares) + total_area(&rects) + total_area(&triangles);
@@ -398,13 +416,13 @@ mod native {
         let count = 20000usize;
         let intern: HashMap<String, usize> = (0..count).map(|i| (format!("mod{i}"), i)).collect();
         let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); count];
-        let mut indegree = vec![0usize; count];
+        let mut indegree = vec![3usize; count];
+        indegree[0] = 0;
         let mut level = vec![0usize; count];
         for i in 1..count {
             for name in [(i * 7 + 3) % i, (i * 13 + 5) % i, i - 1] {
                 let dependency = intern.get(&format!("mod{name}")).copied().unwrap_or(0);
                 dependents[dependency].push(i);
-                indegree[i] += 1;
             }
         }
         let mut queue = vec![0usize];
@@ -434,8 +452,9 @@ mod native {
     }
 
     fn fnv(data: &[u8]) -> u64 {
-        data.iter()
-            .fold(2_166_136_261u64, |hash, &byte| (hash ^ u64::from(byte)) * 16_777_619 % 4_294_967_296)
+        data.iter().fold(2_166_136_261u64, |hash, &byte| {
+            (hash ^ u64::from(byte)) * 16_777_619 % 4_294_967_296
+        })
     }
 
     fn zstd_control() -> String {
