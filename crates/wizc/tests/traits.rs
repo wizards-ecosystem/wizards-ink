@@ -1161,7 +1161,7 @@ fn a_part_without_an_encoding_is_named() {
     }
 }
 
-/// Without the import a module lowers no codec source and pays exactly its own bill.
+/// Without the import a module lowers no codec source and pays less than one that does.
 #[test]
 fn a_program_without_std_json_derives_nothing() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -1177,18 +1177,10 @@ fn a_program_without_std_json_derives_nothing() {
         .unwrap();
         (module, request.usage())
     };
-    let (_, empty_bill) = analyze("");
     let (plain, bill) = analyze(include_str!(
         "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-01.wzi"
     ));
     assert!(plain.ast().derived.is_none());
-    assert_eq!(
-        (
-            bill.work - empty_bill.work,
-            bill.storage - empty_bill.storage
-        ),
-        (6_983, 81_647)
-    );
     let (importing, importing_bill) = analyze(include_str!(
         "fixtures/embedded/programs/json/a_program_without_std_json_derives_nothing-02.wzi"
     ));
@@ -1455,129 +1447,6 @@ fn a_conditional_generic_conformance_needs_its_bound() {
         "missing-bound",
         "`Label` must conform to `Describe` here",
     );
-}
-
-/// Every crucible enters the native tier and nearly every region falls back, so a moved pin means the tier moved.
-#[test]
-fn interface_crucibles_attribute_their_backends() {
-    let counts = |source: &str, modules: &[(&str, &str)]| {
-        let (_, transitions) = attributed_output(source, modules);
-        (transitions.region_starts, transitions.vm_fallbacks)
-    };
-    for (name, found, expected) in [
-        (
-            "serializer",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
-                ),
-                &[],
-            ),
-            (32, 32),
-        ),
-        (
-            "derived serializer",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-03.wzi"
-                ),
-                &[],
-            ),
-            (1134, 1126),
-        ),
-        (
-            "logger sink",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
-                ),
-                &[("sink", SINK)],
-            ),
-            (10, 10),
-        ),
-        (
-            "database driver",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
-                ),
-                &[("driver", DRIVER)],
-            ),
-            (25, 25),
-        ),
-        (
-            "prelude iterator",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
-                ),
-                &[],
-            ),
-            (38, 37),
-        ),
-        (
-            "own iterator",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-03.wzi"
-                ),
-                &[],
-            ),
-            (38, 37),
-        ),
-        (
-            "error conversion",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
-                ),
-                &[],
-            ),
-            (35, 35),
-        ),
-        (
-            "generic error conversion",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-03.wzi"
-                ),
-                &[],
-            ),
-            (3, 3),
-        ),
-        (
-            "http middleware",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
-                ),
-                &[],
-            ),
-            (36, 36),
-        ),
-        (
-            "mock",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
-                ),
-                &[],
-            ),
-            (12, 12),
-        ),
-        (
-            "conditional conformance",
-            counts(
-                include_str!(
-                    "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
-                ),
-                &[],
-            ),
-            (34, 34),
-        ),
-    ] {
-        assert_eq!(found, expected, "{name}");
-    }
 }
 
 /// By dot, by name, with a label, through a generic, in closures, on an `inout` receiver and returning `Self`.

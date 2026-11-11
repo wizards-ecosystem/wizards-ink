@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -34,14 +35,24 @@ DOC_TESTS = (
     "law", "thesis", "program", "records", "claims", "links", "core_law", "vocabulary",
     "spec_fences",
 )
-DOC_READERS = {
-    "docs/spec/prelude-inventory.md": ("wizc", "prelude"),
-    "site/src/content/docs/reference/cli.md": ("wzi", "cli"),
+DOC_READERS = {"site/src/content/docs/reference/cli.md": ("wzi", "cli")}
+MERGE_ONLY_TESTS = {
+    "native_agreement": (
+        "every_corpus_program_compiles_natively",
+        "every_corpus_program_runs_natively_like_the_vm",
+    ),
+    "core_oracle": (
+        "ordinary_calls_match_an_independent_core_reference",
+        "loops_and_calls_between_generated_functions_match_an_independent_core_reference",
+        "loops_and_calls_between_generated_functions_match_the_core_reference_natively",
+    ),
 }
+FIXTURE_INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*"([^"]+)"')
 DOC_PREFIXES = (
     "docs/", "site/", "skills/", "examples/site/expected/",
     "scripts/generate_agent_reference.mjs",
 )
+DOC_FILES = ("README.md", "STATUS.md")
 SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang.org"}
 LANE_FILES = ("ROADMAP.md", "docs/lanes.md")
 AUDIT_HARNESS = "evals/leetcode/harness"
@@ -133,6 +144,33 @@ def module_of(parts: list[str]) -> str | None:
     return "::".join(names)
 
 
+def fixture_targets(crate: Path, fixture: Path) -> set[str] | None:
+    """The integration targets that include a fixture, or None when a shared helper does."""
+    tests = crate / "tests"
+    targets: set[str] = set()
+    for source in tests.rglob("*.rs"):
+        relative = source.relative_to(tests)
+        if relative.parts[0] == "fixtures":
+            continue
+        text = source.read_text(encoding="utf-8", errors="replace")
+        for included in FIXTURE_INCLUDE.findall(text):
+            if Path(os.path.normpath(source.parent / included.replace("\\", "/"))) != fixture:
+                continue
+            owner = relative.parts[0].removesuffix(".rs")
+            if len(relative.parts) > 1 and not (
+                (tests / f"{owner}.rs").exists() or (tests / owner / "main.rs").exists()
+            ):
+                return None
+            targets.add(owner)
+    return targets or None
+
+
+def skip_args(tests: list[str]) -> tuple[str, ...]:
+    if not tests:
+        return ()
+    return ("--", *(arg for test in tests for arg in ("--skip", test)), "--exact")
+
+
 def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
     crates: dict[str, Scope] = {}
     rust = workspace = docs = lanes = audit = False
@@ -159,6 +197,12 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
             elif parts[2] == "tests" and len(parts) == 4 and path.endswith(".rs"):
                 if (root / path).exists():
                     scope.tests.add(parts[3][:-3])
+            elif parts[2] == "tests" and parts[3] == "fixtures":
+                found = fixture_targets(crate, root / path) if (root / path).exists() else set()
+                if found is None:
+                    scope.all_tests = True
+                else:
+                    scope.tests.update(found)
             elif parts[2] == "tests" and (crate / "tests" / parts[3] / "main.rs").exists():
                 scope.tests.add(parts[3])
             elif parts[2] == "tests":
@@ -176,7 +220,7 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
             test = name if name.startswith("test_") else f"test_{name}"
             if (root / "scripts" / test).exists():
                 scripts.add(test)
-        if path.endswith(".md") or parts[0] == "site":
+        if parts[0] == "docs" or path in DOC_FILES:
             docs = True
         if path in LANE_FILES:
             lanes = True
@@ -201,10 +245,12 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
         if scope.bins:
             plan.append(("cargo", "test", "-p", name, "--bins", "--locked"))
         if scope.all_tests:
-            plan.append(("cargo", "test", "-p", name, "--tests", "--locked"))
+            skipped = [test for tests in MERGE_ONLY_TESTS.values() for test in tests]
+            plan.append(("cargo", "test", "-p", name, "--tests", "--locked", *skip_args(skipped)))
         elif scope.tests:
             targets = [arg for test in sorted(scope.tests) for arg in ("--test", test)]
-            plan.append(("cargo", "test", "-p", name, "--locked", *targets))
+            skipped = [test for target in sorted(scope.tests) for test in MERGE_ONLY_TESTS.get(target, ())]
+            plan.append(("cargo", "test", "-p", name, "--locked", *targets, *skip_args(skipped)))
     for test in sorted(scripts):
         plan.append((PY, "-m", "unittest", "discover", "-s", "scripts", "-p", test))
     if audit:

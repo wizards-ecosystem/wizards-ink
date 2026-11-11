@@ -20,12 +20,9 @@ fn witnesses_keep_constructor_and_column_order() {
     );
 }
 
-#[test]
-fn a_very_wide_product_is_checked_on_a_small_host_stack() {
-    const WIDTH: usize = 20_000;
-
-    let types = vec!["Bool"; WIDTH].join(", ");
-    let fields = vec!["_"; WIDTH].join(", ");
+fn wide_product_is_checked_on_a_small_host_stack(width: usize) {
+    let types = vec!["Bool"; width].join(", ");
+    let fields = vec!["_"; width].join(", ");
     let source = format!(
         include_str!(
             "fixtures/embedded/templates/exhaust_stack/a_very_wide_product_is_checked_on_a_small_host_stack-01.wzi"
@@ -57,4 +54,15 @@ fn a_very_wide_product_is_checked_on_a_small_host_stack() {
         .expect("exhaustiveness checking finishes on a 1 MiB host stack");
 
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_very_wide_product_is_checked_on_a_small_host_stack() {
+    wide_product_is_checked_on_a_small_host_stack(2_000);
+}
+
+#[test]
+#[ignore = "a nightly soak"]
+fn a_twenty_thousand_wide_product_is_checked_on_a_small_host_stack() {
+    wide_product_is_checked_on_a_small_host_stack(20_000);
 }

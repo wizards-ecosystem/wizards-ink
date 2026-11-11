@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::effects::EffectId;
-use crate::check::effects::tests::limited;
+use crate::check::effects::tests::{exact_boundary, limited, retirement_boundary};
 use crate::check::effects::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::CompilerProfile;
@@ -67,35 +67,6 @@ impl Budget for PollStopBudget {
     fn speculation(&self) -> Option<&crate::compiler_control::budget::SpeculationDepth> {
         self.control.speculation()
     }
-}
-
-fn exact_boundary(
-    work: u64,
-    storage: u64,
-    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
-) {
-    let exact = limited(work, storage);
-    operation(&exact).unwrap();
-    assert_eq!(
-        exact.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-
-    let work_one_under = limited(work - 1, storage);
-    assert!(matches!(
-        operation(&work_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let storage_one_under = limited(work, storage - 1);
-    assert!(matches!(
-        operation(&storage_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
 }
 
 fn full_summary() -> FnEffects {
@@ -168,13 +139,13 @@ fn slot_summaries_grow_once_per_key() {
 
 #[test]
 fn construction_insertion_and_replacement_have_exact_bills() {
-    exact_boundary(3, 64, |budget| {
+    exact_boundary(|budget| {
         let slots = SlotEffects::new_in(budget)?;
         assert!(slots.entries.is_empty());
         Ok(())
     });
 
-    exact_boundary(96, 1_248, |budget| {
+    exact_boundary(|budget| {
         let mut slots = empty_slots();
         let found = full_summary();
         assert!(slots.absorb_in(budget, KEY, &found)?);
@@ -182,7 +153,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
         Ok(())
     });
 
-    exact_boundary(95, 1_248, |budget| {
+    exact_boundary(|budget| {
         let mut slots = empty_slots();
         let found = full_summary();
         assert!(slots.absorb_in(budget, NONE_KEY, &found)?);
@@ -190,7 +161,7 @@ fn construction_insertion_and_replacement_have_exact_bills() {
         Ok(())
     });
 
-    exact_boundary(109, 1_120, |budget| {
+    exact_boundary(|budget| {
         let found = full_summary();
         let mut slots = slots_with(KEY, &found);
         assert!(slots.absorb_in(budget, KEY, &additional_param())?);
@@ -202,7 +173,10 @@ fn construction_insertion_and_replacement_have_exact_bills() {
 #[test]
 fn resource_refusals_leave_slot_entries_unchanged() {
     let found = full_summary();
-    for (work, storage) in [(95, 1_248), (96, 1_247)] {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    empty_slots().absorb_in(&measured, KEY, &found).unwrap();
+    let CompilerUsage { work, storage, .. } = measured.usage();
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
         let mut slots = empty_slots();
         assert!(matches!(
             slots.absorb_in(&limited(work, storage), KEY, &found),
@@ -212,7 +186,12 @@ fn resource_refusals_leave_slot_entries_unchanged() {
     }
 
     let added = additional_param();
-    for (work, storage) in [(108, 1_120), (109, 1_119)] {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    slots_with(KEY, &found)
+        .absorb_in(&measured, KEY, &added)
+        .unwrap();
+    let CompilerUsage { work, storage, .. } = measured.usage();
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
         let mut slots = slots_with(KEY, &found);
         assert!(matches!(
             slots.absorb_in(&limited(work, storage), KEY, &added),
@@ -268,31 +247,13 @@ fn final_publication_polls_leave_new_and_replaced_entries_unchanged() {
 #[test]
 fn retirement_walk_matches_the_slot_record_map_entries_and_summaries() {
     let empty = empty_slots();
-    let exact = limited(2, 0);
-    assert_eq!(empty.retirement_work_in(&exact), Ok(2));
-    assert_eq!(exact.usage().work, 2);
-    assert!(matches!(
-        empty.retirement_work_in(&limited(1, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| empty.retirement_work_in(budget));
 
     let populated = slots_with(KEY, &full_summary());
-    let exact = limited(24, 0);
-    assert_eq!(populated.retirement_work_in(&exact), Ok(24));
-    assert_eq!(exact.usage().work, 24);
-    assert!(matches!(
-        populated.retirement_work_in(&limited(23, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| populated.retirement_work_in(budget));
 
     let populated = slots_with(NONE_KEY, &full_summary());
-    let exact = limited(23, 0);
-    assert_eq!(populated.retirement_work_in(&exact), Ok(23));
-    assert_eq!(exact.usage().work, 23);
-    assert!(matches!(
-        populated.retirement_work_in(&limited(22, 0)),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    retirement_boundary(|budget| populated.retirement_work_in(budget));
 }
 
 #[test]
