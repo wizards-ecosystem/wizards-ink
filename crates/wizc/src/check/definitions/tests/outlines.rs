@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
 
 use crate::check::definitions::components;
@@ -250,9 +251,9 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
     };
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,

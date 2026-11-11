@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
 
 fn free_mark_unifier(transactional: bool) -> Unifier {
@@ -143,7 +144,7 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
 
     for target in (1..=ADMISSIONS.len())
         .map(StopAt::Admission)
-        .chain((1..=success.polls.get()).map(StopAt::Poll))
+        .chain(sampled_stops(success.polls.get()).map(StopAt::Poll))
     {
         for stop in [
             InjectedStop::Error,

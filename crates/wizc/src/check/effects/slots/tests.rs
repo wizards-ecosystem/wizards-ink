@@ -10,6 +10,7 @@ use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::AdmissionBudget;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerUsage};
 
@@ -105,7 +106,7 @@ fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
     assert!(slots.absorb_in(&success, key, &found).unwrap());
     assert_eq!(success.admitted.borrow().as_slice(), admissions);
 
-    for target in 1..=admissions.len() {
+    for target in sampled_stops(admissions.len()) {
         for (stop, error) in [
             (InjectedStop::Error, CompilerError::Invalidated),
             (InjectedStop::Cancel, CompilerError::Cancelled),

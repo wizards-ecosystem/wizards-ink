@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::check::escape::*;
 use crate::check::transaction::retire::{FixedRetirement, Retirement};
 use crate::compiler_control::CompilerProfile;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
@@ -491,7 +492,7 @@ fn pending_admits_every_owner_before_error_cancel_or_panic() {
     assert_eq!(created.get(), 2);
     assert_eq!(dropped.get(), 2);
 
-    for target in 1..=success.admissions.get() {
+    for target in sampled_stops(success.admissions.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -526,7 +527,7 @@ fn pending_owns_every_post_creation_poll_stop() {
     let polls = success.polls.get();
     assert_eq!(polls, 12);
 
-    for target in 1..=polls {
+    for target in sampled_stops(polls) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

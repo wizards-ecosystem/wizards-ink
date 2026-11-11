@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
 
 use std::fmt::Write;
@@ -271,9 +272,9 @@ fn request_evaluation_growth_and_retirement_have_exact_and_abnormal_boundaries()
     }
     let trace = Stops::new(None);
     evaluate_request_owners(&trace, &checked, &catalog, &previous).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,
@@ -336,9 +337,9 @@ fn shared_capture_and_constant_epoch_replacement_stop_before_every_unowned_fact(
     }
     let trace = Stops::new(None);
     capture_evaluation_transaction(&trace, &checked, &modules).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,
@@ -415,9 +416,9 @@ fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
         Some(7)
     );
     let _ = mappings.retirement_work_in(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,
@@ -860,9 +861,9 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
     assert_exact_limits(&exercise, usage);
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,

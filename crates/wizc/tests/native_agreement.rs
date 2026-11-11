@@ -503,10 +503,10 @@ fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
         .unwrap_or_else(|_| Err(format!("{label}: native compilation panicked")))
 }
 
-fn corpus_compiles_natively() {
+fn corpus_compiles_natively(every: usize) {
     let corpus = corpus();
     let mut failures = Vec::new();
-    for (label, parts) in &corpus.programs {
+    for (label, parts) in corpus.programs.iter().step_by(every) {
         let compiled = parts.compile().expect("a selected program compiles");
         if let Err(error) = lower(label, &compiled.program) {
             failures.push(format!("{label}: {error}"));
@@ -535,11 +535,11 @@ fn corpus_compiles_natively() {
     assert!(programs >= 632, "only {programs} programs compiled");
 }
 
-fn corpus_runs_natively_like_the_vm() {
+fn corpus_runs_natively_like_the_vm(every: usize) {
     let mut ran = 0;
     let mut without_main = 0;
     let mut divergences = Vec::new();
-    for (label, parts) in &corpus().programs {
+    for (label, parts) in corpus().programs.iter().step_by(every) {
         let compiled = parts.compile().expect("a selected program compiles");
         if compiled.checked.main_entry().is_none() {
             without_main += 1;
@@ -557,7 +557,7 @@ fn corpus_runs_natively_like_the_vm() {
     }
     println!("{ran} programs ran on both tiers, {without_main} have no main");
     assert!(divergences.is_empty(), "{}", divergences.join("\n"));
-    assert!(ran >= 458, "only {ran} programs ran");
+    assert!(ran >= 458 / every, "only {ran} programs ran");
 }
 
 #[test]
@@ -1169,16 +1169,25 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     .expect("the launches complete");
 }
 
+const SAMPLE_EVERY: usize = 6;
+
 /// A refusal is an instruction or body left to the VM; any error is a lowering or verifier failure.
 #[test]
-fn every_corpus_program_compiles_natively() {
-    on_a_large_stack(corpus_compiles_natively);
+fn a_sample_of_the_corpus_compiles_natively() {
+    on_a_large_stack(|| corpus_compiles_natively(SAMPLE_EVERY));
 }
 
 /// A host panic on the VM is a failure too, so a crash never counts as agreement.
 #[test]
-fn every_corpus_program_runs_natively_like_the_vm() {
-    on_a_large_stack(corpus_runs_natively_like_the_vm);
+fn a_sample_of_the_corpus_runs_natively_like_the_vm() {
+    on_a_large_stack(|| corpus_runs_natively_like_the_vm(SAMPLE_EVERY));
+}
+
+#[test]
+#[ignore = "the whole corpus, run by the nightly soak"]
+fn every_corpus_program_compiles_and_runs_natively_like_the_vm() {
+    on_a_large_stack(|| corpus_compiles_natively(1));
+    on_a_large_stack(|| corpus_runs_natively_like_the_vm(1));
 }
 
 /// Generic calls agree with the native tier on ordinary and failing exits, through defaults, closures, tasks and conversions.

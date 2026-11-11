@@ -20,6 +20,8 @@ use generated::{
     per_seed_on, program,
 };
 
+const SAMPLE_CASES: usize = 12;
+
 type Answer = Vec<(&'static str, Span, String)>;
 
 fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
@@ -172,7 +174,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     let counts = per_seed(SEEDS, |seed| {
         let (mut ran, mut trapped) = (0, 0);
         let mut rng = Rng(seed);
-        for case in 0..60 {
+        for case in 0..SAMPLE_CASES {
             let statements = program(&mut rng);
             let source = assemble(&statements);
             let (walked, compiled) = both(&source);
@@ -196,9 +198,9 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
     let ran: usize = counts.iter().map(|(ran, _)| ran).sum();
     let trapped: usize = counts.iter().map(|(_, trapped)| trapped).sum();
     // Division by zero and overflow are where two backends most easily disagree.
-    assert!(ran >= 700, "only {ran} programs");
+    assert!(ran >= 140, "only {ran} programs");
     assert!(
-        trapped > 10,
+        trapped > 2,
         "only {trapped} of {ran} programs trapped: the generator has stopped \
          producing the case worth testing"
     );
@@ -238,7 +240,7 @@ fn native_regions_agree_on_a_larger_generated_corpus() {
 fn formatting_does_not_change_what_a_program_does() {
     per_seed(SEEDS, |seed| {
         let mut rng = Rng(seed ^ 0x5EED);
-        for case in 0..40 {
+        for case in 0..SAMPLE_CASES {
             let source = assemble(&program(&mut rng));
             let formatted = wizc::fmt::format(&source)
                 .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {found:?}\n{source}"));

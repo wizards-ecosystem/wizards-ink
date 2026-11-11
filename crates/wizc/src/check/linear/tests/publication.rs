@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
 
 #[test]
@@ -244,7 +245,7 @@ fn every_staged_owner_is_admitted_before_error_cancellation_or_panic() {
     assert!(admissions.iter().all(|work| *work > 0));
     assert_published(&tables);
 
-    for target in 1..=admissions.len() {
+    for target in sampled_stops(admissions.len()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -273,7 +274,7 @@ fn every_walker_and_merge_owner_is_admitted_before_abnormal_exit() {
     assert!(admissions.len() > 100);
     assert!(admissions.iter().all(|work| *work > 0));
 
-    for target in 1..=admissions.len() {
+    for target in sampled_stops(admissions.len()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

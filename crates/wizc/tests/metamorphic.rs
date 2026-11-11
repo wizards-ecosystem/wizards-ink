@@ -9,31 +9,45 @@ mod shrink;
 
 use generated::{Part, Piece, Rng, assemble, outcome, print_any, program};
 use metamorphic::transform::Target;
-use metamorphic::{Relation, agrees, report};
+use metamorphic::{CASES, Relation, SOAK_CASES, agrees, report};
 
 #[test]
 fn renaming_a_bound_name_changes_nothing() {
-    metamorphic::holds(Relation::Rename);
+    metamorphic::holds(Relation::Rename, CASES);
 }
 
 #[test]
 fn reordering_independent_pieces_changes_nothing() {
-    metamorphic::holds(Relation::Reorder);
+    metamorphic::holds(Relation::Reorder, CASES);
 }
 
 #[test]
 fn inlining_a_pure_let_read_once_changes_nothing() {
-    metamorphic::holds(Relation::Inline);
+    metamorphic::holds(Relation::Inline, CASES);
 }
 
 #[test]
 fn extracting_a_run_of_statements_into_a_function_changes_nothing() {
-    metamorphic::holds(Relation::Extract);
+    metamorphic::holds(Relation::Extract, CASES);
 }
 
 #[test]
 fn adding_a_dead_branch_changes_nothing() {
-    metamorphic::holds(Relation::DeadBranch);
+    metamorphic::holds(Relation::DeadBranch, CASES);
+}
+
+#[test]
+#[ignore = "the full population, run by the nightly soak"]
+fn every_relation_holds_over_the_full_population() {
+    for relation in [
+        Relation::Rename,
+        Relation::Reorder,
+        Relation::Inline,
+        Relation::Extract,
+        Relation::DeadBranch,
+    ] {
+        metamorphic::holds(relation, SOAK_CASES);
+    }
 }
 
 /// Here a branch that is taken, so it prints where the program printed nothing.

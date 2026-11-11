@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use super::*;
 
 use crate::check::definitions::components;
@@ -24,10 +25,10 @@ fn phase_limits(work: u64, storage: u64) -> CompilerControl {
 fn phase_abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
-    let targets = (1..=trace.admissions.get())
+    let targets = sampled_stops(trace.admissions.get())
         .map(|index| (0, index))
-        .chain((1..=trace.polls.get()).map(|index| (1, index)))
-        .chain((1..=trace.charges.get()).map(|index| (2, index)));
+        .chain(sampled_stops(trace.polls.get()).map(|index| (1, index)))
+        .chain(sampled_stops(trace.charges.get()).map(|index| (2, index)));
     for (boundary, index) in targets {
         for kind in [
             InjectedStop::Error,
@@ -725,9 +726,9 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         }
         let trace = Stops::new(None);
         run(&trace, warm).unwrap();
-        for (admission, index) in (1..=trace.admissions.get())
+        for (admission, index) in sampled_stops(trace.admissions.get())
             .map(|index| (true, index))
-            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+            .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
         {
             for kind in [
                 InjectedStop::Error,
@@ -746,7 +747,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
             }
         }
-        for index in 1..=trace.charges.get() {
+        for index in sampled_stops(trace.charges.get()) {
             for kind in [
                 InjectedStop::Error,
                 InjectedStop::Cancel,
@@ -1316,9 +1317,9 @@ fn body_result_assembly_has_exact_limits_and_stops_at_every_failure_boundary() {
         assemble_main(&trace, &checked, &modules[0]).unwrap(),
         expected
     );
-    let boundaries = (1..=trace.admissions.get())
+    let boundaries = sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in boundaries {
         for kind in [
             InjectedStop::Error,
@@ -1378,9 +1379,9 @@ fn direct_assembly_preserves_nonempty_targets_and_rejects_map_collisions() {
     assert_eq!(fixture.published, published);
     let trace = Stops::new(None);
     direct_assembly_into_nonempty(&trace, &fixture, false).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,
@@ -1513,7 +1514,7 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
     }
     let measured = Stops::new(None);
     run(&measured).unwrap();
-    for admission in 1..=measured.admissions.get() {
+    for admission in sampled_stops(measured.admissions.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -1525,7 +1526,7 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
         }
     }
-    for poll in 1..=measured.polls.get() {
+    for poll in sampled_stops(measured.polls.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

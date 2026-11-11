@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Producer;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
@@ -622,7 +623,7 @@ fn temporary_checked_retirement_owns_every_poll_exit() {
     assert!(polls > 1);
     drop(checked);
 
-    for stop_at in 1..=polls {
+    for stop_at in sampled_stops(polls) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

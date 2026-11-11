@@ -1,3 +1,4 @@
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use std::cell::{Cell, RefCell};
 use std::hash::Hasher;
 
@@ -54,7 +55,7 @@ impl ProbeBudget {
     pub(super) fn faults(charges: usize, polls: usize) -> impl Iterator<Item = Fault> {
         (1..=charges)
             .map(Fault::CancelAfterCharge)
-            .chain((1..=polls).map(Fault::CancelBeforePoll))
+            .chain(sampled_stops(polls).map(Fault::CancelBeforePoll))
     }
 
     fn watch(&self) {

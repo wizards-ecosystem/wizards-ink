@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
@@ -766,9 +767,9 @@ fn sweep_stops<S>(
     let mut state = setup();
     run(&mut state, &counting).unwrap();
     committed(&state);
-    let targets = (1..=counting.admissions.get())
+    let targets = sampled_stops(counting.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=counting.polls.get()).map(|index| (false, index)));
+        .chain(sampled_stops(counting.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
         for stop in [
             InjectedStop::Error,

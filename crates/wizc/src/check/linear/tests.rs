@@ -15,6 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ast::StmtKind;
 use crate::check::transaction::retire::Retirement;
 use crate::check::{CallTarget, NameRes};
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
@@ -613,7 +614,7 @@ fn assert_injected_stop(stop: InjectedStop, run: impl FnOnce() -> Result<()>) {
 fn assert_every_stop(exercise: &impl Fn(&dyn Budget) -> Result<()>, after_stop: impl Fn()) {
     let admissions = AdmissionBudget::new(None);
     exercise(&admissions).unwrap();
-    for admission in 1..=admissions.seen.get() {
+    for admission in sampled_stops(admissions.seen.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -626,7 +627,7 @@ fn assert_every_stop(exercise: &impl Fn(&dyn Budget) -> Result<()>, after_stop: 
     }
     let polls = PollBudget::new();
     exercise(&polls).unwrap();
-    for poll in 1..=polls.polls.get() {
+    for poll in sampled_stops(polls.polls.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

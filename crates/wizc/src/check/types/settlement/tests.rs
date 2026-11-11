@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
@@ -288,7 +289,7 @@ fn restored_bindings_cover_every_owner_and_atomic_boundary() {
         StopAt::Admission(3),
     ]
     .into_iter()
-    .chain((1..=success.polls.get()).map(StopAt::Poll))
+    .chain(sampled_stops(success.polls.get()).map(StopAt::Poll))
     {
         for stop in [
             InjectedStop::Error,

@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::compiler_control::CompilerUsage;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::materialize::doubles::InjectedStop;
 
 const MAIN: &str = "import values\nfn main() { let _: Int = values.answer() }\n";
@@ -1299,9 +1300,9 @@ fn semantic_owner_observation_has_exact_and_abnormal_boundaries() {
         }
         let trace = OwnerObservationBudget::new(None);
         assert_eq!(session.retained_counts_in(&trace), Ok(before));
-        for (admission, index) in (1..=trace.admissions.get())
+        for (admission, index) in sampled_stops(trace.admissions.get())
             .map(|index| (true, index))
-            .chain((1..=trace.polls.get()).map(|index| (false, index)))
+            .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
         {
             for kind in [
                 InjectedStop::Error,

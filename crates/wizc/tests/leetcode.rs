@@ -103,7 +103,17 @@ fn answers(driver: &Path, input: &Path) -> Vec<Result<String, String>> {
 }
 
 #[test]
+fn a_sample_of_the_qualified_solutions_checks_clean_and_answers_its_recorded_example() {
+    pinned_solutions_hold(5);
+}
+
+#[test]
+#[ignore = "every qualified solution, run by the nightly soak"]
 fn every_qualified_solution_checks_clean_and_answers_its_recorded_example() {
+    pinned_solutions_hold(1);
+}
+
+fn pinned_solutions_hold(every: usize) {
     let record = record();
     let scratch = std::env::temp_dir().join(format!("wizzy-leetcode-pins-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("scratch directory");
@@ -111,6 +121,8 @@ fn every_qualified_solution_checks_clean_and_answers_its_recorded_example() {
     for entry in record["selectedEntries"]
         .as_array()
         .expect("selected entries")
+        .iter()
+        .step_by(every)
     {
         let id = &entry["id"];
         let problem = repo().join(text(&entry["source"], "path"));
