@@ -542,9 +542,15 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
     ];
     let mut kinds = Vec::new();
     for source in cases {
+        let t0 = std::time::Instant::now();
         let collector = twin(source, false, Limits::default());
+        eprintln!("TIMING twin {:?} {}", t0.elapsed(), &source[..source.len().min(60)].replace('
+', " "));
+        let t1 = std::time::Instant::now();
         assert!(collector.complete());
         parks_have_static_suspension(source, &collector);
+        eprintln!("TIMING parks {:?}", t1.elapsed());
+        let t2 = std::time::Instant::now();
         kinds.extend(collector.events.iter().map(|event| event.observation.kind));
         let refused = twin(
             source,
@@ -555,6 +561,7 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
             },
         );
         assert_eq!(refused.refusal, Some(Refusal::EventCapacity));
+        eprintln!("TIMING refused {:?}", t2.elapsed());
     }
     assert!(kinds.contains(&Kind::QuantumYield));
     assert!(kinds.iter().any(|kind| matches!(

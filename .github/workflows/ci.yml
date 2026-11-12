@@ -469,3 +469,7 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --release --locked -- --ignored --nocapture
+      - name: every admission and poll stop, not the sample
+        env:
+          WIZZY_EVERY_STOP: 1
+        run: cargo test --release --locked -p wizc --lib
