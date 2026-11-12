@@ -20,7 +20,7 @@ pub(crate) fn sampled_stops(count: usize) -> impl Iterator<Item = usize> {
     };
     (1..=count)
         .step_by(stride)
-        .chain((count > 1 && (count - 1) % stride != 0).then_some(count))
+        .chain((count > 1 && !(count - 1).is_multiple_of(stride)).then_some(count))
 }
 
 pub(crate) struct CancelAtBudget {

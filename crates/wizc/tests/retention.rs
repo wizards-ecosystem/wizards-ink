@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use wizc::api::{ArenaCounts, RetainedCounts, RetainedSemanticOwners, Session};
+use wizc::api::{RetainedCounts, RetainedSemanticOwners, Session};
 use wizc::compiler_control::{
     CancellationHandle, CompilerLimits, CompilerProfile, CompilerRequest,
 };

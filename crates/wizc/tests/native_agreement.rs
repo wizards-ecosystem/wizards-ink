@@ -416,7 +416,7 @@ fn load_corpus(every: usize) -> Corpus {
         programs: Vec::new(),
     };
     let selected_source = |index: usize, label: &str| {
-        every == 1 || label.starts_with("examples/") || index % every == 0
+        every == 1 || label.starts_with("examples/") || index.is_multiple_of(every)
     };
     for (index, (label, group, text)) in sources.iter().enumerate() {
         if !selected_source(index, label) {
