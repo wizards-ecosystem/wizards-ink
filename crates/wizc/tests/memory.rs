@@ -647,32 +647,33 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
 #[test]
 fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
     const QUANTUM: u64 = 4_000;
-    for (source, links) in [(
-        include_str!(
-            "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
-        ),
-        2_000_000,
-    )] {
-        let (observed, transitions) = transitions_of(source, "a yielding tree loop");
-        assert_eq!(observed.stdout, "1\n");
-        assert_eq!(observed.failure, None);
-        assert_eq!(transitions.region_starts, 1, "{links}: {transitions:?}");
-        assert_eq!(transitions.exports, 1, "{links}: {transitions:?}");
-        assert_eq!(transitions.tree_copies, 0, "{links}: {transitions:?}");
-        assert_eq!(
-            transitions.tree_copied_fields, 0,
-            "{links}: {transitions:?}"
-        );
-        assert_eq!(transitions.tree_arena_resets, 0, "{links}: {transitions:?}");
-        assert_eq!(
-            transitions.tree_reclaimed_fields, 0,
-            "{links}: {transitions:?}"
-        );
-        assert!(
-            transitions.yields >= links / QUANTUM,
-            "{links}: {transitions:?}"
-        );
-    }
+    const LINKS: u64 = 2_000_000;
+    let source = include_str!(
+        "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
+    );
+    let (observed, transitions) = transitions_of(source, "a yielding tree loop");
+    assert_eq!(
+        observed.stdout,
+        "1
+"
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.region_starts, 1, "{LINKS}: {transitions:?}");
+    assert_eq!(transitions.exports, 1, "{LINKS}: {transitions:?}");
+    assert_eq!(transitions.tree_copies, 0, "{LINKS}: {transitions:?}");
+    assert_eq!(
+        transitions.tree_copied_fields, 0,
+        "{LINKS}: {transitions:?}"
+    );
+    assert_eq!(transitions.tree_arena_resets, 0, "{LINKS}: {transitions:?}");
+    assert_eq!(
+        transitions.tree_reclaimed_fields, 0,
+        "{LINKS}: {transitions:?}"
+    );
+    assert!(
+        transitions.yields >= LINKS / QUANTUM,
+        "{LINKS}: {transitions:?}"
+    );
 }
 
 #[cfg(not(target_family = "wasm"))]
