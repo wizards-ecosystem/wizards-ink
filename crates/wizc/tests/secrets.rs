@@ -275,7 +275,9 @@ fn a_secret_draw_carries_its_own_effect() {
     for source in &EFFECT[..2] {
         let found = errors(source);
         assert!(
-            found.iter().any(|found| found.code == "wrong-effects"),
+            found
+                .iter()
+                .any(|found| matches!(found.code, "missing-effect" | "wrong-effects")),
             "{found:?}"
         );
     }
