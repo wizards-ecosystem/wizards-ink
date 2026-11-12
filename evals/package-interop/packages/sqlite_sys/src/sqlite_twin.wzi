@@ -1,0 +1,36 @@
+// The twin keeps each note in its own file beside the database path, which is the only state a simulated run has.
+
+import std.fs
+import sqlite_errors
+import sqlite_errors.SqliteError
+
+fn slot(path: String, key: String) -> String {
+    "{path}.{key}"
+}
+
+pub fn put(path: read String, key: read String, body: read Bytes) -> Result<(), SqliteError> uses ambient, fs {
+    match fs.write_bytes(slot(path, key), body) {
+        Ok(_) => Ok(())
+        Err(_) => Err(sqlite_errors.from_code(14))
+    }
+}
+
+pub fn get(path: read String, key: read String, dst: inout Bytes) -> Result<Int, SqliteError> uses ambient, fs.read {
+    if !fs.exists(slot(path, key)) {
+        return Err(sqlite_errors.from_code(-12))
+    }
+    match fs.read_bytes(slot(path, key)) {
+        Ok(body) => {
+            if body.len() > dst.len() {
+                return Err(sqlite_errors.from_code(-18))
+            }
+            var filled = body
+            while filled.len() < dst.len() {
+                filled.push(0)
+            }
+            dst = filled
+            Ok(body.len())
+        }
+        Err(_) => Err(sqlite_errors.from_code(14))
+    }
+}

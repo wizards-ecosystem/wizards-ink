@@ -1,0 +1,8 @@
+pub enum ZstdError {
+    DstTooSmall
+    Other(Int)
+}
+
+pub fn from_code(code: Int64) -> ZstdError {
+    if code == -70 { DstTooSmall } else { Other(code) }
+}

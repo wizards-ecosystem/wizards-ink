@@ -1,0 +1,145 @@
+// A content-addressed note store. A note is tidied by an untrusted Wasm formatter, keyed by the
+// sha256 of what it became, compressed with zstd and kept in SQLite. Every request runs inside
+// `supervise`, so a request that panics, traps or breaks a native contract answers for itself only.
+//
+//   wzi run --allow io --allow env --allow fs -- notes.db out 'put:hello' 'get:<key>' 'export:<key> name.txt'
+
+import formatter_plugin.formatting
+import sqlite_sys.sqlite_binding
+import std.crypto
+import std.env
+import std.fs
+import zstd_sys.zstd_binding
+
+let limit = 512
+let headroom = 128
+
+fn zeroes(count: Int) -> Bytes {
+    var region = Bytes()
+    for _ in 0..count {
+        region.push(0)
+    }
+    region
+}
+
+fn hex(data: Bytes) -> String {
+    var digits = List<String>()
+    for byte in data {
+        digits.push("{byte:02x}")
+    }
+    digits.join("")
+}
+
+fn after(request: String, prefix: String) -> String {
+    request.byte_slice(prefix.byte_count()..request.byte_count())
+}
+
+fn say(line: String) uses io {
+    print("formatter: {line}")
+}
+
+fn store(database: String, body: String) -> Result<String, String> uses ambient, fs, io {
+    let text = match formatting.clean(body, say) {
+        Ok(text) => text
+        Err(reason) => return Err("the formatter refused: {reason}")
+    }
+    let raw = text.encode_utf8()
+    if raw.len() > limit {
+        return Err("a note holds at most {limit} bytes")
+    }
+    let key = hex(crypto.sha256(raw))
+    var packed = zeroes(raw.len() + headroom)
+    let size = match zstd_binding.zstd.compress(&packed, raw, 3) {
+        Ok(size) => size
+        Err(error) => return Err("compress failed: {error}")
+    }
+    match sqlite_binding.sqlite.put(database, key, packed[0..size]) {
+        Ok(_) => Ok(key)
+        Err(error) => Err("store failed: {error}")
+    }
+}
+
+fn fetch(database: String, key: String) -> Result<String, String> uses ambient, fs.read {
+    var packed = zeroes(limit + headroom)
+    let size = match sqlite_binding.sqlite.get(database, key, &packed) {
+        Ok(size) => size
+        Err(error) => return Err("no note: {error}")
+    }
+    var raw = zeroes(limit)
+    let count = match zstd_binding.zstd.decompress(&raw, packed[0..size]) {
+        Ok(count) => count
+        Err(error) => return Err("decompress failed: {error}")
+    }
+    let body = raw[0..count]
+    if hex(crypto.sha256(body)) != key {
+        return Err("the note does not match its key")
+    }
+    match body.decode_utf8() {
+        Ok(text) => Ok(text)
+        Err(_) => Err("the note is not text")
+    }
+}
+
+fn export(out: fs.Dir, database: String, key: String, name: String) -> Result<String, String> uses ambient, fs {
+    let text = try fetch(database, key)
+    match out.write_text(name, text) {
+        Ok(_) => Ok("exported to {name}")
+        Err(fs.Error.Denied(denial)) => Err("refused by {denial.enforcer}: needs {denial.required}, holds {denial.granted}")
+        Err(_) => Err("export failed")
+    }
+}
+
+fn handle(out: Delegated<fs.Dir>, database: String, request: String) -> String uses ambient, fs, io {
+    let dir = receive(out)
+    if request.starts_with("put:") {
+        match store(database, after(request, "put:")) {
+            Ok(key) => "stored {key}"
+            Err(reason) => "refused: {reason}"
+        }
+    } else if request.starts_with("get:") {
+        match fetch(database, after(request, "get:")) {
+            Ok(text) => "read {text}"
+            Err(reason) => "refused: {reason}"
+        }
+    } else if request.starts_with("export:") {
+        let parts = after(request, "export:").split(" ")
+        match export(dir, database, parts[0], parts[1]) {
+            Ok(done) => done
+            Err(reason) => "refused: {reason}"
+        }
+    } else {
+        "refused: unknown request"
+    }
+}
+
+fn serve(out: fs.Dir, database: String, requests: List<String>) -> List<String> uses ambient, fs, io {
+    var answers = List<String>()
+    for request in requests {
+        let answer = match supervise { handle(delegate(out), database, request) } {
+            Ok(line) => line
+            Err(fault) => "contained {fault.kind()}: {fault.summary()}"
+        }
+        answers.push(answer)
+    }
+    answers
+}
+
+fn main(caps: Caps) uses ambient, env, fs, io {
+    let args = env.args()
+    let out = fs.read_write(caps, args[2]).unwrap()
+    var requests = List<String>()
+    for at in 3..args.len() {
+        requests.push(args[at])
+    }
+    for answer in serve(out, args[1], requests) {
+        print(answer)
+    }
+}
+
+test "every request is answered whatever one of them meets" (caps: Caps) {
+    let out = fs.read_write(caps, "out").unwrap()
+    let key = hex(crypto.sha256("alpha".encode_utf8()))
+    let answers = serve(out, "notes.db", ["put:alpha", "put:beta", "get:{key}"])
+    assert answers.len() == 3
+    assert answers.count(fn(answer: String) -> Bool { answer.starts_with("contained") }) <= 1
+}

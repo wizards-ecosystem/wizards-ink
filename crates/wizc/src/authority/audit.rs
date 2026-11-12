@@ -299,7 +299,11 @@ impl<'inner> AuditDriver<'inner> {
             target: event.target,
             operation: event.operation,
             module: self.log.module(self.site.map(|site| site.module)),
-            boundary: self.boundary(),
+            boundary: if event.capability == "Component" {
+                Boundary::Component
+            } else {
+                self.boundary()
+            },
             enforcer: event.enforcer,
         };
         self.log.push(entry);

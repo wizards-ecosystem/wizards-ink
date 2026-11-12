@@ -1,0 +1,15 @@
+pub enum SqliteError {
+    Missing
+    TooBig
+    Failed(Int)
+}
+
+pub fn from_code(code: Int64) -> SqliteError {
+    if code == -12 {
+        Missing
+    } else if code == -18 {
+        TooBig
+    } else {
+        Failed(code)
+    }
+}

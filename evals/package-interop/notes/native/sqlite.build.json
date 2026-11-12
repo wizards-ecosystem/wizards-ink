@@ -1,0 +1,5 @@
+{
+  "output": "native/libwzk_notes.so",
+  "sources": ["native/sqlite", "native/store"],
+  "flags": ["-O1", "-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-Inative/sqlite"]
+}

@@ -1,0 +1,28 @@
+[package]
+name = "notes"
+version = "0.1.0"
+
+[registries]
+main = { path = "../registry", key = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=" }
+
+[dependencies]
+formatter_plugin = { version = "1.0.0" }
+sqlite_sys = { version = "1.0.0" }
+wizzy_native_build = { path = "../../../examples/v0.3/packages/wizzy_native_build" }
+zstd_sys = { version = "1.0.0" }
+
+[policy]
+native = "deny"
+require_provenance = "signed"
+
+[build.sqlite]
+plugin = "wizzy_native_build"
+inputs = ["native/sqlite.build.json", "native/sqlite/*.c", "native/sqlite/*.h", "native/store/*.c"]
+outputs = ["native/libwzk_notes.so"]
+libraries = { libwzk_notes = "native/libwzk_notes.so" }
+
+[build.zstd]
+plugin = "wizzy_native_build"
+inputs = ["native/zstd.build.json", "native/zstd/lib/*.h", "native/zstd/lib/common/*.c", "native/zstd/lib/common/*.h", "native/zstd/lib/compress/*.c", "native/zstd/lib/compress/*.h", "native/zstd/lib/decompress/*.c", "native/zstd/lib/decompress/*.h"]
+outputs = ["native/libzstd.so"]
+libraries = { libzstd = "native/libzstd.so" }

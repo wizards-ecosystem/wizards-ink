@@ -269,6 +269,19 @@ impl<'program> Vm<'program> {
         self.root = Some(crate::interp::root_value(self.checked, launch));
         let info = &self.checked.world.tests[index];
         let (module, span) = (info.module, info.span);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if let Some(sources) = launch.components() {
+                self.set_components(sources.clone());
+            }
+            if let Err(refusal) = self.link_bindings(launch.components()) {
+                return Err(self.raise_boxed(
+                    module,
+                    span,
+                    format!("error[{}]: {}", refusal.code, refusal.message),
+                ));
+            }
+        }
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });

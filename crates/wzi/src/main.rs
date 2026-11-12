@@ -47,7 +47,7 @@ use fmt::fmt;
 use interface::{def_hash, diff_certificate, interface, interface_diff};
 use merge::merge;
 use repl::repl;
-use run::{RunSettings, allowance_error, build, run};
+use run::{RunSettings, allowance_error, build, locked_sources, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 

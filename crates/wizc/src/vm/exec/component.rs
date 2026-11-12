@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use wasmtime::component::Val;
 
+use crate::authority::Enforcer;
+use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::world::Builtin;
 use crate::execution::FailureCause;
 use crate::foreign::component::link::Driven;
@@ -13,6 +15,7 @@ use crate::foreign::declaration::{Declaration, Wit};
 use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
+use crate::runtime::RuntimeDriver as _;
 use crate::runtime::observations::{Boundary, ForeignOutcome, Kind};
 
 use super::{Site, Vm};
@@ -121,6 +124,7 @@ impl Vm<'_> {
         });
         match driven {
             Driven::Done(mut live) => {
+                self.audit_component(declaration, "instantiate", false);
                 live.imports = imports;
                 self.components.put(id, live);
                 Ok(Value::Int(id as i64))
@@ -209,6 +213,7 @@ impl Vm<'_> {
             return Err(self.component_ended(driven, declaration, instance, site));
         };
         self.components.put(instance, live);
+        self.audit_component(declaration, &function.name, false);
         let mut cx = Crossing {
             enums,
             instance,
@@ -359,12 +364,40 @@ impl Vm<'_> {
         }
     }
 
+    /// The component boundary held (or refused) an operation: an event for an auditor.
+    fn audit_component(&mut self, declaration: &Declaration, operation: &str, refused: bool) {
+        let enforcer = if operation == "unsupported-boundary" {
+            Enforcer::Unsupported
+        } else {
+            Enforcer::ComponentIsolation
+        };
+        self.driver.capability(CapabilityEvent {
+            kind: if refused {
+                EventKind::Denied
+            } else {
+                EventKind::Exercised
+            },
+            effect: "component".to_string(),
+            capability: "Component",
+            from: None,
+            target: Some(declaration.name.clone()),
+            operation: format!("{}.{operation}", declaration.name),
+            enforcer,
+        });
+    }
+
     fn component_failure(
-        &self,
+        &mut self,
         failure: Failure,
         declaration: &Declaration,
         site: Site,
     ) -> Box<Panic> {
+        match &failure {
+            Failure::Refused(refusal) => self.audit_component(declaration, refusal.code(), true),
+            Failure::Artifact { code, .. } => self.audit_component(declaration, code, true),
+            Failure::Trap(_) => self.audit_component(declaration, "trap", true),
+            Failure::Contract(_) | Failure::Raised(_) => {}
+        }
         match failure {
             Failure::Refused(refusal) => self.raise_boxed(
                 site.module,

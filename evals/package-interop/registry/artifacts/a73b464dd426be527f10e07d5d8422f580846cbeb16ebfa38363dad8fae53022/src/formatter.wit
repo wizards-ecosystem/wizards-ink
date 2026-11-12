@@ -1,0 +1,6 @@
+package wizzy:plugin;
+
+world formatter {
+    import log: func(line: string);
+    export tidy: func(text: string) -> result<string, string>;
+}

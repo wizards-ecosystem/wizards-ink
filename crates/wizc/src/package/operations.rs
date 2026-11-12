@@ -1005,7 +1005,7 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
         .collect())
 }
 
-/// The libraries `wzi.lock` holds, with the project as the place their paths are read from; `None` when no step built one.
+/// The libraries and component artifacts `wzi.lock` holds, with the project as the place their paths are read from; `None` when it holds neither.
 pub fn launch_sources(
     request: &CompilerRequest,
     root: &Path,
@@ -1027,11 +1027,31 @@ pub fn launch_sources(
             })
         })
         .collect();
-    Ok((!libraries.is_empty()).then(|| Sources {
-        root: project.root.clone(),
-        digests: BTreeMap::new(),
-        libraries,
-    }))
+    let mut digests = BTreeMap::new();
+    let mut locations = BTreeMap::new();
+    for package in &lock.packages {
+        for held in &package.components {
+            let Some((artifact, pin)) = held.split_once(':') else {
+                continue;
+            };
+            let Some(digest) = digest_bytes(pin) else {
+                continue;
+            };
+            digests.insert(artifact.to_string(), digest);
+            locations.insert(
+                artifact.to_string(),
+                format!("{}/src/{artifact}", Project::cache_path(&package.tree)),
+            );
+        }
+    }
+    Ok(
+        (!libraries.is_empty() || !digests.is_empty()).then(|| Sources {
+            root: project.root.clone(),
+            digests,
+            locations,
+            libraries,
+        }),
+    )
 }
 
 fn digest_bytes(hex: &str) -> Option<[u8; 32]> {

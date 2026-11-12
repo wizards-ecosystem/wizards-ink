@@ -72,6 +72,7 @@ fn cancellation_requested_during_a_native_call_is_held_inside_and_delivered_afte
     let sources = Sources {
         root: std::env::temp_dir(),
         digests: std::collections::BTreeMap::default(),
+        locations: std::collections::BTreeMap::new(),
         libraries: vec![library()],
     };
     let modules = project::with_prelude(vec![
@@ -154,6 +155,7 @@ fn a_loader_affine_binding_refuses_a_call_from_another_thread_than_its_launch() 
     let sources = Sources {
         root: std::env::temp_dir(),
         digests: std::collections::BTreeMap::default(),
+        locations: std::collections::BTreeMap::new(),
         libraries: vec![library()],
     };
     let modules = project::with_prelude(vec![

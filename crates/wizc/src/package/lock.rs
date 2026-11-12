@@ -56,6 +56,8 @@ pub struct LockedPackage {
     pub inferred: Vec<String>,
     pub native: Vec<String>,
     pub plugins: Vec<String>,
+    /// The component artifacts the package ships, as `artifact:sha256`, sorted.
+    pub components: Vec<String>,
     pub provenance: Option<Provenance>,
     pub yanked: bool,
 }
@@ -167,6 +169,9 @@ impl Lock {
                 Entry::new("native", list(&package.native)),
                 Entry::new("plugins", list(&package.plugins)),
             ];
+            if !package.components.is_empty() {
+                entries.push(Entry::new("components", list(&package.components)));
+            }
             if let Some(provenance) = &package.provenance {
                 entries.push(Entry::new(
                     "provenance",
@@ -352,6 +357,7 @@ fn read_package(
             "authority",
             "native",
             "plugins",
+            "components",
             "provenance",
             "yanked",
         ],
@@ -400,9 +406,27 @@ fn read_package(
         inferred: strings(&authority, "inferred")?,
         native: strings(&row, "native")?,
         plugins: strings(&row, "plugins")?,
+        components: components(&row)?,
         provenance,
         yanked: row.bool("yanked")?.unwrap_or(false),
     })
+}
+
+fn components(row: &Fields<'_>) -> Result<Vec<String>, CompilerError> {
+    let mut held: Vec<String> = Vec::new();
+    for (item, at) in row.strings("components")?.unwrap_or_default() {
+        let pinned = item.split_once(':').is_some_and(|(artifact, pin)| {
+            is_digest(pin) && super::build::path_problem(artifact, false).is_none()
+        });
+        if !pinned || held.last().is_some_and(|last| last.as_str() >= item) {
+            return Err(row.invalid(
+                at,
+                format_args!("`{item}` is not a distinct `artifact:sha256`, in order"),
+            ));
+        }
+        held.push(item.to_string());
+    }
+    Ok(held)
 }
 
 fn read_provenance(
