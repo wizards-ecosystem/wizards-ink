@@ -282,7 +282,6 @@ impl SimulationDriver {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per process request")]
     pub(super) fn sim_process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => self.sim_spawn(spec),
