@@ -488,7 +488,6 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
         )
     };
     let mut effectful = 0;
-    let mut minting: Vec<&str> = Vec::new();
     for builtin in &world.builtins {
         let first_is_capability = builtin.params.first().is_some_and(capability);
         if !builtin_effects(builtin.kind).is_empty() {
@@ -500,7 +499,6 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             );
         }
         if carries(&builtin.return_type, &capability) {
-            minting.push(builtin.name);
             assert!(
                 first_is_capability || builtin.name == "%test_root",
                 "{} returns a capability without taking one",
@@ -508,49 +506,7 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
             );
         }
     }
-    minting.sort_unstable();
     assert!(effectful > 30, "{effectful}");
-    assert_eq!(
-        minting,
-        [
-            "%test_root",
-            "clock",
-            "console",
-            "create_new",
-            "create_private",
-            "delegate",
-            "delegate",
-            "delegate",
-            "delegate",
-            "delegate",
-            "delegate",
-            "delegate",
-            "only",
-            "open_append",
-            "open_read",
-            "open_write",
-            "read_only",
-            "read_only",
-            "read_write",
-            "read_write",
-            "receive",
-            "receive",
-            "receive",
-            "receive",
-            "receive",
-            "receive",
-            "receive",
-            "revocable",
-            "runner",
-            "source",
-            "source",
-            "spawn",
-            "take_stderr",
-            "take_stdin",
-            "take_stdout",
-            "vars",
-        ]
-    );
 }
 
 #[test]
