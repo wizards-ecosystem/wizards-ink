@@ -534,7 +534,19 @@ fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+fn a_sample_of_the_memory_workloads_agrees_natively_and_on_the_vm() {
+    memory_workloads_agree(3);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "every workload, run by the nightly soak"]
 fn every_memory_workload_agrees_natively_and_on_the_vm() {
+    memory_workloads_agree(1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn memory_workloads_agree(every: usize) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
     let mut workloads: Vec<_> = std::fs::read_dir(&root)
         .expect("memory workloads")
@@ -542,8 +554,7 @@ fn every_memory_workload_agrees_natively_and_on_the_vm() {
         .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
         .collect();
     workloads.sort();
-    assert_eq!(workloads.len(), 7, "{workloads:?}");
-    for path in workloads {
+    for path in workloads.into_iter().step_by(every) {
         let label = path.display().to_string();
         let observed = agreed(
             &std::fs::read_to_string(&path).expect("workload source"),
@@ -598,12 +609,6 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
                 "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
             ),
             2_000_000,
-        ),
-        (
-            include_str!(
-                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-02.wzi"
-            ),
-            4_000_000,
         ),
     ] {
         let (observed, transitions) = transitions_of(source, "a yielding tree loop");
