@@ -43,7 +43,7 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use super::net::Net;
+use super::net::{NET_KEY, Net};
 use super::{
     Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
     Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
@@ -54,7 +54,6 @@ use crate::runtime::network::{NetOutcome, NetRequest};
 const JOB_KEY: usize = 1 << 62;
 const TOKEN: &str = "windows";
 const ENTRIES: usize = 32;
-const NET_TICK: Duration = Duration::from_millis(5);
 static PIPES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -267,6 +266,10 @@ impl Os {
     }
 
     /// Our overlapped end of a pipe and the child's inheritable end, which `reading` says we read from.
+    #[expect(
+        clippy::unused_self,
+        reason = "every platform's Os answers the same calls"
+    )]
     fn pipe_pair(&mut self, reading: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let name = format!(
             r"\\.\pipe\wizzy-{}-{}",
@@ -320,6 +323,7 @@ impl Os {
         Ok(self.next)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one process start, step by step")]
     pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
         let exe = resolve_executable(&spec.exe)?;
         let application = wide(exe.as_os_str())?;
@@ -513,9 +517,13 @@ impl Os {
                 Ok(None)
             }
             HostOp::Connect { .. }
+            | HostOp::Listen { .. }
             | HostOp::Accept { .. }
             | HostOp::Recv { .. }
-            | HostOp::Send { .. } => self.net.start(op, request),
+            | HostOp::Send { .. } => {
+                let port = self.port()?;
+                self.net.start(port, op, request)
+            }
             HostOp::Sleep { .. } => unreachable!("timers belong to the engine"),
         }
     }
@@ -592,20 +600,22 @@ impl Os {
     pub(super) fn poll(&mut self, timeout: Option<Duration>) -> Vec<Completion> {
         let mut done = Vec::new();
         self.check_waits(&mut done);
-        self.net.attempt(&mut done);
-        let wait = if !done.is_empty() {
-            Some(Duration::ZERO)
-        } else if self.net.pending() > 0 {
-            Some(timeout.map_or(NET_TICK, |wait| wait.min(NET_TICK)))
-        } else {
-            timeout
-        };
         let Some(port) = self.port.as_ref().map(raw) else {
-            if let Some(wait) = wait {
+            if let Some(wait) = timeout {
                 std::thread::sleep(wait);
             }
-            self.net.attempt(&mut done);
             return done;
+        };
+        self.net.attempt(port, &mut done);
+        let limit = match (timeout, self.net.deadline()) {
+            (Some(wait), Some(limit)) => Some(wait.min(limit)),
+            (None, Some(limit)) => Some(limit),
+            (wait, None) => wait,
+        };
+        let wait = if done.is_empty() {
+            limit
+        } else {
+            Some(Duration::ZERO)
         };
         // SAFETY: plain data, filled by the call.
         let mut entries: [OVERLAPPED_ENTRY; ENTRIES] = unsafe { zeroed() };
@@ -623,7 +633,10 @@ impl Os {
         };
         if dequeued != 0 {
             for entry in &entries[..removed as usize] {
-                if entry.lpCompletionKey & JOB_KEY == 0
+                if entry.lpCompletionKey == NET_KEY {
+                    self.net
+                        .complete(port, entry.lpOverlapped as usize, &mut done);
+                } else if entry.lpCompletionKey & JOB_KEY == 0
                     && let Some(inflight) = self.inflight.remove(&(entry.lpOverlapped as usize))
                     && let Some(completion) = finish(&inflight)
                 {
@@ -632,7 +645,7 @@ impl Os {
             }
         }
         self.check_waits(&mut done);
-        self.net.attempt(&mut done);
+        self.net.attempt(port, &mut done);
         done
     }
 
@@ -669,6 +682,10 @@ impl Os {
         })
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "every platform's Os answers the same calls"
+    )]
     pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
             return Liveness::Unavailable;
@@ -704,6 +721,10 @@ impl Os {
         }
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "every platform's Os answers the same calls"
+    )]
     pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
         let pid = u32::try_from(id.pid)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a process id"))?;
@@ -733,7 +754,7 @@ impl Os {
             return;
         };
         let deadline = Instant::now() + TERMINATE_GRACE * 4;
-        while !self.inflight.is_empty() {
+        while !self.inflight.is_empty() || self.net.in_flight() > 0 {
             let left = deadline.saturating_duration_since(Instant::now());
             // SAFETY: plain data, filled by the call.
             let mut entries: [OVERLAPPED_ENTRY; ENTRIES] = unsafe { zeroed() };
@@ -754,11 +775,13 @@ impl Os {
             }
             for entry in &entries[..removed as usize] {
                 self.inflight.remove(&(entry.lpOverlapped as usize));
+                self.net.discard(entry.lpOverlapped as usize);
             }
         }
         for (_, leaked) in std::mem::take(&mut self.inflight) {
             std::mem::forget(leaked);
         }
+        self.net.forget();
     }
 }
 

@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use super::files::Handle;
 use super::host::{HostOp, OpId, Reply};
-use super::network::{self, NetOutcome, NetReply, NetRequest};
+use super::network::{self, NetOutcome, NetRequest};
 use super::{Fault, SimulationDriver};
 
 const FIRST_PORT: u16 = 40_000;
@@ -68,7 +68,7 @@ impl SimulationDriver {
                     .map_or(0, |stream| stream.delay_ms),
                 None,
             ),
-            HostOp::Connect { host, .. } => (
+            HostOp::Connect { host, .. } | HostOp::Listen { host, .. } => (
                 self.network
                     .names
                     .iter()
@@ -190,6 +190,34 @@ impl SimulationDriver {
         };
         match op {
             HostOp::Connect { host, port } => self.net_connect(&host, port),
+            HostOp::Listen { host, port } => {
+                let address = *self.resolve_host(&host)?.first().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
+                })?;
+                network::admit(&host, address)?;
+                let port = if port == 0 {
+                    self.simulated_net.next_port = self.simulated_net.next_port.max(FIRST_PORT);
+                    let chosen = self.simulated_net.next_port;
+                    self.simulated_net.next_port += 1;
+                    chosen
+                } else {
+                    port
+                };
+                if self
+                    .simulated_net
+                    .listeners
+                    .values()
+                    .any(|bound| *bound == port)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        format!("port {port} is in use"),
+                    ));
+                }
+                let handle = self.sim_handle();
+                self.simulated_net.listeners.insert(handle, port);
+                Ok(Reply::Listening { handle, port })
+            }
             HostOp::Accept { listener } => {
                 if !self.simulated_net.listeners.contains_key(&listener) {
                     return Err(gone(listener));
@@ -236,37 +264,9 @@ impl SimulationDriver {
 
     pub(super) fn sim_network(&mut self, request: &NetRequest) -> NetOutcome {
         match request {
-            NetRequest::Listen { host, port } => {
-                let address = *self.resolve_host(host)?.first().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
-                })?;
-                network::admit(host, address)?;
-                let port = if *port == 0 {
-                    self.simulated_net.next_port = self.simulated_net.next_port.max(FIRST_PORT);
-                    let chosen = self.simulated_net.next_port;
-                    self.simulated_net.next_port += 1;
-                    chosen
-                } else {
-                    *port
-                };
-                if self
-                    .simulated_net
-                    .listeners
-                    .values()
-                    .any(|bound| *bound == port)
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AddrInUse,
-                        format!("port {port} is in use"),
-                    ));
-                }
-                let listener = self.sim_handle();
-                self.simulated_net.listeners.insert(listener, port);
-                Ok(NetReply::Listening { listener, port })
-            }
             NetRequest::Shutdown { socket } => {
                 if self.simulated_net.streams.contains_key(socket) {
-                    Ok(NetReply::Done)
+                    Ok(())
                 } else {
                     Err(gone(*socket))
                 }
@@ -282,7 +282,7 @@ impl SimulationDriver {
                             | HostOp::Send { socket: target, .. } if target == handle
                     )
                 });
-                Ok(NetReply::Done)
+                Ok(())
             }
         }
     }

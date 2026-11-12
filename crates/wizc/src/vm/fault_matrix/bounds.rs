@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::interp::Panic;
+use crate::runtime::ScriptedNetwork;
 use crate::runtime::files::FsRequest;
 use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
 use crate::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
-use crate::runtime::{NetRequest, ScriptedNetwork};
 
 use super::{
     CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
@@ -266,7 +266,6 @@ impl Payload for HostRequest {
             Self::Fs(request) => request.extra(weight),
             Self::Op(op) => op.extra(weight),
             Self::Process(request) => request.extra(weight),
-            Self::Network(request) => request.extra(weight),
         }
     }
 }
@@ -275,7 +274,7 @@ impl Payload for crate::runtime::host::HostOp {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Write { bytes, .. } | Self::Send { bytes, .. } => bytes.extra(weight),
-            Self::Connect { host, .. } => host.extra(weight),
+            Self::Connect { host, .. } | Self::Listen { host, .. } => host.extra(weight),
             Self::Sleep { .. }
             | Self::Read { .. }
             | Self::Wait { .. }
@@ -301,15 +300,6 @@ impl Payload for crate::runtime::host::ProcRequest {
             }
             Self::Liveness { id } | Self::Terminate { id } => id.token.extra(weight),
             Self::Close { .. } | Self::Identity { .. } => Ok(()),
-        }
-    }
-}
-
-impl Payload for NetRequest {
-    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
-        match self {
-            Self::Listen { host, .. } => host.extra(weight),
-            Self::Shutdown { .. } | Self::Close { .. } => Ok(()),
         }
     }
 }
@@ -666,21 +656,15 @@ pub(super) fn host_op(op: &HostOp) -> Result<HostOp, AggregateReason> {
             host: text(host)?,
             port: *port,
         },
+        HostOp::Listen { host, port } => HostOp::Listen {
+            host: text(host)?,
+            port: *port,
+        },
         HostOp::Sleep { .. }
         | HostOp::Read { .. }
         | HostOp::Wait { .. }
         | HostOp::Accept { .. }
         | HostOp::Recv { .. } => op.clone(),
-    })
-}
-
-pub(super) fn net_request(request: &NetRequest) -> Result<NetRequest, AggregateReason> {
-    Ok(match request {
-        NetRequest::Listen { host, port } => NetRequest::Listen {
-            host: text(host)?,
-            port: *port,
-        },
-        NetRequest::Shutdown { .. } | NetRequest::Close { .. } => request.clone(),
     })
 }
 

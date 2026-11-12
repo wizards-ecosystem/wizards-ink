@@ -106,7 +106,6 @@ pub enum HostRequest {
     Fs(FsRequest),
     Op(HostOp),
     Process(ProcRequest),
-    Network(NetRequest),
 }
 
 impl HostRequest {
@@ -125,7 +124,6 @@ impl HostRequest {
             Self::Fs(request) => request.operation(),
             Self::Op(op) => op.operation(),
             Self::Process(request) => request.operation(),
-            Self::Network(request) => request.operation(),
         }
     }
 }
@@ -1272,17 +1270,7 @@ impl RuntimeDriver for SimulationDriver {
 
     fn network(&mut self, request: NetRequest) -> NetOutcome {
         let operation = request.operation();
-        let outcome = if matches!(request, NetRequest::Listen { .. }) {
-            let outcome =
-                match self.record_host_request(&operation, HostRequest::Network(request.clone())) {
-                    Some(error) => Err(error),
-                    None => self.sim_network(&request),
-                };
-            self.host_result(&outcome);
-            outcome
-        } else {
-            self.sim_network(&request)
-        };
+        let outcome = self.sim_network(&request);
         self.event(format!("{operation}=>{}", render_net(&outcome)));
         outcome
     }

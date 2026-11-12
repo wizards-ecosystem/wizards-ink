@@ -143,6 +143,7 @@ impl SimulationDriver {
                 .get(child)
                 .map_or(0, |child| child.delay_ms),
             HostOp::Connect { .. }
+            | HostOp::Listen { .. }
             | HostOp::Accept { .. }
             | HostOp::Recv { .. }
             | HostOp::Send { .. } => net_delay,
@@ -222,6 +223,7 @@ impl SimulationDriver {
         if matches!(
             op,
             HostOp::Connect { .. }
+                | HostOp::Listen { .. }
                 | HostOp::Accept { .. }
                 | HostOp::Recv { .. }
                 | HostOp::Send { .. }
@@ -273,6 +275,7 @@ impl SimulationDriver {
                 .map(|child| Reply::Exit(child.status))
                 .ok_or_else(|| invalid("the child is closed")),
             HostOp::Connect { .. }
+            | HostOp::Listen { .. }
             | HostOp::Accept { .. }
             | HostOp::Recv { .. }
             | HostOp::Send { .. } => unreachable!("network operations finish above"),
@@ -383,6 +386,7 @@ impl SimulationDriver {
                         HostOp::Wait { child } => child != handle,
                         HostOp::Sleep { .. }
                         | HostOp::Connect { .. }
+                        | HostOp::Listen { .. }
                         | HostOp::Accept { .. }
                         | HostOp::Recv { .. }
                         | HostOp::Send { .. } => true,

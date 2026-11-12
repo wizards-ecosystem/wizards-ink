@@ -5,7 +5,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::{CapOp, HOST, LISTENER, NET_ERROR, SOCKET};
 use crate::interp::value::{Heap, Value, WzBytes, WzList};
 use crate::runtime::host::{HostOp, Reply};
-use crate::runtime::network::{self, AddressDenied, GrantDenied, NetReply, NetRequest};
+use crate::runtime::network::{self, AddressDenied, GrantDenied, NetRequest};
 use crate::span::Span;
 
 use super::capabilities::{Denial, Enforcer, field, int, items, structure, text};
@@ -137,13 +137,12 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match op {
             CapOp::NetHost => plain(self.net_host(args)),
-            CapOp::NetListen => plain(self.net_listen(args)),
             CapOp::NetName => plain(field(&args[0], 0).clone()),
             CapOp::NetLocalPort => plain(field(&args[0], 1).clone()),
             CapOp::NetShutdown => {
                 let socket = int(field(&args[0], 0)) as u64;
                 let reply = match self.driver().network(NetRequest::Shutdown { socket }) {
-                    Ok(_) => self.ok_value(Value::unit()),
+                    Ok(()) => self.ok_value(Value::unit()),
                     Err(error) => self.net_error(&error, "net.shutdown_write"),
                 };
                 Ok((reply, Some(args.swap_remove(0))))
@@ -153,9 +152,11 @@ impl dyn Host + '_ {
                 let _ = self.driver().network(NetRequest::Close { handle });
                 plain(Value::unit())
             }
-            CapOp::NetConnect | CapOp::NetAccept | CapOp::NetRead | CapOp::NetWrite => {
-                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
-            }
+            CapOp::NetConnect
+            | CapOp::NetListen
+            | CapOp::NetAccept
+            | CapOp::NetRead
+            | CapOp::NetWrite => Err(self.panic_at(module, span, crate::interp::VM_ONLY)),
             _ => unreachable!("a network operation"),
         }
     }
@@ -265,45 +266,6 @@ impl dyn Host + '_ {
         ))
     }
 
-    fn net_listen(&mut self, args: &BuiltinArgs) -> Value {
-        let (host, requested) = (field(&args[1], 0), int(field(&args[1], 1)));
-        let name = text(field(host, 0)).to_string();
-        let operation = format!("net.listen {name}:{requested}");
-        let rooted = items(field(&args[0], 0))
-            .iter()
-            .any(|grant| matches!(text(grant), "net" | "net.listen"));
-        let refusal = if rooted {
-            self.net_refusal(host, LISTEN, requested)
-        } else {
-            Some(GrantDenied {
-                required: rights_text(LISTEN),
-                granted: "nothing".to_string(),
-            })
-        };
-        if let Some(GrantDenied { required, granted }) = refusal {
-            return self.net_denied(Denial {
-                operation,
-                required,
-                granted,
-                enforcer: Enforcer::HostEnforcement,
-            });
-        }
-        let Some(port) = port_of(requested) else {
-            return self.net_invalid(format!("{requested} is not a port"));
-        };
-        match self
-            .driver()
-            .network(NetRequest::Listen { host: name, port })
-        {
-            Ok(NetReply::Listening { listener, port }) => self.ok_value(structure(
-                LISTENER,
-                vec![Value::Int(listener as i64), Value::Int(i64::from(port))],
-            )),
-            Ok(NetReply::Done) => unreachable!("a listen request answers a listener"),
-            Err(error) => self.net_error(&error, &operation),
-        }
-    }
-
     pub(super) fn begin_net(
         &mut self,
         op: CapOp,
@@ -330,6 +292,33 @@ impl dyn Host + '_ {
                     None => Prepared::Done(Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         format!("{requested} is not a port to connect to"),
+                    ))),
+                }
+            }
+            CapOp::NetListen => {
+                let (host, requested) = (field(&args[1], 0), int(field(&args[1], 1)));
+                let rooted = items(field(&args[0], 0))
+                    .iter()
+                    .any(|grant| matches!(text(grant), "net" | "net.listen"));
+                let refusal = if rooted {
+                    self.net_refusal(host, LISTEN, requested)
+                } else {
+                    Some(GrantDenied {
+                        required: rights_text(LISTEN),
+                        granted: "nothing".to_string(),
+                    })
+                };
+                if let Some(GrantDenied { required, granted }) = refusal {
+                    return Ok(Prepared::Done(Err(GrantDenied::error(required, granted))));
+                }
+                match port_of(requested) {
+                    Some(port) => Prepared::Submit(HostOp::Listen {
+                        host: text(field(host, 0)).to_string(),
+                        port,
+                    }),
+                    None => Prepared::Done(Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{requested} is not a port"),
                     ))),
                 }
             }
@@ -372,16 +361,32 @@ impl dyn Host + '_ {
     ) -> (Value, Option<Value>) {
         let what = match op {
             CapOp::NetConnect => format!("net.connect {}", text(field(&args[0], 0))),
+            CapOp::NetListen => {
+                let bind = &args[1];
+                format!(
+                    "net.listen {}:{}",
+                    text(field(field(bind, 0), 0)),
+                    int(field(bind, 1))
+                )
+            }
             CapOp::NetAccept => "net.accept".to_string(),
             CapOp::NetRead => "net.read".to_string(),
             _ => "net.write".to_string(),
         };
-        let writeback =
-            |args: &mut BuiltinArgs| (op != CapOp::NetConnect).then(|| args.swap_remove(0));
+        let writeback = |args: &mut BuiltinArgs| {
+            (!matches!(op, CapOp::NetConnect | CapOp::NetListen)).then(|| args.swap_remove(0))
+        };
         match result {
             Err(error) => (self.net_error(&error, &what), writeback(args)),
             Ok(Reply::Socket { handle, .. }) => (
                 self.ok_value(structure(SOCKET, vec![Value::Int(handle as i64)])),
+                writeback(args),
+            ),
+            Ok(Reply::Listening { handle, port }) => (
+                self.ok_value(structure(
+                    LISTENER,
+                    vec![Value::Int(handle as i64), Value::Int(i64::from(port))],
+                )),
                 writeback(args),
             ),
             Ok(Reply::Bytes(bytes)) => (
