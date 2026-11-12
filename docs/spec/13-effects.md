@@ -284,7 +284,7 @@ only its task; the scheduler runs the others and the driver reports the completi
 
 `net` is a namespace of two effects, as `fs` is: `net.connect` for a program that calls out and
 `net.listen` for one that accepts connections, so a manifest says which. `uses net` covers both.
-`net.connect(host, port)` carries `net.connect`, `net.listen` and `net.accept` carry `net.listen`, and
+`net.connect(host, port)` carries `net.connect`, and `net.listen` and `net.accept` carry `net.listen` and park, and
 `net.host`, `net.name`, `net.local_port`, `net.read`, `net.write` and `net.shutdown_write` carry none:
 possession of the `net.Host`, `net.Listener` or `net.Socket` a call began with is the authority. `net.Host`
 names a host and never resolves it; `net.Listener` and `net.Socket` are resources, `Transfer`, closed
