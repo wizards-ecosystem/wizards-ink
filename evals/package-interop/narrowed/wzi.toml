@@ -1,0 +1,9 @@
+[package]
+name = "narrowed"
+version = "0.1.0"
+
+[registries]
+main = { path = "../registry" }
+
+[dependencies]
+reporter = { version = "1.0.0" }

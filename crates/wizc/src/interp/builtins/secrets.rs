@@ -40,10 +40,13 @@ impl dyn Host + '_ {
         use CapOp as C;
         let plain = |value: Value| Ok((value, None));
         match op {
-            C::SecretsSource => plain(Value::Struct {
-                id: SECRETS_SOURCE,
-                fields: Heap::new(Vec::new()),
-            }),
+            C::SecretsSource => {
+                self.minted_from_root("secrets.Source", "secrets", None, "secrets.source");
+                plain(Value::Struct {
+                    id: SECRETS_SOURCE,
+                    fields: Heap::new(Vec::new()),
+                })
+            }
             C::SecretToken { source } => {
                 let drawn = self.draw(args.int(usize::from(source)), "token", module, span)?;
                 plain(Value::secret(base64_url(drawn.as_slice())))

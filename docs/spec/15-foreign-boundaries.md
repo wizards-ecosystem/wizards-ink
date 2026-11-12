@@ -202,7 +202,7 @@ A component is a Wasm component run by wasmtime 48 without WASI
 The declaration generates ordinary Wizzy items beside it, so `component formatter` above is
 used like this:
 
-```wzi no-parse
+```wzi
 fn tidy(body: String) -> Result<String, String> uses io {
     let plugin = formatter.instantiate(log: fn(line: String) { print(line) })
     let session = plugin.open(80)

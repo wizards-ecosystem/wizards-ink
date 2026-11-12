@@ -60,11 +60,6 @@ pub struct Allowance {
 const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
 
 impl Allowance {
-    /// Whether the launch names its grants, so it mints only those and the open default does not apply.
-    pub fn is_restricted(&self) -> bool {
-        self.effects.is_some()
-    }
-
     /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
     /// `effect:target` narrows the grant to one target, enforced when a capability is narrowed ([ADR-0187]).
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {

@@ -108,7 +108,10 @@ impl dyn Host + '_ {
         use CapOp as C;
         let plain = |value: Value| Ok((value, None));
         match op {
-            C::ProcRunner => plain(Self::runner(args)),
+            C::ProcRunner => {
+                self.minted_from_root("process.Runner", "process", None, "process.runner");
+                plain(Self::runner(args))
+            }
             C::ProcSpawn => plain(self.spawn(args)),
             C::ProcTakeStdin | C::ProcTakeStdout | C::ProcTakeStderr => {
                 let at = match op {

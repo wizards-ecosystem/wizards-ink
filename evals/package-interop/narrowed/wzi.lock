@@ -1,0 +1,9 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.0.1" }
+root = { name = "narrowed" }
+
+[[package]]
+name = "reporter"
+version = "1.0.0"
+source = "registry:main"
+tree = "183b4bfd7c8abcec42fe0e003186cc13d33e8af5726f8c861713bbfa3ea0477d"

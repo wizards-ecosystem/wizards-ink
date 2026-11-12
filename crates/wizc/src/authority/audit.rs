@@ -496,7 +496,14 @@ impl RuntimeDriver for AuditDriver<'_> {
             }
             HostOp::Connect { .. } => Some(("net.connect", "net.connect", "net.Host")),
             HostOp::Accept { .. } => Some(("net.listen", "net.accept", "net.Listener")),
-            HostOp::Recv { .. } | HostOp::Send { .. } => None,
+            HostOp::Recv { .. } => {
+                self.exercised("net", "net.read", None);
+                None
+            }
+            HostOp::Send { .. } => {
+                self.exercised("net", "net.write", None);
+                None
+            }
         };
         let id = self.inner.submit(op);
         if let Some((effect, operation, capability)) = reaching {
@@ -538,6 +545,15 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
     }
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
+        if let ProcRequest::Spawn(spec) = &request {
+            self.through = Some("process.Runner");
+            self.exercised("process", "process.spawn", Some(spec.exe.clone()));
+        } else {
+            self.exercised("process", &request.operation(), None);
+        }
+        self.inner.process(request)
+    }
     fn network(&mut self, request: NetRequest) -> NetOutcome {
         if let NetRequest::Listen { host, port } = &request {
             self.through = Some("net.Host");
@@ -545,17 +561,13 @@ impl RuntimeDriver for AuditDriver<'_> {
         }
         self.inner.network(request)
     }
-    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
-        self.exercised("process", &request.operation(), None);
-        self.inner.process(request)
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        self.exercised("secrets", "secrets.draw", None);
+        self.inner.secret_bytes(count)
     }
     fn entropy(&mut self) -> u64 {
         self.exercised("random", "random.entropy", None);
         self.inner.entropy()
-    }
-    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
-        self.exercised("secrets", "secrets.bytes", None);
-        self.inner.secret_bytes(count)
     }
     fn loads_native(&self) -> bool {
         self.inner.loads_native()

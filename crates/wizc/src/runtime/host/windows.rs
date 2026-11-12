@@ -329,6 +329,10 @@ impl Os {
         Ok(self.next)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one CreateProcess call and the handles it needs"
+    )]
     pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
         let exe = resolve_executable(&spec.exe)?;
         let application = wide(exe.as_os_str())?;

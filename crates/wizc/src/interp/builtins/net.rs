@@ -1,5 +1,6 @@
 use std::io;
 
+use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::authority::{Enforcer, net_target};
 use crate::check::types::ModuleId;
 use crate::check::world::{CapOp, HOST, LISTENER, NET_ERROR, SOCKET};
@@ -239,6 +240,12 @@ impl dyn Host + '_ {
                 enforcer: Enforcer::HostEnforcement,
             });
         }
+        self.minted_from_root(
+            "net.Host",
+            &rights_text(rights),
+            Some(name.clone()),
+            "net.host",
+        );
         self.ok_value(host_value(
             name,
             rights,
@@ -261,6 +268,15 @@ impl dyn Host + '_ {
                 enforcer: Enforcer::HostEnforcement,
             });
         }
+        self.audit(CapabilityEvent {
+            kind: EventKind::Attenuated,
+            effect: rights_text(int(field(host, 1))),
+            capability: "net.Host",
+            from: Some("net.Host"),
+            target: Some(format!("{name}:{port}")),
+            operation: "net.host".to_string(),
+            enforcer: Enforcer::HostEnforcement,
+        });
         self.ok_value(host_value(
             name,
             int(field(host, 1)),

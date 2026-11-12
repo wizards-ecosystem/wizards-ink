@@ -1,0 +1,13 @@
+minted launch language-check
+attenuated fs.read_only host-enforcement
+exercised fs.read_file host-enforcement
+attenuated net.host host-enforcement
+attenuated revocable host-enforcement
+exercised stdout language-check
+denied fs.read_text "../secret.txt" host-enforcement
+denied fs.write_text host-enforcement
+exercised net.connect host-enforcement
+exercised net.write language-check
+denied net.connect 127.0.0.1 host-enforcement
+revoked revoke host-enforcement
+denied fs.read_text host-enforcement
