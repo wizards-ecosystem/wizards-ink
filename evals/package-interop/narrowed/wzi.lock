@@ -6,4 +6,4 @@ root = { name = "narrowed" }
 name = "reporter"
 version = "1.0.0"
 source = "registry:main"
-tree = "6f2c0d8601001e635d6af39db4c4ccc20a6ff2e687e74eb587e7380b74818bb6"
+tree = "183b4bfd7c8abcec42fe0e003186cc13d33e8af5726f8c861713bbfa3ea0477d"

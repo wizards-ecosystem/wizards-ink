@@ -14,7 +14,9 @@ fn main(caps: Caps) uses fs, io, net.connect {
     let (granted_dir, dir_revoker) = revocable(data)
     let (granted_host, host_revoker) = revocable(host)
     let sink = push.sink(granted_dir, granted_host)
+    let job = push.later(sink)
     print("read: {push.read_rows(sink)}")
+    print("callback: {push.invoke(job)}")
     print("outside: {push.read_outside(sink)}")
     print("write: {push.save(sink)}")
     print("send: {push.push(sink, port)}")
@@ -22,5 +24,6 @@ fn main(caps: Caps) uses fs, io, net.connect {
     close(dir_revoker)
     close(host_revoker)
     print("read after revoking: {push.read_rows(sink)}")
+    print("callback after revoking: {push.invoke(job)}")
     print("send after revoking: {push.push(sink, port)}")
 }

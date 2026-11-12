@@ -53,3 +53,16 @@ pub fn push(sink: Sink, port: Int) -> String uses net.connect {
         Err(_) => "connect failed"
     }
 }
+
+pub struct Later {
+    run: fn() -> String uses fs.read
+}
+
+pub fn later(sink: Sink) -> Later {
+    Later(run: fn() -> String { read_rows(sink) })
+}
+
+pub fn invoke(job: Later) -> String uses fs.read {
+    let run = job.run
+    run()
+}
