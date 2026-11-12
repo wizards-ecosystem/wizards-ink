@@ -1,0 +1,44 @@
+fn main() uses io {
+    let count = 20000
+    var intern = Map<String, Int>()
+    for i in 0..count {
+        intern["mod{i}"] = i
+    }
+    var dependents: List<List<Int>> = []
+    var indegree: List<Int> = []
+    var level: List<Int> = []
+    for _ in 0..count {
+        dependents.push([])
+        indegree.push(0)
+        level.push(0)
+    }
+    for i in 1..count {
+        let first = intern["mod{(i * 7 + 3) % i}"] ?? 0
+        let second = intern["mod{(i * 13 + 5) % i}"] ?? 0
+        let third = intern["mod{i - 1}"] ?? 0
+        for dependency in [first, second, third] {
+            dependents[dependency].push(i)
+            indegree[i] += 1
+        }
+    }
+    var queue: List<Int> = [0]
+    var head = 0
+    var order = 0
+    while head < queue.len() {
+        let node = queue[head]
+        head += 1
+        order = (order * 31 + node) % 1000000007
+        for next in dependents[node] {
+            level[next] = max(level[next], level[node] + 1)
+            indegree[next] -= 1
+            if indegree[next] == 0 {
+                queue.push(next)
+            }
+        }
+    }
+    var depth = 0
+    for value in level {
+        depth += value
+    }
+    print("checksum {order + depth + queue.len()}")
+}

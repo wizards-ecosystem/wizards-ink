@@ -1,0 +1,32 @@
+import std.json
+
+struct Record {
+    id: Int
+    name: String
+    score: Int
+    tags: List<String>
+}
+
+fn document(count: Int) -> String {
+    var parts: List<String> = []
+    for i in 0..count {
+        parts.push("{{\"id\":{i},\"name\":\"user{i}\",\"score\":{i * 7 % 1000},\"tags\":[\"a{i % 5}\",\"b{i % 3}\"]}}")
+    }
+    "[{parts.join(",")}]"
+}
+
+fn main() uses io {
+    let text = document(1500)
+    let parsed: Result<List<Record>, json.Error> = json.parse(text)
+    match parsed {
+        Ok(records) => {
+            var total = 0
+            for record in records {
+                total += record.id + record.score + record.tags.len()
+            }
+            let written = json.write(records)
+            print("checksum {total + written.byte_count()}")
+        }
+        Err(error) => panic(json.message(error))
+    }
+}

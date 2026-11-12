@@ -1,0 +1,31 @@
+fn produce(out: Channel<Int>, from: Int, count: Int) {
+    for n in from..from + count {
+        out.send(n)
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(64)
+    var total = 0
+    scope {
+        let a = spawn produce(ch, 0, 20000)
+        let b = spawn produce(ch, 20000, 20000)
+        let c = spawn produce(ch, 40000, 20000)
+        let d = spawn produce(ch, 60000, 20000)
+        for _ in 0..80000 {
+            match ch.receive() {
+                Some(n) => {
+                    total += n
+                }
+                None => {
+                    panic("channel closed early")
+                }
+            }
+        }
+        a.join()
+        b.join()
+        c.join()
+        d.join()
+    }
+    print("checksum {total}")
+}

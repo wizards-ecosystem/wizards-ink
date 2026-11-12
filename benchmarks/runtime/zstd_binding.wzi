@@ -1,0 +1,73 @@
+import zstd_errors
+import zstd_errors.ZstdError
+
+binding zstd from "libzstd" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error ZstdError
+
+    fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError>
+        symbol "ZSTD_compress"
+        returns size-or-error
+        blocking bounded
+        callbacks none
+        reentrancy none
+        cleanup none
+
+    fn decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError>
+        symbol "ZSTD_decompress"
+        returns size-or-error
+        blocking bounded
+        callbacks none
+        reentrancy none
+        cleanup none
+}
+
+fn zeroes(n: Int) -> Bytes {
+    var region = Bytes()
+    var at = 0
+    while at < n {
+        region.push(0)
+        at += 1
+    }
+    region
+}
+
+fn sample(rows: Int) -> Bytes {
+    var parts: List<String> = []
+    for at in 0..rows {
+        parts.push("wizzy {at % 53} note {at * 7 % 211}\n")
+    }
+    parts.join("").encode_utf8()
+}
+
+fn fnv(data: Bytes) -> Int {
+    var hash = 2166136261
+    for byte in data {
+        hash = (hash ^ Int(byte)) * 16777619 % 4294967296
+    }
+    hash
+}
+
+fn main() uses io {
+    let body = sample(12000)
+    var packed = zeroes(body.len())
+    match zstd.compress(&packed, body, 3) {
+        Ok(size) => {
+            var back = zeroes(body.len())
+            match zstd.decompress(&back, packed[0..size]) {
+                Ok(count) => {
+                    if count != body.len() || back != body {
+                        panic("round trip changed the data")
+                    }
+                    print("detail compressed {size} of {body.len()}")
+                    print("checksum {fnv(back)}")
+                }
+                Err(error) => panic("decompress {error}")
+            }
+        }
+        Err(error) => panic("compress {error}")
+    }
+}

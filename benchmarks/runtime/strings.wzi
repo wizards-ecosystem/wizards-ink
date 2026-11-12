@@ -1,0 +1,20 @@
+fn main() uses io {
+    var total = 0
+    var parts: List<String> = []
+    for i in 0..30000 {
+        let raw = "  Item{i % 97} Of THE Quick Brown fox {i}  "
+        let clean = raw.trim().to_lower()
+        total += clean.split(" ").len()
+        if clean.contains("fox 4") {
+            total += 1
+        }
+        let swapped = clean.replace("fox", "cat")
+        total += swapped.byte_count()
+        if i % 10 == 0 {
+            parts.push(swapped)
+        }
+    }
+    let joined = parts.join("|")
+    total += joined.byte_count() + joined.split("|").len()
+    print("checksum {total}")
+}
