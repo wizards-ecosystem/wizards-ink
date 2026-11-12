@@ -544,8 +544,7 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
     for source in cases {
         let t0 = std::time::Instant::now();
         let collector = twin(source, false, Limits::default());
-        eprintln!("TIMING twin {:?} {}", t0.elapsed(), &source[..source.len().min(60)].replace('
-', " "));
+        eprintln!("TIMING twin {:?} {}", t0.elapsed(), &source[..source.len().min(60)].replace('\n', " "));
         let t1 = std::time::Instant::now();
         assert!(collector.complete());
         parks_have_static_suspension(source, &collector);
