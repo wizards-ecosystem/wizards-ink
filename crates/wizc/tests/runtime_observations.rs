@@ -3,7 +3,7 @@ use wizc::runtime::observations::{
     Backend, Category, Checkpoint, Collector, HostOperation, HostOutcome, Kind, Limits,
     Observation, ObservedDriver, Refusal, Timing, Wait,
 };
-use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
+use wizc::runtime::{EffectEvent, RuntimeDriver, ScheduleStrategy, SimulationDriver};
 
 const SEPARATIONS: &str =
     include_str!("fixtures/embedded/programs/runtime_observations/separations.wzi");
@@ -237,11 +237,25 @@ fn plain_run(
 }
 
 fn twin(source: &str, tree: bool, limits: Limits) -> Collector {
+    twin_scheduled(source, tree, limits, ScheduleStrategy::Seeded)
+}
+
+fn twin_scheduled(
+    source: &str,
+    tree: bool,
+    limits: Limits,
+    strategy: ScheduleStrategy,
+) -> Collector {
+    let driver = || {
+        let mut driver = SimulationDriver::new(47);
+        driver.strategy = strategy.clone();
+        driver
+    };
     // Warm the per-thread immortal literals equally before comparing value costs.
-    plain_run(source, &mut SimulationDriver::new(47), tree);
-    let mut plain = SimulationDriver::new(47);
+    plain_run(source, &mut driver(), tree);
+    let mut plain = driver();
     let (baseline, costs) = plain_run(source, &mut plain, tree);
-    let mut enabled = SimulationDriver::new(47);
+    let mut enabled = driver();
     let (outcome, collector, observed_costs) =
         observed_run(source, &mut enabled, tree, limits, Timing::Logical);
     assert_eq!(baseline.code, outcome.code);
@@ -516,7 +530,8 @@ const CANCELLED_SPIN: &str = include_str!(
     "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
 );
 
-const CONCURRENCY_CASES: [&str; 7] = [
+const CONCURRENCY_CASES: [&str; 8] = [
+    CANCELLED_SPIN,
     include_str!(
         "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
     ),
@@ -540,32 +555,26 @@ const CONCURRENCY_CASES: [&str; 7] = [
 
 #[test]
 fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() {
-    real_concurrency_paths(&CONCURRENCY_CASES);
-}
-
-/// The spinning thread waits for its cancellation across many fuel quanta, which costs minutes under collection.
-#[test]
-#[ignore = "minutes: the cancelled spin runs to its cancellation under collection"]
-fn the_cancelled_spin_is_observed_like_the_other_concurrency_paths() {
-    let mut cases = CONCURRENCY_CASES.to_vec();
-    cases.push(CANCELLED_SPIN);
-    real_concurrency_paths(&cases);
-}
-
-fn real_concurrency_paths(cases: &[&str]) {
     let mut kinds = Vec::new();
-    for source in cases.iter().copied() {
-        let collector = twin(source, false, Limits::default());
+    for source in CONCURRENCY_CASES {
+        // Seeded priorities starve the other thread of a spin for up to 10,000 decisions, which is minutes under collection.
+        let strategy = if source == CANCELLED_SPIN {
+            ScheduleStrategy::Fifo
+        } else {
+            ScheduleStrategy::Seeded
+        };
+        let collector = twin_scheduled(source, false, Limits::default(), strategy.clone());
         assert!(collector.complete());
         parks_have_static_suspension(source, &collector);
         kinds.extend(collector.events.iter().map(|event| event.observation.kind));
-        let refused = twin(
+        let refused = twin_scheduled(
             source,
             false,
             Limits {
                 events: 1,
                 ..Limits::default()
             },
+            strategy,
         );
         assert_eq!(refused.refusal, Some(Refusal::EventCapacity));
     }
