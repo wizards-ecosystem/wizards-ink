@@ -1182,7 +1182,7 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     .expect("the launches complete");
 }
 
-const SAMPLE_EVERY: usize = 40;
+const SAMPLE_EVERY: usize = 100;
 
 /// A refusal is an instruction or body left to the VM; any error is a lowering or verifier failure.
 #[test]

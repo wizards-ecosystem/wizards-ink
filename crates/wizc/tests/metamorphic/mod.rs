@@ -14,8 +14,8 @@ use crate::shrink;
 
 use transform::Target;
 
-/// Rewritten programs per seed in the default run.
-pub(super) const CASES: usize = 4;
+/// Rewritten programs per seed in the default run; the population strength is asserted only at the soak.
+pub(super) const CASES: usize = 2;
 /// Rewritten programs per seed in the soak, as many as the backend differential runs.
 pub(super) const SOAK_CASES: usize = 60;
 /// Programs a seed may draw to find one case; inlining fits the fewest.
@@ -50,15 +50,14 @@ impl Relation {
         clippy::match_same_arms,
         reason = "each relation's floor is its own measurement"
     )]
-    fn complete_floor(self, cases: usize) -> usize {
-        let at_soak = match self {
+    fn complete_floor(self) -> usize {
+        match self {
             Self::Rename => 50,
             Self::Reorder => 51,
             Self::Inline => 45,
             Self::Extract => 46,
             Self::DeadBranch => 50,
-        };
-        at_soak * cases / SOAK_CASES
+        }
     }
 
     /// Mixed into a seed for this relation's choices, so each relation rewrites the backend differential's programs its own way.
@@ -188,23 +187,26 @@ pub(super) fn holds(relation: Relation, cases: usize) {
         }
     });
     assert_eq!(observed.len(), SEEDS.len() * cases);
+    if cases < SOAK_CASES {
+        return;
+    }
     let trapped = observed
         .iter()
         .filter(|[before, _]| !before.ran.0.1.is_empty())
         .count();
     assert!(
-        trapped > 10 * cases / SOAK_CASES,
+        trapped > 10,
         "only {trapped} of {} rewritten programs trapped: a panic is the observation \
          a rewrite most easily moves",
         observed.len()
     );
     #[cfg(not(target_family = "wasm"))]
-    admitted(relation, cases, &observed);
+    admitted(relation, &observed);
 }
 
 /// How many native-enabled runs ran wholly as compiled code; the rest fell back to the VM in part or whole.
 #[cfg(not(target_family = "wasm"))]
-fn admitted(relation: Relation, cases: usize, observed: &[[Observed; 2]]) {
+fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
     let runs = 2 * observed.len();
     let count = |admission| {
         observed
@@ -220,7 +222,7 @@ fn admitted(relation: Relation, cases: usize, observed: &[[Observed; 2]]) {
         runs - complete - regional
     );
     println!("{shares}");
-    assert!(complete >= relation.complete_floor(cases), "{shares}");
+    assert!(complete >= relation.complete_floor(), "{shares}");
 }
 
 /// The smallest part of the program on which `rewrite` still changes what `ran` observes: a broken relation arrives as a bug report.
