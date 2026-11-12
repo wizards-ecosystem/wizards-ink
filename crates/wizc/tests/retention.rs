@@ -1049,4 +1049,3 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
     assert!(owners.effect_results > 0, "{owners:?}");
     assert_eq!(owners.effect_retirement_bills, owners.effect_results);
 }
-
