@@ -603,14 +603,12 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
 #[test]
 fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
     const QUANTUM: u64 = 4_000;
-    for (source, links) in [
-        (
-            include_str!(
-                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
-            ),
-            2_000_000,
+    for (source, links) in [(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
         ),
-    ] {
+        2_000_000,
+    )] {
         let (observed, transitions) = transitions_of(source, "a yielding tree loop");
         assert_eq!(observed.stdout, "1\n");
         assert_eq!(observed.failure, None);
