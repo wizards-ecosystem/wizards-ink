@@ -6,6 +6,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
+use super::build::{self, Trusted, check_plugins};
 use super::diff::{Report, fact_digest, package_diff, standing};
 use super::digest::{is_digest, tree_digest};
 use super::graph::{Loaded, Member};
@@ -20,7 +21,7 @@ use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, parse_doc, refuse};
 use crate::sha256::sha256_hex;
 
-const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");
+pub(super) const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");
 
 fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerError> {
     match project.dir.read_to_string(name) {
@@ -145,6 +146,7 @@ fn locked_resolution(
         Some((lock, _)) => from_lock(request, project, root, lock)?,
     };
     check_graph_shadows(request, project, &resolution)?;
+    check_plugins(request, &resolution)?;
     Ok((resolution, held))
 }
 
@@ -157,6 +159,12 @@ pub fn load_graph(
         return Ok(None);
     };
     let (resolution, held) = locked_resolution(request, project, &root)?;
+    build::verify_trust(
+        request,
+        project,
+        &resolution,
+        held.as_ref().map(|(lock, _)| lock),
+    )?;
     let graph = activation::build(&resolution, Reach::Host(Target::host()));
     finish(
         &resolution,
@@ -491,6 +499,7 @@ fn lock_project(
     );
     let resolution = resolve(request, &mut online)?;
     check_graph_shadows(request, project, &resolution)?;
+    check_plugins(request, &resolution)?;
     let facts = assess(request, project, &resolution)?;
     let mut held = previous
         .as_ref()
@@ -498,6 +507,14 @@ fn lock_project(
         .unwrap_or_default();
     held.extend_from_slice(acknowledged);
     let mut lock = resolution.lock(TOOLCHAIN, &facts, held);
+    if let Some((previous, _)) = &previous {
+        lock.trust = previous
+            .trust
+            .iter()
+            .filter(|row| root.build.iter().any(|step| step.name == row.step))
+            .cloned()
+            .collect();
+    }
     let before = previous.as_ref().map_or_else(
         || Lock::new(TOOLCHAIN, &root.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),
@@ -871,7 +888,9 @@ pub fn acknowledge(
     }
     let mut acknowledgments = lock.acknowledgments.clone();
     acknowledgments.push(row);
-    let updated = Lock::new(&lock.toolchain, &lock.root, lock.packages, acknowledgments);
+    let trust = lock.trust.clone();
+    let mut updated = Lock::new(&lock.toolchain, &lock.root, lock.packages, acknowledgments);
+    updated.trust = trust;
     let emitted = updated.emit();
     if held.as_ref().map(|(_, text)| text.as_str()) == Some(emitted.as_str()) {
         return Ok(false);
@@ -879,4 +898,73 @@ pub fn acknowledge(
     request.poll()?;
     write_atomic(&project, LOCK_FILE, &emitted)?;
     Ok(true)
+}
+
+/// What `wzi audit --trust` did for one step.
+#[derive(Debug, serde::Serialize)]
+pub struct TrustedStep {
+    pub step: String,
+    pub plugin: String,
+    pub key: String,
+    pub outputs: Vec<String>,
+    /// How many times the plugin ran: none when a verified cache entry answered.
+    pub runs: u32,
+}
+
+/// Runs the root's build steps, places their outputs and records a `[[trust]]` row for each; a failed or stopped step leaves the tree and the old lock as they were.
+pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>, CompilerError> {
+    let project = Project::ambient(root)?;
+    let (_, file) = root_text(request, &project)?;
+    let (resolution, held) = locked_resolution(request, &project, &file)?;
+    let steps = build::trust(request, &project, &resolution)?;
+    let lock = held.as_ref().map_or_else(
+        || Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new()),
+        |(lock, _)| lock.clone(),
+    );
+    let trust = steps.iter().map(|step| step.row.clone()).collect();
+    let mut updated = Lock::new(
+        &lock.toolchain,
+        &lock.root,
+        lock.packages,
+        lock.acknowledgments,
+    );
+    updated.trust = trust;
+    request.poll()?;
+    for Trusted { outputs, .. } in &steps {
+        for (path, content) in outputs {
+            place_output(&project, path, content)?;
+        }
+    }
+    let emitted = updated.emit();
+    if held.as_ref().map(|(_, text)| text.as_str()) != Some(emitted.as_str()) {
+        write_atomic(&project, LOCK_FILE, &emitted)?;
+    }
+    Ok(steps
+        .into_iter()
+        .map(|step| TrustedStep {
+            step: step.row.step,
+            plugin: step.row.plugin,
+            key: step.key,
+            outputs: step.outputs.into_iter().map(|(path, _)| path).collect(),
+            runs: step.runs,
+        })
+        .collect())
+}
+
+fn place_output(project: &Project, path: &str, content: &[u8]) -> Result<(), CompilerError> {
+    if let Some((parent, _)) = path.rsplit_once('/') {
+        project
+            .dir
+            .create_dir_all(parent)
+            .map_err(|error| store::cannot_write(path, &error))?;
+    }
+    let partial = store::unique(&format!("{path}.partial"));
+    let written = project
+        .dir
+        .write(&partial, content)
+        .and_then(|()| project.dir.rename(&partial, &project.dir, path));
+    if written.is_err() {
+        let _ = project.dir.remove_file(&partial);
+    }
+    written.map_err(|error| store::cannot_write(path, &error))
 }

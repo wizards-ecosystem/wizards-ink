@@ -5,6 +5,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::activation::member_of;
 use super::assess::Facts;
+use super::build::PluginDecl;
 use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage};
 use super::registry::{Registry, Row};
 use super::resolve::{Disagreement, Identity, Need, reachable, select, verify};
@@ -80,7 +81,11 @@ impl Resolution {
                     declared: facts.declared.clone(),
                     inferred: facts.inferred.clone(),
                     native: facts.native.clone(),
-                    plugins: Vec::new(),
+                    plugins: member
+                        .file
+                        .plugin
+                        .as_ref()
+                        .map_or_else(Vec::new, PluginDecl::facts),
                     yanked: member.yanked,
                 })
                 .collect(),

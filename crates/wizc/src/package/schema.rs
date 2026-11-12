@@ -3,8 +3,9 @@ use std::fmt;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
+use super::build::{BuildStep, PluginDecl, read_plugin, read_step};
 use super::fields::{Fields, PACKAGE_FILE_CODES};
-use super::file::{Entry, Pos, Value};
+use super::file::{Entry, Pos, Section, Value};
 use super::policy::Policy;
 use super::{parse_doc, refuse};
 
@@ -113,6 +114,8 @@ pub struct PackageFile {
     pub dependencies: Vec<Dependency>,
     pub registries: Vec<Registry>,
     pub policy: Policy,
+    pub build: Vec<BuildStep>,
+    pub plugin: Option<PluginDecl>,
 }
 
 /// Why `name` cannot name a package: the scaffold identifier rule, never `std`.
@@ -160,7 +163,9 @@ pub fn parse_package_file(
         &doc.root,
         &[],
     )?;
-    let (mut package, mut dependencies, mut registries, mut policy) = (None, None, None, None);
+    let (mut package, mut dependencies, mut registries, mut policy, mut plugin) =
+        (None, None, None, None, None);
+    let mut steps = Vec::new();
     for section in &doc.sections {
         request.work(1)?;
         let slot = match (section.name.as_str(), section.array) {
@@ -168,7 +173,14 @@ pub fn parse_package_file(
             ("dependencies", false) => &mut dependencies,
             ("registries", false) if root => &mut registries,
             ("policy", false) if root => &mut policy,
-            ("registries" | "policy", false) => {
+            ("plugin", false) => &mut plugin,
+            (table, false) if table.starts_with("build.") && root => {
+                steps.push(section);
+                continue;
+            }
+            (table, false)
+                if table == "registries" || table == "policy" || table.starts_with("build.") =>
+            {
                 return Err(refuse(
                     "root-only-table",
                     path,
@@ -185,7 +197,7 @@ pub fn parse_package_file(
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]` and `[policy]`",
+                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[plugin]` and `[build.<step>]`",
                         section.name
                     ),
                 ));
@@ -201,6 +213,47 @@ pub fn parse_package_file(
             format_args!("the package file needs a `[package]` table"),
         )
     })?;
+    let (name, version) = read_identity(request, path, package)?;
+    let dependencies = match dependencies {
+        Some(section) => {
+            read_dependencies(request, path, name, root, section.pos, &section.entries)?
+        }
+        None => Vec::new(),
+    };
+    let registries = match registries {
+        Some(section) => read_registries(request, path, section.pos, &section.entries)?,
+        None => Vec::new(),
+    };
+    let policy = match policy {
+        Some(section) => Policy::read(request, path, section.pos, &section.entries)?,
+        None => Policy::default(),
+    };
+    let plugin = plugin
+        .map(|section| read_plugin(request, section))
+        .transpose()?;
+    let mut build = Vec::with_capacity(steps.len());
+    for section in steps {
+        request.work(1)?;
+        let step = section.name.trim_start_matches("build.");
+        check_name(path, step, section.pos, "build step name")?;
+        build.push(read_step(request, step, section, &dependencies)?);
+    }
+    Ok(PackageFile {
+        name: name.to_string(),
+        version,
+        dependencies,
+        registries,
+        policy,
+        build,
+        plugin,
+    })
+}
+
+fn read_identity<'doc>(
+    request: &'doc CompilerRequest,
+    path: &'doc str,
+    package: &'doc Section,
+) -> Result<(&'doc str, Version), CompilerError> {
     let fields = Fields::new(
         request,
         path,
@@ -221,27 +274,7 @@ pub fn parse_package_file(
             ),
         )
     })?;
-    let dependencies = match dependencies {
-        Some(section) => {
-            read_dependencies(request, path, name, root, section.pos, &section.entries)?
-        }
-        None => Vec::new(),
-    };
-    let registries = match registries {
-        Some(section) => read_registries(request, path, section.pos, &section.entries)?,
-        None => Vec::new(),
-    };
-    let policy = match policy {
-        Some(section) => Policy::read(request, path, section.pos, &section.entries)?,
-        None => Policy::default(),
-    };
-    Ok(PackageFile {
-        name: name.to_string(),
-        version,
-        dependencies,
-        registries,
-        policy,
-    })
+    Ok((name, version))
 }
 
 fn check_name(path: &str, name: &str, at: Pos, what: &str) -> Result<(), CompilerError> {

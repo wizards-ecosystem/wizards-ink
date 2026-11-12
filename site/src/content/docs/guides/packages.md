@@ -144,6 +144,38 @@ review. `wzi audit` prints the same report for the whole lock and exits 1 while 
 it also lists locked versions that were yanked and refuses a lock whose recorded facts are not what the
 packages declare and exercise. A dependency whose public functions reach code that does not resolve cannot be assessed.
 
+## Generate code with a build plugin
+
+A build plugin is a Wizzy package that writes files during a build, and a package has no other way to run code
+at build time. The project names a step, and the plugin package declares what it may do:
+
+```toml
+# wzi.toml of the project
+[dependencies]
+wizzy_schema = { path = "../wizzy_schema" }
+
+[build.schema]
+plugin = "wizzy_schema"
+inputs = ["schema/*.json"]
+outputs = ["src/records.wzi"]
+```
+
+```sh
+wzi update
+wzi audit --trust
+```
+
+`wzi audit --trust` runs the plugin in a fresh staging directory that holds a copy of the files `inputs` names,
+checks that it wrote exactly the declared `outputs`, runs it a second time if it declared `reproducible` and
+compares, then places the files and records a `[[trust]]` row in `wzi.lock`. Until then every command that loads
+the project refuses with `missing-trust`, and it refuses again when the plugin, an input, a tool or a generated
+file changes. A plugin that fails, panics, is cancelled or writes a file it did not declare leaves nothing behind.
+
+The plugin sees its staging directory and nothing else, and `wzi` refuses to start it if it uses an effect its
+`[plugin]` table does not imply. A declared tool is different: it is an external program that inherits your
+authority, and the trust row pins its sha256 and nothing else confines it. The example plugin is
+`examples/v0.3/packages/wizzy_schema`.
+
 ## Program identity
 
 `wzi capabilities --json` reports a `dependencies` section that names every package in the
@@ -208,6 +240,9 @@ in the registry. `--undo` allows the version again.
 | `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's                                                  |
 | `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
 | `policy-denied`                            | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
+| `missing-trust`                            | A build step has no trust row, or its plugin, inputs, tools or outputs changed since it was given |
+| `undeclared-output`, `undeclared-effect`   | A plugin wrote a file its step does not declare, or uses an effect its `[plugin]` does not imply  |
+| `nonreproducible-plugin`                   | A plugin that declares `reproducible` wrote different outputs on a second run                     |
 | `unassessable-authority`                   | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the

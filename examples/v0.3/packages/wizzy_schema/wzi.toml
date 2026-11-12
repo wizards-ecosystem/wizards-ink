@@ -1,0 +1,13 @@
+[package]
+name = "wizzy_schema"
+version = "0.1.0"
+
+[plugin]
+entry = "main"
+reads = "inputs"
+writes = "outputs"
+environment = []
+tools = []
+network = false
+native_compiler = false
+determinism = "reproducible"

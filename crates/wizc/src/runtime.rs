@@ -375,6 +375,14 @@ impl<'stdout> ProductionDriver<'stdout> {
         }
     }
 
+    /// Scoped file grants name directories below `base` instead of below the working directory.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn below(mut self, base: std::path::PathBuf) -> Self {
+        self.files = files::HostFiles::below(base);
+        self
+    }
+
     pub fn open_files(&self) -> usize {
         self.files.open_files()
     }
