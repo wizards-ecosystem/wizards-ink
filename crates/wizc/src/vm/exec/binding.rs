@@ -5,7 +5,7 @@ use std::thread::{self, ThreadId};
 
 use crate::check::world::Builtin;
 use crate::execution::FailureCause;
-use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
+use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns, Trust};
 use crate::foreign::component::Sources;
 use crate::foreign::native::call::{
     Prepared, callback_abort, callback_classes, callback_reach, callback_values, callback_word,
@@ -18,7 +18,7 @@ use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
 use crate::runtime::observations::{Boundary, ForeignOutcome, Kind};
-use crate::runtime::{NativeAnswer, RuntimeDriver};
+use crate::runtime::{NativeAnswer, NativeTrust, RuntimeDriver};
 
 use super::{Site, Vm};
 
@@ -96,7 +96,11 @@ impl Vm<'_> {
         let (binding, member, _) = self.binding_site(fields, site)?;
         let call = call_name(&binding, member);
         let digest = digest(&fields[2..]);
-        match self.driver.native(&call, &digest) {
+        let trust = match binding.trust {
+            Trust::Trusted => NativeTrust::Trusted,
+            Trust::Opaque => NativeTrust::Opaque,
+        };
+        match self.driver.native(&call, &digest, trust) {
             Ok(NativeAnswer::Library) => Ok(Value::Bool(false)),
             Ok(NativeAnswer::Twin) if binding.twin.is_some() => {
                 self.observe_foreign(Kind::ForeignBegin {

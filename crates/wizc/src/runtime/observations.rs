@@ -1016,8 +1016,13 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
-        host!(self, Native, self.inner.native(call, digest), io_outcome)
+    fn native(&mut self, call: &str, digest: &str, trust: NativeTrust) -> io::Result<NativeAnswer> {
+        host!(
+            self,
+            Native,
+            self.inner.native(call, digest, trust),
+            io_outcome
+        )
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);

@@ -11,7 +11,7 @@ use crate::interp::ModuleUnit;
 use crate::runtime::files::{FsOutcome, FsRequest, OpenMode};
 use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest};
 use crate::runtime::observations::{Observation, SourceSite, Task};
-use crate::runtime::{EffectEvent, NativeAnswer, RuntimeDriver};
+use crate::runtime::{EffectEvent, NativeAnswer, NativeTrust, RuntimeDriver};
 
 use super::{Launch, Manifest};
 
@@ -498,8 +498,24 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
-        self.inner.native(call, digest)
+    fn native(&mut self, call: &str, digest: &str, trust: NativeTrust) -> io::Result<NativeAnswer> {
+        let entry = AuditEvent {
+            index: 0,
+            kind: EventKind::Exercised,
+            effect: "native".to_string(),
+            capability: None,
+            from: None,
+            target: None,
+            operation: call.to_string(),
+            module: self.log.module(self.site.map(|site| site.module)),
+            boundary: Boundary::Native,
+            enforcer: match trust {
+                NativeTrust::Trusted => Enforcer::TrustedNative,
+                NativeTrust::Opaque => Enforcer::Unsupported,
+            },
+        };
+        self.log.push(entry);
+        self.inner.native(call, digest, trust)
     }
     fn request_exit(&mut self, code: u8) {
         self.exercised("proc", "exit", None);

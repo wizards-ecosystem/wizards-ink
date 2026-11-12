@@ -240,6 +240,13 @@ impl ScriptedFault {
     }
 }
 
+/// What a binding's header says of its library, which a driver reports with each call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NativeTrust {
+    Trusted,
+    Opaque,
+}
+
 /// Who answers a binding call: the library, or the twin the binding declares.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NativeAnswer {
@@ -288,7 +295,12 @@ pub trait RuntimeDriver {
         true
     }
     /// A binding call is about to run: the driver records it and says who answers; an error is the call failing before it starts.
-    fn native(&mut self, _call: &str, _digest: &str) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        _call: &str,
+        _digest: &str,
+        _trust: NativeTrust,
+    ) -> io::Result<NativeAnswer> {
         Ok(NativeAnswer::Library)
     }
     /// A capability was narrowed, delegated, received or refused: an event for an auditor, not an effect, so no trace event.
@@ -465,7 +477,12 @@ impl RuntimeDriver for ProductionDriver<'_> {
         self.event(format!("cap.revoke:#{revoker}"));
     }
 
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        call: &str,
+        digest: &str,
+        _trust: NativeTrust,
+    ) -> io::Result<NativeAnswer> {
         self.event(format!("native:{call}:{digest}"));
         Ok(NativeAnswer::Library)
     }
@@ -1148,7 +1165,12 @@ impl RuntimeDriver for SimulationDriver {
         false
     }
 
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        call: &str,
+        digest: &str,
+        _trust: NativeTrust,
+    ) -> io::Result<NativeAnswer> {
         let request = HostRequest::Native {
             call: call.to_string(),
             digest: digest.to_string(),

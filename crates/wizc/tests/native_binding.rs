@@ -1251,30 +1251,51 @@ fn a_callback_used_from_another_thread_gets_its_abort_value_and_is_a_violation()
 }
 
 #[test]
-fn each_resource_cleanup_is_traced_under_its_own_name() {
+fn each_resource_cleanup_is_traced_and_audited_under_its_own_name() {
     let modules = main_of(
-        "    match cb.open(1) {\n        Some(cell) => cell.close()\n        None => print(\"none\")\n    }",
+        "    match cb.open(1) {
+        Some(cell) => cell.close()
+        None => print(\"none\")
+    }",
     );
     let sources = sources(cb_lock());
-    let trace = std::thread::spawn(move || {
+    let (trace, report) = std::thread::spawn(move || {
+        use wizc::authority::audit::{Mode, audited};
         let modules = analyzed(&modules);
         let checked = project::check_modules(&modules, 0).unwrap();
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = Launch::unflagged(&checked).with_components(sources);
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
-        let outcome = vm::run_main_with_profile(
-            &checked,
-            &units,
-            &launch,
-            &mut driver,
-            ExecutionProfile::default(),
-        );
+        let mut log = wizc::authority::AuditLog::new(Mode::Open, &units);
+        let outcome = audited(&mut driver, Some(&mut log), |driver| {
+            vm::run_main_with_profile(
+                &checked,
+                &units,
+                &launch,
+                driver,
+                ExecutionProfile::default(),
+            )
+        });
         assert_eq!(outcome.failure, None);
-        wizc::runtime::RuntimeDriver::effect_trace(&driver)
-            .iter()
-            .map(|event| format!("{:?}", event.operation))
-            .collect::<Vec<_>>()
+        let category = || wizc::authority::ManifestCategory {
+            inferred: Vec::new(),
+            declarations: Vec::new(),
+        };
+        let manifest = wizc::authority::Manifest {
+            program: category(),
+            package: category(),
+            tests: category(),
+            full_authority: false,
+            unsound: None,
+        };
+        (
+            wizc::runtime::RuntimeDriver::effect_trace(&driver)
+                .iter()
+                .map(|event| format!("{:?}", event.operation))
+                .collect::<Vec<_>>(),
+            serde_json::to_value(log.report(manifest)).unwrap(),
+        )
     })
     .join()
     .unwrap();
@@ -1283,5 +1304,26 @@ fn each_resource_cleanup_is_traced_under_its_own_name() {
             .iter()
             .any(|event| event.contains("native:cb.Cell.close:")),
         "{trace:?}"
+    );
+    let native: Vec<(&str, &str, &str, &str)> = report["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["boundary"] == "native")
+        .map(|event| {
+            (
+                event["kind"].as_str().unwrap(),
+                event["effect"].as_str().unwrap(),
+                event["operation"].as_str().unwrap(),
+                event["enforcer"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        native,
+        [
+            ("exercised", "native", "cb.open", "trusted-native"),
+            ("exercised", "native", "cb.Cell.close", "trusted-native"),
+        ]
     );
 }
