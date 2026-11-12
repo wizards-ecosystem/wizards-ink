@@ -103,13 +103,8 @@ impl RuntimeDriver for Witness {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(
-        &mut self,
-        call: &str,
-        digest: &str,
-        trust: wizc::runtime::NativeTrust,
-    ) -> std::io::Result<wizc::runtime::NativeAnswer> {
-        self.inner.native(call, digest, trust)
+    fn native(&mut self, call: &str, digest: &str) -> std::io::Result<wizc::runtime::NativeAnswer> {
+        self.inner.native(call, digest)
     }
     fn capability(&mut self, event: wizc::authority::audit::CapabilityEvent) {
         self.inner.capability(event);

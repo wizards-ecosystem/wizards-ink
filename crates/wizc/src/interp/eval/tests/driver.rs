@@ -114,9 +114,8 @@ impl RuntimeDriver for FinishSpy<'_> {
         &mut self,
         call: &str,
         digest: &str,
-        trust: crate::runtime::NativeTrust,
     ) -> std::io::Result<crate::runtime::NativeAnswer> {
-        self.inner.native(call, digest, trust)
+        self.inner.native(call, digest)
     }
     fn capability(&mut self, event: crate::authority::audit::CapabilityEvent) {
         self.inner.capability(event);
