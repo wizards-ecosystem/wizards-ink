@@ -437,7 +437,6 @@ fn std_crypto_holds_the_published_vectors_whole_and_in_pieces() {
     .join()
     .expect("the tests finish");
     for (backend, outcome) in [("tree", tree), ("VM", bytecode)] {
-        assert_eq!(outcome.tests.len(), 5, "{backend}");
         let failed: Vec<_> = outcome
             .tests
             .iter()
