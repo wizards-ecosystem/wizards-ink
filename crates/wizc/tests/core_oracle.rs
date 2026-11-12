@@ -14,7 +14,13 @@ use core_reference::Case;
 use core_reference::calls::{self, Arg, Expr, Program, Stmt, Taken};
 use core_reference::loops::Loop;
 
-const SAMPLE_EVERY: usize = 3;
+fn sample_every() -> usize {
+    if std::env::var_os("WIZZY_CORE_ORACLE_CAPTURE").is_some() {
+        1
+    } else {
+        3
+    }
+}
 
 const TEMPLATE: &str = include_str!("fixtures/embedded/templates/core_oracle/program-01.wzi");
 
@@ -306,7 +312,7 @@ fn literal_and_empty_block_unit_values_have_the_same_cross_backend_equality() {
 #[test]
 fn ordinary_calls_match_an_independent_core_reference() {
     let mut rows = Vec::new();
-    for case in core_reference::cases().into_iter().step_by(SAMPLE_EVERY) {
+    for case in core_reference::cases().into_iter().step_by(sample_every()) {
         let expected = core_reference::evaluate(&case);
         let expected_output = expected.output();
         for spelling in [Spelling::Operators, Spelling::Conditional] {
@@ -339,7 +345,7 @@ fn ordinary_calls_match_an_independent_core_reference() {
 
 #[test]
 fn loops_and_calls_between_generated_functions_match_an_independent_core_reference() {
-    for seed in (0..calls::PROGRAMS).step_by(SAMPLE_EVERY) {
+    for seed in (0..calls::PROGRAMS).step_by(sample_every()) {
         let program = calls::program(seed);
         let expected = calls::evaluate(&program).output;
         let source = render_program(&program);
@@ -388,7 +394,7 @@ fn the_loop_and_call_population_reaches_each_transition() {
 #[test]
 fn loops_and_calls_between_generated_functions_match_the_core_reference_natively() {
     let (mut holding, mut starts, mut started) = (0, 0, 0);
-    for seed in (0..calls::PROGRAMS).step_by(SAMPLE_EVERY) {
+    for seed in (0..calls::PROGRAMS).step_by(sample_every()) {
         let program = calls::program(seed);
         let expected = calls::evaluate(&program).output;
         let source = render_program(&program);
