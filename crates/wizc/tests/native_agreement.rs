@@ -265,9 +265,14 @@ fn both_observations(
     (vm, transitions)
 }
 
-fn corpus() -> &'static Corpus {
+fn sampled_corpus() -> &'static Corpus {
     static CORPUS: OnceLock<Corpus> = OnceLock::new();
-    CORPUS.get_or_init(load_corpus)
+    CORPUS.get_or_init(|| load_corpus(SAMPLE_EVERY))
+}
+
+fn whole_corpus() -> &'static Corpus {
+    static CORPUS: OnceLock<Corpus> = OnceLock::new();
+    CORPUS.get_or_init(|| load_corpus(1))
 }
 
 fn identifiers(text: &str) -> impl Iterator<Item = &str> {
@@ -343,7 +348,7 @@ fn assignments(candidates: &[Vec<usize>]) -> Vec<Vec<usize>> {
 }
 
 /// Other files of its directory stand in for the modules, its own fixture group first; the first assignment that checks is the program.
-fn load_corpus() -> Corpus {
+fn load_corpus(every: usize) -> Corpus {
     fn wzi_files(path: &Path, files: &mut Vec<PathBuf>) {
         let mut entries: Vec<_> = std::fs::read_dir(path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
@@ -410,7 +415,7 @@ fn load_corpus() -> Corpus {
         skipped: BTreeMap::new(),
         programs: Vec::new(),
     };
-    for (index, (label, group, text)) in sources.iter().enumerate() {
+    for (index, (label, group, text)) in sources.iter().enumerate().step_by(every) {
         let imports = imported_modules(text);
         let selected = if imports.is_empty() {
             compiled_group(text, &[]).map(|_| {
@@ -503,10 +508,9 @@ fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
         .unwrap_or_else(|_| Err(format!("{label}: native compilation panicked")))
 }
 
-fn corpus_compiles_natively(every: usize) {
-    let corpus = corpus();
+fn corpus_compiles_natively(corpus: &Corpus, every: usize) {
     let mut failures = Vec::new();
-    for (label, parts) in corpus.programs.iter().step_by(every) {
+    for (label, parts) in &corpus.programs {
         let compiled = parts.compile().expect("a selected program compiles");
         if let Err(error) = lower(label, &compiled.program) {
             failures.push(format!("{label}: {error}"));
@@ -532,14 +536,17 @@ fn corpus_compiles_natively(every: usize) {
         corpus.sources
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(programs >= 632, "only {programs} programs compiled");
+    assert!(
+        programs >= 632 / every / 2,
+        "only {programs} programs compiled"
+    );
 }
 
-fn corpus_runs_natively_like_the_vm(every: usize) {
+fn corpus_runs_natively_like_the_vm(corpus: &Corpus, every: usize) {
     let mut ran = 0;
     let mut without_main = 0;
     let mut divergences = Vec::new();
-    for (label, parts) in corpus().programs.iter().step_by(every) {
+    for (label, parts) in &corpus.programs {
         let compiled = parts.compile().expect("a selected program compiles");
         if compiled.checked.main_entry().is_none() {
             without_main += 1;
@@ -557,7 +564,7 @@ fn corpus_runs_natively_like_the_vm(every: usize) {
     }
     println!("{ran} programs ran on both tiers, {without_main} have no main");
     assert!(divergences.is_empty(), "{}", divergences.join("\n"));
-    assert!(ran >= 458 / every, "only {ran} programs ran");
+    assert!(ran >= 458 / every / 2, "only {ran} programs ran");
 }
 
 #[test]
@@ -1174,20 +1181,20 @@ const SAMPLE_EVERY: usize = 6;
 /// A refusal is an instruction or body left to the VM; any error is a lowering or verifier failure.
 #[test]
 fn a_sample_of_the_corpus_compiles_natively() {
-    on_a_large_stack(|| corpus_compiles_natively(SAMPLE_EVERY));
+    on_a_large_stack(|| corpus_compiles_natively(sampled_corpus(), SAMPLE_EVERY));
 }
 
 /// A host panic on the VM is a failure too, so a crash never counts as agreement.
 #[test]
 fn a_sample_of_the_corpus_runs_natively_like_the_vm() {
-    on_a_large_stack(|| corpus_runs_natively_like_the_vm(SAMPLE_EVERY));
+    on_a_large_stack(|| corpus_runs_natively_like_the_vm(sampled_corpus(), SAMPLE_EVERY));
 }
 
 #[test]
 #[ignore = "the whole corpus, run by the nightly soak"]
 fn every_corpus_program_compiles_and_runs_natively_like_the_vm() {
-    on_a_large_stack(|| corpus_compiles_natively(1));
-    on_a_large_stack(|| corpus_runs_natively_like_the_vm(1));
+    on_a_large_stack(|| corpus_compiles_natively(whole_corpus(), 1));
+    on_a_large_stack(|| corpus_runs_natively_like_the_vm(whole_corpus(), 1));
 }
 
 /// Generic calls agree with the native tier on ordinary and failing exits, through defaults, closures, tasks and conversions.

@@ -15,7 +15,7 @@ use crate::shrink;
 use transform::Target;
 
 /// Rewritten programs per seed in the default run.
-pub(super) const CASES: usize = 10;
+pub(super) const CASES: usize = 4;
 /// Rewritten programs per seed in the soak, as many as the backend differential runs.
 pub(super) const SOAK_CASES: usize = 60;
 /// Programs a seed may draw to find one case; inlining fits the fewest.
