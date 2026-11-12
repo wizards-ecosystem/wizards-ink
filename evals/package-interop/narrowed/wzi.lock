@@ -7,3 +7,7 @@ name = "reporter"
 version = "1.0.0"
 source = "registry:main"
 tree = "183b4bfd7c8abcec42fe0e003186cc13d33e8af5726f8c861713bbfa3ea0477d"
+dependencies = []
+authority = { declared = ["fs.read", "fs.write", "net.connect"], inferred = ["fs.read", "fs.write", "net.connect"] }
+native = []
+plugins = []
