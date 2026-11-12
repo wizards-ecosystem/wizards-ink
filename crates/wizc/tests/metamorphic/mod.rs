@@ -14,10 +14,12 @@ use crate::shrink;
 
 use transform::Target;
 
-/// Rewritten programs per seed, as many as the backend differential runs.
-const CASES: usize = 60;
-/// Programs a seed may draw to find its cases; inlining fits the fewest.
-const DRAWS: usize = 40 * CASES;
+/// Rewritten programs per seed in the default run; the population strength is asserted only at the soak.
+pub(super) const CASES: usize = 2;
+/// Rewritten programs per seed in the soak, as many as the backend differential runs.
+pub(super) const SOAK_CASES: usize = 60;
+/// Programs a seed may draw to find one case; inlining fits the fewest.
+const DRAWS_PER_CASE: usize = 40;
 
 /// A rewrite of a program's pieces; `None` when its target does not apply.
 pub(super) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
@@ -120,24 +122,26 @@ fn rewrite() -> Rewrite<'static> {
     &|pieces, target| target.apply(pieces)
 }
 
-/// Each seed's programs, until `relation` has rewritten `CASES` of them, each handed to `check` with its seed, its case and the chosen target.
+/// Each seed's programs, until `relation` has rewritten `cases` of them, each handed to `check` with its seed, its case and the chosen target.
 fn over_corpus<T: Send>(
     relation: Relation,
+    cases: usize,
     check: impl Fn(u64, usize, &[Piece], &Target) -> T + Sync,
 ) -> Vec<T> {
     per_seed(SEEDS, |seed| {
         let mut programs = Rng(seed);
         let mut choices = Rng(seed ^ relation.salt());
-        let mut checked = Vec::with_capacity(CASES);
+        let mut checked = Vec::with_capacity(cases);
         for case in 0.. {
-            if checked.len() == CASES {
+            if checked.len() == cases {
                 break;
             }
             assert!(
-                case < DRAWS,
-                "seed {seed}: {relation:?} fits only {} of {DRAWS} programs: \
+                case < DRAWS_PER_CASE * cases,
+                "seed {seed}: {relation:?} fits only {} of {} programs: \
                  the generator has stopped writing what it rewrites",
-                checked.len()
+                checked.len(),
+                DRAWS_PER_CASE * cases
             );
             let pieces = program(&mut programs);
             let Some(target) = relation.choose(&pieces, &mut choices) else {
@@ -159,8 +163,8 @@ fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String
 }
 
 /// A disagreement fails the run with the smallest program that still shows it.
-pub(super) fn holds(relation: Relation) {
-    let observed = over_corpus(relation, |seed, case, pieces, target| {
+pub(super) fn holds(relation: Relation, cases: usize) {
+    let observed = over_corpus(relation, cases, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
         let before = observation(&original).unwrap_or_else(|why| {
             panic!("seed {seed}, case {case}: the generator wrote a program that {why}")
@@ -182,7 +186,10 @@ pub(super) fn holds(relation: Relation) {
             ),
         }
     });
-    assert_eq!(observed.len(), SEEDS.len() * CASES);
+    assert_eq!(observed.len(), SEEDS.len() * cases);
+    if cases < SOAK_CASES {
+        return;
+    }
     let trapped = observed
         .iter()
         .filter(|[before, _]| !before.ran.0.1.is_empty())

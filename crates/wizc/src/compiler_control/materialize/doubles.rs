@@ -11,6 +11,18 @@ pub(crate) enum InjectedStop {
     Panic,
 }
 
+/// The stops a boundary test injects: all `count` with `WIZZY_EVERY_STOP` set, else the first, the last and eight between.
+pub(crate) fn sampled_stops(count: usize) -> impl Iterator<Item = usize> {
+    let stride = if std::env::var_os("WIZZY_EVERY_STOP").is_some() {
+        1
+    } else {
+        count.div_ceil(8).max(1)
+    };
+    (1..=count)
+        .step_by(stride)
+        .chain((count > 1 && !(count - 1).is_multiple_of(stride)).then_some(count))
+}
+
 pub(crate) struct CancelAtBudget {
     pub(crate) control: CompilerControl,
     pub(crate) work: u64,

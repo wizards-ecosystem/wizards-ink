@@ -2,6 +2,7 @@ use super::*;
 
 use crate::check::definitions::{SourceModule, components::Projection, outline::Catalog};
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project;
 
@@ -134,9 +135,9 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
     }
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,

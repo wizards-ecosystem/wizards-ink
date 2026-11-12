@@ -6,6 +6,7 @@ use crate::check::traits::Trait;
 use crate::check::types::materialize::Ordinary;
 use crate::check::world::EnumInfo;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 const USER: ModuleId = ModuleId(STD_MODULES as u32);
@@ -835,7 +836,7 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
         .unwrap();
     let polls = counting.polls.get();
     assert!(polls > 1);
-    for stop_at in 1..=polls {
+    for stop_at in sampled_stops(polls) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

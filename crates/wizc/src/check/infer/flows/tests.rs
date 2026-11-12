@@ -1,6 +1,7 @@
 use crate::check::interfaces::{StopBudget, check_named_body};
 use crate::check::types::Row;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerProfile};
 use crate::project;
 
@@ -87,9 +88,9 @@ fn a_flowing_body_check_stops_cleanly_at_every_admission_and_poll() {
     }
     let trace = StopBudget::new(None);
     check_named_body(&trace, &checked, &modules[0], "run").unwrap();
-    let targets = (1..=trace.admissions.get())
+    let targets = sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
         for stop in [
             InjectedStop::Error,

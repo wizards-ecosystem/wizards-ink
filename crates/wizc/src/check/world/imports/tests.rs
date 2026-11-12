@@ -8,6 +8,7 @@ use crate::check::world::tests::AdmissionBudget;
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::materialize::doubles::CancelAtBudget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
 
@@ -70,7 +71,7 @@ fn world() -> (World, ModuleId, HashMap<String, ModuleId>) {
 }
 
 fn assert_fresh_import_admission_stops(ast: &ast::Module, admissions: &[u64]) {
-    for target in 1..=admissions.len() {
+    for target in sampled_stops(admissions.len()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -534,7 +535,7 @@ fn a_marked_import_admits_its_mark_before_abnormal_exit() {
         1
     );
     assert_eq!(diagnostics.len(), 1);
-    for target in 1..=admissions.len() {
+    for target in sampled_stops(admissions.len()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

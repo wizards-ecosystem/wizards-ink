@@ -11,6 +11,7 @@ use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
@@ -534,7 +535,7 @@ fn immutable_retirement_snapshot_preserves_published_tables_at_every_stop() {
         cache.prepare_drop(&Controlled(control))
     });
     for stop in STOPS {
-        for target in 1..=admissions.len() {
+        for target in sampled_stops(admissions.len()) {
             let budget = AdmissionBudget::new(Some((target, stop)));
             assert_stop(stop, || cache.prepare_drop(&Controlled(&budget)));
             budget.assert_stopped(&admissions[..target]);
@@ -545,7 +546,7 @@ fn immutable_retirement_snapshot_preserves_published_tables_at_every_stop() {
     let count = PollBudget::new(usize::MAX, InjectedStop::Error);
     cache.prepare_drop(&Controlled(&count)).unwrap();
     for stop in STOPS {
-        for target in 1..=count.seen.get() {
+        for target in sampled_stops(count.seen.get()) {
             let budget = PollBudget::new(target, stop);
             assert_stop(stop, || cache.prepare_drop(&Controlled(&budget)));
             budget.assert_stopped();

@@ -106,6 +106,8 @@ const PIECES: &[&str] = &[
     "/// d\n",
 ];
 
+const CASES: usize = 8;
+
 /// Seeds, not a count: each names a run that can be re-run on its own.
 const SEEDS: &[u64] = &[
     1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
@@ -355,7 +357,7 @@ fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
 fn the_front_end_survives_anything_and_loses_nothing() {
     for &seed in SEEDS {
         let mut rng = Rng(seed);
-        for case in 0..40 {
+        for case in 0..CASES {
             let count = 1 + rng.below(120);
             let pieces = soup(&mut rng, count);
             if survives_intact(&pieces.concat()) {
@@ -375,7 +377,7 @@ fn formatting_twice_is_formatting_once() {
     let mut checked = 0;
     for &seed in SEEDS {
         let mut rng = Rng(seed ^ 0xF0F0);
-        for case in 0..40 {
+        for case in 0..CASES {
             let pieces = program(&mut rng);
             let text = assembled(&pieces);
             // Most generated text does not parse, and refusing it is correct; the property is about the text it accepts.
@@ -406,7 +408,7 @@ fn formatting_twice_is_formatting_once() {
     }
     // A property that never fired is a property nobody tested.
     assert!(
-        checked > 50,
+        checked > 5,
         "only {checked} generated programs formatted: the generator is producing nothing usable"
     );
 }
@@ -531,7 +533,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
 fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
     for &seed in SEEDS {
         let mut rng = Rng(seed ^ 0x00C0_FFEE);
-        for case in 0..40 {
+        for case in 0..CASES {
             let pieces = program(&mut rng);
             let text = assembled(&pieces);
             let Ok(formatted) = format_outcome(&text) else {

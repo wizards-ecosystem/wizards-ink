@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 struct StopAtPoll {
@@ -375,7 +376,7 @@ fn every_owner_poll_handles_error_cancellation_and_panic_through_retirement() {
             InjectedStop::Cancel,
             InjectedStop::Panic,
         ] {
-            for poll in 1..=polls {
+            for poll in sampled_stops(polls) {
                 let budget = StopAtPoll::stopping(poll, stop);
                 let result = catch_unwind(AssertUnwindSafe(|| run(&budget)));
                 match (stop, result) {

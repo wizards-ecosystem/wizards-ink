@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 #[test]
 fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
@@ -214,7 +215,7 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
         .unwrap();
     success.assert_admissions(&[]);
     assert_eq!(success.polls.get(), 2);
-    for target in 1..=success.polls.get() {
+    for target in sampled_stops(success.polls.get()) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,

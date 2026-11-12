@@ -80,9 +80,7 @@ class PlanTests(unittest.TestCase):
 
     def test_shared_test_support_runs_every_integration_target(self):
         self.assertIn(
-            ("cargo", "test", "-p", "wizc", "--tests", "--locked", *check.skip_args(
-                [test for tests in check.MERGE_ONLY_TESTS.values() for test in tests]
-            )),
+            ("cargo", "test", "-p", "wizc", "--tests", "--locked"),
             self.plan("crates/wizc/tests/support/mod.rs"),
         )
 
@@ -98,18 +96,6 @@ class PlanTests(unittest.TestCase):
     def test_a_fixture_nothing_includes_runs_every_integration_target(self):
         tree(self.root, "crates/wizc/tests/fixtures/orphan.wzi")
         self.assertTrue(any("--tests" in argv for argv in self.plan("crates/wizc/tests/fixtures/orphan.wzi")))
-
-    def test_merge_only_populations_are_skipped_at_the_commit_tier(self):
-        tree(self.root, "crates/wizc/tests/native_agreement.rs")
-        plan = self.plan("crates/wizc/tests/native_agreement.rs")
-        self.assertIn(
-            (
-                "cargo", "test", "-p", "wizc", "--locked", "--test", "native_agreement", "--",
-                "--skip", "every_corpus_program_compiles_natively",
-                "--skip", "every_corpus_program_runs_natively_like_the_vm", "--exact",
-            ),
-            plan,
-        )
 
     def test_documentation_runs_the_documentation_tests_without_clippy(self):
         plan = self.plan("docs/writing.md")

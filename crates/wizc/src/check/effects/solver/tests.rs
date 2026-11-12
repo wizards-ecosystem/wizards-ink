@@ -9,6 +9,7 @@ use crate::check::transaction::retire;
 use crate::compiler_control::CompilerProfile;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::diagnostics::Severity;
 use crate::span::Span;
@@ -339,7 +340,7 @@ fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
     let polls = success.polls.get();
     assert_eq!(polls, 11);
 
-    for target in 1..=polls {
+    for target in sampled_stops(polls) {
         for stop in [
             InjectedStop::Error,
             InjectedStop::Cancel,
@@ -366,9 +367,9 @@ fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
     exact_boundary(usage.work, usage.storage, recursive_component_lifecycle);
     let trace = FaultBudget::new();
     recursive_component_lifecycle(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for stop in [
             InjectedStop::Error,

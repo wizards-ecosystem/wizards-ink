@@ -14,6 +14,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::check::types::materialize::Controlled;
 use crate::check::types::*;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
@@ -169,9 +170,9 @@ fn assert_stopped<T: Debug>(
 }
 
 fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
-    (1..=admissions)
+    sampled_stops(admissions)
         .map(StopAt::Admission)
-        .chain((1..=polls).map(StopAt::Poll))
+        .chain(sampled_stops(polls).map(StopAt::Poll))
         .collect()
 }
 

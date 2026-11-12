@@ -36,17 +36,6 @@ DOC_TESTS = (
     "spec_fences",
 )
 DOC_READERS = {"site/src/content/docs/reference/cli.md": ("wzi", "cli")}
-MERGE_ONLY_TESTS = {
-    "native_agreement": (
-        "every_corpus_program_compiles_natively",
-        "every_corpus_program_runs_natively_like_the_vm",
-    ),
-    "core_oracle": (
-        "ordinary_calls_match_an_independent_core_reference",
-        "loops_and_calls_between_generated_functions_match_an_independent_core_reference",
-        "loops_and_calls_between_generated_functions_match_the_core_reference_natively",
-    ),
-}
 FIXTURE_INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*"([^"]+)"')
 DOC_PREFIXES = (
     "docs/", "site/", "skills/", "examples/site/expected/",
@@ -165,12 +154,6 @@ def fixture_targets(crate: Path, fixture: Path) -> set[str] | None:
     return targets or None
 
 
-def skip_args(tests: list[str]) -> tuple[str, ...]:
-    if not tests:
-        return ()
-    return ("--", *(arg for test in tests for arg in ("--skip", test)), "--exact")
-
-
 def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
     crates: dict[str, Scope] = {}
     rust = workspace = docs = lanes = audit = False
@@ -245,12 +228,10 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
         if scope.bins:
             plan.append(("cargo", "test", "-p", name, "--bins", "--locked"))
         if scope.all_tests:
-            skipped = [test for tests in MERGE_ONLY_TESTS.values() for test in tests]
-            plan.append(("cargo", "test", "-p", name, "--tests", "--locked", *skip_args(skipped)))
+            plan.append(("cargo", "test", "-p", name, "--tests", "--locked"))
         elif scope.tests:
             targets = [arg for test in sorted(scope.tests) for arg in ("--test", test)]
-            skipped = [test for target in sorted(scope.tests) for test in MERGE_ONLY_TESTS.get(target, ())]
-            plan.append(("cargo", "test", "-p", name, "--locked", *targets, *skip_args(skipped)))
+            plan.append(("cargo", "test", "-p", name, "--locked", *targets))
     for test in sorted(scripts):
         plan.append((PY, "-m", "unittest", "discover", "-s", "scripts", "-p", test))
     if audit:

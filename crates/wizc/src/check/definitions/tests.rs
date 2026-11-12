@@ -10,6 +10,7 @@ use super::*;
 use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
     LOGICAL_SLOT_BYTES,
@@ -191,9 +192,9 @@ fn assert_exact_limits(
 fn assert_every_stop(exercise: &impl Fn(&dyn Budget) -> Result<(), CompilerError>, boundary: &str) {
     let trace = Stops::new(None);
     exercise(&trace).unwrap();
-    for (admission, index) in (1..=trace.admissions.get())
+    for (admission, index) in sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [
             InjectedStop::Error,

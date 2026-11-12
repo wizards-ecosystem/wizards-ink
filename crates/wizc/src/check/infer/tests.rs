@@ -9,6 +9,7 @@ use crate::check::types::MAX_TYPE_NODES;
 use crate::check::world::UfcsCandidates;
 use crate::check::{ArgSource, CallRes, IndexKind, InoutMode, InoutSource, PatRes};
 use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::obligations::Demand;
@@ -375,9 +376,9 @@ fn run_member_fit(
 }
 
 fn member_targets(admissions: usize, polls: usize) -> Vec<MemberStopAt> {
-    (1..=admissions)
+    sampled_stops(admissions)
         .map(MemberStopAt::Admission)
-        .chain((1..=polls).map(MemberStopAt::Poll))
+        .chain(sampled_stops(polls).map(MemberStopAt::Poll))
         .collect()
 }
 
@@ -1132,7 +1133,7 @@ fn inout_source_staging_and_publication_rollback_at_every_stop() {
             source_fact_transaction(&trace, None, &source_ty),
             (Ok(()), false)
         );
-        let targets = (1..=trace.charges.get())
+        let targets = sampled_stops(trace.charges.get())
             .map(MemberStopAt::Charge)
             .chain(member_targets(trace.admissions.get(), trace.polls.get()))
             .collect::<Vec<_>>();

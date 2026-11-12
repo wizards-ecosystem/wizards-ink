@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::materialize::doubles::sampled_stops;
 
 use crate::check::definitions::components;
 
@@ -35,9 +36,9 @@ fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
     let trace = Stops::new(None);
     let original = Identity::new_in(&trace, Kind::Function, "main", "f", "", "Int").unwrap();
     assert!(original.same(&trace, &original).unwrap());
-    let boundaries = (1..=trace.admissions.get())
+    let boundaries = sampled_stops(trace.admissions.get())
         .map(|index| (true, index))
-        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+        .chain(sampled_stops(trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in boundaries {
         for kind in [
             InjectedStop::Error,
