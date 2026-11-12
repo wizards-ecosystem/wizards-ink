@@ -511,7 +511,9 @@ fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
 fn corpus_compiles_natively(corpus: &Corpus, every: usize) {
     let mut failures = Vec::new();
     for (label, parts) in &corpus.programs {
+        let t0 = std::time::Instant::now();
         let compiled = parts.compile().expect("a selected program compiles");
+        eprintln!("PROBE compile {:?} {label}", t0.elapsed());
         if let Err(error) = lower(label, &compiled.program) {
             failures.push(format!("{label}: {error}"));
         }
@@ -556,8 +558,10 @@ fn corpus_runs_natively_like_the_vm(corpus: &Corpus, every: usize) {
             continue;
         };
         ran += 1;
+        let t0 = std::time::Instant::now();
         let vm = compiled.run(None);
         let native = compiled.run(Some(&native));
+        eprintln!("PROBE {:?} {label}", t0.elapsed());
         if native != vm || vm.outcome.is_err() {
             divergences.push(format!("{label}:\n  vm:     {vm:?}\n  native: {native:?}"));
         }
