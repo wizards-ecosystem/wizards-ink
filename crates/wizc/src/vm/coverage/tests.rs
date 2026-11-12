@@ -190,7 +190,7 @@ fn driver_forwards_every_method_and_records_actual_errors_after_calls() {
     assert_eq!(driver.requested_exits(), [2]);
     assert_eq!(driver.choose_task(&[7, 8], 9), 1);
     assert_eq!(driver.choose_queued_task(&VecDeque::from([7, 8]), 9), 0);
-    assert_eq!(driver.effect_trace().len(), 2);
+    assert_eq!(driver.effect_trace().len(), 3);
     driver.finish();
     drop(driver);
     assert_eq!(
