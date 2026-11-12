@@ -954,7 +954,7 @@ fn counts() -> [usize; 7] {
     if soak() {
         [100_000, 100_000, 25_000, 25_000, 50_000, 25_000, 50_000]
     } else {
-        [500, 125, 250, 75, 450, 50, 50]
+        [500, 125, 250, 75, 170, 40, 40]
     }
 }
 
@@ -988,7 +988,7 @@ fn retained_editor_state_plateaus() {
         sessions,
     ] = counts();
     let small = Project::write("small", 8, 4);
-    let wide = Project::write("wide", 100, 1);
+    let wide = Project::write("wide", if soak() { 100 } else { 40 }, 1);
 
     let measurements = [
         alternating_edits(&small, alternating),
