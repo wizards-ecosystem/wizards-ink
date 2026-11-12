@@ -6,7 +6,8 @@ use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{
-    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, HOST, METADATA, REVOKER, SOURCE,
+    VARS,
 };
 use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
@@ -168,6 +169,7 @@ fn capability_name(value: &Value) -> &'static str {
         CLOCK => "time.Clock",
         SOURCE => "random.Source",
         CONSOLE => "io.Console",
+        HOST => "net.Host",
         _ => "Caps",
     }
 }
@@ -182,6 +184,7 @@ fn capability_effect(value: &Value) -> String {
         CLOCK => "time".to_string(),
         SOURCE => "random".to_string(),
         CONSOLE => "io".to_string(),
+        HOST => "net".to_string(),
         _ => items(field(value, 0))
             .iter()
             .map(text)
