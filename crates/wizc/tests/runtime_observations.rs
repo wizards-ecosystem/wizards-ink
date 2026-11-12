@@ -237,14 +237,14 @@ fn plain_run(
 }
 
 fn twin(source: &str, tree: bool, limits: Limits) -> Collector {
-    twin_scheduled(source, tree, limits, ScheduleStrategy::Seeded)
+    twin_scheduled(source, tree, limits, &ScheduleStrategy::Seeded)
 }
 
 fn twin_scheduled(
     source: &str,
     tree: bool,
     limits: Limits,
-    strategy: ScheduleStrategy,
+    strategy: &ScheduleStrategy,
 ) -> Collector {
     let driver = || {
         let mut driver = SimulationDriver::new(47);
@@ -563,7 +563,7 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
         } else {
             ScheduleStrategy::Seeded
         };
-        let collector = twin_scheduled(source, false, Limits::default(), strategy.clone());
+        let collector = twin_scheduled(source, false, Limits::default(), &strategy);
         assert!(collector.complete());
         parks_have_static_suspension(source, &collector);
         kinds.extend(collector.events.iter().map(|event| event.observation.kind));
@@ -574,7 +574,7 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
                 events: 1,
                 ..Limits::default()
             },
-            strategy,
+            &strategy,
         );
         assert_eq!(refused.refusal, Some(Refusal::EventCapacity));
     }
