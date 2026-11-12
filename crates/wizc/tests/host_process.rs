@@ -56,7 +56,7 @@ fn child(mode: &str) {
             )]
             let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                 .env(MODE, "stall")
-                .stdin(std::process::Stdio::null())
+                .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
@@ -69,10 +69,10 @@ fn child(mode: &str) {
     }
 }
 
+/// Blocks until the parent's end of stdin closes, which is when the parent dies or closes the child.
 fn stall() -> ! {
-    loop {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    std::process::exit(0)
 }
 
 fn slash(path: impl std::fmt::Display) -> String {
@@ -372,7 +372,7 @@ fn read_first_report(mode: &str, uses: &str, rest: &str) -> Run {
     host(
         &program(
             mode,
-            "Null",
+            "Piped",
             uses,
             &format!(
                 r"
@@ -392,8 +392,8 @@ fn assert_ended_once(run: &Run) {
     assert_eq!(run.leaked, 0, "{:?}", run.trace);
     assert_eq!(
         run.count("process.close:#"),
-        3,
-        "two pipes and a child close once each"
+        4,
+        "three pipes and a child close once each"
     );
 }
 
@@ -441,7 +441,7 @@ fn the_resource_limit_ends_the_child_and_its_descendants() {
         .unwrap();
     let source = program(
         "tree",
-        "Null",
+        "Piped",
         "io, process",
         r#"
     var out = process.take_stdout(&child).unwrap()
@@ -466,7 +466,7 @@ fn identity_answers_live_gone_mismatched_and_unavailable_and_never_kills_a_stran
     let run = host(
         &program(
             "stall",
-            "Null",
+            "Piped",
             "io, process",
             r#"
     let id = process.identity(child)
@@ -507,7 +507,7 @@ fn terminating_by_identity_ends_the_named_child() {
     let run = host(
         &program(
             "stall",
-            "Null",
+            "Piped",
             "io, process",
             r#"
     let id = process.identity(child)

@@ -163,7 +163,7 @@ fn child_entry() {
                 let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", ENTRY, "--nocapture"])
                     .env(MODE, "sleep")
-                    .stdin(std::process::Stdio::null())
+                    .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::null())
                     .spawn()
                     .unwrap();
@@ -171,9 +171,8 @@ fn child_entry() {
             }
             println!("@@ready=1");
             std::io::Write::flush(&mut std::io::stdout()).unwrap();
-            loop {
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
+            std::process::exit(0);
         }
         other => panic!("unknown child mode {other}"),
     }
