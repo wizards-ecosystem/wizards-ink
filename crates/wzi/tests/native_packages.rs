@@ -1,7 +1,6 @@
 //! Native packages, driven the way a person drives them: a binding generated from its description, a library built by a declared `cc`,
 //! the digest in `wzi.lock`, and the policy keys that bound a graph holding a `trusted-native` package.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -210,6 +209,7 @@ fn main() uses io {
     }
 
     fn with_plugins(world: &World, plugins: &[&str], steps: &str) {
+        use std::fmt::Write as _;
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/packages");
         let mut dependencies = String::new();
         for plugin in plugins {
