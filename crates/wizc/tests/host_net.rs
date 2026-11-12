@@ -65,7 +65,7 @@ impl Shared {
     }
 
     fn after(&self, prefix: &str) -> String {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_mins(1);
         loop {
             if let Some(rest) = self
                 .text()
@@ -146,7 +146,7 @@ fn host(source: &str, flags: &[String]) -> Run {
 fn connect(port: &str) -> TcpStream {
     let stream = TcpStream::connect(("127.0.0.1", port.trim().parse().unwrap())).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
+        .set_read_timeout(Some(Duration::from_mins(1)))
         .unwrap();
     stream
 }
@@ -273,7 +273,7 @@ fn silent_peer() -> (String, JoinHandle<bool>) {
     let handle = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(60)))
+            .set_read_timeout(Some(Duration::from_mins(1)))
             .unwrap();
         let mut byte = [0; 1];
         stream.read(&mut byte).is_ok_and(|count| count == 0)
