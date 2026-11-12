@@ -561,6 +561,19 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.inner.loads_native()
     }
     fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+        let entry = AuditEvent {
+            index: 0,
+            kind: EventKind::Exercised,
+            effect: "native".to_string(),
+            capability: None,
+            from: None,
+            target: None,
+            operation: call.to_string(),
+            module: self.log.module(self.site.map(|site| site.module)),
+            boundary: Boundary::Native,
+            enforcer: Enforcer::TrustedNative,
+        };
+        self.log.push(entry);
         self.inner.native(call, digest)
     }
     fn request_exit(&mut self, code: u8) {
