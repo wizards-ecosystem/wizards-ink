@@ -416,6 +416,7 @@ fn load_corpus(every: usize) -> Corpus {
         programs: Vec::new(),
     };
     for (index, (label, group, text)) in sources.iter().enumerate().step_by(every) {
+        eprintln!("PROBE load {index} {label}");
         let imports = imported_modules(text);
         let selected = if imports.is_empty() {
             compiled_group(text, &[]).map(|_| {
