@@ -18,8 +18,10 @@ use unsupported as os;
 #[cfg(windows)]
 use windows as os;
 
+#[cfg(not(target_family = "wasm"))]
 pub(super) const READ_CHUNK: u64 = 1 << 20;
 /// The token of an identity whose host cannot tell when a process started.
+#[cfg(not(target_family = "wasm"))]
 pub(super) const UNAVAILABLE: &str = "unavailable";
 pub const TERMINATE_GRACE: Duration = Duration::from_millis(500);
 
@@ -246,10 +248,10 @@ impl HostIo {
                 Ok(ProcReply::Done)
             }
             ProcRequest::Identity { child } => self.os.identity(*child).map(ProcReply::Identity),
-            ProcRequest::Liveness { id } => Ok(ProcReply::Liveness(self.os.liveness(id))),
+            ProcRequest::Liveness { id } => Ok(ProcReply::Liveness(os::Os::liveness(id))),
             ProcRequest::Terminate { id } => {
-                if self.os.liveness(id) == Liveness::Live {
-                    self.os.terminate(id)?;
+                if os::Os::liveness(id) == Liveness::Live {
+                    os::Os::terminate(id)?;
                 }
                 Ok(ProcReply::Done)
             }
@@ -275,6 +277,7 @@ impl HostIo {
 }
 
 /// The absolute file `exe` names: a path resolves against the working directory, a bare name against `PATH`.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn resolve_executable(exe: &str) -> io::Result<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
     let not_found = || io::Error::new(io::ErrorKind::NotFound, format!("{exe}: not found"));

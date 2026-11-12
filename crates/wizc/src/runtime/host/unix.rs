@@ -306,8 +306,7 @@ impl Os {
         })
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
-    pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
+    pub(super) fn liveness(id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
             return Liveness::Unavailable;
         }
@@ -322,8 +321,7 @@ impl Os {
         }
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
-    pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
+    pub(super) fn terminate(id: &Identity) -> io::Result<()> {
         let pid = i32::try_from(id.pid)
             .ok()
             .and_then(Pid::from_raw)

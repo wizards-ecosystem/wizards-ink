@@ -1,3 +1,8 @@
+#![expect(
+    clippy::unused_self,
+    reason = "this host has no processes, so no method reads state"
+)]
+
 use std::io;
 use std::time::Duration;
 
@@ -46,11 +51,11 @@ impl Os {
         Err(unsupported())
     }
 
-    pub(super) fn liveness(&mut self, _: &Identity) -> Liveness {
+    pub(super) fn liveness(_: &Identity) -> Liveness {
         Liveness::Unavailable
     }
 
-    pub(super) fn terminate(&mut self, _: &Identity) -> io::Result<()> {
+    pub(super) fn terminate(_: &Identity) -> io::Result<()> {
         Err(unsupported())
     }
 
