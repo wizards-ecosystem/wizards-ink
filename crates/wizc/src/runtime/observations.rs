@@ -7,7 +7,7 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
-use super::{EffectEvent, NativeAnswer, RuntimeDriver};
+use super::{EffectEvent, NativeAnswer, NativeTrust, RuntimeDriver};
 
 macro_rules! host {
     ($self:ident, $operation:ident, $call:expr, $outcome:expr) => {{
