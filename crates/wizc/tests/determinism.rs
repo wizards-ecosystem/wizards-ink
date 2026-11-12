@@ -71,7 +71,7 @@ fn unscheduled_effects(driver: &SimulationDriver) -> Vec<&str> {
         .effect_trace()
         .iter()
         .map(|event| event.operation.as_str())
-        .filter(|operation| !operation.starts_with("schedule:"))
+        .filter(|operation| *operation != "schedule" && !operation.starts_with("schedule:"))
         .collect()
 }
 

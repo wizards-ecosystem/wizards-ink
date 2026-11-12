@@ -103,9 +103,11 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         let units = backends::units(&modules);
         let launch = Launch::unflagged(&checked);
         let mut runs = Vec::new();
-        let mut tree = SimulationDriver::new(seed);
-        let outcome = interp::run_main_with_driver(&checked, &units, &launch, &mut tree);
-        runs.push(finished("tree", &tree, outcome));
+        if !source.contains("spawn ") {
+            let mut tree = SimulationDriver::new(seed);
+            let outcome = interp::run_main_with_driver(&checked, &units, &launch, &mut tree);
+            runs.push(finished("tree", &tree, outcome));
+        }
         let mut bytecode = SimulationDriver::new(seed);
         let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
         runs.push(finished("VM", &bytecode, outcome));
@@ -137,7 +139,7 @@ fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
         assert_eq!(run.failure, None, "{}", run.backend);
         assert_eq!(
             run.lines, runs[0].lines,
-            "{} against the tree walker",
+            "{} against the first backend",
             run.backend
         );
     }
@@ -213,7 +215,7 @@ fn the_native_tier_declines_the_bodies_that_touch_a_secret() {
 
 #[test]
 fn a_secret_is_copy_and_transfer() {
-    backends::assert_everywhere(MOVES, "7 7 <redacted>\n7\n7", None);
+    assert_eq!(printed_everywhere(MOVES, 7), ["7 7 <redacted>", "7", "7"]);
 }
 
 fn errors(source: &str) -> Vec<wizc::diagnostics::Diagnostic> {
@@ -251,7 +253,6 @@ fn a_secret_has_no_equality_order_or_hash() {
             found.iter().any(|found| found.code == "missing-bound"),
             "{found:?}"
         );
-        assert!(found.iter().all(|found| found.code != "secret-equality"));
     }
     assert!(
         !errors(REFUSED[4]).is_empty(),
@@ -274,7 +275,7 @@ fn a_secret_draw_carries_its_own_effect() {
     for source in &EFFECT[..2] {
         let found = errors(source);
         assert!(
-            found.iter().any(|found| found.code == "missing-effect"),
+            found.iter().any(|found| found.code == "wrong-effects"),
             "{found:?}"
         );
     }

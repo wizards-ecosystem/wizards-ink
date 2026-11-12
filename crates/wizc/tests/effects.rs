@@ -1565,6 +1565,11 @@ const ALLOCATION: &str = include_str!(
 // Operations on a granted capability value return only a unit or a scalar; every other one builds its result.
 const CAP_BUILDS_NOTHING: &[&str] = &[
     "FileRelease",
+    "PipeRelease",
+    "ChildRelease",
+    "ProcTakeStdin",
+    "ProcTakeStdout",
+    "ProcTakeStderr",
     "TimeNow",
     "TimeSleep",
     "RandomInt",
