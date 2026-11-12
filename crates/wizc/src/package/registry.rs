@@ -11,7 +11,11 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use super::digest::is_digest;
 use super::fields::{Fields, REGISTRY_CODES};
 use super::file::{Doc, Entry, Pos, Section, Value, emit};
-use super::schema::{PackageFile, Version, confusable_key, parse_package_file, valid_name};
+use super::lock::Provenance;
+use super::schema::{
+    PackageFile, Registry as Definition, Version, near_name, parse_package_file, valid_name,
+};
+use super::sign::{self, Owner, Signer};
 use super::store::{
     Files, Project, cannot_write, digest_of, place_tree, read_manifest, read_tree, unique,
     unreadable,
@@ -20,6 +24,7 @@ use super::{PACKAGE_FILE, parse_doc, refuse};
 
 const PROTOCOL: &str = "wizzy.registry-v1";
 const REGISTRY_FILE: &str = "registry.toml";
+const OWNERS_FILE: &str = "owners.toml";
 const LOCK_ATTEMPTS: u32 = 100;
 const LOCK_WAIT: Duration = Duration::from_millis(10);
 const LOCK_NAME: &str = "registry.lock";
@@ -62,6 +67,15 @@ impl Drop for RegistryLock {
 pub(super) struct Registry {
     pub(super) dir: Dir,
     pub(super) label: String,
+    /// The key the consumer pins: with it every release must carry a signature that verifies.
+    key: Option<String>,
+}
+
+/// A publisher key and its signature of one release.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Signed {
+    publisher: String,
+    signature: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -69,6 +83,41 @@ pub(super) struct Row {
     pub(super) version: Version,
     pub(super) tree: String,
     pub(super) yanked: bool,
+    signed: Option<Signed>,
+}
+
+struct OwnerRow {
+    publisher: String,
+    since: Version,
+}
+
+struct Owners {
+    rows: Vec<OwnerRow>,
+    signature: String,
+}
+
+impl Owners {
+    fn message(&self, package: &str) -> Vec<u8> {
+        let since: Vec<String> = self.rows.iter().map(|row| row.since.to_string()).collect();
+        let rows: Vec<Owner<'_>> = self
+            .rows
+            .iter()
+            .zip(&since)
+            .map(|(row, since)| Owner {
+                publisher: &row.publisher,
+                since,
+            })
+            .collect();
+        sign::owners_message(package, &rows)
+    }
+
+    /// The publisher answerable for `version`: the latest owner row that begins at or before it.
+    fn owner_of(&self, version: Version) -> Option<&str> {
+        self.rows
+            .iter()
+            .rfind(|row| row.since <= version)
+            .map(|row| row.publisher.as_str())
+    }
 }
 
 impl Registry {
@@ -78,21 +127,27 @@ impl Registry {
     ) -> Result<Self, CompilerError> {
         let dir = Dir::open_ambient_dir(path, ambient_authority())
             .map_err(|error| unreadable(path, &error))?;
-        Self::check(request, dir, path.display().to_string())
+        Self::check(request, dir, path.display().to_string(), None)
     }
 
     pub(super) fn open_named(
         request: &CompilerRequest,
         project: &Project,
-        location: &str,
+        definition: &Definition,
     ) -> Result<Self, CompilerError> {
+        let location = &definition.path;
         let dir = project
             .open_path(location)
             .map_err(|error| unreadable(Path::new(location), &error))?;
-        Self::check(request, dir, location.to_string())
+        Self::check(request, dir, location.clone(), definition.key.clone())
     }
 
-    fn check(request: &CompilerRequest, dir: Dir, label: String) -> Result<Self, CompilerError> {
+    fn check(
+        request: &CompilerRequest,
+        dir: Dir,
+        label: String,
+        key: Option<String>,
+    ) -> Result<Self, CompilerError> {
         let text = dir
             .read_to_string(REGISTRY_FILE)
             .map_err(|error| unreadable(&Path::new(&label).join(REGISTRY_FILE), &error))?;
@@ -116,7 +171,7 @@ impl Registry {
                 ),
             ));
         }
-        Ok(Self { dir, label })
+        Ok(Self { dir, label, key })
     }
 
     /// The registry at `path`; a directory that is absent or empty becomes an empty registry first.
@@ -125,7 +180,14 @@ impl Registry {
         path: &Path,
     ) -> Result<Self, CompilerError> {
         let empty = match std::fs::read_dir(path) {
-            Ok(mut entries) => entries.next().is_none(),
+            Ok(mut entries) => entries.all(|entry| {
+                entry.is_ok_and(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&format!("{REGISTRY_FILE}.partial"))
+                })
+            }),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         };
         if empty {
@@ -148,8 +210,14 @@ impl Registry {
             root: vec![Entry::new("protocol", Value::Str(PROTOCOL.to_string()))],
             sections: Vec::new(),
         };
-        dir.write(REGISTRY_FILE, emit(&doc))
-            .map_err(|error| cannot_write(&label, &error))
+        let partial = unique(&format!("{REGISTRY_FILE}.partial"));
+        let written = dir
+            .write(&partial, emit(&doc))
+            .and_then(|()| dir.rename(&partial, &dir, REGISTRY_FILE));
+        if written.is_err() {
+            let _ = dir.remove_file(&partial);
+        }
+        written.map_err(|error| cannot_write(&label, &error))
     }
 
     fn index_path(package: &str) -> String {
@@ -274,7 +342,7 @@ impl Registry {
                 "[[version]]",
                 section.pos,
                 &section.entries,
-                &["version", "tree", "yanked"],
+                &["version", "tree", "yanked", "publisher", "signature"],
             )?;
             let (version, at) = row.require_string("version")?;
             let version = Version::parse(version)
@@ -284,6 +352,27 @@ impl Registry {
                 return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
             }
             let yanked = row.bool("yanked")?.unwrap_or(false);
+            let signed = match (row.string("publisher")?, row.string("signature")?) {
+                (Some((publisher, at)), Some((signature, _))) => {
+                    if !sign::is_key(publisher) {
+                        return Err(row.invalid(at, format_args!("`{publisher}` is not a key")));
+                    }
+                    if !sign::is_signature(signature) {
+                        return Err(row.invalid(at, format_args!("`signature` is not a signature")));
+                    }
+                    Some(Signed {
+                        publisher: publisher.to_string(),
+                        signature: signature.to_string(),
+                    })
+                }
+                (None, None) => None,
+                _ => {
+                    return Err(row.invalid(
+                        section.pos,
+                        format_args!("`publisher` and `signature` are set together"),
+                    ));
+                }
+            };
             if !listed.insert(version) {
                 return Err(row.invalid(
                     section.pos,
@@ -294,15 +383,165 @@ impl Registry {
                 version,
                 tree: tree.to_string(),
                 yanked,
+                signed,
             });
         }
         rows.sort_by_key(|row| row.version);
+        if let Some(key) = &self.key {
+            self.verify(request, package, key, &rows)?;
+        }
         Ok(rows)
+    }
+
+    /// The keys `row` was verified under, when the consumer pins a registry key; `rows` has refused any row that does not verify.
+    pub(super) fn provenance(&self, row: &Row) -> Option<Provenance> {
+        let (registry, signed) = self.key.as_ref().zip(row.signed.as_ref())?;
+        Some(Provenance {
+            registry: registry.clone(),
+            publisher: signed.publisher.clone(),
+            signature: signed.signature.clone(),
+        })
+    }
+
+    fn verify(
+        &self,
+        request: &CompilerRequest,
+        package: &str,
+        key: &str,
+        rows: &[Row],
+    ) -> Result<(), CompilerError> {
+        let path = format!("{}/index/{package}", self.label);
+        let Some(owners) = self.owners(request, package)? else {
+            return Err(refuse(
+                "owners-missing",
+                &path,
+                None,
+                format_args!(
+                    "the registry pins a key and `{package}` has no signed `{OWNERS_FILE}`"
+                ),
+            ));
+        };
+        if !sign::verify(key, &owners.message(package), &owners.signature) {
+            return Err(refuse(
+                "owners-signature-invalid",
+                &path,
+                None,
+                format_args!(
+                    "`{OWNERS_FILE}` is not signed by the registry key `[registries]` pins"
+                ),
+            ));
+        }
+        for row in rows {
+            request.work(1)?;
+            let release = format!("{package} {}", row.version);
+            let Some(signed) = &row.signed else {
+                return Err(refuse(
+                    "unsigned-release",
+                    &path,
+                    None,
+                    format_args!("{release} carries no signature and the registry pins a key"),
+                ));
+            };
+            if owners.owner_of(row.version) != Some(signed.publisher.as_str()) {
+                return Err(refuse(
+                    "publisher-not-owner",
+                    &path,
+                    None,
+                    format_args!(
+                        "{release} is signed by a key `{OWNERS_FILE}` does not list for it"
+                    ),
+                ));
+            }
+            let message = sign::release_message(package, &row.version.to_string(), &row.tree);
+            if !sign::verify(&signed.publisher, &message, &signed.signature) {
+                return Err(refuse(
+                    "signature-invalid",
+                    &path,
+                    None,
+                    format_args!("the signature of {release} does not verify for its tree"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn owners(
+        &self,
+        request: &CompilerRequest,
+        package: &str,
+    ) -> Result<Option<Owners>, CompilerError> {
+        let relative = format!("index/{package}/{OWNERS_FILE}");
+        let path = format!("{}/{relative}", self.label);
+        let text = match self.dir.read_to_string(&relative) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(unreadable(Path::new(&path), &error)),
+        };
+        let doc = parse_doc(request, &path, &text)?;
+        let top = Fields::new(
+            request,
+            &path,
+            REGISTRY_CODES,
+            "the top level",
+            Pos { line: 1, col: 1 },
+            &doc.root,
+            &["signature"],
+        )?;
+        let (signature, at) = top.require_string("signature")?;
+        if !sign::is_signature(signature) {
+            return Err(top.invalid(at, format_args!("`signature` is not a signature")));
+        }
+        let mut rows: Vec<OwnerRow> = Vec::with_capacity(doc.sections.len());
+        for section in &doc.sections {
+            request.work(1)?;
+            request.nodes(1)?;
+            if section.name != "owner" || !section.array {
+                return Err(refuse(
+                    REGISTRY_CODES.unknown,
+                    &path,
+                    Some(section.pos),
+                    format_args!(
+                        "unknown table `{}`: an owner list holds `[[owner]]` rows",
+                        section.name
+                    ),
+                ));
+            }
+            let row = Fields::new(
+                request,
+                &path,
+                REGISTRY_CODES,
+                "[[owner]]",
+                section.pos,
+                &section.entries,
+                &["publisher", "since"],
+            )?;
+            let (publisher, at) = row.require_string("publisher")?;
+            if !sign::is_key(publisher) {
+                return Err(row.invalid(at, format_args!("`{publisher}` is not a key")));
+            }
+            let (since, at) = row.require_string("since")?;
+            let since = Version::parse(since)
+                .ok_or_else(|| row.invalid(at, format_args!("`{since}` is not a version")))?;
+            if rows.last().is_some_and(|last| last.since >= since) {
+                return Err(row.invalid(
+                    section.pos,
+                    format_args!("owner rows are listed in order of `since`, each once"),
+                ));
+            }
+            rows.push(OwnerRow {
+                publisher: publisher.to_string(),
+                since,
+            });
+        }
+        Ok(Some(Owners {
+            rows,
+            signature: signature.to_string(),
+        }))
     }
 
     fn write_rows(
         &self,
-        _held: &RegistryLock,
+        held: &RegistryLock,
         package: &str,
         rows: &[Row],
     ) -> Result<(), CompilerError> {
@@ -310,26 +549,77 @@ impl Registry {
             root: Vec::new(),
             sections: rows
                 .iter()
-                .map(|row| Section {
-                    name: "version".to_string(),
-                    array: true,
-                    pos: Pos::default(),
-                    entries: vec![
+                .map(|row| {
+                    let mut entries = vec![
                         Entry::new("version", Value::Str(row.version.to_string())),
                         Entry::new("tree", Value::Str(row.tree.clone())),
                         Entry::new("yanked", Value::Bool(row.yanked)),
+                    ];
+                    if let Some(signed) = &row.signed {
+                        entries.push(Entry::new(
+                            "publisher",
+                            Value::Str(signed.publisher.clone()),
+                        ));
+                        entries.push(Entry::new(
+                            "signature",
+                            Value::Str(signed.signature.clone()),
+                        ));
+                    }
+                    Section {
+                        name: "version".to_string(),
+                        array: true,
+                        pos: Pos::default(),
+                        entries,
+                    }
+                })
+                .collect(),
+        };
+        self.write_index(held, package, "versions.toml", &doc)
+    }
+
+    fn write_owners(
+        &self,
+        held: &RegistryLock,
+        package: &str,
+        owners: &Owners,
+    ) -> Result<(), CompilerError> {
+        let doc = Doc {
+            root: vec![Entry::new(
+                "signature",
+                Value::Str(owners.signature.clone()),
+            )],
+            sections: owners
+                .rows
+                .iter()
+                .map(|row| Section {
+                    name: "owner".to_string(),
+                    array: true,
+                    pos: Pos::default(),
+                    entries: vec![
+                        Entry::new("publisher", Value::Str(row.publisher.clone())),
+                        Entry::new("since", Value::Str(row.since.to_string())),
                     ],
                 })
                 .collect(),
         };
-        let relative = Self::index_path(package);
+        self.write_index(held, package, OWNERS_FILE, &doc)
+    }
+
+    fn write_index(
+        &self,
+        _held: &RegistryLock,
+        package: &str,
+        file: &str,
+        doc: &Doc,
+    ) -> Result<(), CompilerError> {
         let directory = format!("index/{package}");
+        let relative = format!("{directory}/{file}");
         let created = !self.dir.is_dir(&directory);
         let partial = unique(&format!("{relative}.partial"));
         let written = self
             .dir
             .create_dir_all(&directory)
-            .and_then(|()| self.dir.write(&partial, emit(&doc)))
+            .and_then(|()| self.dir.write(&partial, emit(doc)))
             .and_then(|()| self.dir.rename(&partial, &self.dir, &relative));
         if written.is_err() {
             let _ = self.dir.remove_file(&partial);
@@ -374,6 +664,21 @@ impl Registry {
         Ok(files)
     }
 
+    /// The names the registry holds that read like `name` or sit one edit from it.
+    pub(super) fn near(
+        &self,
+        request: &CompilerRequest,
+        name: &str,
+    ) -> Result<Vec<String>, CompilerError> {
+        let mut near: Vec<String> = self
+            .names(request)?
+            .into_iter()
+            .filter(|other| near_name(name, other))
+            .collect();
+        near.sort();
+        Ok(near)
+    }
+
     fn names(&self, request: &CompilerRequest) -> Result<Vec<String>, CompilerError> {
         let Ok(entries) = self.dir.read_dir("index") else {
             return Ok(Vec::new());
@@ -394,13 +699,100 @@ pub(super) struct Published {
     pub(super) file: PackageFile,
     pub(super) tree: String,
     pub(super) already: bool,
+    pub(super) publisher: Option<String>,
 }
 
-/// Every refusal comes before the first write; the artifact is placed before the index names it.
+/// The keys a publish signs with: the publisher's for the release, the registry's only to list a new owner.
+#[derive(Debug)]
+pub struct Keys<'key> {
+    pub publisher: &'key Signer,
+    pub registry: Option<&'key Signer>,
+}
+
+struct Signing {
+    signed: Signed,
+    owners: Option<Owners>,
+}
+
+/// The signature of a release, and the signed owner list when the publisher is not yet listed for it.
+fn sign_release(
+    request: &CompilerRequest,
+    registry: &Registry,
+    keys: &Keys<'_>,
+    package: &str,
+    version: Version,
+    tree: &str,
+) -> Result<Signing, CompilerError> {
+    let path = format!("{}/index/{package}", registry.label);
+    let publisher = keys.publisher.public();
+    let listed = registry.owners(request, package)?;
+    let covered = listed
+        .as_ref()
+        .is_some_and(|owners| owners.owner_of(version) == Some(publisher.as_str()));
+    let owners = if covered {
+        None
+    } else {
+        let Some(operator) = keys.registry else {
+            return Err(refuse(
+                "owner-not-listed",
+                &path,
+                None,
+                format_args!(
+                    "this key is not listed as the owner of {package} {version}: the registry key lists a new owner (`--registry-key`)"
+                ),
+            ));
+        };
+        let mut owners = listed.unwrap_or(Owners {
+            rows: Vec::new(),
+            signature: String::new(),
+        });
+        if !owners.rows.is_empty()
+            && !sign::verify(
+                &operator.public(),
+                &owners.message(package),
+                &owners.signature,
+            )
+        {
+            return Err(refuse(
+                "registry-key-mismatch",
+                &path,
+                None,
+                format_args!("`{OWNERS_FILE}` was not signed by this registry key"),
+            ));
+        }
+        if owners.rows.last().is_some_and(|last| last.since >= version) {
+            return Err(refuse(
+                "owner-order",
+                &path,
+                None,
+                format_args!(
+                    "a new owner begins after the last one listed, and {version} does not"
+                ),
+            ));
+        }
+        owners.rows.push(OwnerRow {
+            publisher: publisher.clone(),
+            since: version,
+        });
+        owners.signature = operator.sign(&owners.message(package));
+        Some(owners)
+    };
+    let message = sign::release_message(package, &version.to_string(), tree);
+    Ok(Signing {
+        signed: Signed {
+            publisher,
+            signature: keys.publisher.sign(&message),
+        },
+        owners,
+    })
+}
+
+/// Every refusal comes before the first write; the artifact is placed, then any owner list, and the index names the version last.
 pub(super) fn publish(
     request: &CompilerRequest,
     package_dir: &Path,
     registry: &Registry,
+    keys: Option<&Keys<'_>>,
 ) -> Result<Published, CompilerError> {
     let project = Project::ambient(package_dir)?;
     let label = package_dir.join(PACKAGE_FILE).display().to_string();
@@ -412,15 +804,16 @@ pub(super) fn publish(
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
     let tree = digest_of(&files);
     let name = &file.name;
-    let key = confusable_key(name);
     let mut held = registry.lock(request)?;
     for other in registry.names(request)? {
-        if other != *name && confusable_key(&other) == key {
+        if near_name(name, &other) {
             return Err(refuse(
                 "confusable-name",
                 &label,
                 None,
-                format_args!("`{name}` reads like `{other}`, which this registry already holds"),
+                format_args!(
+                    "`{name}` reads like or is one edit from `{other}`, which this registry already holds"
+                ),
             ));
         }
     }
@@ -431,6 +824,7 @@ pub(super) fn publish(
                 file,
                 tree,
                 already: true,
+                publisher: row.signed.as_ref().map(|signed| signed.publisher.clone()),
             });
         }
         return Err(refuse(
@@ -443,6 +837,9 @@ pub(super) fn publish(
             ),
         ));
     }
+    let signing = keys
+        .map(|keys| sign_release(request, registry, keys, name, file.version, &tree))
+        .transpose()?;
     registry
         .dir
         .create_dir_all("artifacts")
@@ -453,10 +850,24 @@ pub(super) fn publish(
         .map_err(|error| cannot_write(&registry.label, &error))?;
     place_tree(request, &artifacts, &tree, &registry.label, &files)?;
     request.poll()?;
+    let publisher = signing
+        .as_ref()
+        .map(|signing| signing.signed.publisher.clone());
+    let signed = match signing {
+        Some(Signing { signed, owners }) => {
+            if let Some(owners) = owners {
+                registry.write_owners(&held, name, &owners)?;
+                request.poll()?;
+            }
+            Some(signed)
+        }
+        None => None,
+    };
     rows.push(Row {
         version: file.version,
         tree: tree.clone(),
         yanked: false,
+        signed,
     });
     rows.sort_by_key(|row| row.version);
     registry.write_rows(&held, name, &rows)?;
@@ -466,6 +877,7 @@ pub(super) fn publish(
         file,
         tree,
         already: false,
+        publisher,
     })
 }
 

@@ -3,7 +3,9 @@ use std::fmt::Write as _;
 
 use crate::sha256::sha256_hex;
 
-use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage};
+#[cfg(not(target_family = "wasm"))]
+use super::lock::Acknowledgment;
+use super::lock::{Lock, LockSource, LockedPackage};
 use super::policy::{Disposition, Fact, Policy};
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -47,10 +49,17 @@ fn items(package: &LockedPackage, fact: Fact) -> Vec<String> {
         Fact::Inferred => package.inferred.clone(),
         Fact::Native => package.native.clone(),
         Fact::Build => package.plugins.clone(),
-        Fact::Provenance => vec![match &package.source {
-            LockSource::Registry(name) => format!("registry {name}"),
-            LockSource::Path(path) => format!("path {path}"),
-        }],
+        Fact::Provenance => {
+            let mut held = vec![match &package.source {
+                LockSource::Registry(name) => format!("registry {name}"),
+                LockSource::Path(path) => format!("path {path}"),
+            }];
+            if let Some(provenance) = &package.provenance {
+                held.push(format!("registry-key {}", provenance.registry));
+                held.push(format!("publisher {}", provenance.publisher));
+            }
+            held
+        }
         Fact::Artifacts => vec![format!("tree {}", package.tree)],
     }
 }
@@ -70,6 +79,7 @@ pub fn fact_digest(package: &LockedPackage, fact: Fact) -> String {
 }
 
 /// The rows of `lock` whose digest still names the fact they cover.
+#[cfg(not(target_family = "wasm"))]
 pub(super) fn standing(lock: &Lock) -> Vec<Acknowledgment> {
     lock.acknowledgments
         .iter()

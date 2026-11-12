@@ -279,6 +279,7 @@ pub fn check_package_resolution(data: &[u8]) {
             inferred: Vec::new(),
             native: Vec::new(),
             plugins: Vec::new(),
+            provenance: None,
             yanked: false,
         })
         .collect();

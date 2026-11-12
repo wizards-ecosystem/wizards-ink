@@ -69,10 +69,14 @@ inferred = "deny"
   not); the rule is closed and applies to dependency keys, to the packages of one build, and to the names
   of one registry. The same key twice is `duplicate-package-field`, and
   `two-majors-in-one-importer` when its versions differ in major.
-- `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package.
-- `[policy]` holds up to five keys, `declared`, `inferred`, `native`, `provenance` and `artifacts`, each
-  `"allow"`, `"warn"` or `"deny"` ([The install diff](#the-install-diff)). Any other key, including one for
-  build steps, is `unknown-package-field`, and any other value is `invalid-package-field`.
+- `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package, and
+  optionally `key = "ed25519:<base64>"`, the registry key its releases must verify under
+  ([Integrity and provenance](#integrity-and-provenance)).
+- `[policy]` holds up to eight keys. `declared`, `inferred`, `native`, `provenance` and `artifacts` are each
+  `"allow"`, `"warn"` or `"deny"` ([The install diff](#the-install-diff)); `require_provenance`,
+  `max_evidence` and `build_from_source` bound the graph ([Integrity and provenance](#integrity-and-provenance)).
+  Any other key, including one for build steps, is `unknown-package-field`, and any other value is
+  `invalid-package-field`.
 - `[plugin]` and `[build.<step>]` declare build plugins ([Build plugins](#build-plugins)).
 
 `[registries]`, `[policy]` and `[build.<step>]` belong to the root package: in a dependency's file each is
@@ -229,9 +233,10 @@ The lock lists every package of the graph, whatever the host, so the graph does 
 the lock refuses it (`lockfile-stale`) when they are not the ones the package file says. `authority`,
 `native` and `plugins` record the facts of [The install diff](#the-install-diff): the effects the package's
 `pub` functions declare and infer, the evidence classes of its foreign reaches, and its build steps.
-`yanked = true` marks a locked version its registry has since yanked. Rows of `[[acknowledgment]]` follow the
-packages, ordered by package, version, fact and digest. Rows of `[[trust]]` follow, ordered by step
-([Build plugins](#build-plugins)).
+`yanked = true` marks a locked version its registry has since yanked. A package verified under a pinned
+registry key also records `provenance = { registry = "ed25519:...", publisher = "ed25519:...", signature = "ed25519:..." }`.
+Rows of `[[acknowledgment]]` follow the packages, ordered by package, version, fact and digest. Rows of
+`[[trust]]` follow, ordered by step ([Build plugins](#build-plugins)).
 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
@@ -259,7 +264,8 @@ package change? The facts are, per package:
 3. **native**: the [evidence classes](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) of its
    foreign reaches.
 4. **build**: its build steps.
-5. **provenance**: the registry or path it came from.
+5. **provenance**: the registry or path it came from, and, under a pinned registry key, that key and the
+   publisher's.
 6. **artifacts**: its tree digest.
 
 Facts 1 to 3 are read from the checked program with the whole build list loaded. A `pub` function that
@@ -301,15 +307,18 @@ The protocol is `wizzy.registry-v1`. A registry is a directory:
 
 ```text
 registry.toml                       protocol = "wizzy.registry-v1"
-index/<name>/versions.toml          [[version]] rows: version, tree, yanked
+index/<name>/versions.toml          [[version]] rows: version, tree, yanked, publisher, signature
+index/<name>/owners.toml            signature, and [[owner]] rows: publisher, since
 artifacts/<tree-digest>/            the package directory itself
 ```
+
+`publisher`, `signature` and `owners.toml` exist only for signed releases.
 
 `wzi publish --registry <dir>` reads the package as a dependency (a path dependency or a
 `[registries]` table is refused), writes `artifacts/<tree-digest>/` whole, and writes the index
 last. A publish that stops earlier leaves no row an index consumer could read, and publishing
 the same contents again changes nothing. Different contents for a published version are
-`version-exists`, and a name that reads like one the registry holds is `confusable-name`.
+`version-exists`, and a name that reads like one the registry holds, or is one edit from it, is `confusable-name`.
 `wzi yank` sets or clears a row's `yanked` flag, after checking the name as a package name. A yank
 stops new resolutions from choosing the version and does not remove its artifact.
 
@@ -320,9 +329,54 @@ the holder's process id and start time. A writer that finds it waits for one sec
 with no lock listed, is `cannot-write`. Each writer stages the index in a file of its own, so concurrent
 publishes keep every row, and two names that read alike cannot both land.
 
-A publish makes every refusal (`version-exists`, `confusable-name`, an invalid package) before it writes
-anything: it then places the artifact, and only then writes the index, creating the entry's directory with
-it. A refused publish leaves the registry as it was.
+A publish makes every refusal (`version-exists`, `confusable-name`, an invalid package, a signing refusal) before
+it writes anything: it then places the artifact, then any new owner list, and writes the version row last,
+creating the entry's directory with it. A refused publish leaves the registry as it was, and a publish that stops
+leaves no row naming a tree the registry lacks.
+
+## Integrity and provenance
+
+A release is identified by its tree digest and, when signed, attested by an Ed25519 detached signature
+([ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md)). A key is
+`ed25519:` and the base64 of 32 bytes, a signature the same of 64.
+
+- The **publisher** signs `name\0version\0tree` with its key. A row of `versions.toml` carries the `publisher` key and the
+  `signature`, both or neither.
+- `owners.toml` lists, in order of `since`, the publisher key answerable for a package from each version on: a
+  release belongs to the last row whose `since` is not above its version. Its `signature` is the **registry** key's
+  over `wizzy.owners-v1`, the name, and the rows. Who may publish a name is therefore signed by the registry, and a
+  transfer is a new row.
+- A consumer pins the registry key in `[registries]`. With a pin, `owners.toml` must verify under it
+  (`owners-missing`, `owners-signature-invalid`), each release must be signed (`unsigned-release`) by the key the owner
+  list names for it (`publisher-not-owner`), and the signature must verify for the tree (`signature-invalid`). Without
+  a pin nothing is verified and the lock records no provenance.
+- The lock records `(registry key, publisher key, signature)` beside the tree digest, which with the index record the
+  signature signs is the provenance of the package. Every command that loads the project checks that the lock's
+  registry key is the pinned one and that the signature still verifies for the locked tree, offline
+  (`lockfile-stale`, `signature-invalid`). No SLSA or OIDC property is claimed: a signature says who published, and
+  nothing here says the publisher published the right thing, which is why the diff shows the publisher and the tree
+  of every change.
+- `wzi publish --key <file>` signs with the publisher seed in the file (`ed25519-seed:` and the base64 of 32 bytes).
+  The publisher must already own the version in `owners.toml`; otherwise the registry key lists it with
+  `--registry-key <file>`, which signs the new owner row after verifying the old list (`owner-not-listed`,
+  `registry-key-mismatch`, `owner-order`). A key file that does not read is `invalid-key`, and its text is never printed.
+
+The root `[policy]` keys bound a graph. Each is checked wherever a lock is made or loaded:
+
+| Key | Values | Refusal | What is read |
+| --- | --- | --- | --- |
+| `require_provenance` | `any` (default), `signed` | `provenance-required` | each registry package has provenance under a pinned key; a path dependency is the root's own tree and is exempt |
+| `max_evidence` | `proved`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence classes in each lock row's `native` |
+| `build_from_source` | `true`, `false` (default) | `prebuilt-artifact` | each registry package holds only `wzi.toml` and `.wzi` files under `src/` |
+
+`max_evidence` is read from the lock's `native` classes, so it bounds a native artifact once a package has one.
+`build_from_source` refuses any other file in a registry package now and is where binding and native-library plugins
+attach their own checks later.
+
+`wzi add` of a name not yet required warns, on standard error, of each name its registry holds that reads like it or is
+one edit from it (`warning[near-name]`). An edit is an insertion, a deletion, a substitution or a swap of neighbouring
+letters. A yank never introduces a version and a locked version still builds; a tree that does not hash to the lock is
+`artifact-mismatch` wherever it is served from.
 
 ## Tree digests and the cache
 
@@ -394,9 +448,7 @@ it changes when any of its inputs does.
 
 ## What this chapter does not decide
 
-Git sources, network registries, features, and a `language-level` key are not decided. Signatures
-belong to [ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md), and the
-schema above rejects their tables until they land. A plugin that declares `tools`, `network = true` or
-`native_compiler = true` runs only where this toolchain has the effect the declaration implies; the binding
-and native-library plugins arrive with
+Git sources, network registries, features, and a `language-level` key are not decided. A plugin that declares
+`tools`, `network = true` or `native_compiler = true` runs only where this toolchain has the effect the
+declaration implies; the binding and native-library plugins arrive with
 [ADR-0195](../decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md).

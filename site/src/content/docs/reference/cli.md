@@ -23,8 +23,9 @@ rest take the whole project.
 | `new`                  | Scaffold a project: `wzi.toml`, `src/`, `tests/`, and the agent instruction files.                                                                                    |
 | `add`                  | Require a dependency, pin the resolved build in `wzi.lock` and show its six-fact diff. `--version` sets the minimum; `--non-interactive` never prompts.               |
 | `update`               | Resolve again and rewrite `wzi.lock`, showing the diff; `update <name>` raises that dependency to `--version`, or to the latest in its major.                         |
-| `publish`              | Publish this package to a directory registry (`--registry <dir>`): its files first, the index entry last.                                                             |
+| `publish`              | Publish this package to a directory registry (`--registry <dir>`): its files first, the index entry last. `--key <file>` signs the release; `--registry-key <file>` lists a new owner. |
 | `yank`                 | Stop new resolutions from choosing a published version (`--registry <dir>`); a version already locked still builds. `--undo` allows it again.                         |
+| `key`                  | Write a new Ed25519 signing key to a file that must not exist yet (owner-only on Unix) and print its public key.                                                      |
 | `audit`                | Show every locked package's six facts under `[policy]`; `--json` for data. `--acknowledge <package@version> <fact> <digest>` records a review; `--trust` runs builds. |
 | `fix`                  | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                               |
 | `effects`              | Print the effect tree: what every function can do, with `--json` rows carrying each function's inferred `fip` clause.                                                 |
