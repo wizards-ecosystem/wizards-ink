@@ -4,7 +4,7 @@ use std::io;
 use super::files::Handle;
 use super::host::{
     Completion, ExitStatus, HostOp, Identity, Liveness, OpId, ProcOutcome, ProcReply, ProcRequest,
-    Reply, Spawned, Stdio,
+    Reply, SpawnSpec, Spawned, Stdio,
 };
 use super::{Fault, SimulationDriver};
 
@@ -248,96 +248,9 @@ impl SimulationDriver {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per process request")]
     pub(super) fn sim_process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
-            ProcRequest::Spawn(spec) => {
-                let at = self
-                    .scripts
-                    .iter()
-                    .enumerate()
-                    .position(|(index, script)| {
-                        script.exe == spec.exe
-                            && !self.scripted.used.get(index).copied().unwrap_or(false)
-                    })
-                    .ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::NotFound,
-                            format!("{}: no scripted process", spec.exe),
-                        )
-                    })?;
-                self.scripted.used.resize(self.scripts.len(), false);
-                self.scripted.used[at] = true;
-                let script = self.scripts[at].clone();
-                self.scripted.spawned += 1;
-                let pid = if script.pid == 0 {
-                    FIRST_PID + self.scripted.spawned
-                } else {
-                    script.pid
-                };
-                let child = self.sim_handle();
-                let mut state = Child {
-                    pid,
-                    start: self.scripted.spawned,
-                    stdout: script
-                        .stdout
-                        .iter()
-                        .map(|c| c.as_bytes().to_vec())
-                        .collect(),
-                    stderr: script
-                        .stderr
-                        .iter()
-                        .map(|c| c.as_bytes().to_vec())
-                        .collect(),
-                    status: script
-                        .signal
-                        .map_or(ExitStatus::Exited(script.code), ExitStatus::Signaled),
-                    delay_ms: script.delay_ms,
-                    pipes: Vec::new(),
-                };
-                let mut pipe = |driver: &mut Self, mode: Stdio, entry: Pipe| -> Option<Handle> {
-                    (mode == Stdio::Piped).then(|| {
-                        let handle = driver.sim_handle();
-                        driver.scripted.pipes.insert(handle, entry);
-                        state.pipes.push(handle);
-                        handle
-                    })
-                };
-                let stdin = pipe(self, spec.stdin, Pipe::Input { child });
-                let stdout = pipe(
-                    self,
-                    spec.stdout,
-                    Pipe::Output {
-                        child,
-                        stream: Stream::Stdout,
-                    },
-                );
-                let stderr = pipe(
-                    self,
-                    spec.stderr,
-                    Pipe::Output {
-                        child,
-                        stream: Stream::Stderr,
-                    },
-                );
-                if spec.stdout == Stdio::Inherit {
-                    for chunk in std::mem::take(&mut state.stdout) {
-                        self.stdout.push_str(&String::from_utf8_lossy(&chunk));
-                    }
-                }
-                if spec.stderr == Stdio::Inherit {
-                    for chunk in std::mem::take(&mut state.stderr) {
-                        self.stderr.push_str(&String::from_utf8_lossy(&chunk));
-                    }
-                }
-                self.scripted.children.insert(child, state);
-                Ok(ProcReply::Spawned(Spawned {
-                    child,
-                    stdin,
-                    stdout,
-                    stderr,
-                }))
-            }
+            ProcRequest::Spawn(spec) => self.sim_spawn(spec),
             ProcRequest::Close { handle } => {
                 if let Some(child) = self.scripted.children.remove(handle) {
                     for pipe in child.pipes {
@@ -380,6 +293,93 @@ impl SimulationDriver {
                 Ok(ProcReply::Done)
             }
         }
+    }
+
+    fn sim_spawn(&mut self, spec: &SpawnSpec) -> ProcOutcome {
+        let at = self
+            .scripts
+            .iter()
+            .enumerate()
+            .position(|(index, script)| {
+                script.exe == spec.exe && !self.scripted.used.get(index).copied().unwrap_or(false)
+            })
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{}: no scripted process", spec.exe),
+                )
+            })?;
+        self.scripted.used.resize(self.scripts.len(), false);
+        self.scripted.used[at] = true;
+        let script = self.scripts[at].clone();
+        self.scripted.spawned += 1;
+        let pid = if script.pid == 0 {
+            FIRST_PID + self.scripted.spawned
+        } else {
+            script.pid
+        };
+        let child = self.sim_handle();
+        let mut state = Child {
+            pid,
+            start: self.scripted.spawned,
+            stdout: script
+                .stdout
+                .iter()
+                .map(|c| c.as_bytes().to_vec())
+                .collect(),
+            stderr: script
+                .stderr
+                .iter()
+                .map(|c| c.as_bytes().to_vec())
+                .collect(),
+            status: script
+                .signal
+                .map_or(ExitStatus::Exited(script.code), ExitStatus::Signaled),
+            delay_ms: script.delay_ms,
+            pipes: Vec::new(),
+        };
+        let mut pipe = |driver: &mut Self, mode: Stdio, entry: Pipe| -> Option<Handle> {
+            (mode == Stdio::Piped).then(|| {
+                let handle = driver.sim_handle();
+                driver.scripted.pipes.insert(handle, entry);
+                state.pipes.push(handle);
+                handle
+            })
+        };
+        let stdin = pipe(self, spec.stdin, Pipe::Input { child });
+        let stdout = pipe(
+            self,
+            spec.stdout,
+            Pipe::Output {
+                child,
+                stream: Stream::Stdout,
+            },
+        );
+        let stderr = pipe(
+            self,
+            spec.stderr,
+            Pipe::Output {
+                child,
+                stream: Stream::Stderr,
+            },
+        );
+        if spec.stdout == Stdio::Inherit {
+            for chunk in std::mem::take(&mut state.stdout) {
+                self.stdout.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        }
+        if spec.stderr == Stdio::Inherit {
+            for chunk in std::mem::take(&mut state.stderr) {
+                self.stderr.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        }
+        self.scripted.children.insert(child, state);
+        Ok(ProcReply::Spawned(Spawned {
+            child,
+            stdin,
+            stdout,
+            stderr,
+        }))
     }
 
     fn sim_liveness(&self, id: &Identity) -> Liveness {

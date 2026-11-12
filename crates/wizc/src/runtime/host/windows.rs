@@ -272,8 +272,7 @@ impl Os {
     }
 
     /// Our overlapped end of a pipe and the child's inheritable end, which `reading` says we read from.
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
-    fn pipe_pair(&mut self, reading: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
+    fn pipe_pair(reading: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
         let name = format!(
             r"\\.\pipe\wizzy-{}-{}",
             std::process::id(),
@@ -326,23 +325,10 @@ impl Os {
         Ok(self.next)
     }
 
-    #[expect(clippy::too_many_lines, reason = "one ordered launch sequence")]
     pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
         let exe = resolve_executable(&spec.exe)?;
         let application = wide(exe.as_os_str())?;
-        let mut line = String::new();
-        let argv: Vec<&str> = if spec.argv.is_empty() {
-            vec![spec.exe.as_str()]
-        } else {
-            spec.argv.iter().map(String::as_str).collect()
-        };
-        for (index, argument) in argv.iter().enumerate() {
-            if index > 0 {
-                line.push(' ');
-            }
-            quoted(argument, &mut line);
-        }
-        let mut command_line = wide(OsStr::new(&line))?;
+        let mut command_line = command_line(spec)?;
         let env = environment(&spec.env)?;
         let directory = wide(std::path::absolute(&spec.cwd)?.as_os_str())?;
 
@@ -357,7 +343,7 @@ impl Os {
                 Stdio::Inherit => inherited(standard)?,
                 Stdio::Null => null_device()?,
                 Stdio::Piped => {
-                    let (server, client) = self.pipe_pair(index != 0)?;
+                    let (server, client) = Self::pipe_pair(index != 0)?;
                     ours[index] = Some(server);
                     client
                 }
@@ -365,73 +351,14 @@ impl Os {
         }
 
         let port = self.port()?;
-        // SAFETY: a nameless job object with default security.
-        let job = owned(unsafe { CreateJobObjectW(null(), null()) })?;
-        // SAFETY: plain data, zero is every flag clear.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: `limits` is the structure the information class names.
-        check(unsafe {
-            SetInformationJobObject(
-                raw(&job),
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        })?;
-        let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
-            CompletionKey: JOB_KEY as *mut c_void,
-            CompletionPort: port,
-        };
-        // SAFETY: `association` is the structure the information class names.
-        check(unsafe {
-            SetInformationJobObject(
-                raw(&job),
-                JobObjectAssociateCompletionPortInformation,
-                (&raw const association).cast(),
-                size_of::<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>() as u32,
-            )
-        })?;
+        let job = kill_on_close_job(port)?;
 
         let mut inherited_handles: Vec<HANDLE> = theirs.iter().map(raw).collect();
         inherited_handles.sort_unstable();
         inherited_handles.dedup();
-        let job_handle = raw(&job);
-        let mut size = 0usize;
-        // SAFETY: a null list asks for the size the two attributes need.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &raw mut size) };
-        if size == 0 || last_code() != ERROR_INSUFFICIENT_BUFFER {
-            return Err(last_error());
-        }
-        let mut storage = vec![0u64; size.div_ceil(size_of::<u64>())];
-        let list = storage.as_mut_ptr().cast();
-        // SAFETY: `list` has the size the system asked for, aligned to eight bytes.
-        check(unsafe { InitializeProcThreadAttributeList(list, 2, 0, &raw mut size) })?;
-        let attributes = AttributeList(list);
-        // SAFETY: the handle array and the job handle outlive the process creation below.
-        check(unsafe {
-            UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                inherited_handles.as_ptr().cast(),
-                inherited_handles.len() * size_of::<HANDLE>(),
-                null_mut(),
-                null(),
-            )
-        })?;
-        // SAFETY: as above.
-        check(unsafe {
-            UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                (&raw const job_handle).cast(),
-                size_of::<HANDLE>(),
-                null_mut(),
-                null(),
-            )
-        })?;
+        let mut storage = Vec::new();
+        let attributes = attribute_list(&mut storage, &inherited_handles, raw(&job))?;
+        let list = attributes.0;
 
         // SAFETY: plain data, zero is every field unset.
         let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
@@ -663,8 +590,7 @@ impl Os {
         })
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
-    pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
+    pub(super) fn liveness(id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
             return Liveness::Unavailable;
         }
@@ -699,8 +625,7 @@ impl Os {
         }
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
-    pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
+    pub(super) fn terminate(id: &Identity) -> io::Result<()> {
         let pid = u32::try_from(id.pid)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "not a process id"))?;
         // SAFETY: opening a process by number has no preconditions.
@@ -755,6 +680,99 @@ impl Os {
             std::mem::forget(leaked);
         }
     }
+}
+
+fn command_line(spec: &SpawnSpec) -> io::Result<Vec<u16>> {
+    let mut line = String::new();
+    let argv: Vec<&str> = if spec.argv.is_empty() {
+        vec![spec.exe.as_str()]
+    } else {
+        spec.argv.iter().map(String::as_str).collect()
+    };
+    for (index, argument) in argv.iter().enumerate() {
+        if index > 0 {
+            line.push(' ');
+        }
+        quoted(argument, &mut line);
+    }
+    wide(OsStr::new(&line))
+}
+
+/// A job that ends every process in it when its last handle closes, and reports their exits to the port.
+fn kill_on_close_job(port: HANDLE) -> io::Result<OwnedHandle> {
+    // SAFETY: a nameless job object with default security.
+    let job = owned(unsafe { CreateJobObjectW(null(), null()) })?;
+    // SAFETY: plain data, zero is every flag clear.
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // SAFETY: `limits` is the structure the information class names.
+    check(unsafe {
+        SetInformationJobObject(
+            raw(&job),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    })?;
+    let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+        CompletionKey: JOB_KEY as *mut c_void,
+        CompletionPort: port,
+    };
+    // SAFETY: `association` is the structure the information class names.
+    check(unsafe {
+        SetInformationJobObject(
+            raw(&job),
+            JobObjectAssociateCompletionPortInformation,
+            (&raw const association).cast(),
+            size_of::<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>() as u32,
+        )
+    })?;
+    Ok(job)
+}
+
+/// The attribute list that limits a child's inherited handles to `inherited` and starts it inside `job`.
+/// `storage` holds the list, so it outlives the returned guard.
+fn attribute_list(
+    storage: &mut Vec<u64>,
+    inherited: &[HANDLE],
+    job: HANDLE,
+) -> io::Result<AttributeList> {
+    let mut size = 0usize;
+    // SAFETY: a null list asks for the size the two attributes need.
+    unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &raw mut size) };
+    if size == 0 || last_code() != ERROR_INSUFFICIENT_BUFFER {
+        return Err(last_error());
+    }
+    *storage = vec![0u64; size.div_ceil(size_of::<u64>())];
+    let list = storage.as_mut_ptr().cast();
+    // SAFETY: `list` has the size the system asked for, aligned to eight bytes.
+    check(unsafe { InitializeProcThreadAttributeList(list, 2, 0, &raw mut size) })?;
+    let attributes = AttributeList(list);
+    // SAFETY: the handle array outlives the process creation.
+    check(unsafe {
+        UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+            inherited.as_ptr().cast(),
+            std::mem::size_of_val(inherited),
+            null_mut(),
+            null(),
+        )
+    })?;
+    // SAFETY: the job handle is copied into the list by the call.
+    check(unsafe {
+        UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+            (&raw const job).cast(),
+            size_of::<HANDLE>(),
+            null_mut(),
+            null(),
+        )
+    })?;
+    Ok(attributes)
 }
 
 struct AttributeList(*mut c_void);
