@@ -215,7 +215,7 @@ fn the_native_tier_declines_the_bodies_that_touch_a_secret() {
 
 #[test]
 fn a_secret_is_copy_and_transfer() {
-    assert_eq!(printed_everywhere(MOVES, 7), ["7 7 <redacted>", "7", "7"]);
+    backends::assert_everywhere(MOVES, "7 7 <redacted>\n7\n7", None);
 }
 
 fn errors(source: &str) -> Vec<wizc::diagnostics::Diagnostic> {

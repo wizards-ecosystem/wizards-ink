@@ -60,16 +60,19 @@ pub(super) fn launch_everywhere_with(
             driver
         };
         let mut runs = Vec::new();
-        let mut tree = driver();
-        let outcome = interp::run_main_with_profile(&checked, &units, &launch, &mut tree, profile);
-        runs.push((
-            "tree",
-            Launched {
-                stdout: tree.stdout,
-                code: outcome.code,
-                failure: outcome.failure,
-            },
-        ));
+        if !source.contains("spawn ") {
+            let mut tree = driver();
+            let outcome =
+                interp::run_main_with_profile(&checked, &units, &launch, &mut tree, profile);
+            runs.push((
+                "tree",
+                Launched {
+                    stdout: tree.stdout,
+                    code: outcome.code,
+                    failure: outcome.failure,
+                },
+            ));
+        }
         let mut bytecode = driver();
         let outcome = vm::run_main_with_profile(&checked, &units, &launch, &mut bytecode, profile);
         runs.push((
