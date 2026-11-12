@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use wizc::api::{RetainedCounts, RetainedSemanticOwners, Session};
+use wizc::api::{ArenaCounts, RetainedCounts, RetainedSemanticOwners, Session};
 use wizc::compiler_control::{
     CancellationHandle, CompilerLimits, CompilerProfile, CompilerRequest,
 };
@@ -31,6 +31,50 @@ const OUTSIDE_BUFFERS: [&str; 8] = [
     include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-08.wzi"),
     include_str!("fixtures/embedded/programs/retention/retained_editor_state_plateaus-09.wzi"),
 ];
+
+/// A warmed session at every arena bound, so one more of anything trips it.
+const WARMED: RetainedCounts = RetainedCounts {
+    module_inputs: 10,
+    trait_tables: 5,
+    semantic: RetainedSemanticOwners {
+        archives: 2,
+        inference_bodies: 10,
+        inference_retirement_bills: 10,
+        frozen_bodies: 10,
+        linearity_results: 10,
+        linearity_retirement_bills: 10,
+        effect_results: 10,
+        effect_retirement_bills: 10,
+        assembly_inputs: 2,
+        coordinate_data: 2,
+        identity_bindings: 2,
+        projections: 10,
+        assembly_world_anchors: 2,
+        namespace_anchors: 10,
+        projection_world_anchors: 10,
+        projection_coordinate_anchors: 10,
+        initial_catalogs: 2,
+        catalog_facts: 2,
+        initial_catalog_versions: 10,
+        catalog_world_anchors: 2,
+        catalog_coordinate_anchors: 2,
+    },
+    arenas: ArenaCounts {
+        texts: 3 * 10 + 11,
+        sources: 11,
+        modules: 11,
+        programs: 2,
+        roles: 0,
+        roots: 2,
+        cache_cells: 4 * 11 + 2,
+        buckets: 41 + 2,
+        free_slots: 3,
+        // Every live text, source, module, program and root, and the three free slots.
+        logical_capacity: 41 + 11 + 11 + 2 + 2 + 3,
+    },
+};
+
+type Grow = fn(&mut RetainedCounts);
 
 /// Live allocated bytes; resident set size carries the operating system's noise.
 struct Counting;
@@ -914,6 +958,24 @@ fn counts() -> [usize; 7] {
     }
 }
 
+fn synthetic(
+    bytes: impl Fn(usize) -> usize,
+    retained: impl Fn(usize) -> RetainedCounts,
+) -> Measurement {
+    Measurement {
+        name: "synthetic",
+        elapsed_ms: 0,
+        outcomes: None,
+        samples: (1..=16)
+            .map(|step| Sample {
+                operations: step * 1_000,
+                live_bytes: bytes(step),
+                retained: retained(step),
+            })
+            .collect(),
+    }
+}
+
 #[test]
 fn retained_editor_state_plateaus() {
     let [
@@ -1027,6 +1089,414 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
 }
 
 #[test]
+fn the_plateau_rule_rejects_linear_growth() {
+    assert!(
+        synthetic(|step| step * 8 * 1_048_576, |_| WARMED)
+            .plateaus()
+            .is_err()
+    );
+    assert!(synthetic(|_| 64 * 1_048_576, |_| WARMED).plateaus().is_ok());
+}
+
+/// A floor that rises by exactly the allowance passes, one byte more fails, and 16 KiB on a 1 MiB floor is inside it.
+/// The allowance is what the method documents, not a leak the gate has excluded.
+#[test]
+fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
+    let floor = 1_048_576;
+    let allowance = Measurement::allowance(floor);
+    let grown = |delta: usize| {
+        synthetic(
+            move |step| if step <= 8 { floor } else { floor + delta },
+            |_| WARMED,
+        )
+    };
+    assert!(grown(allowance).plateaus().is_ok());
+    assert!(grown(16_384).plateaus().is_ok());
+    let error = grown(allowance + 1)
+        .plateaus()
+        .expect_err("one byte past the allowance");
+    assert!(error.contains(&format!("{allowance} allowed")), "{error}");
+    assert!(
+        error.contains("bytes per operation of the second half"),
+        "{error}"
+    );
+}
+
+#[test]
+fn every_retained_owner_dimension_is_gated() {
+    let grown: [(&str, Grow); 33] = [
+        ("semantic archives", |counts| counts.semantic.archives += 1),
+        ("inference bodies", |counts| {
+            counts.semantic.inference_bodies += 1;
+        }),
+        ("inference retirement bills", |counts| {
+            counts.semantic.inference_retirement_bills += 1;
+        }),
+        ("frozen bodies", |counts| counts.semantic.frozen_bodies += 1),
+        ("linearity results", |counts| {
+            counts.semantic.linearity_results += 1;
+        }),
+        ("effect results", |counts| {
+            counts.semantic.effect_results += 1;
+        }),
+        ("linearity retirement bills", |counts| {
+            counts.semantic.linearity_retirement_bills += 1;
+        }),
+        ("effect retirement bills", |counts| {
+            counts.semantic.effect_retirement_bills += 1;
+        }),
+        ("assembly inputs", |counts| {
+            counts.semantic.assembly_inputs += 1;
+        }),
+        ("coordinate data", |counts| {
+            counts.semantic.coordinate_data += 1;
+        }),
+        ("identity bindings", |counts| {
+            counts.semantic.identity_bindings += 1;
+        }),
+        ("projections", |counts| counts.semantic.projections += 1),
+        ("assembly world anchors", |counts| {
+            counts.semantic.assembly_world_anchors += 1;
+        }),
+        ("namespace anchors", |counts| {
+            counts.semantic.namespace_anchors += 1;
+        }),
+        ("projection world anchors", |counts| {
+            counts.semantic.projection_world_anchors += 1;
+        }),
+        ("projection coordinate anchors", |counts| {
+            counts.semantic.projection_coordinate_anchors += 1;
+        }),
+        ("initial catalogs", |counts| {
+            counts.semantic.initial_catalogs += 1;
+        }),
+        ("catalog facts", |counts| counts.semantic.catalog_facts += 1),
+        ("initial catalog versions", |counts| {
+            counts.semantic.initial_catalog_versions += 1;
+        }),
+        ("catalog world anchors", |counts| {
+            counts.semantic.catalog_world_anchors += 1;
+        }),
+        ("catalog coordinate anchors", |counts| {
+            counts.semantic.catalog_coordinate_anchors += 1;
+        }),
+        ("module inputs", |counts| counts.module_inputs += 1),
+        ("trait tables", |counts| counts.trait_tables += 1),
+        ("arena texts", |counts| counts.arenas.texts += 1),
+        ("arena sources", |counts| counts.arenas.sources += 1),
+        ("arena modules", |counts| counts.arenas.modules += 1),
+        ("arena programs", |counts| counts.arenas.programs += 1),
+        ("arena roles", |counts| counts.arenas.roles = 1),
+        ("arena roots", |counts| counts.arenas.roots += 1),
+        ("arena cache cells", |counts| counts.arenas.cache_cells += 1),
+        ("arena buckets", |counts| counts.arenas.buckets += 1),
+        ("arena free slots", |counts| counts.arenas.free_slots += 1),
+        ("arena logical capacity", |counts| {
+            counts.arenas.logical_capacity += 1;
+        }),
+    ];
+    for (owner, grow) in grown {
+        let measurement = synthetic(
+            |_| 64 * 1_048_576,
+            |step| {
+                let mut counts = WARMED;
+                if step == 16 {
+                    grow(&mut counts);
+                }
+                counts
+            },
+        );
+        let error = measurement.plateaus().expect_err(owner);
+        assert!(error.contains(owner), "{error}");
+    }
+}
+
+/// One version over the first half and two over the second, which the bounds allow and the floors do not.
+#[test]
+fn an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule() {
+    let lean = RetainedCounts {
+        arenas: ArenaCounts {
+            programs: 1,
+            roots: 1,
+            cache_cells: WARMED.arenas.cache_cells - 1,
+            buckets: WARMED.arenas.buckets - 1,
+            ..WARMED.arenas
+        },
+        ..WARMED
+    };
+    let grown = synthetic(
+        |_| 64 * 1_048_576,
+        |step| if step <= 8 { lean } else { WARMED },
+    );
+    let error = grown
+        .plateaus()
+        .expect_err("a second version taken mid-run");
+    assert!(error.contains("grew with operation count"), "{error}");
+    assert!(error.contains("arena programs"), "{error}");
+    let flat = synthetic(|_| 64 * 1_048_576, |_| lean);
+    assert!(flat.plateaus().is_ok());
+}
+
+#[test]
+fn a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound() {
+    let saturated = RetainedCounts {
+        arenas: ArenaCounts {
+            programs: 3,
+            ..WARMED.arenas
+        },
+        ..WARMED
+    };
+    let measurement = synthetic(|_| 64 * 1_048_576, |_| saturated);
+    assert!(measurement.owner_floors_hold().is_ok());
+    let error = measurement
+        .plateaus()
+        .expect_err("three programs is one more than two versions hold");
+    assert!(error.contains("left their warmed bound"), "{error}");
+    assert!(error.contains("arena programs"), "{error}");
+}
+
+/// The wide project's arenas hold the two versions of the program, bounded by the project.
+#[test]
+fn a_large_but_bounded_retained_state_passes() {
+    let wide = RetainedCounts {
+        module_inputs: 102,
+        trait_tables: 5,
+        semantic: WARMED.semantic,
+        arenas: ArenaCounts {
+            texts: 3 * 102 + 103,
+            sources: 103,
+            modules: 103,
+            programs: 2,
+            roles: 0,
+            roots: 2,
+            cache_cells: 4 * 103 + 2,
+            buckets: 3 * 102 + 103 + 2,
+            free_slots: 24,
+            logical_capacity: 1024,
+        },
+    };
+    assert!(synthetic(|_| 512 * 1_048_576, |_| wide).plateaus().is_ok());
+}
+
+#[test]
+fn semantic_owner_json_reports_every_gated_dimension() {
+    let owners = RetainedSemanticOwners {
+        archives: 1,
+        inference_bodies: 2,
+        inference_retirement_bills: 2,
+        frozen_bodies: 2,
+        linearity_results: 3,
+        linearity_retirement_bills: 3,
+        effect_results: 4,
+        effect_retirement_bills: 4,
+        assembly_inputs: 8,
+        coordinate_data: 9,
+        identity_bindings: 10,
+        projections: 11,
+        assembly_world_anchors: 12,
+        namespace_anchors: 13,
+        projection_world_anchors: 14,
+        projection_coordinate_anchors: 15,
+        initial_catalogs: 16,
+        catalog_facts: 17,
+        initial_catalog_versions: 18,
+        catalog_world_anchors: 19,
+        catalog_coordinate_anchors: 20,
+    };
+    let value: serde_json::Value = serde_json::from_str(
+        &synthetic(
+            |_| 1024,
+            |_| RetainedCounts {
+                semantic: owners,
+                ..WARMED
+            },
+        )
+        .json(),
+    )
+    .unwrap();
+    let names: [(&str, u64); 21] = [
+        ("semanticArchives", owners.archives),
+        ("inferenceBodies", owners.inference_bodies),
+        (
+            "inferenceRetirementBills",
+            owners.inference_retirement_bills,
+        ),
+        ("frozenBodies", owners.frozen_bodies),
+        ("linearityResults", owners.linearity_results),
+        (
+            "linearityRetirementBills",
+            owners.linearity_retirement_bills,
+        ),
+        ("effectResults", owners.effect_results),
+        ("effectRetirementBills", owners.effect_retirement_bills),
+        ("assemblyInputs", owners.assembly_inputs),
+        ("coordinateData", owners.coordinate_data),
+        ("identityBindings", owners.identity_bindings),
+        ("projections", owners.projections),
+        ("assemblyWorldAnchors", owners.assembly_world_anchors),
+        ("namespaceAnchors", owners.namespace_anchors),
+        ("projectionWorldAnchors", owners.projection_world_anchors),
+        (
+            "projectionCoordinateAnchors",
+            owners.projection_coordinate_anchors,
+        ),
+        ("initialCatalogs", owners.initial_catalogs),
+        ("catalogFacts", owners.catalog_facts),
+        ("initialCatalogVersions", owners.initial_catalog_versions),
+        ("catalogWorldAnchors", owners.catalog_world_anchors),
+        (
+            "catalogCoordinateAnchors",
+            owners.catalog_coordinate_anchors,
+        ),
+    ];
+    for sample in value["samples"].as_array().unwrap() {
+        assert_eq!(sample.as_object().unwrap().len(), 35);
+        for (name, count) in names {
+            assert_eq!(sample[name].as_u64(), Some(count), "{name}");
+        }
+        assert_eq!(
+            sample["inferenceRetirementBills"],
+            sample["inferenceBodies"]
+        );
+        assert_eq!(sample["inferenceRetirementBills"], sample["frozenBodies"]);
+        assert_eq!(sample["effectRetirementBills"], sample["effectResults"]);
+        assert_eq!(
+            sample["linearityRetirementBills"],
+            sample["linearityResults"]
+        );
+    }
+}
+
+#[test]
+fn semantic_root_bounds_reject_leaks_that_stopped_before_sampling() {
+    for owner in [
+        "semantic archives",
+        "assembly inputs",
+        "coordinate data",
+        "identity bindings",
+        "assembly world anchors",
+        "frozen bodies",
+        "inference retirement bills",
+        "namespace anchors",
+        "initial catalogs",
+        "catalog facts",
+        "catalog world anchors",
+        "catalog coordinate anchors",
+    ] {
+        let mut counts = WARMED;
+        match owner {
+            "semantic archives" => counts.semantic.archives = 3,
+            "assembly inputs" => counts.semantic.assembly_inputs = 3,
+            "coordinate data" => counts.semantic.coordinate_data = 3,
+            "identity bindings" => counts.semantic.identity_bindings = 3,
+            "assembly world anchors" => counts.semantic.assembly_world_anchors = 3,
+            "frozen bodies" => counts.semantic.frozen_bodies = 11,
+            "inference retirement bills" => counts.semantic.inference_retirement_bills = 11,
+            "namespace anchors" => counts.semantic.namespace_anchors = 11,
+            "initial catalogs" => counts.semantic.initial_catalogs = 3,
+            "catalog facts" => counts.semantic.catalog_facts = 3,
+            "catalog world anchors" => counts.semantic.catalog_world_anchors = 3,
+            "catalog coordinate anchors" => counts.semantic.catalog_coordinate_anchors = 3,
+
+            _ => unreachable!(),
+        }
+        let error = synthetic(|_| 1024, |_| counts).plateaus().expect_err(owner);
+        assert!(error.contains(owner), "{error}");
+    }
+}
+
+#[test]
+fn semantic_owner_json_reads_each_distinct_field() {
+    let owners = RetainedSemanticOwners {
+        archives: 1,
+        inference_bodies: 2,
+        inference_retirement_bills: 3,
+        frozen_bodies: 4,
+        linearity_results: 5,
+        linearity_retirement_bills: 6,
+        effect_results: 7,
+        effect_retirement_bills: 8,
+        assembly_inputs: 9,
+        coordinate_data: 10,
+        identity_bindings: 11,
+        projections: 12,
+        assembly_world_anchors: 13,
+        namespace_anchors: 14,
+        projection_world_anchors: 15,
+        projection_coordinate_anchors: 16,
+        initial_catalogs: 17,
+        catalog_facts: 18,
+        initial_catalog_versions: 19,
+        catalog_world_anchors: 20,
+        catalog_coordinate_anchors: 21,
+    };
+    let value: serde_json::Value = serde_json::from_str(
+        &synthetic(
+            |_| 1024,
+            |_| RetainedCounts {
+                semantic: owners,
+                ..WARMED
+            },
+        )
+        .json(),
+    )
+    .unwrap();
+    let names = [
+        "semanticArchives",
+        "inferenceBodies",
+        "inferenceRetirementBills",
+        "frozenBodies",
+        "linearityResults",
+        "linearityRetirementBills",
+        "effectResults",
+        "effectRetirementBills",
+        "assemblyInputs",
+        "coordinateData",
+        "identityBindings",
+        "projections",
+        "assemblyWorldAnchors",
+        "namespaceAnchors",
+        "projectionWorldAnchors",
+        "projectionCoordinateAnchors",
+        "initialCatalogs",
+        "catalogFacts",
+        "initialCatalogVersions",
+        "catalogWorldAnchors",
+        "catalogCoordinateAnchors",
+    ];
+    for sample in value["samples"].as_array().unwrap() {
+        assert_eq!(sample.as_object().unwrap().len(), 35);
+        for (index, name) in names.iter().enumerate() {
+            assert_eq!(sample[name].as_u64(), Some(index as u64 + 1), "{name}");
+        }
+    }
+}
+
+#[test]
+fn retirement_bill_bounds_reject_missing_occurrences() {
+    for owner in [
+        "inference bodies",
+        "inference retirement bills",
+        "frozen bodies",
+    ] {
+        let mut counts = WARMED;
+        match owner {
+            "inference bodies" => counts.semantic.inference_bodies -= 1,
+            "inference retirement bills" => counts.semantic.inference_retirement_bills -= 1,
+            "frozen bodies" => counts.semantic.frozen_bodies -= 1,
+            _ => unreachable!(),
+        }
+        let error = synthetic(|_| 1024, |_| counts).plateaus().unwrap_err();
+        let attribution = if owner == "inference bodies" {
+            "frozen bodies"
+        } else {
+            owner
+        };
+        assert!(error.contains(attribution), "{error}");
+    }
+}
+
+#[test]
 fn retention_projects_exercise_stored_semantic_phase_owners() {
     let project = Project::write("semantic-owners", 2, 2);
     let session = project.session();
@@ -1048,4 +1518,37 @@ fn retention_projects_exercise_stored_semantic_phase_owners() {
     assert_eq!(owners.linearity_retirement_bills, owners.linearity_results);
     assert!(owners.effect_results > 0, "{owners:?}");
     assert_eq!(owners.effect_retirement_bills, owners.effect_results);
+}
+
+#[test]
+fn phase_retirement_bill_bounds_reject_both_mismatch_directions() {
+    let dimensions: [(&str, Grow); 4] = [
+        ("linearity results", |counts| {
+            counts.semantic.linearity_results -= 1;
+        }),
+        ("linearity retirement bills", |counts| {
+            counts.semantic.linearity_retirement_bills -= 1;
+        }),
+        ("effect results", |counts| {
+            counts.semantic.effect_results -= 1;
+        }),
+        ("effect retirement bills", |counts| {
+            counts.semantic.effect_retirement_bills -= 1;
+        }),
+    ];
+    for (owner, change) in dimensions {
+        let error = synthetic(
+            |_| 1024,
+            |step| {
+                let mut counts = WARMED;
+                if step == 16 {
+                    change(&mut counts);
+                }
+                counts
+            },
+        )
+        .plateaus()
+        .unwrap_err();
+        assert!(error.contains(owner), "{error}");
+    }
 }
