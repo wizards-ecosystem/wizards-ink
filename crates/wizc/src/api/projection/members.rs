@@ -8,7 +8,7 @@ use crate::api::{Symbol, SymbolKind, module_id};
 use crate::ast::{self, ExprId};
 use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty};
-use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::check::world::{Builtin, ReceiverUse, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -574,7 +574,20 @@ impl Projection<'_, '_> {
         }
         for (name, definition) in &world.prelude_values {
             meter.work(1)?;
-            if matches!(definition, ValueDef::Builtins(functions) if !functions.is_empty()) {
+            let ValueDef::Builtins(functions) = definition else {
+                continue;
+            };
+            let reachable = functions.iter().any(|id| {
+                !matches!(
+                    world.builtin(*id).kind,
+                    Builtin::ComponentInstantiate
+                        | Builtin::ComponentCall
+                        | Builtin::ComponentClose
+                        | Builtin::NativeCall
+                        | Builtin::NativeTwin
+                )
+            });
+            if reachable {
                 insert_text(meter, &mut names, &mut names_capacity, name)?;
             }
         }
