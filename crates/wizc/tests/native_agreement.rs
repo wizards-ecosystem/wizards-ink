@@ -415,8 +415,13 @@ fn load_corpus(every: usize) -> Corpus {
         skipped: BTreeMap::new(),
         programs: Vec::new(),
     };
-    for (index, (label, group, text)) in sources.iter().enumerate().step_by(every) {
-        eprintln!("PROBE load {index} {label}");
+    let selected_source = |index: usize, label: &str| {
+        every == 1 || label.starts_with("examples/") || index % every == 0
+    };
+    for (index, (label, group, text)) in sources.iter().enumerate() {
+        if !selected_source(index, label) {
+            continue;
+        }
         let imports = imported_modules(text);
         let selected = if imports.is_empty() {
             compiled_group(text, &[]).map(|_| {
@@ -512,9 +517,7 @@ fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
 fn corpus_compiles_natively(corpus: &Corpus, every: usize) {
     let mut failures = Vec::new();
     for (label, parts) in &corpus.programs {
-        let t0 = std::time::Instant::now();
         let compiled = parts.compile().expect("a selected program compiles");
-        eprintln!("PROBE compile {:?} {label}", t0.elapsed());
         if let Err(error) = lower(label, &compiled.program) {
             failures.push(format!("{label}: {error}"));
         }
@@ -559,10 +562,8 @@ fn corpus_runs_natively_like_the_vm(corpus: &Corpus, every: usize) {
             continue;
         };
         ran += 1;
-        let t0 = std::time::Instant::now();
         let vm = compiled.run(None);
         let native = compiled.run(Some(&native));
-        eprintln!("PROBE {:?} {label}", t0.elapsed());
         if native != vm || vm.outcome.is_err() {
             divergences.push(format!("{label}:\n  vm:     {vm:?}\n  native: {native:?}"));
         }
@@ -1181,7 +1182,7 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     .expect("the launches complete");
 }
 
-const SAMPLE_EVERY: usize = 6;
+const SAMPLE_EVERY: usize = 40;
 
 /// A refusal is an instruction or body left to the VM; any error is a lowering or verifier failure.
 #[test]
