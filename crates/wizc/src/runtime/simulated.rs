@@ -3,7 +3,8 @@ use std::io;
 
 use super::SimulationDriver;
 use super::files::{
-    FsFailure, FsOutcome, FsReply, FsRequest, Handle, Metadata, OpenMode, bound_remainder, parts,
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode,
+    bound_remainder, parts,
 };
 
 const READ_CHUNK: u64 = 1 << 20;
@@ -92,7 +93,7 @@ impl SimulationDriver {
                 let target = match parent {
                     Some(parent) => {
                         let root = self.dir_path(*parent)?;
-                        self.resolve(&root, path)?
+                        self.resolve(&root, path.to_str()?)?
                     }
                     None => self.ambient(path, bounds)?,
                 };
@@ -347,9 +348,9 @@ impl SimulationDriver {
         }
     }
 
-    fn beneath(&self, dir: Handle, path: &str) -> Result<String, FsFailure> {
+    fn beneath(&self, dir: Handle, path: &HostPath) -> Result<String, FsFailure> {
         let root = self.dir_path(dir)?;
-        self.resolve(&root, path)
+        self.resolve(&root, path.to_str()?)
     }
 
     fn node(&mut self, path: &str) -> u64 {
@@ -365,7 +366,8 @@ impl SimulationDriver {
         }
     }
 
-    fn ambient(&self, path: &str, bounds: &[String]) -> Result<String, FsFailure> {
+    fn ambient(&self, path: &HostPath, bounds: &[String]) -> Result<String, FsFailure> {
+        let path = path.to_str()?;
         let opened = if bounds.is_empty() {
             let wanted = parts("/", path).ok_or_else(|| FsFailure::Escape(path.to_string()))?;
             self.resolve("/", &wanted.join("/"))?

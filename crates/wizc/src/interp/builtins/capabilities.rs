@@ -340,6 +340,10 @@ impl dyn Host + '_ {
                 self.driver().through("time.Clock");
                 plain(Value::Int(self.driver().now_ms()))
             }
+            C::TimeMonotonic => {
+                self.driver().through("time.Clock");
+                plain(Value::Int(self.driver().monotonic_ms()))
+            }
             C::TimeSleep => {
                 self.driver().through("time.Clock");
                 let millis = args.int(1);
@@ -631,7 +635,7 @@ impl dyn Host + '_ {
         let from = if parent.is_some() { "fs.Dir" } else { "Caps" };
         let request = FsRequest::OpenDir {
             parent,
-            path: path.clone(),
+            path: path.clone().into(),
             bounds,
         };
         match self.driver().fs(request) {
@@ -714,39 +718,39 @@ impl dyn Host + '_ {
         let request = match op {
             C::ReadText | C::ReadBytes => FsRequest::ReadFile {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
             },
             C::WriteText => FsRequest::WriteFile {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
                 bytes: args.text(2).as_bytes().to_vec(),
             },
             C::WriteBytes => FsRequest::WriteFile {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
                 bytes: args.bytes(2).as_slice().to_vec(),
             },
             C::ListDir => FsRequest::ListDir {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
             },
             C::Exists | C::Stat => FsRequest::Stat {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
             },
             C::MkdirAll => FsRequest::Mkdir {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
             },
             C::RemoveFile | C::RemoveDirAll => FsRequest::Remove {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
                 all: matches!(op, C::RemoveDirAll),
             },
             C::RenameReplace => FsRequest::Rename {
                 dir,
-                from: path.clone(),
-                to: args.text(2).to_string(),
+                from: path.clone().into(),
+                to: args.text(2).to_string().into(),
             },
             C::OpenRead => open(dir, &path, OpenMode::Read),
             C::OpenWrite => open(dir, &path, OpenMode::Truncate),
@@ -754,7 +758,7 @@ impl dyn Host + '_ {
             C::CreateNew => open(dir, &path, OpenMode::CreateNew),
             C::CreatePrivate => FsRequest::CreatePrivate {
                 dir,
-                path: path.clone(),
+                path: path.clone().into(),
             },
             _ => unreachable!("a directory operation"),
         };
@@ -907,7 +911,7 @@ fn visible(vars: &Value, name: &str) -> bool {
 fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {
     FsRequest::Open {
         dir,
-        path: path.to_string(),
+        path: path.into(),
         mode,
     }
 }

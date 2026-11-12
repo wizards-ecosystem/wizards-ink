@@ -1,0 +1,8 @@
+import std.fs
+
+fn main(caps: Caps) uses fs, io {
+    let dir = fs.read_write(caps, "ROOT").unwrap()
+    fs.write_text(dir, "a.txt", "lower").unwrap()
+    fs.write_text(dir, "A.txt", "upper").unwrap()
+    print("host: {fs.list_dir(dir, ".").unwrap().len()}")
+}

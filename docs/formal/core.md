@@ -640,8 +640,8 @@ fs-read(file, max) | fs-write(file, octets) | fs-sync(file) | fs-lock(file)
 fs-stat(dir, path) | fs-mkdir(dir, path) | fs-remove(dir, path, all)
 fs-rename(dir, from, to) | fs-close(handle)
 env-vars | revoke(revoker) | native(call, digest)
-now | entropy | secret-bytes(count) | exit(code)
-submit(op) | complete(block) | abandon(op)
+now | monotonic | entropy | secret-bytes(count) | exit(code)
+submit(op) | complete(block) | abandon(op) | signal
 process-spawn(spec) | process-close(handle) | process-identity(child)
 process-liveness(id) | process-terminate(id)
 op ::= sleep(milliseconds) | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
@@ -657,6 +657,14 @@ with `ready` empty and none outstanding, the stuck-machine rules of section 6 ap
 retires or is cancelled while parked issues `abandon(op)`, and a completion for an abandoned
 operation is dropped. Simulation scripts completions per operation id from its world, records
 `submit` and each completion as trace events, and a scripted fault may shorten, fail or delay one.
+
+A path in a request is a sequence of octets. `now` answers the wall clock, which a host may adjust;
+`monotonic` answers the milliseconds since the run began, which never decrease, and a completed
+`sleep(n)` advances by at least `n`; they are two requests so a replay records which clock was
+read. `signal` answers the host signal sent since the last call, `interrupt` or `terminate`, or
+none. The scheduler asks once per turn and when a blocked `complete(true)` returns with nothing
+completed; simulation scripts signals by virtual time, and a blocked `complete(true)` advances
+virtual time to the first one due.
 
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
@@ -696,7 +704,14 @@ does not serve is refused by name, never answered with a default.
 - `list_dir` returns immediate basenames only, excludes `.`/`..`, and sorts by String
   order;
 - sleep rejects negative values, parks on `submit(sleep(n))`, and advances simulated time to the
-  completion's due time;
+  completion's due time; `monotonic` advances with it;
+- a host error maps by its kind: `NotFound` and `PermissionDenied` to the variants of that name,
+  `Unsupported` to `Unsupported(path)` or `Unsupported(what)`, which carries no host message, and
+  any other to `Other`; a path that is not UTF-8 is `Unsupported` where the host cannot name it, and
+  a listed name that is not valid Unicode makes the whole listing `Unsupported`;
+- `interrupt` makes the root unwind with its cleanup and terminate with code 130 as `exit(130)`
+  does; `terminate` cancels the root, which unwinds with its cleanup and fails as a cancellation;
+  a second `interrupt` before the first is taken ends the host process with code 130;
 - `pipe-read(pipe, max)` completes with at most `max` octets and the empty sequence at end of
   file; `pipe-write(pipe, octets)` completes with the count accepted, which may be fewer than
   given; `child-wait(child)` completes with `Exited(code)` or `Signaled(signal)`; a failed

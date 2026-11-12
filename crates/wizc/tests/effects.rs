@@ -1571,12 +1571,18 @@ const CAP_BUILDS_NOTHING: &[&str] = &[
     "ProcTakeStdout",
     "ProcTakeStderr",
     "TimeNow",
+    "TimeMonotonic",
     "TimeSleep",
     "RandomInt",
     "RandomFloat",
     "IoPrint",
     "IoEprint",
     "Revoke",
+    "PipeRelease",
+    "ChildRelease",
+    "ProcTakeStdin",
+    "ProcTakeStdout",
+    "ProcTakeStderr",
 ];
 
 #[test]

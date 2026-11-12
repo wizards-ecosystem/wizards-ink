@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::files::Handle;
 
+pub mod signals;
 #[cfg(all(unix, not(target_family = "wasm")))]
 mod unix;
 #[cfg(target_family = "wasm")]
@@ -26,6 +27,23 @@ pub const TERMINATE_GRACE: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize)]
 #[serde(transparent)]
 pub struct OpId(pub u64);
+
+/// What a user or supervisor sent the process: `Interrupt` is `SIGINT` or `CTRL_C`, `Terminate` is `SIGTERM` or `CTRL_BREAK`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostSignal {
+    Interrupt,
+    Terminate,
+}
+
+impl HostSignal {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Interrupt => "interrupt",
+            Self::Terminate => "terminate",
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -222,6 +240,9 @@ impl HostIo {
                 op,
                 result: Ok(Reply::Done),
             }));
+            if block && done.is_empty() && signals::pending() {
+                return done;
+            }
             let wait = if !done.is_empty() || !block {
                 Some(Duration::ZERO)
             } else if let Some((at, _)) = self.timers.first() {

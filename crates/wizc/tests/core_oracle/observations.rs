@@ -127,26 +127,40 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)
     }
-    fn fs_read_text(&mut self, path: &str) -> std::io::Result<String> {
+    fn fs_read_text(&mut self, path: &wizc::runtime::files::HostPath) -> std::io::Result<String> {
         self.inner.fs_read_text(path)
     }
-    fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
+    fn fs_write_text(
+        &mut self,
+        path: &wizc::runtime::files::HostPath,
+        text: &str,
+    ) -> std::io::Result<()> {
         self.inner.fs_write_text(path, text)
     }
-    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+    fn fs_read_bytes(&mut self, path: &wizc::runtime::files::HostPath) -> std::io::Result<Vec<u8>> {
         self.inner.fs_read_bytes(path)
     }
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fn fs_write_bytes(
+        &mut self,
+        path: &wizc::runtime::files::HostPath,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
         self.inner.fs_write_bytes(path, bytes)
     }
-    fn fs_exists(&mut self, path: &str) -> bool {
+    fn fs_exists(&mut self, path: &wizc::runtime::files::HostPath) -> bool {
         self.inner.fs_exists(path)
     }
-    fn fs_list_dir(&mut self, path: &str) -> std::io::Result<Vec<String>> {
+    fn fs_list_dir(
+        &mut self,
+        path: &wizc::runtime::files::HostPath,
+    ) -> std::io::Result<Vec<String>> {
         self.inner.fs_list_dir(path)
     }
     fn now_ms(&mut self) -> i64 {
         self.inner.now_ms()
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        self.inner.monotonic_ms()
     }
     fn submit(&mut self, op: wizc::runtime::host::HostOp) -> wizc::runtime::host::OpId {
         self.inner.submit(op)

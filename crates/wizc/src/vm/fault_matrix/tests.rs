@@ -43,16 +43,16 @@ fn simulation_consumes_every_field_and_replays_host_results() {
     )
     .unwrap();
     let mut driver = world.driver(29, ExecutionProfile::default());
-    assert_eq!(driver.fs_read_text("/a").unwrap(), "first");
-    assert_eq!(driver.fs_list_dir("/").unwrap(), ["a"]);
+    assert_eq!(driver.fs_read_text(&"/a".into()).unwrap(), "first");
+    assert_eq!(driver.fs_list_dir(&"/".into()).unwrap(), ["a"]);
     assert_eq!(driver.read_line().unwrap().as_deref(), Some("line"));
     assert_eq!(driver.env_var("MODE").as_deref(), Some("test"));
     assert_eq!(driver.args(), ["argument"]);
     assert_eq!(driver.now_ms(), 17);
     let recording = driver.recording();
     let mut replay = world.replay(recording);
-    replay.fs_read_text("/a").unwrap();
-    replay.fs_list_dir("/").unwrap();
+    replay.fs_read_text(&"/a".into()).unwrap();
+    replay.fs_list_dir(&"/".into()).unwrap();
     replay.read_line().unwrap();
     replay.env_var("MODE");
     replay.args();
@@ -66,13 +66,15 @@ fn simulation_consumes_every_field_and_replays_host_results() {
 fn matrix_reports_text_files_and_refuses_a_binary_one() {
     let world = SimulationWorld::from_json(r#"{"files":{"/a":"first"}}"#).unwrap();
     let mut driver = world.driver(29, ExecutionProfile::default());
-    assert_eq!(driver.fs_read_bytes("/a").unwrap(), b"first");
-    driver.fs_write_bytes("/b", &[0xff]).unwrap();
+    assert_eq!(driver.fs_read_bytes(&"/a".into()).unwrap(), b"first");
+    driver.fs_write_bytes(&"/b".into(), &[0xff]).unwrap();
     assert_eq!(
         bounds::file_texts(&driver.files),
         Err(AggregateReason::BinaryFile)
     );
-    driver.fs_write_bytes("/b", "caf\u{e9}".as_bytes()).unwrap();
+    driver
+        .fs_write_bytes(&"/b".into(), "caf\u{e9}".as_bytes())
+        .unwrap();
     let texts = bounds::file_texts(&driver.files).unwrap();
     assert_eq!(texts["/a"], "first");
     assert_eq!(texts["/b"], "caf\u{e9}");
@@ -103,8 +105,8 @@ fn invalid_worlds_and_unknown_fields_are_refused() {
 fn fault_occurrences_are_structured_and_worlds_are_fresh() {
     let world = SimulationWorld::default();
     let mut baseline = world.driver(1, ExecutionProfile::default());
-    baseline.fs_write_text("/a", "one").unwrap();
-    baseline.fs_write_text("/a", "one").unwrap();
+    baseline.fs_write_text(&"/a".into(), "one").unwrap();
+    baseline.fs_write_text(&"/a".into(), "one").unwrap();
     assert_eq!(baseline.host_occurrences()[1].occurrence, 2);
     let target = &baseline.host_occurrences()[1];
     let mut injected = world.driver(1, ExecutionProfile::default());
@@ -114,8 +116,8 @@ fn fault_occurrences_are_structured_and_worlds_are_fresh() {
         std::io::ErrorKind::PermissionDenied,
         "injected",
     ));
-    injected.fs_write_text("/a", "one").unwrap();
-    assert!(injected.fs_write_text("/a", "one").is_err());
+    injected.fs_write_text(&"/a".into(), "one").unwrap();
+    assert!(injected.fs_write_text(&"/a".into(), "one").is_err());
     assert_eq!(injected.applied_faults(), 1);
     assert!(injected.host_occurrences()[1].injected);
     assert_eq!(injected.files["/a"], b"one");
@@ -153,7 +155,7 @@ fn exact_fault_targets_preserve_broad_selectors_and_bind_typed_occurrences() {
     let world = SimulationWorld::default();
     let mut baseline = world.driver(1, ExecutionProfile::default());
     for text in ["one:longer", "one", "one"] {
-        baseline.fs_write_text("/a", text).unwrap();
+        baseline.fs_write_text(&"/a".into(), text).unwrap();
     }
     let target = &baseline.host_occurrences()[2];
     assert_eq!(target.occurrence, 2);
@@ -162,9 +164,9 @@ fn exact_fault_targets_preserve_broad_selectors_and_bind_typed_occurrences() {
         ScriptedFault::at_host_occurrence(target, std::io::ErrorKind::PermissionDenied, "exact")
             .unwrap(),
     );
-    exact.fs_write_text("/a", "one:longer").unwrap();
-    exact.fs_write_text("/a", "one").unwrap();
-    assert!(exact.fs_write_text("/a", "one").is_err());
+    exact.fs_write_text(&"/a".into(), "one:longer").unwrap();
+    exact.fs_write_text(&"/a".into(), "one").unwrap();
+    assert!(exact.fs_write_text(&"/a".into(), "one").is_err());
     assert_eq!(exact.applied_faults(), 1);
     assert_eq!(exact.host_occurrences()[2].request, target.request);
     assert_eq!(exact.files["/a"], b"one");
@@ -176,8 +178,8 @@ fn exact_fault_targets_preserve_broad_selectors_and_bind_typed_occurrences() {
         std::io::ErrorKind::PermissionDenied,
         "broad",
     ));
-    broad.fs_write_text("/a", "one:longer").unwrap();
-    assert!(broad.fs_write_text("/a", "one").is_err());
+    broad.fs_write_text(&"/a".into(), "one:longer").unwrap();
+    assert!(broad.fs_write_text(&"/a".into(), "one").is_err());
     assert_eq!(broad.applied_faults(), 1);
 
     let mut invalid = target.clone();
@@ -193,25 +195,28 @@ fn simulated_root_and_declared_directories_have_consistent_file_boundaries() {
     let world = SimulationWorld::from_json(r#"{"directories":["/work"]}"#).unwrap();
     let mut driver = world.driver(1, ExecutionProfile::default());
     for path in ["/", "/work/"] {
-        assert!(driver.fs_exists(path));
+        assert!(driver.fs_exists(&path.into()));
         assert_eq!(
-            driver.fs_list_dir(path).unwrap(),
+            driver.fs_list_dir(&path.into()).unwrap(),
             if path == "/" { vec!["work"] } else { vec![] }
         );
         assert_eq!(
-            driver.fs_read_text(path).unwrap_err().kind(),
+            driver.fs_read_text(&path.into()).unwrap_err().kind(),
             std::io::ErrorKind::IsADirectory
         );
         assert_eq!(
-            driver.fs_write_text(path, "invalid").unwrap_err().kind(),
+            driver
+                .fs_write_text(&path.into(), "invalid")
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::IsADirectory
         );
     }
     assert!(driver.files.is_empty());
-    driver.fs_write_text("/work/a", "valid").unwrap();
-    assert_eq!(driver.fs_read_text("/work/a").unwrap(), "valid");
-    assert!(driver.fs_exists("/work/a"));
-    assert_eq!(driver.fs_list_dir("/work").unwrap(), ["a"]);
+    driver.fs_write_text(&"/work/a".into(), "valid").unwrap();
+    assert_eq!(driver.fs_read_text(&"/work/a".into()).unwrap(), "valid");
+    assert!(driver.fs_exists(&"/work/a".into()));
+    assert_eq!(driver.fs_list_dir(&"/work".into()).unwrap(), ["a"]);
 }
 
 #[test]
@@ -223,39 +228,48 @@ fn inferred_directories_and_missing_parents_match_host_boundaries() {
         ("/work", vec!["nested"]),
         ("/work/nested", vec!["a"]),
     ] {
-        assert!(driver.fs_exists(path));
-        assert_eq!(driver.fs_list_dir(path).unwrap(), names);
+        assert!(driver.fs_exists(&path.into()));
+        assert_eq!(driver.fs_list_dir(&path.into()).unwrap(), names);
         assert_eq!(
-            driver.fs_read_text(path).unwrap_err().kind(),
+            driver.fs_read_text(&path.into()).unwrap_err().kind(),
             std::io::ErrorKind::IsADirectory
         );
         assert_eq!(
-            driver.fs_write_text(path, "bad").unwrap_err().kind(),
+            driver
+                .fs_write_text(&path.into(), "bad")
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::IsADirectory
         );
     }
     assert_eq!(
         driver
-            .fs_write_text("/work/nested/a/child", "bad")
+            .fs_write_text(&"/work/nested/a/child".into(), "bad")
             .unwrap_err()
             .kind(),
-        std::io::ErrorKind::NotADirectory
-    );
-    assert_eq!(
-        driver.fs_list_dir("/work/nested/a").unwrap_err().kind(),
         std::io::ErrorKind::NotADirectory
     );
     assert_eq!(
         driver
-            .fs_write_text("/missing/child", "bad")
+            .fs_list_dir(&"/work/nested/a".into())
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotADirectory
+    );
+    assert_eq!(
+        driver
+            .fs_write_text(&"/missing/child".into(), "bad")
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::NotFound
     );
-    assert!(!driver.fs_exists("/missing"));
-    driver.fs_write_text("/work/new", "valid").unwrap();
-    driver.fs_write_text("relative", "valid").unwrap();
-    assert_eq!(driver.fs_list_dir("/work").unwrap(), ["nested", "new"]);
+    assert!(!driver.fs_exists(&"/missing".into()));
+    driver.fs_write_text(&"/work/new".into(), "valid").unwrap();
+    driver.fs_write_text(&"relative".into(), "valid").unwrap();
+    assert_eq!(
+        driver.fs_list_dir(&"/work".into()).unwrap(),
+        ["nested", "new"]
+    );
     assert_eq!(driver.files["/work/nested/a"], b"value");
 }
 

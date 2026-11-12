@@ -38,6 +38,10 @@ name = "native_main_thread"
 harness = false
 
 [[test]]
+name = "host_matrix"
+harness = false
+
+[[test]]
 name = "host_process"
 harness = false
 

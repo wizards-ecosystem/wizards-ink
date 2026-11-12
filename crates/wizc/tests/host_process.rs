@@ -52,7 +52,7 @@ fn child(mode: &str) {
             }
             #[expect(
                 clippy::zombie_processes,
-                reason = "ending the child must end this grandchild"
+                reason = "the test ends the tree through its owner"
             )]
             let grandchild = std::process::Command::new(std::env::current_exe().unwrap())
                 .env(MODE, "stall")
@@ -824,7 +824,7 @@ fn main() -> ExitCode {
         if !filters.is_empty() && !filters.iter().any(|filter| name.contains(filter.as_str())) {
             continue;
         }
-        if let Ok(()) = catch_unwind(AssertUnwindSafe(test)) {
+        if catch_unwind(AssertUnwindSafe(test)).is_ok() {
             println!("test {name} ... ok");
         } else {
             println!("test {name} ... FAILED");

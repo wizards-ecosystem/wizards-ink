@@ -224,6 +224,7 @@ pub enum Builtin {
     IoReadLine,
     IoEprint,
     TimeNowMs,
+    TimeMonotonicMs,
     TimeSleepMs,
     RandomInt,
     RandomFloat,
@@ -438,6 +439,7 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::IoReadLine
         | B::IoEprint
         | B::TimeNowMs
+        | B::TimeMonotonicMs
         | B::TimeSleepMs
         | B::RandomInt
         | B::RandomFloat
@@ -479,6 +481,7 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
                 | CapOp::ProcTakeStdout
                 | CapOp::ProcTakeStderr
                 | CapOp::TimeNow
+                | CapOp::TimeMonotonic
                 | CapOp::TimeSleep
                 | CapOp::RandomInt
                 | CapOp::RandomFloat
@@ -528,6 +531,7 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         | B::IoEprint
         | B::FsExists
         | B::TimeNowMs
+        | B::TimeMonotonicMs
         | B::TimeSleepMs
         | B::RandomInt
         | B::RandomFloat
@@ -680,6 +684,7 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::IoReadLine
             | Builtin::IoEprint
             | Builtin::TimeNowMs
+            | Builtin::TimeMonotonicMs
             | Builtin::TimeSleepMs
             | Builtin::RandomInt
             | Builtin::RandomFloat
@@ -739,7 +744,7 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::FsWriteText | B::FsWriteBytes => driver(&["fs.write"], state_nonportable),
         B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable),
         B::IoReadLine => driver(&["io"], state_suspend),
-        B::TimeNowMs => driver(&["time"], state),
+        B::TimeNowMs | B::TimeMonotonicMs => driver(&["time"], state),
         B::TimeSleepMs => driver(&["time"], state_suspend),
         B::RandomInt | B::RandomFloat => driver(
             &["random"],

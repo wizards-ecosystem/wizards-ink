@@ -69,7 +69,7 @@ impl dyn Host + '_ {
             B::BytesDecodeUtf8 => plain(self.decode_utf8(args)),
             B::FsReadBytes => {
                 let path = args.text(0);
-                plain(match self.driver().fs_read_bytes(path.as_ref()) {
+                plain(match self.driver().fs_read_bytes(&path.as_ref().into()) {
                     Ok(bytes) => self.ok_value(Value::Bytes(WzBytes::new(bytes))),
                     Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
@@ -80,7 +80,7 @@ impl dyn Host + '_ {
                 plain(
                     match self
                         .driver()
-                        .fs_write_bytes(path.as_ref(), bytes.as_slice())
+                        .fs_write_bytes(&path.as_ref().into(), bytes.as_slice())
                     {
                         Ok(()) => self.ok_value(Value::unit()),
                         Err(error) => self.err_value(self.fs_error(&error, path)),

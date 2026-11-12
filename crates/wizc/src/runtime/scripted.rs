@@ -12,7 +12,7 @@ const TOKEN: &str = "sim";
 const FIRST_PID: i64 = 1000;
 
 /// One child the world scripts: what it writes, how it ends, and how long each of its completions takes.
-#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ScriptedProcess {
     pub exe: String,
@@ -156,11 +156,20 @@ impl SimulationDriver {
     }
 
     pub(super) fn sim_complete(&mut self, block: bool) -> Vec<Completion> {
-        let Some(earliest) = self.scripted.outstanding.values().map(|o| o.due).min() else {
+        let Some(earliest) = self
+            .scripted
+            .outstanding
+            .values()
+            .map(|o| o.due)
+            .chain(self.signals.iter().map(|(at, _)| *at))
+            .min()
+        else {
             return Vec::new();
         };
         if block {
-            self.now_ms = self.now_ms.max(earliest);
+            let reached = self.now_ms.max(earliest);
+            self.monotonic_ms += reached - self.now_ms;
+            self.now_ms = reached;
         }
         let mut due: Vec<(i64, OpId)> = self
             .scripted

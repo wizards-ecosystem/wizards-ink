@@ -76,6 +76,7 @@ impl dyn Host + '_ {
         let (variant, detail) = match error.kind() {
             io::ErrorKind::NotFound => (0, what.to_string()),
             io::ErrorKind::PermissionDenied => (1, what.to_string()),
+            io::ErrorKind::Unsupported => (5, what.to_string()),
             _ => (2, format!("{what}: {error}")),
         };
         self.err_value(Value::Enum {

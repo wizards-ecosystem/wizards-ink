@@ -1,0 +1,22 @@
+import std.process
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let cmd = process.Command(
+        exe: "EXE",
+        argv: ["child"],
+        cwd: "TMP",
+        env: [("WZ_CHILD", "stall")],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Null,
+    )
+    var child = process.spawn(runner, cmd).unwrap()
+    let id = process.identity(child)
+    var out = process.take_stdout(&child).unwrap()
+    let first = process.read(&out, 16).unwrap()
+    print("running {first.len() > 0}")
+    close(out)
+    process.terminate(runner, id).unwrap()
+    print("host: {process.wait(child).unwrap()}")
+}

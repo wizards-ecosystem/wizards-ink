@@ -476,6 +476,7 @@ fn no_path_leads_from_an_absent_capability_to_an_effect() {
                 | Builtin::IoReadLine
                 | Builtin::IoEprint
                 | Builtin::TimeNowMs
+                | Builtin::TimeMonotonicMs
                 | Builtin::TimeSleepMs
                 | Builtin::RandomInt
                 | Builtin::RandomFloat

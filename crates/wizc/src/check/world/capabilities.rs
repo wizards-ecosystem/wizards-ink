@@ -55,6 +55,7 @@ pub enum CapOp {
     EnvNames,
     TimeClock,
     TimeNow,
+    TimeMonotonic,
     TimeSleep,
     RandomSource,
     RandomInt,
@@ -118,7 +119,7 @@ impl CapOp {
             | Self::FileSync
             | Self::TryLock => &["fs.write"],
             Self::EnvGet | Self::EnvNames => &["env"],
-            Self::TimeNow | Self::TimeSleep => &["time"],
+            Self::TimeNow | Self::TimeMonotonic | Self::TimeSleep => &["time"],
             Self::RandomInt | Self::RandomFloat => &["random"],
             Self::IoPrint | Self::IoEprint | Self::IoReadLine => &["io"],
             Self::SecretToken { .. } | Self::SecretBytes { .. } | Self::SecretInt { .. } => {
@@ -184,6 +185,7 @@ impl CapOp {
             | Self::Revocable
             | Self::Revoke
             | Self::TimeNow
+            | Self::TimeMonotonic
             | Self::IoPrint
             | Self::IoEprint => BuiltinBehavior {
                 state: true,

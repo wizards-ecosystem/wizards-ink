@@ -8,7 +8,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::STD_MODULES;
 use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
-use crate::runtime::files::{FsOutcome, FsRequest, OpenMode};
+use crate::runtime::files::{FsOutcome, FsRequest, HostPath, OpenMode};
 use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest};
 use crate::runtime::observations::{Observation, SourceSite, Task};
 use crate::runtime::{EffectEvent, NativeAnswer, RuntimeDriver};
@@ -391,18 +391,18 @@ impl RuntimeDriver for AuditDriver<'_> {
             | FsRequest::ListDir { path, .. }
             | FsRequest::Stat { path, .. } => {
                 self.through = Some("fs.Dir");
-                self.exercised("fs.read", name, Some(path.clone()));
+                self.exercised("fs.read", name, Some(path.to_string()));
             }
             FsRequest::Open { path, mode, .. } => {
                 self.through = Some("fs.Dir");
-                self.exercised(write_effect(*mode), name, Some(path.clone()));
+                self.exercised(write_effect(*mode), name, Some(path.to_string()));
             }
             FsRequest::WriteFile { path, .. }
             | FsRequest::CreatePrivate { path, .. }
             | FsRequest::Mkdir { path, .. }
             | FsRequest::Remove { path, .. } => {
                 self.through = Some("fs.Dir");
-                self.exercised("fs.write", name, Some(path.clone()));
+                self.exercised("fs.write", name, Some(path.to_string()));
             }
             FsRequest::Rename { from, to, .. } => {
                 self.through = Some("fs.Dir");
@@ -442,33 +442,37 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);
     }
-    fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
         self.exercised("fs.read", "fs.read_text", Some(path.to_string()));
         self.inner.fs_read_text(path)
     }
-    fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
         self.exercised("fs.write", "fs.write_text", Some(path.to_string()));
         self.inner.fs_write_text(path, text)
     }
-    fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
         self.exercised("fs.read", "fs.read_bytes", Some(path.to_string()));
         self.inner.fs_read_bytes(path)
     }
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
         self.exercised("fs.write", "fs.write_bytes", Some(path.to_string()));
         self.inner.fs_write_bytes(path, bytes)
     }
-    fn fs_exists(&mut self, path: &str) -> bool {
+    fn fs_exists(&mut self, path: &HostPath) -> bool {
         self.exercised("fs.read", "fs.exists", Some(path.to_string()));
         self.inner.fs_exists(path)
     }
-    fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
         self.exercised("fs.read", "fs.list_dir", Some(path.to_string()));
         self.inner.fs_list_dir(path)
     }
     fn now_ms(&mut self) -> i64 {
         self.exercised("time", "time.now", None);
         self.inner.now_ms()
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        self.exercised("time", "time.monotonic", None);
+        self.inner.monotonic_ms()
     }
     fn submit(&mut self, op: HostOp) -> OpId {
         match op {

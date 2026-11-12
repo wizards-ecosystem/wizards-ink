@@ -637,11 +637,11 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)
     }
-    fn fs_read_text(&mut self, path: &str) -> std::io::Result<String> {
+    fn fs_read_text(&mut self, path: &crate::runtime::files::HostPath) -> std::io::Result<String> {
         let result = self.inner.fs_read_text(path);
         self.observed(
             || crate::runtime::HostRequest::ReadText {
-                path: path.to_string(),
+                path: path.to_string_lossy(),
             },
             &result,
             |value| HostResult::Text {
@@ -650,11 +650,15 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
+    fn fs_write_text(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        text: &str,
+    ) -> std::io::Result<()> {
         let result = self.inner.fs_write_text(path, text);
         self.observed(
             || crate::runtime::HostRequest::WriteText {
-                path: path.to_string(),
+                path: path.to_string_lossy(),
                 text: text.to_string(),
             },
             &result,
@@ -662,11 +666,14 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+    fn fs_read_bytes(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+    ) -> std::io::Result<Vec<u8>> {
         let result = self.inner.fs_read_bytes(path);
         self.observed(
             || crate::runtime::HostRequest::ReadBytes {
-                path: path.to_string(),
+                path: path.to_string_lossy(),
             },
             &result,
             |value| HostResult::Bytes {
@@ -675,11 +682,15 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    fn fs_write_bytes(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
         let result = self.inner.fs_write_bytes(path, bytes);
         self.observed(
             || crate::runtime::HostRequest::WriteBytes {
-                path: path.to_string(),
+                path: path.to_string_lossy(),
                 bytes: bytes.to_vec(),
             },
             &result,
@@ -687,14 +698,17 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn fs_exists(&mut self, path: &str) -> bool {
+    fn fs_exists(&mut self, path: &crate::runtime::files::HostPath) -> bool {
         self.inner.fs_exists(path)
     }
-    fn fs_list_dir(&mut self, path: &str) -> std::io::Result<Vec<String>> {
+    fn fs_list_dir(
+        &mut self,
+        path: &crate::runtime::files::HostPath,
+    ) -> std::io::Result<Vec<String>> {
         let result = self.inner.fs_list_dir(path);
         self.observed(
             || crate::runtime::HostRequest::ListDirectory {
-                path: path.to_string(),
+                path: path.to_string_lossy(),
             },
             &result,
             |entries| HostResult::Directory {
@@ -705,6 +719,12 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     }
     fn now_ms(&mut self) -> i64 {
         self.inner.now_ms()
+    }
+    fn monotonic_ms(&mut self) -> i64 {
+        self.inner.monotonic_ms()
+    }
+    fn signal(&mut self) -> Option<crate::runtime::host::HostSignal> {
+        self.inner.signal()
     }
     fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
         self.inner.submit(op)

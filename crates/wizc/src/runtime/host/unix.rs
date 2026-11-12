@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -248,8 +248,16 @@ impl Os {
                 }
             }
         }
+        let wake = super::signals::wake_fd().map(|fd| {
+            // SAFETY: the signal pipe's read end stays open for the life of the process.
+            unsafe { BorrowedFd::borrow_raw(fd) }
+        });
+        if let Some(wake) = &wake {
+            watched.push(PollFd::new(wake, PollFlags::IN));
+        }
         let _ = poll(&mut watched, limit.as_ref());
         drop(watched);
+        super::signals::drain();
         self.attempt(&mut done);
         done
     }
@@ -306,7 +314,7 @@ impl Os {
         })
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
+    #[expect(clippy::unused_self, reason = "the call shape the Windows host shares")]
     pub(super) fn liveness(&mut self, id: &Identity) -> Liveness {
         if id.token == UNAVAILABLE {
             return Liveness::Unavailable;
@@ -322,7 +330,7 @@ impl Os {
         }
     }
 
-    #[expect(clippy::unused_self, reason = "the same call on every platform")]
+    #[expect(clippy::unused_self, reason = "the call shape the Windows host shares")]
     pub(super) fn terminate(&mut self, id: &Identity) -> io::Result<()> {
         let pid = i32::try_from(id.pid)
             .ok()

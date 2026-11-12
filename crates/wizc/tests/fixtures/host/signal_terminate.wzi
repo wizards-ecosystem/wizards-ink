@@ -1,0 +1,11 @@
+import std.fs
+import std.time
+
+fn main(caps: Caps) uses fs, io, time {
+    let dir = fs.read_write(caps, "ROOT").unwrap()
+    let held = fs.create_new(dir, "held").unwrap()
+    print("waiting")
+    time.sleep_ms(60000)
+    print("unreachable")
+    close(held)
+}

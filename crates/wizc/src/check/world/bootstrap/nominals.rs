@@ -344,7 +344,16 @@ fn fs_error<M: WorldProducer>(meter: &M) -> Result<EnumInfo, M::Error> {
                         (text(meter, "Other")?, sequence![meter; leaf(meter, || Ty::Str)?])
                     )
                 )?,
-                super::capabilities::denied_variant(meter)?
+                super::capabilities::denied_variant(meter)?,
+                record(
+                    meter,
+                    || Ok(
+                        (
+                            text(meter, "Unsupported")?,
+                            sequence![meter; leaf(meter, || Ty::Str)?]
+                        )
+                    )
+                )?
             ],
             labels: sequence![meter; ],
             public: true,

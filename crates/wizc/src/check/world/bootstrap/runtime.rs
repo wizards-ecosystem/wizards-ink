@@ -304,6 +304,7 @@ fn host<M: WorldProducer>(
             B::IoEprint
         )?,
         signature(meter, "now_ms", 0, sequence![meter; ], leaf(meter, || Ty::Int)?, B::TimeNowMs)?,
+        signature(meter, "monotonic_ms", 0, sequence![meter; ], leaf(meter, || Ty::Int)?, B::TimeMonotonicMs)?,
         signature(
             meter,
             "sleep_ms",

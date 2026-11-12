@@ -85,6 +85,10 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
+    if let Err(error) = wizc::runtime::host::signals::install() {
+        eprintln!("error: signal handlers: {error}");
+        return ExitCode::FAILURE;
+    }
     let mut log = audit_path.map(|_| {
         let mut log = AuditLog::new(mode, &units);
         log.minted(&launch, analyzed.checked.entry());

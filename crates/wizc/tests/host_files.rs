@@ -485,7 +485,7 @@ fn a_bound_is_opened_once_and_a_later_attenuation_never_follows_a_replaced_name(
     let open = |files: &mut HostFiles, path: &str| {
         files.handle(&FsRequest::OpenDir {
             parent: None,
-            path: path.to_string(),
+            path: path.into(),
             bounds: vec!["data".to_string()],
         })
     };
@@ -500,7 +500,7 @@ fn a_bound_is_opened_once_and_a_later_attenuation_never_follows_a_replaced_name(
     };
     let Ok(FsReply::Bytes(bytes)) = files.handle(&FsRequest::ReadFile {
         dir: inner,
-        path: "which".to_string(),
+        path: "which".into(),
     }) else {
         panic!("the file reads");
     };
