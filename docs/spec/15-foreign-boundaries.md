@@ -19,8 +19,9 @@ Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
 declaration produces its wrappers and calls the library through the closed shape table on the
 bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
-SQLite, zstd and a callback fixture). `wzi run` passes the libraries `wzi.lock` holds to the launch as `Sources`
-([chapter 14](14-packages.md#build-plugins)); component digests are still passed by the launcher. A launch
+SQLite, zstd and a callback fixture). `wzi run` and `wzi test` pass the libraries and the component digests `wzi.lock` holds to the launch as `Sources`
+([chapter 14](14-packages.md#build-plugins)). A component artifact the lock covers is one a locked package ships under
+`src/`; a component built into the root project has no row yet. A launch
 that holds no lock for a component's artifact or a binding's library refuses to run
 (`component-unlocked`, `native-unlocked`).
 
@@ -279,6 +280,11 @@ during it is delivered at the next checkpoint after it returns. It is bounded on
 M2 sets no fuel or epoch budget. A call may not re-enter the instance it is running in. The
 observation stream records `foreignBegin` and `foreignEnd` for the call and for every dirty entry
 under it.
+
+**Audit.** Under `--audit` an instantiation and each export call is an `exercised` event, and a refused import, a
+world or digest mismatch, a trap and an unsupported shape is a `denied` event, each with boundary `component` and the
+operation `<component>.<fn>` or `<component>.<refusal code>`. The enforcer is `component-isolation`, and
+`unsupported` for `unsupported-boundary`.
 
 ## Refusals
 

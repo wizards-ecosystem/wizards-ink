@@ -251,7 +251,11 @@ The lock lists every package of the graph, whatever the host, so the graph does 
 `dependencies` names the locked packages a package imports, as `name@version`, and a command that loads
 the lock refuses it (`lockfile-stale`) when they are not the ones the package file says. `authority`,
 `native` and `plugins` record the facts of [The install diff](#the-install-diff): the effects the package's
-`pub` functions declare and infer, the foreign declarations it makes, and its build steps.
+`pub` functions declare and infer, the foreign declarations it makes, and its build steps. A package that
+declares a component and ships the artifact under `src/` also records
+`components = ["formatter.wasm:<sha256>"]`, one `artifact:sha256` for each, sorted; `wzi run` and `wzi test` hand
+the launch these digests and read each artifact from the package's cache directory
+([chapter 15](15-foreign-boundaries.md#instantiating-a-component)).
 `yanked = true` marks a locked version its registry has since yanked. A package verified under a pinned
 registry key also records `provenance = { registry = "ed25519:...", publisher = "ed25519:...", signature = "ed25519:..." }`.
 Rows of `[[acknowledgment]]` follow the packages, ordered by package, version, fact and digest. Rows of

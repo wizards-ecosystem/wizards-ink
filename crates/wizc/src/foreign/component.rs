@@ -29,6 +29,8 @@ pub type Digest32 = [u8; 32];
 pub struct Sources {
     pub root: PathBuf,
     pub digests: BTreeMap<String, Digest32>,
+    /// Project-relative places of artifacts the lock holds beyond the project's own files, by artifact name.
+    pub locations: BTreeMap<String, String>,
     pub libraries: Vec<LockedLibrary>,
 }
 
@@ -132,14 +134,17 @@ impl Components {
                 declaration.artifact, declaration.name
             ))
         })?;
-        let path =
-            confined(&sources.root, &declaration.artifact).ok_or_else(|| Failure::Artifact {
-                code: "component-invalid",
-                message: format!(
-                    "`{}` is not a path inside the project",
-                    declaration.artifact
-                ),
-            })?;
+        let relative = sources
+            .locations
+            .get(&declaration.artifact)
+            .unwrap_or(&declaration.artifact);
+        let path = confined(&sources.root, relative).ok_or_else(|| Failure::Artifact {
+            code: "component-invalid",
+            message: format!(
+                "`{}` is not a path inside the project",
+                declaration.artifact
+            ),
+        })?;
         let bytes = std::fs::read(&path).map_err(|error| Failure::Artifact {
             code: "component-invalid",
             message: format!("cannot read `{}`: {error}", declaration.artifact),

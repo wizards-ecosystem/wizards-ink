@@ -6,12 +6,13 @@ root = { name = "notes" }
 name = "formatter_plugin"
 version = "1.0.0"
 source = "registry:main"
-tree = "a73b464dd426be527f10e07d5d8422f580846cbeb16ebfa38363dad8fae53022"
+tree = "09c172adf1b67edeeaf6c52ea5401fbacd3f428c267f29fe6877a445115f6ae0"
 dependencies = []
 authority = { declared = ["io"], inferred = ["io"] }
 native = ["component-enforced component formatter formatter.wasm"]
 plugins = []
-provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:iyodX4Gfb42FQpCFA5QrOOw6x4EAekOX1ViTuUTeCo+rrAOaXiPf7zlLaJePyT8+NCeYE1rrDBstTRkwyOKjDg==" }
+components = ["formatter.wasm:dbcfadc8932b85a08ef993f08136163083d4311f0b7e384f0c659af2f96dc4d7"]
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:V8xoLkrX6HvXqmW7htRRVCTTpSfAiQhhqagSfVMQM0mt8Ef/H8ameX2T5N/ClZqDUEpl4rJUMxoLRUfagOG1Bg==" }
 
 [[package]]
 name = "sqlite_sys"

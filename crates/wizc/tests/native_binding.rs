@@ -112,6 +112,7 @@ fn sources(libraries: Vec<LockedLibrary>) -> Sources {
     Sources {
         root: scratch().to_path_buf(),
         digests: std::collections::BTreeMap::default(),
+        locations: std::collections::BTreeMap::new(),
         libraries,
     }
 }

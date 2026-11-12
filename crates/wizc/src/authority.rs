@@ -55,11 +55,21 @@ pub struct ManifestDeclaration {
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
     scoped: Vec<(String, String)>,
+    #[cfg(not(target_family = "wasm"))]
+    components: Option<crate::foreign::component::Sources>,
 }
 
 const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
 
 impl Allowance {
+    /// Where the program's locked libraries and components are read from; a test launch hands them on.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn with_locked(mut self, sources: Option<crate::foreign::component::Sources>) -> Self {
+        self.components = sources;
+        self
+    }
+
     /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
     /// `effect:target` narrows the grant to one target, enforced when a capability is narrowed ([ADR-0187]).
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
@@ -90,6 +100,8 @@ impl Allowance {
         }
         scoped.sort();
         Ok(Self {
+            #[cfg(not(target_family = "wasm"))]
+            components: None,
             effects: Some(effects),
             scoped,
         })
@@ -385,7 +397,7 @@ impl Launch {
         Self {
             root: RootGrant { effects, bounds },
             #[cfg(not(target_family = "wasm"))]
-            components: None,
+            components: allowance.components.clone(),
         }
     }
 

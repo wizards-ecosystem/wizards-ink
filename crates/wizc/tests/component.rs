@@ -104,6 +104,7 @@ fn run_with(source: &str, artifacts: &Artifacts, profile: ExecutionProfile) -> R
     let sources = Sources {
         root: artifacts.root.clone(),
         digests: artifacts.digests.clone(),
+        locations: std::collections::BTreeMap::new(),
         libraries: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -555,6 +556,7 @@ fn a_trap_is_contained_and_the_next_instance_works() {
     let sources = Sources {
         root: files.root.clone(),
         digests: files.digests.clone(),
+        locations: std::collections::BTreeMap::new(),
         libraries: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -626,6 +628,7 @@ fn a_component_call_and_the_dirty_entry_under_it_are_observed() {
     let sources = Sources {
         root: files.root.clone(),
         digests: files.digests.clone(),
+        locations: std::collections::BTreeMap::new(),
         libraries: Vec::new(),
     };
     let json = std::thread::spawn(move || {

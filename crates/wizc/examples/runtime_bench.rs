@@ -194,6 +194,7 @@ mod native {
         Ok(Some(Sources {
             root: std::env::temp_dir(),
             digests: BTreeMap::default(),
+            locations: std::collections::BTreeMap::new(),
             libraries: locked,
         }))
     }

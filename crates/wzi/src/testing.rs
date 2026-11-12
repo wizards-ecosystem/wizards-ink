@@ -13,7 +13,7 @@ use wizc::vm::{ObservedTestOutcome, TestMatrix};
 
 use super::{
     Analyzed, ExecutionArgs, Failure, Format, allowance_error, analyze, analyze_with_manifest,
-    audit, exit_code, fail, plural, rendered_diagnostics, units,
+    audit, exit_code, fail, locked_sources, plural, rendered_diagnostics, units,
 };
 
 #[derive(clap::Args)]
@@ -119,7 +119,8 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
             ),
         });
     }
-    let allowance = tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?;
+    let allowance = tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?
+        .with_locked(locked_sources(run.file.as_deref())?);
     if !run.json {
         println!("running {running} test{}", plural(running));
     }

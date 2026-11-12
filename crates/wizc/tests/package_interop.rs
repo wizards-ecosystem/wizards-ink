@@ -2,7 +2,6 @@
 //! under single faults at the native twins and the plugin, and once against real zstd and `SQLite`.
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -126,15 +125,17 @@ fn diagnostics(session: &Session) -> Vec<(String, String)> {
         .collect()
 }
 
-fn plugin_text(world: &World, extension: &str) -> String {
-    let cache = world.app.join(".wzi/cache");
-    std::fs::read_dir(cache)
+fn plugin_path(world: &World, extension: &str) -> PathBuf {
+    std::fs::read_dir(world.app.join(".wzi/cache"))
         .unwrap()
         .flatten()
         .map(|entry| entry.path().join(format!("src/formatter.{extension}")))
         .find(|path| path.is_file())
-        .map(|path| std::fs::read_to_string(path).unwrap())
         .expect("the formatter plugin is in the cache")
+}
+
+fn plugin_text(world: &World, extension: &str) -> String {
+    std::fs::read_to_string(plugin_path(world, extension)).unwrap()
 }
 
 fn assemble(wit: &str, wat: &str) -> Vec<u8> {
@@ -151,8 +152,8 @@ fn assemble(wit: &str, wat: &str) -> Vec<u8> {
         .unwrap()
 }
 
-fn formatter(world: &World) -> Vec<u8> {
-    assemble(&plugin_text(world, "wit"), &plugin_text(world, "wat"))
+fn shipped() -> Vec<u8> {
+    std::fs::read(Path::new(INTEROP).join("packages/formatter_plugin/src/formatter.wasm")).unwrap()
 }
 
 // The same plugin with `wasi:filesystem` imported beside `log`.
@@ -196,15 +197,18 @@ fn key(text: &str) -> String {
     hex(&wizc::sha256::sha256(text.as_bytes()))
 }
 
-fn sources(world: &World, artifact: &[u8], libraries: Option<Sources>) -> Sources {
-    std::fs::write(world.app.join("formatter.wasm"), artifact).unwrap();
-    let mut held = libraries.unwrap_or_else(|| Sources {
-        root: world.app.clone(),
-        digests: BTreeMap::new(),
-        libraries: Vec::new(),
-    });
-    held.digests
-        .insert("formatter.wasm".to_string(), Sources::digest_of(artifact));
+// What `wzi run` hands a launch: the lock's libraries and component digests, with the cached artifact swapped for `variant` when a test needs another plugin.
+fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
+    let mut held = package::launch_sources(&request(), &world.app)
+        .unwrap()
+        .expect("the lock holds the libraries and the component");
+    let artifact = variant.map_or_else(shipped, <[u8]>::to_vec);
+    let at = world.app.join(&held.locations["formatter.wasm"]);
+    std::fs::write(at, &artifact).unwrap();
+    if variant.is_some() {
+        held.digests
+            .insert("formatter.wasm".to_string(), Sources::digest_of(&artifact));
+    }
     held
 }
 
@@ -339,7 +343,7 @@ fn the_note_store_runs_under_the_simulation_twins() {
     on_thread(|| {
         let world = world("twins");
         let session = open(&world);
-        let sources = sources(&world, &formatter(&world), None);
+        let sources = locked(&world, None);
         let (requests, answers) = flow();
         let ran = serve(&session, sources, Host::Simulated(None), &requests);
         assert_eq!(ran.outcome.failure, None, "{}", ran.stdout);
@@ -348,6 +352,15 @@ fn the_note_store_runs_under_the_simulation_twins() {
             ran.stdout.contains("formatter: tidied"),
             "the plugin logged through the callable it was handed: {}",
             ran.stdout
+        );
+        assert!(
+            ran.events.iter().any(|(kind, operation, enforcer)| {
+                *kind == EventKind::Exercised
+                    && operation == "formatter.tidy"
+                    && *enforcer == Enforcer::ComponentIsolation
+            }),
+            "the plugin call is audited: {:?}",
+            ran.events
         );
         for call in ["zstd.compress", "sqlite.put", "sqlite.get"] {
             assert!(
@@ -368,11 +381,10 @@ fn one_fault_at_a_native_call_or_the_plugin_costs_one_request_and_the_service_an
     on_thread(|| {
         let world = world("matrix");
         let session = open(&world);
-        let artifact = formatter(&world);
         let (requests, baseline_answers) = flow();
         let baseline = serve(
             &session,
-            sources(&world, &artifact, None),
+            locked(&world, None),
             Host::Simulated(None),
             &requests,
         );
@@ -398,7 +410,7 @@ fn one_fault_at_a_native_call_or_the_plugin_costs_one_request_and_the_service_an
             let fault = ScriptedFault::for_occurrence(target).unwrap();
             let ran = serve(
                 &session,
-                sources(&world, &artifact, None),
+                locked(&world, None),
                 Host::Simulated(Some(fault)),
                 &requests,
             );
@@ -479,11 +491,11 @@ fn stops() -> Vec<Stop> {
     ]
 }
 
-fn artifact(world: &World, which: Artifact) -> Vec<u8> {
+fn artifact(world: &World, which: Artifact) -> Option<Vec<u8>> {
     match which {
-        Artifact::Plugin => formatter(world),
-        Artifact::Snooping => snooping_formatter(world),
-        Artifact::Asynchronous => asynchronous_formatter(),
+        Artifact::Plugin => None,
+        Artifact::Snooping => Some(snooping_formatter(world)),
+        Artifact::Asynchronous => Some(asynchronous_formatter()),
     }
 }
 
@@ -513,24 +525,26 @@ fn check_stop(stop: &Stop, ran: &Ran, answers: &[String]) {
                 ran.events
             );
         }
-        Enforcer::ComponentIsolation => assert!(
-            answer.starts_with("contained ComponentTrap")
-                || answer.contains("component-import-denied"),
-            "{label}: {answer}"
-        ),
-        Enforcer::Unsupported => {
-            assert!(answer.contains("unsupported-boundary"), "{label}: {answer}");
+        Enforcer::ComponentIsolation | Enforcer::Unsupported => {
+            assert!(
+                answer.starts_with("contained"),
+                "{label}: the request was contained: {answer}"
+            );
+            assert!(
+                ran.events.iter().any(|(kind, operation, enforcer)| {
+                    *kind == EventKind::Denied
+                        && operation.starts_with("formatter.")
+                        && *enforcer == stop.class
+                }),
+                "{label}: {:?}",
+                ran.events
+            );
         }
         Enforcer::LanguageCheck => unreachable!("a language check stops before a request exists"),
     }
 }
 
-fn run_stops(
-    world: &World,
-    session: &Session,
-    host: impl Fn() -> Host<'static>,
-    libraries: impl Fn() -> Option<Sources>,
-) {
+fn run_stops(world: &World, session: &Session, host: impl Fn() -> Host<'static>) {
     let good = key("alpha");
     for stop in stops() {
         let request = if stop.request.starts_with("export:") {
@@ -541,7 +555,7 @@ fn run_stops(
         let requests = vec!["put:alpha".to_string(), request, "put:after".to_string()];
         let ran = serve(
             session,
-            sources(world, &artifact(world, stop.artifact), libraries()),
+            locked(world, artifact(world, stop.artifact).as_deref()),
             host(),
             &requests,
         );
@@ -573,7 +587,7 @@ fn each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins
     on_thread(|| {
         let world = world("stops");
         let session = open(&world);
-        run_stops(&world, &session, || Host::Simulated(None), || None);
+        run_stops(&world, &session, || Host::Simulated(None));
     });
 }
 
@@ -686,18 +700,12 @@ fn the_lock_pins_the_graph_and_a_denied_native_fact_needs_its_acknowledgment() {
 fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() {
     on_thread(|| {
         let world = world("production");
-        let request = request();
         let session = open(&world);
-        let held = || {
-            package::launch_sources(&request, &world.app)
-                .unwrap()
-                .expect("the lock holds both libraries")
-        };
         let (requests, answers) = flow();
         let databases = world.app.clone();
         let real = serve(
             &session,
-            sources(&world, &formatter(&world), Some(held())),
+            locked(&world, None),
             Host::Real(&databases),
             &requests,
         );
@@ -705,7 +713,7 @@ fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() 
         assert_eq!(real.answers(requests.len()), answers);
         let twin = serve(
             &session,
-            sources(&world, &formatter(&world), None),
+            locked(&world, None),
             Host::Simulated(None),
             &requests,
         );
@@ -716,6 +724,20 @@ fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() 
         );
         let scratch = databases.clone();
         let leaked: &'static Path = Box::leak(scratch.into_boxed_path());
-        run_stops(&world, &session, || Host::Real(leaked), || Some(held()));
+        run_stops(&world, &session, || Host::Real(leaked));
+    });
+}
+
+#[test]
+fn the_shipped_artifact_is_what_its_text_assembles_to() {
+    on_thread(|| {
+        let world = world("artifact");
+        open(&world);
+        let assembled = assemble(&plugin_text(&world, "wit"), &plugin_text(&world, "wat"));
+        assert_eq!(shipped(), assembled);
+        assert_eq!(
+            std::fs::read(plugin_path(&world, "wasm")).unwrap(),
+            assembled
+        );
     });
 }
