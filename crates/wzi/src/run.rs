@@ -17,6 +17,7 @@ pub(super) struct RunSettings<'directory> {
     pub(super) audit: Option<&'directory Path>,
 }
 
+#[expect(clippy::too_many_lines, reason = "one launch sequence")]
 pub(super) fn run(
     file: Option<&Path>,
     args: Vec<String>,
