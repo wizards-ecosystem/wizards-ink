@@ -392,8 +392,8 @@ fn assert_ended_once(run: &Run) {
     assert_eq!(run.leaked, 0, "{:?}", run.trace);
     assert_eq!(
         run.count("process.close:#"),
-        3,
-        "two pipes and a child close once each"
+        4,
+        "three pipes and a child close once each"
     );
 }
 
