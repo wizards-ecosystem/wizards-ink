@@ -1359,6 +1359,19 @@ fn main(caps: Caps) uses io, process {
     let open = wzi(&root, &["run"]);
     assert!(open.status.success(), "{}", combined_output(&open));
     assert!(!combined_output(&open).contains("unconfined-child"));
+    let audited = wzi(&root, &["run", "--audit", "audit.json"]);
+    assert!(audited.status.success(), "{}", combined_output(&audited));
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("audit.json")).unwrap()).unwrap();
+    assert!(
+        report["events"].as_array().unwrap().iter().any(|event| {
+            event["kind"] == "exercised"
+                && event["operation"] == "process.spawn"
+                && event["boundary"] == "external-child"
+                && event["enforcer"] == "unsupported"
+        }),
+        "{report}"
+    );
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 

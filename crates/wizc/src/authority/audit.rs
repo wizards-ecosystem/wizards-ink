@@ -305,6 +305,22 @@ impl<'inner> AuditDriver<'inner> {
         self.log.push(entry);
     }
 
+    fn record_external_child(&mut self, exe: &str) {
+        let entry = AuditEvent {
+            index: 0,
+            kind: EventKind::Exercised,
+            effect: "process".to_string(),
+            capability: None,
+            from: None,
+            target: Some(exe.to_string()),
+            operation: "process.spawn".to_string(),
+            module: self.log.module(self.site.map(|site| site.module)),
+            boundary: Boundary::ExternalChild,
+            enforcer: Enforcer::Unsupported,
+        };
+        self.log.push(entry);
+    }
+
     fn exercised(&mut self, effect: &str, operation: &str, target: Option<String>) {
         let capability = self.through.take();
         let entry = AuditEvent {
@@ -549,6 +565,7 @@ impl RuntimeDriver for AuditDriver<'_> {
         if let ProcRequest::Spawn(spec) = &request {
             self.through = Some("process.Runner");
             self.exercised("process", "process.spawn", Some(spec.exe.clone()));
+            self.record_external_child(&spec.exe);
         } else {
             self.exercised("process", &request.operation(), None);
         }
