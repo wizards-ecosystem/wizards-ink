@@ -2314,7 +2314,7 @@ fn get(port: &str, target: &str) -> String {
     let mut stream =
         std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+        .set_read_timeout(Some(std::time::Duration::from_mins(1)))
         .unwrap();
     stream
         .write_all(format!("GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes())
@@ -2357,7 +2357,7 @@ fn the_http_service_example_serves_greet_and_health_over_real_sockets() {
         let _ = sender.send(line);
     });
     let line = heard
-        .recv_timeout(std::time::Duration::from_secs(120))
+        .recv_timeout(std::time::Duration::from_mins(2))
         .expect("the service says where it listens");
     let port = line
         .trim()
