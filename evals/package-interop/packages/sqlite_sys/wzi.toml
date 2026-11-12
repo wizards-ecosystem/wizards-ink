@@ -1,0 +1,3 @@
+[package]
+name = "sqlite_sys"
+version = "1.0.0"

@@ -1,0 +1,40 @@
+// The twin stores the note behind a zero marker byte instead of compressing it, so a simulated run keeps zstd's round trip and its size bound.
+
+import zstd_errors
+import zstd_errors.ZstdError
+
+pub fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError> {
+    let size = src.len() + 1
+    if size > dst.len() {
+        return Err(zstd_errors.from_code(-70))
+    }
+    var packed = Bytes()
+    packed.push(0)
+    for byte in src {
+        packed.push(byte)
+    }
+    while packed.len() < dst.len() {
+        packed.push(0)
+    }
+    dst = packed
+    Ok(size)
+}
+
+pub fn decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError> {
+    if src.len() == 0 || src.get(0).unwrap_or(1) != 0 {
+        return Err(zstd_errors.from_code(-20))
+    }
+    let size = src.len() - 1
+    if size > dst.len() {
+        return Err(zstd_errors.from_code(-70))
+    }
+    var restored = Bytes()
+    for byte in src[1..src.len()] {
+        restored.push(byte)
+    }
+    while restored.len() < dst.len() {
+        restored.push(0)
+    }
+    dst = restored
+    Ok(size)
+}

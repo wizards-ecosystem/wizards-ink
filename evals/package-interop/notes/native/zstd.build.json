@@ -1,0 +1,5 @@
+{
+  "output": "native/libzstd.so",
+  "sources": ["native/zstd/lib/common", "native/zstd/lib/compress", "native/zstd/lib/decompress"],
+  "flags": ["-O2", "-DZSTD_DISABLE_ASM", "-DXXH_NAMESPACE=ZSTD_", "-Inative/zstd/lib/common", "-Inative/zstd/lib/compress", "-Inative/zstd/lib/decompress", "-Inative/zstd/lib"]
+}

@@ -1,0 +1,12 @@
+// The plugin turns tabs into spaces and is handed one callable, `log`; it traps on a form feed.
+
+component formatter from "formatter.wasm" {
+    world "wizzy:plugin/formatter"
+    import log(line: String) uses io
+    fn tidy(text: String) -> Result<String, String>
+}
+
+pub fn clean(body: String, log: fn(String) uses io) -> Result<String, String> uses io {
+    let plugin = formatter.instantiate(log: log)
+    plugin.tidy(body)
+}

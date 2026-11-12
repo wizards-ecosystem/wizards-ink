@@ -1,0 +1,5 @@
+signature = "ed25519:0S8fLdDyTuPVzU8hxZ6G3uDXUe4cO9U21DvAnV/vl46Mvrv88+ufrBLlnv2ur0K+d4/mpyKcDL3dSGrbTjbmCA=="
+
+[[owner]]
+publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w="
+since = "1.0.0"

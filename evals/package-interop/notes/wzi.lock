@@ -1,0 +1,64 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.0.1" }
+root = { name = "notes" }
+
+[[package]]
+name = "formatter_plugin"
+version = "1.0.0"
+source = "registry:main"
+tree = "a73b464dd426be527f10e07d5d8422f580846cbeb16ebfa38363dad8fae53022"
+dependencies = []
+authority = { declared = ["io"], inferred = ["io"] }
+native = ["component-enforced component formatter formatter.wasm"]
+plugins = []
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:iyodX4Gfb42FQpCFA5QrOOw6x4EAekOX1ViTuUTeCo+rrAOaXiPf7zlLaJePyT8+NCeYE1rrDBstTRkwyOKjDg==" }
+
+[[package]]
+name = "sqlite_sys"
+version = "1.0.0"
+source = "registry:main"
+tree = "4e382d7615b93ff648e3a557ac5ad7520242159eb9e606884162ac7ef32809b7"
+dependencies = []
+authority = { declared = ["ambient", "fs", "fs.read"], inferred = ["ambient", "fs", "fs.read", "fs.write"] }
+native = ["opaque-native binding sqlite libwzk_notes"]
+plugins = []
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:ogz3SXG11Zf26QwyCGHoKepW5a+LVCDR+j1hPqtJL/ybDLz0l7y6dO5gf7kH6J/2IFDIIOjCiRCFLjPU7b7qBA==" }
+
+[[package]]
+name = "wizzy_native_build"
+version = "0.1.0"
+source = "path:../../../examples/v0.3/packages/wizzy_native_build"
+tree = "6d14e2e7f3966a27c70a6c721a403e38f6f1103c46d08a086caee0605ad08bd7"
+dependencies = []
+authority = { declared = ["env", "fs", "process"], inferred = ["env", "fs", "process"] }
+native = []
+plugins = ["determinism:tool_dependent", "entry:main", "env:PATH", "native_compiler", "tool:cc"]
+
+[[package]]
+name = "zstd_sys"
+version = "1.0.0"
+source = "registry:main"
+tree = "1a86fe590b80af2eb2f5129d302d5cc05ac0dd8182b793969cbba3e7e6266d3b"
+dependencies = []
+authority = { declared = [], inferred = [] }
+native = ["trusted-native binding zstd libzstd"]
+plugins = []
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:PmuqTx/hyCs1+/EsQ5bo3obALUbR9jpmlio4NqLV/openBSdrsCadPn0MveuONC3Jo/3P5U8LUbHbELg2OmtAw==" }
+
+[[acknowledgment]]
+package = "formatter_plugin"
+version = "1.0.0"
+fact = "native"
+digest = "3cd542c585e5a24c2680704779cab675f5dfa3b3201b20a21180e15d0c3032c8"
+
+[[acknowledgment]]
+package = "sqlite_sys"
+version = "1.0.0"
+fact = "native"
+digest = "e44c7974b9fd7db6a3aab60a84445876e41638fdd4e4392a7849619186220001"
+
+[[acknowledgment]]
+package = "zstd_sys"
+version = "1.0.0"
+fact = "native"
+digest = "b052ac348a3569bf2364386b24e332d226a38d2b696eb4771dbcaf8a6cd4db04"
