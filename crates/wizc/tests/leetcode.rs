@@ -104,7 +104,7 @@ fn answers(driver: &Path, input: &Path) -> Vec<Result<String, String>> {
 
 #[test]
 fn a_sample_of_the_qualified_solutions_checks_clean_and_answers_its_recorded_example() {
-    pinned_solutions_hold(5);
+    pinned_solutions_hold(10);
 }
 
 #[test]
