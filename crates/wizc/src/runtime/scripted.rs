@@ -91,11 +91,14 @@ struct Child {
     pipes: Vec<Handle>,
 }
 
+const NEVER: i64 = i64::MAX;
+
 #[derive(Debug)]
-struct Outstanding {
+pub(super) struct Outstanding {
     due: i64,
-    op: HostOp,
+    pub(super) op: HostOp,
     fault: Fault,
+    claim: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -106,7 +109,7 @@ pub(super) struct State {
     used: Vec<bool>,
     children: BTreeMap<Handle, Child>,
     pipes: BTreeMap<Handle, Pipe>,
-    outstanding: BTreeMap<OpId, Outstanding>,
+    pub(super) outstanding: BTreeMap<OpId, Outstanding>,
 }
 
 impl State {
@@ -127,6 +130,8 @@ impl SimulationDriver {
     pub(super) fn sim_submit(&mut self, op: HostOp, fault: Fault) -> OpId {
         self.scripted.next_op += 1;
         let id = OpId(self.scripted.next_op);
+        let (net_delay, claim) = self.net_timing(&op);
+        let never = matches!(op, HostOp::Accept { .. }) && claim.is_none();
         let delay = match &op {
             HostOp::Sleep { ms } => *ms,
             HostOp::Read { pipe, .. } | HostOp::Write { pipe, .. } => self
@@ -137,17 +142,30 @@ impl SimulationDriver {
                 .children
                 .get(child)
                 .map_or(0, |child| child.delay_ms),
+            HostOp::Connect { .. }
+            | HostOp::Accept { .. }
+            | HostOp::Recv { .. }
+            | HostOp::Send { .. } => net_delay,
         };
         let held = match fault {
             Fault::Delay(ms) => ms,
             _ => 0,
         };
-        let due = self
-            .now_ms
-            .saturating_add(i64::try_from(delay.saturating_add(held)).unwrap_or(i64::MAX));
-        self.scripted
-            .outstanding
-            .insert(id, Outstanding { due, op, fault });
+        let due = if never {
+            NEVER
+        } else {
+            self.now_ms
+                .saturating_add(i64::try_from(delay.saturating_add(held)).unwrap_or(i64::MAX))
+        };
+        self.scripted.outstanding.insert(
+            id,
+            Outstanding {
+                due,
+                op,
+                fault,
+                claim,
+            },
+        );
         id
     }
 
@@ -161,6 +179,7 @@ impl SimulationDriver {
             .outstanding
             .values()
             .map(|o| o.due)
+            .filter(|due| *due != NEVER)
             .chain(self.signals.iter().map(|(at, _)| *at))
             .min()
         else {
@@ -175,7 +194,7 @@ impl SimulationDriver {
             .scripted
             .outstanding
             .iter()
-            .filter(|(_, outstanding)| outstanding.due <= self.now_ms)
+            .filter(|(_, outstanding)| outstanding.due != NEVER && outstanding.due <= self.now_ms)
             .map(|(id, outstanding)| (outstanding.due, *id))
             .collect();
         due.sort_unstable();
@@ -197,9 +216,20 @@ impl SimulationDriver {
     }
 
     fn finish_op(&mut self, outstanding: Outstanding) -> io::Result<Reply> {
-        let Outstanding { op, fault, .. } = outstanding;
+        let Outstanding {
+            op, fault, claim, ..
+        } = outstanding;
         if let Fault::Error(error) = fault {
             return Err(error);
+        }
+        if matches!(
+            op,
+            HostOp::Connect { .. }
+                | HostOp::Accept { .. }
+                | HostOp::Recv { .. }
+                | HostOp::Send { .. }
+        ) {
+            return self.net_finish(op, claim, &fault);
         }
         let limit = match fault {
             Fault::Short(limit) => limit.max(1),
@@ -245,9 +275,14 @@ impl SimulationDriver {
                 .get(&child)
                 .map(|child| Reply::Exit(child.status))
                 .ok_or_else(|| invalid("the child is closed")),
+            HostOp::Connect { .. }
+            | HostOp::Accept { .. }
+            | HostOp::Recv { .. }
+            | HostOp::Send { .. } => unreachable!("network operations finish above"),
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per process request")]
     pub(super) fn sim_process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => self.sim_spawn(spec),
@@ -263,7 +298,11 @@ impl SimulationDriver {
                     .retain(|_, outstanding| match &outstanding.op {
                         HostOp::Read { pipe, .. } | HostOp::Write { pipe, .. } => pipe != handle,
                         HostOp::Wait { child } => child != handle,
-                        HostOp::Sleep { .. } => true,
+                        HostOp::Sleep { .. }
+                        | HostOp::Connect { .. }
+                        | HostOp::Accept { .. }
+                        | HostOp::Recv { .. }
+                        | HostOp::Send { .. } => true,
                     });
                 Ok(ProcReply::Done)
             }
@@ -398,7 +437,7 @@ impl SimulationDriver {
         }
     }
 
-    fn sim_handle(&mut self) -> Handle {
+    pub(super) fn sim_handle(&mut self) -> Handle {
         self.scripted.next_handle += 1;
         self.scripted.next_handle
     }

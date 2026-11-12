@@ -9,7 +9,9 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | --- | --- | --- | --- | --- | --- |
 | `prelude` | `%release` | `fn %release(read Child) -> ()` | primitive | none | state |
 | `prelude` | `%release` | `fn %release(read File) -> ()` | primitive | none | state |
+| `prelude` | `%release` | `fn %release(read Listener) -> ()` | primitive | none | state |
 | `prelude` | `%release` | `fn %release(read Pipe) -> ()` | primitive | none | state |
+| `prelude` | `%release` | `fn %release(read Socket) -> ()` | primitive | none | state |
 | `prelude` | `%revoke` | `fn %revoke(read Revoker) -> ()` | primitive | none | state |
 | `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
@@ -388,8 +390,10 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `close` | `fn close(Child) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close(File) -> ()` | Wizzy | none | state |
+| `prelude` | `close` | `fn close(Listener) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close(Pipe) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
+| `prelude` | `close` | `fn close(Socket) -> ()` | Wizzy | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
 | `prelude` | `component_call` | `fn component_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
@@ -417,6 +421,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `delegate` | `fn delegate(Clock) -> Delegated<Clock>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Console) -> Delegated<Console>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Dir) -> Delegated<Dir>` | primitive | none | none |
+| `prelude` | `delegate` | `fn delegate(Host) -> Delegated<Host>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Runner) -> Delegated<Runner>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
@@ -510,6 +515,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `receive` | `fn receive(Delegated<Clock>) -> Clock` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Console>) -> Console` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Dir>) -> Dir` | primitive | none | none |
+| `prelude` | `receive` | `fn receive(Delegated<Host>) -> Host` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Runner>) -> Runner` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
@@ -526,6 +532,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `reversed` | `fn reversed(Range) -> Stride` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `revocable` | `fn revocable(Dir) -> (Dir, Revoker)` | primitive | none | state |
+| `prelude` | `revocable` | `fn revocable(Host) -> (Host, Revoker)` | primitive | none | state |
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `site` | `fn site(Fault) -> String` | primitive | none | none |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
@@ -663,6 +670,16 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
+| `std.net` | `accept` | `fn accept(inout Listener) -> Result<Socket, Error>` | primitive | net.listen | state, suspend |
+| `std.net` | `connect` | `fn connect(Host, Int) -> Result<Socket, Error>` | primitive | net.connect | state, suspend |
+| `std.net` | `host` | `fn host(Caps, String) -> Result<Host, Error>` | primitive | none | state, nonportable |
+| `std.net` | `host` | `fn host(Host, Int) -> Result<Host, Error>` | primitive | none | state, nonportable |
+| `std.net` | `listen` | `fn listen(Caps, Bind) -> Result<Listener, Error>` | primitive | net.listen | state, nonportable |
+| `std.net` | `local_port` | `fn local_port(read Listener) -> Int` | primitive | none | state, nonportable |
+| `std.net` | `name` | `fn name(Host) -> String` | primitive | none | none |
+| `std.net` | `read` | `fn read(inout Socket, Int) -> Result<Bytes, Error>` | primitive | none | state, suspend |
+| `std.net` | `shutdown_write` | `fn shutdown_write(inout Socket) -> Result<(), Error>` | primitive | none | state, nonportable |
+| `std.net` | `write` | `fn write(inout Socket, Bytes) -> Result<Int, Error>` | primitive | none | state, suspend |
 | `std.num` | `from_bits` | `fn from_bits(Uint32) -> Float32` | primitive | none | none |
 | `std.num` | `from_bits` | `fn from_bits(Uint64) -> Float64` | primitive | none | none |
 | `std.num` | `saturating_abs` | `fn saturating_abs(Int) -> Int` | primitive | none | none |

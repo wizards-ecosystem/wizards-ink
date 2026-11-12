@@ -5,9 +5,9 @@ use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, record, signature, text, text_record, tuple, unary,
 };
 use crate::check::world::{
-    BuiltinSig, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, EnumInfo,
-    FILE, IDENTITY, LIVENESS, METADATA, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET,
-    SECRETS_SOURCE, SOURCE, STATUS, STDIO, StructInfo, VARS,
+    BIND, BuiltinSig, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER,
+    EnumInfo, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
+    REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, StructInfo, VARS,
 };
 use crate::span::Span;
 
@@ -18,8 +18,9 @@ const ENV: u32 = 2;
 const IO: u32 = 3;
 const TIME: u32 = 4;
 const RANDOM: u32 = 5;
-const SECRETS: u32 = 8;
-const PROCESS: u32 = 9;
+const PROCESS: u32 = 8;
+const SECRETS: u32 = 9;
+const NET: u32 = 10;
 
 fn field<M: WorldProducer>(meter: &M, name: &str, ty: Ty) -> Result<(String, Ty), M::Error> {
     record(meter, || Ok((text(meter, name)?, ty)))
@@ -121,6 +122,15 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
     strukt(meter, super::CAPS)
 }
 
+fn process_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
+    nominal(
+        meter,
+        RESULT,
+        sequence![meter; ok, nominal(meter, PROCESS_ERROR, sequence![meter; ], Ty::Enum)?],
+        Ty::Enum,
+    )
+}
+
 fn utf8_result<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
     nominal(
         meter,
@@ -130,11 +140,11 @@ fn utf8_result<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
     )
 }
 
-fn process_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
+fn net_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
     nominal(
         meter,
         RESULT,
-        sequence![meter; ok, nominal(meter, PROCESS_ERROR, sequence![meter; ], Ty::Enum)?],
+        sequence![meter; ok, nominal(meter, NET_ERROR, sequence![meter; ], Ty::Enum)?],
         Ty::Enum,
     )
 }
@@ -265,22 +275,6 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
         )?,
         nominal_struct(
             meter,
-            SECRETS,
-            "Source",
-            "The right to mint secrets.",
-            VALUE,
-            sequence![meter; ]
-        )?,
-        nominal_struct(
-            meter,
-            SECRETS,
-            "Secret",
-            "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed.",
-            VALUE,
-            sequence![meter; ]
-        )?,
-        nominal_struct(
-            meter,
             PROCESS,
             "Runner",
             "The right to start child processes, with every executable it may start or none for any.",
@@ -346,6 +340,68 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
                 field(meter, "start", int(meter)?)?,
                 field(meter, "token", str_ty(meter)?)?
             ]
+        )?,
+        nominal_struct(
+            meter,
+            SECRETS,
+            "Source",
+            "The right to mint secrets.",
+            VALUE,
+            sequence![meter; ]
+        )?,
+        nominal_struct(
+            meter,
+            SECRETS,
+            "Secret",
+            "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed.",
+            VALUE,
+            sequence![meter; ]
+        )?,
+        nominal_struct(
+            meter,
+            NET,
+            "Host",
+            "A name or literal address, with the rights and the port the launch allowed; it never resolves.",
+            VALUE,
+            sequence![
+                meter;
+                field(meter, "name", str_ty(meter)?)?,
+                field(meter, "rights", int(meter)?)?,
+                field(meter, "chain", list_of(meter, int(meter)?)?)?,
+                field(meter, "port", int(meter)?)?
+            ]
+        )?,
+        nominal_struct(
+            meter,
+            NET,
+            "Listener",
+            "A bound socket that accepts connections, closed exactly once.",
+            RESOURCE,
+            sequence![
+                meter;
+                field(meter, "handle", int(meter)?)?,
+                field(meter, "port", int(meter)?)?
+            ]
+        )?,
+        nominal_struct(
+            meter,
+            NET,
+            "Socket",
+            "One connection, closed exactly once.",
+            RESOURCE,
+            sequence![meter; field(meter, "handle", int(meter)?)?]
+        )?,
+        nominal_struct(
+            meter,
+            NET,
+            "Bind",
+            "Where to listen: a host and a port, where 0 lets the host choose.",
+            RECORD,
+            sequence![
+                meter;
+                field(meter, "host", strukt(meter, HOST)?)?,
+                field(meter, "port", int(meter)?)?
+            ]
         )?
     ])
 }
@@ -358,15 +414,16 @@ fn variant<M: WorldProducer>(
     record(meter, || Ok((text(meter, name)?, payload)))
 }
 
-fn process_enum<M: WorldProducer>(
+fn module_enum<M: WorldProducer>(
     meter: &M,
+    module: u32,
     name: &str,
     docs: &str,
     variants: Vec<(String, Vec<Ty>)>,
 ) -> Result<EnumInfo, M::Error> {
     record(meter, || {
         Ok(EnumInfo {
-            module: ModuleId(PROCESS),
+            module: ModuleId(module),
             name: text(meter, name)?,
             name_span: Span::new(0, 0),
             docs: text(meter, docs)?,
@@ -382,11 +439,12 @@ fn process_enum<M: WorldProducer>(
     })
 }
 
-pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>, M::Error> {
+pub(super) fn module_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>, M::Error> {
     Ok(sequence![
         meter;
-        process_enum(
+        module_enum(
             meter,
+            PROCESS,
             "Stdio",
             "What a child does with one of its streams.",
             sequence![
@@ -396,8 +454,9 @@ pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>
                 variant(meter, "Null", sequence![meter; ])?
             ]
         )?,
-        process_enum(
+        module_enum(
             meter,
+            PROCESS,
             "Status",
             "How a child ended: with an exit code or by a signal.",
             sequence![
@@ -406,8 +465,9 @@ pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>
                 variant(meter, "Signaled", sequence![meter; int(meter)?])?
             ]
         )?,
-        process_enum(
+        module_enum(
             meter,
+            PROCESS,
             "Liveness",
             "Whether the process an identity names is still that process.",
             sequence![
@@ -418,8 +478,9 @@ pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>
                 variant(meter, "Unavailable", sequence![meter; ])?
             ]
         )?,
-        process_enum(
+        module_enum(
             meter,
+            PROCESS,
             "Error",
             "Why a process call did not work.",
             sequence![
@@ -430,6 +491,21 @@ pub(super) fn process_enums<M: WorldProducer>(meter: &M) -> Result<Vec<EnumInfo>
                 variant(meter, "Failed", sequence![meter; int(meter)?])?,
                 denied_variant(meter)?,
                 variant(meter, "Unsupported", sequence![meter; str_ty(meter)?])?
+            ]
+        )?,
+        module_enum(
+            meter,
+            NET,
+            "Error",
+            "Why a network call did not work.",
+            sequence![
+                meter;
+                variant(meter, "Invalid", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "NotFound", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "Refused", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "TimedOut", sequence![meter; str_ty(meter)?])?,
+                variant(meter, "Other", sequence![meter; str_ty(meter)?])?,
+                denied_variant(meter)?
             ]
         )?
     ])
@@ -483,6 +559,10 @@ fn sig<M: WorldProducer>(
     signature(meter, name, 0, params, ret, Builtin::Cap(op))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one signature per capability operation"
+)]
 pub(super) fn append<M: WorldProducer>(
     meter: &M,
     signatures: &mut Vec<BuiltinSig>,
@@ -547,6 +627,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "read_line", sequence![meter; strukt(meter, CONSOLE)?], nominal(meter, OPTION, sequence![meter; str_ty(meter)?], Ty::Enum)?, C::IoReadLine)?,
         sig(meter, "%test_root", sequence![meter; ], caps(meter)?, C::TestRoot)?,
         sig(meter, "revocable", sequence![meter; strukt(meter, DIR)?], tuple(meter, sequence![meter; strukt(meter, DIR)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
+        sig(meter, "revocable", sequence![meter; strukt(meter, HOST)?], tuple(meter, sequence![meter; strukt(meter, HOST)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
         sig(meter, "%revoke", sequence![meter; strukt(meter, REVOKER)?], unit(meter)?, C::Revoke)?,
         sig(meter, "delegate", sequence![meter; caps(meter)?], delegated(meter, caps(meter)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, DIR)?], delegated(meter, strukt(meter, DIR)?)?, C::Delegate)?,
@@ -554,16 +635,17 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "delegate", sequence![meter; strukt(meter, CLOCK)?], delegated(meter, strukt(meter, CLOCK)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, SOURCE)?], delegated(meter, strukt(meter, SOURCE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, CONSOLE)?], delegated(meter, strukt(meter, CONSOLE)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, SECRETS_SOURCE)?], delegated(meter, strukt(meter, SECRETS_SOURCE)?)?, C::Delegate)?,
         sig(meter, "delegate", sequence![meter; strukt(meter, RUNNER)?], delegated(meter, strukt(meter, RUNNER)?)?, C::Delegate)?,
+        sig(meter, "delegate", sequence![meter; strukt(meter, SECRETS_SOURCE)?], delegated(meter, strukt(meter, SECRETS_SOURCE)?)?, C::Delegate)?,
+        sig(meter, "delegate", sequence![meter; strukt(meter, HOST)?], delegated(meter, strukt(meter, HOST)?)?, C::Delegate)?,
         sig(meter, "receive", sequence![meter; delegated(meter, caps(meter)?)?], caps(meter)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, DIR)?)?], strukt(meter, DIR)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, VARS)?)?], strukt(meter, VARS)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CLOCK)?)?], strukt(meter, CLOCK)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SOURCE)?)?], strukt(meter, SOURCE)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CONSOLE)?)?], strukt(meter, CONSOLE)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?,
         sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, RUNNER)?)?], strukt(meter, RUNNER)?, C::Receive)?,
+        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, HOST)?)?], strukt(meter, HOST)?, C::Receive)?,
         sig(meter, "runner", sequence![meter; caps(meter)?], strukt(meter, RUNNER)?, C::ProcRunner)?,
         sig(meter, "spawn", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, COMMAND)?], process_result(meter, strukt(meter, CHILD)?)?, C::ProcSpawn)?,
         sig(meter, "take_stdin", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdin)?,
@@ -576,7 +658,20 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_type(meter, LIVENESS)?, C::ProcLiveness)?,
         sig(meter, "terminate", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, unit(meter)?)?, C::ProcTerminate)?,
         sig(meter, "%release", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?
+        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?,
+        sig(meter, "host", sequence![meter; caps(meter)?, str_ty(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
+        sig(meter, "host", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
+        sig(meter, "name", sequence![meter; strukt(meter, HOST)?], str_ty(meter)?, C::NetName)?,
+        sig(meter, "connect", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetConnect)?,
+        sig(meter, "listen", sequence![meter; caps(meter)?, strukt(meter, BIND)?], net_result(meter, strukt(meter, LISTENER)?)?, C::NetListen)?,
+        sig(meter, "accept", sequence![meter; strukt(meter, LISTENER)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetAccept)?,
+        sig(meter, "local_port", sequence![meter; strukt(meter, LISTENER)?], int(meter)?, C::NetLocalPort)?,
+        sig(meter, "read", sequence![meter; strukt(meter, SOCKET)?, int(meter)?], net_result(meter, bytes(meter)?)?, C::NetRead)?,
+        sig(meter, "write", sequence![meter; strukt(meter, SOCKET)?, bytes(meter)?], net_result(meter, int(meter)?)?, C::NetWrite)?,
+        sig(meter, "shutdown_write", sequence![meter; strukt(meter, SOCKET)?], net_result(meter, unit(meter)?)?, C::NetShutdown)?,
+        sig(meter, "%release", sequence![meter; strukt(meter, LISTENER)?], unit(meter)?, C::ListenerRelease)?,
+        sig(meter, "%release", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?,
+        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?
     ];
     Ok(())
 }

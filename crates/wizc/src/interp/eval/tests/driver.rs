@@ -134,6 +134,9 @@ impl RuntimeDriver for FinishSpy<'_> {
     fn through(&mut self, capability: &'static str) {
         self.inner.through(capability);
     }
+    fn network(&mut self, request: crate::runtime::NetRequest) -> crate::runtime::NetOutcome {
+        self.inner.network(request)
+    }
 
     fn request_exit(&mut self, code: u8) {
         self.inner.request_exit(code);

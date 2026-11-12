@@ -114,12 +114,18 @@ fn corpus(version: &str) -> Vec<std::path::PathBuf> {
     paths
 }
 
+/// Examples that serve until stopped, so no golden output ends them; `crates/wzi/tests/cli.rs` and `host_net.rs` drive them.
+const SERVICES: &[&str] = &["http_service"];
+
 fn assert_matches_golden(version: &str, golden_subdir: &str) {
     let golden_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(golden_subdir);
     for path in corpus(version) {
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        if SERVICES.contains(&stem.as_str()) {
+            continue;
+        }
         let source = std::fs::read_to_string(&path).expect("readable example");
         let golden_path = golden_dir.join(format!("{stem}.out"));
         let golden = std::fs::read_to_string(&golden_path)

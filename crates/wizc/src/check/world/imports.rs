@@ -117,14 +117,14 @@ impl World {
         )
     }
 
-    /// The prelude names `fs.File` and the process resources without an import edge, since the standard source's own references are not the program's.
+    /// The prelude names `fs.File`, the process resources and the network resources without an import edge, since the standard source's own references are not the program's.
     pub(in crate::check) fn bind_prelude_std_in(
         &mut self,
         budget: &dyn Budget,
         prelude: ModuleId,
     ) -> Result<(), CompilerError> {
         let meter = &Controlled(budget);
-        for name in ["fs", "process"] {
+        for name in ["fs", "process", "net"] {
             let Some(module) = self.std_module_id_with(meter, name)? else {
                 continue;
             };
@@ -364,13 +364,21 @@ impl World {
                 {
                     return Ok(Some(crypto));
                 }
-                if meter.text_eq(name, "json")? || meter.text_eq(name, "crypto")? {
+                if let Some(http) = self.http_module
+                    && meter.text_eq(name, "http")?
+                {
+                    return Ok(Some(http));
+                }
+                if meter.text_eq(name, "json")?
+                    || meter.text_eq(name, "crypto")?
+                    || meter.text_eq(name, "http")?
+                {
                     report(format_args!(
                         "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
                     ))?;
                 } else {
                     report(format_args!(
-                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, secrets, bytes, num, json, crypto"
+                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, secrets, net, process, bytes, num, json, crypto, http"
                     ))?;
                 }
                 Ok(None)

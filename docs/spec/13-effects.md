@@ -12,7 +12,7 @@ summary and its authority projection, with
 Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
-`fs.read`, `fs.write`, `env`, `time`, `random`, `secrets`, and `net` when `std.net` arrives with it
+`fs.read`, `fs.write`, `env`, `time`, `random`, `secrets`, `net.connect` and `net.listen`
 ([chapter 9](09-modules.md#standard-surface-inventory)). A function's `uses` clause names
 the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all. `random` is the authority to draw
@@ -306,6 +306,32 @@ that calls one needs `--allow ambient` in restricted mode, open mode grants it, 
 `--deny-all` refuses it. `wzi capabilities` marks the row as a red flag. The root package
 and private functions are exempt, and a `pub` function that reaches ambient authority
 through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)).
+
+## Network access
+
+`net` is a namespace of two effects, as `fs` is: `net.connect` for a program that calls out and
+`net.listen` for one that accepts connections, so a manifest says which. `uses net` covers both.
+`net.connect(host, port)` carries `net.connect`, `net.listen` and `net.accept` carry `net.listen`, and
+`net.host`, `net.name`, `net.local_port`, `net.read`, `net.write` and `net.shutdown_write` carry none:
+possession of the `net.Host`, `net.Listener` or `net.Socket` a call began with is the authority. `net.Host`
+names a host and never resolves it; `net.Listener` and `net.Socket` are resources, `Transfer`, closed
+exactly once, so a connection moves into its own task.
+
+The scoped grant is `--allow net:<host>[:<port>]`, `net.connect:<host>[:<port>]` or
+`net.listen:<host>:<port>`, where `<host>` is a name, an address, or `[address]` in brackets. `net.host`
+returns `Denied` for a name no grant spells, and the `Host` it returns holds only the rights and ports
+its grants name. A connection is admitted at the address it reaches, not the name it was asked for: the
+driver resolves the host, admits every candidate address before it connects to one, and admits the peer
+it reached. A host spelled as a name never reaches a loopback, link-local, private, unspecified,
+shared carrier-grade, multicast or reserved address; a host spelled as an address reaches that address
+and no other. The refusal is `Denied`, names the address, and happens on every resolution, so a name
+that answers differently the second time is checked the second time
+([ADR-0188](../decisions/0188-net-is-a-namespace-admitted-at-the-resolved-endpoint.md)).
+`revocable` covers `net.Host`, whose operations return a `Result`.
+
+`net.accept`, `net.read`, `net.write`, `net.connect` and the resolution inside it park only their task.
+A read returns at most `max` bytes and an empty read is the end of the stream; a write returns the count
+the host accepted. There is no TLS: `std.http` accepts the scheme `http` only.
 
 ## A component's authority is its handed callables
 

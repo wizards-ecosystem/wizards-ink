@@ -1583,6 +1583,9 @@ const CAP_BUILDS_NOTHING: &[&str] = &[
     "ProcTakeStdin",
     "ProcTakeStdout",
     "ProcTakeStderr",
+    "ListenerRelease",
+    "SocketRelease",
+    "NetLocalPort",
 ];
 
 #[test]

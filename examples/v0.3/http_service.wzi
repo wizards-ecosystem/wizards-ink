@@ -1,0 +1,39 @@
+// A small HTTP service. One green thread per connection: plain functions all the way.
+// A listener is net.listen authority and nothing else, so the manifest says so.
+//
+//   wzi run examples/v0.3/http_service.wzi --allow io --allow net.listen:127.0.0.1:8080
+//   curl 'http://127.0.0.1:8080/greet?name=Ada'
+
+import std.http
+import std.json
+import std.net
+
+struct Greeting {
+    name: String
+    message: String
+}
+
+fn greet(req: http.Request) -> http.Response {
+    let name = req.param("name").unwrap_or("stranger")
+    let body = Greeting(name: name, message: "Hello, {name}!")
+    http.ok(json.write(body)).with_header("content-type", "application/json")
+}
+
+fn health(_req: http.Request) -> http.Response {
+    http.ok("up")
+}
+
+fn route(req: http.Request) -> http.Response {
+    match req.path() {
+        "/greet" => greet(req)
+        "/health" => health(req)
+        _ => http.not_found()
+    }
+}
+
+fn main(caps: Caps) uses io, net.listen {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(caps, net.Bind(host: host, port: 8080)).unwrap()
+    print("listening on :{net.local_port(listener)}")
+    http.serve(listener, route)
+}

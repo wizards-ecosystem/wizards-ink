@@ -2,6 +2,7 @@
 
 mod bytes;
 mod capabilities;
+mod net;
 mod process;
 mod secrets;
 

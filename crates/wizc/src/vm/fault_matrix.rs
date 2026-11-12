@@ -86,6 +86,7 @@ pub struct SimulationWorld {
     pub env: BTreeMap<String, String>,
     pub args: Vec<String>,
     pub processes: Vec<crate::runtime::ScriptedProcess>,
+    pub network: crate::runtime::ScriptedNetwork,
     pub now_ms: i64,
     /// Signals the host sends, each when virtual time reaches its first field.
     pub signals: Vec<(i64, crate::runtime::host::HostSignal)>,
@@ -252,6 +253,7 @@ impl SimulationWorld {
         for process in &self.processes {
             process.validate().map_err(WorldError::Invalid)?;
         }
+        self.network.validate().map_err(WorldError::Invalid)?;
         if self
             .env
             .iter()
@@ -278,6 +280,7 @@ impl SimulationWorld {
         driver.env.clone_from(&self.env);
         driver.args.clone_from(&self.args);
         driver.scripts.clone_from(&self.processes);
+        driver.network.clone_from(&self.network);
         driver.now_ms = self.now_ms;
         driver.signals.clone_from(&self.signals);
     }
@@ -912,6 +915,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     }
     bounds::reserve(&mut copy.signals, world.signals.len())?;
     copy.signals.extend_from_slice(&world.signals);
+    copy.network = bounds::network(&world.network)?;
     copy.now_ms = world.now_ms;
     Ok(copy)
 }
@@ -1358,6 +1362,7 @@ fn copy_target(
         },
         HostRequest::Op(op) => HostRequest::Op(bounds::host_op(op)?),
         HostRequest::Process(request) => HostRequest::Process(bounds::proc_request(request)?),
+        HostRequest::Network(request) => HostRequest::Network(bounds::net_request(request)?),
     };
     Ok(crate::runtime::HostOccurrence {
         index: target.index,

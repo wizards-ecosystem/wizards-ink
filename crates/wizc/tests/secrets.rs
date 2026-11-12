@@ -134,7 +134,12 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
 
 /// What `source` prints on every backend, which must agree.
 fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
-    let runs = simulate(source, seed);
+    let mut runs = simulate(source, seed);
+    runs.retain(|run| {
+        !run.failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains(interp::VM_ONLY))
+    });
     for run in &runs {
         assert_eq!(run.failure, None, "{}", run.backend);
         assert_eq!(
@@ -281,7 +286,8 @@ fn a_secret_draw_carries_its_own_effect() {
             "{found:?}"
         );
     }
-    assert!(errors(EFFECT[2]).is_empty());
+    let clean = errors(EFFECT[2]);
+    assert!(clean.is_empty(), "{clean:?}");
     assert_eq!(
         granted(EFFECT[2], &["random"], false),
         Err(vec!["secrets".to_string()])

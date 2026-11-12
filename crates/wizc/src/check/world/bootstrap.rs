@@ -49,11 +49,12 @@ use super::functions::FunctionSet;
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
-use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 use super::{
-    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, IDENTITY, LIVENESS, METADATA, PIPE,
-    PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOURCE, STATUS, STDIO, VARS,
+    BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS,
+    METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
+    STDIO, VARS,
 };
+use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
 const RANGE: StructId = StructId(0);
 const CAPS: StructId = StructId(1);
@@ -374,6 +375,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_module: None,
         json_module: None,
         crypto_module: None,
+        http_module: None,
         packages: None,
         range: RANGE,
         caps: CAPS,
@@ -581,26 +583,6 @@ fn modules<M: Producer>(
         module(
             meter,
             builtins,
-            "secrets",
-            &[
-                B::Cap(C::SecretsSource),
-                B::Cap(C::SecretToken { source: false }),
-                B::Cap(C::SecretToken { source: true }),
-                B::Cap(C::SecretBytes { source: false }),
-                B::Cap(C::SecretBytes { source: true }),
-                B::Cap(C::SecretInt { source: false }),
-                B::Cap(C::SecretInt { source: true }),
-                B::Cap(C::SecretWrap),
-                B::Cap(C::SecretWrapBytes),
-                B::Cap(C::SecretEqual),
-                B::Cap(C::SecretExpose),
-                B::Cap(C::SecretExposeBytes),
-            ],
-            &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
-        )?,
-        module(
-            meter,
-            builtins,
             "process",
             &[
                 B::Cap(C::ProcRunner),
@@ -625,6 +607,49 @@ fn modules<M: Producer>(
                 ("Status", TypeDef::Enum(STATUS)),
                 ("Liveness", TypeDef::Enum(LIVENESS)),
                 ("Error", TypeDef::Enum(PROCESS_ERROR)),
+            ],
+        )?,
+        module(
+            meter,
+            builtins,
+            "secrets",
+            &[
+                B::Cap(C::SecretsSource),
+                B::Cap(C::SecretToken { source: false }),
+                B::Cap(C::SecretToken { source: true }),
+                B::Cap(C::SecretBytes { source: false }),
+                B::Cap(C::SecretBytes { source: true }),
+                B::Cap(C::SecretInt { source: false }),
+                B::Cap(C::SecretInt { source: true }),
+                B::Cap(C::SecretWrap),
+                B::Cap(C::SecretWrapBytes),
+                B::Cap(C::SecretEqual),
+                B::Cap(C::SecretExpose),
+                B::Cap(C::SecretExposeBytes),
+            ],
+            &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
+        )?,
+        module(
+            meter,
+            builtins,
+            "net",
+            &[
+                B::Cap(C::NetHost),
+                B::Cap(C::NetName),
+                B::Cap(C::NetConnect),
+                B::Cap(C::NetListen),
+                B::Cap(C::NetAccept),
+                B::Cap(C::NetLocalPort),
+                B::Cap(C::NetRead),
+                B::Cap(C::NetWrite),
+                B::Cap(C::NetShutdown),
+            ],
+            &[
+                ("Host", TypeDef::Struct(HOST)),
+                ("Listener", TypeDef::Struct(LISTENER)),
+                ("Socket", TypeDef::Struct(SOCKET)),
+                ("Bind", TypeDef::Struct(BIND)),
+                ("Error", TypeDef::Enum(NET_ERROR)),
             ],
         )?
     ])

@@ -1,8 +1,10 @@
 pub mod files;
 pub mod host;
+pub mod network;
 pub mod observations;
 mod scripted;
 mod simulated;
+mod simulated_net;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -16,6 +18,8 @@ use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
     Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, render_proc, signals,
 };
+use network::render_net;
+pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
 pub use scripted::ScriptedProcess;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -106,6 +110,7 @@ pub enum HostRequest {
     Native { call: String, digest: String },
     Op(HostOp),
     Process(ProcRequest),
+    Network(NetRequest),
 }
 
 impl HostRequest {
@@ -125,6 +130,7 @@ impl HostRequest {
             Self::Native { call, digest } => format!("native:{call}:{digest}"),
             Self::Op(op) => op.operation(),
             Self::Process(request) => request.operation(),
+            Self::Network(request) => request.operation(),
         }
     }
 }
@@ -195,7 +201,7 @@ impl ScriptedFault {
     /// The fault the matrix injects at `target`: a short read, a late exit, or an error.
     pub fn for_occurrence(target: &HostOccurrence) -> Result<Self, String> {
         let shape = match &target.request {
-            HostRequest::Op(HostOp::Read { .. }) => Shape::Short(1),
+            HostRequest::Op(HostOp::Read { .. } | HostOp::Recv { .. }) => Shape::Short(1),
             HostRequest::Op(HostOp::Wait { .. }) => Shape::Delay(DELAYED_EXIT_MS),
             _ => Shape::Error,
         };
@@ -319,6 +325,12 @@ pub trait RuntimeDriver {
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
+    fn network(&mut self, _request: NetRequest) -> NetOutcome {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this driver has no network",
+        ))
+    }
     fn entropy(&mut self) -> u64;
     /// `count` bytes of secret-grade randomness; the trace names the count and never the bytes.
     fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>>;
@@ -602,6 +614,12 @@ impl RuntimeDriver for ProductionDriver<'_> {
         outcome
     }
 
+    fn network(&mut self, request: NetRequest) -> NetOutcome {
+        let outcome = self.host.network(&request);
+        self.event(format!("{}=>{}", request.operation(), render_net(&outcome)));
+        outcome
+    }
+
     fn entropy(&mut self) -> u64 {
         let value = next_random(&mut self.rng);
         self.event(format!("random.draw=>{value}"));
@@ -654,6 +672,7 @@ pub struct SimulationDriver {
     pub roots: BTreeSet<String>,
     pub stdin: VecDeque<String>,
     pub scripts: Vec<ScriptedProcess>,
+    pub network: ScriptedNetwork,
     pub stdout: String,
     pub stderr: String,
     pub now_ms: i64,
@@ -665,6 +684,7 @@ pub struct SimulationDriver {
     profile: ExecutionProfile,
     handles: simulated::Handles,
     scripted: scripted::State,
+    simulated_net: simulated_net::State,
     admission_refused: bool,
     entropy_rng: u64,
     secrets_rng: u64,
@@ -705,6 +725,7 @@ impl SimulationDriver {
             roots: BTreeSet::new(),
             stdin: VecDeque::new(),
             scripts: Vec::new(),
+            network: ScriptedNetwork::default(),
             stdout: String::new(),
             stderr: String::new(),
             now_ms: 0,
@@ -715,6 +736,7 @@ impl SimulationDriver {
             profile,
             handles: simulated::Handles::default(),
             scripted: scripted::State::default(),
+            simulated_net: simulated_net::State::default(),
             admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
             secrets_rng: seed ^ SECRETS_STREAM,
@@ -801,7 +823,7 @@ impl SimulationDriver {
     }
 
     pub fn open_process_handles(&self) -> usize {
-        self.scripted.open_handles()
+        self.scripted.open_handles() + self.simulated_net.open_handles()
     }
 
     pub fn outstanding_operations(&self) -> usize {
@@ -1348,6 +1370,23 @@ impl RuntimeDriver for SimulationDriver {
             self.sim_process(&request)
         };
         self.event(format!("{operation}=>{}", render_proc(&outcome)));
+        outcome
+    }
+
+    fn network(&mut self, request: NetRequest) -> NetOutcome {
+        let operation = request.operation();
+        let outcome = if matches!(request, NetRequest::Listen { .. }) {
+            let outcome =
+                match self.record_host_request(&operation, HostRequest::Network(request.clone())) {
+                    Some(error) => Err(error),
+                    None => self.sim_network(&request),
+                };
+            self.host_result(&outcome);
+            outcome
+        } else {
+            self.sim_network(&request)
+        };
+        self.event(format!("{operation}=>{}", render_net(&outcome)));
         outcome
     }
 

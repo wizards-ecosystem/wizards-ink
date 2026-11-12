@@ -1108,6 +1108,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
     ) -> crate::runtime::host::ProcOutcome {
         self.inner.process(request)
     }
+    fn network(&mut self, request: crate::runtime::NetRequest) -> crate::runtime::NetOutcome {
+        self.inner.network(request)
+    }
     fn entropy(&mut self) -> u64 {
         host!(self, Entropy, self.inner.entropy(), |_| {
             HostOutcome::Returned

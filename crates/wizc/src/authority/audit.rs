@@ -9,9 +9,9 @@ use crate::check::world::STD_MODULES;
 use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::runtime::files::{FsOutcome, FsRequest, HostPath, OpenMode};
-use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest};
+use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest, Reply};
 use crate::runtime::observations::{Observation, SourceSite, Task};
-use crate::runtime::{EffectEvent, NativeAnswer, RuntimeDriver};
+use crate::runtime::{EffectEvent, NativeAnswer, NetOutcome, NetRequest, RuntimeDriver};
 
 use super::{Launch, Manifest};
 
@@ -251,6 +251,15 @@ pub struct AuditDriver<'inner> {
     site: Option<SourceSite>,
     task: Option<Task>,
     through: Option<&'static str>,
+    reaching: Vec<(OpId, Reaching)>,
+}
+
+struct Reaching {
+    effect: &'static str,
+    operation: &'static str,
+    capability: &'static str,
+    site: Option<SourceSite>,
+    task: Option<Task>,
 }
 
 impl std::fmt::Debug for AuditDriver<'_> {
@@ -269,6 +278,7 @@ impl<'inner> AuditDriver<'inner> {
             site: None,
             task: None,
             through: None,
+            reaching: Vec::new(),
         }
     }
 
@@ -475,17 +485,65 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.inner.monotonic_ms()
     }
     fn submit(&mut self, op: HostOp) -> OpId {
-        match op {
-            HostOp::Sleep { .. } => self.exercised("time", "time.sleep", None),
-            _ => self.exercised("process", &op.operation(), None),
+        let reaching = match &op {
+            HostOp::Sleep { .. } => {
+                self.exercised("time", "time.sleep", None);
+                None
+            }
+            HostOp::Read { .. } | HostOp::Write { .. } | HostOp::Wait { .. } => {
+                self.exercised("process", &op.operation(), None);
+                None
+            }
+            HostOp::Connect { .. } => Some(("net.connect", "net.connect", "net.Host")),
+            HostOp::Accept { .. } => Some(("net.listen", "net.accept", "net.Listener")),
+            HostOp::Recv { .. } | HostOp::Send { .. } => None,
+        };
+        let id = self.inner.submit(op);
+        if let Some((effect, operation, capability)) = reaching {
+            self.reaching.push((
+                id,
+                Reaching {
+                    effect,
+                    operation,
+                    capability,
+                    site: self.site,
+                    task: self.task,
+                },
+            ));
         }
-        self.inner.submit(op)
+        id
     }
     fn complete(&mut self, block: bool) -> Vec<Completion> {
-        self.inner.complete(block)
+        let completions = self.inner.complete(block);
+        for completion in &completions {
+            let Some(at) = self
+                .reaching
+                .iter()
+                .position(|(id, _)| *id == completion.op)
+            else {
+                continue;
+            };
+            let (_, reaching) = self.reaching.swap_remove(at);
+            if let Ok(Reply::Socket { peer, .. }) = &completion.result {
+                let (site, task) = (self.site, self.task);
+                (self.site, self.task) = (reaching.site, reaching.task);
+                self.through = Some(reaching.capability);
+                self.exercised(reaching.effect, reaching.operation, Some(peer.clone()));
+                (self.site, self.task) = (site, task);
+            }
+        }
+        completions
     }
     fn abandon(&mut self, op: OpId) {
+        self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
+    }
+    fn network(&mut self, request: NetRequest) -> NetOutcome {
+        if let NetRequest::Listen { host, port } = &request {
+            self.through = Some("net.Host");
+            self.exercised("net.listen", "net.listen", Some(format!("{host}:{port}")));
+        }
+        self.inner.network(request)
     }
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
         self.exercised("process", &request.operation(), None);

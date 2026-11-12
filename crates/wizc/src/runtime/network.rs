@@ -1,0 +1,273 @@
+use std::fmt;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use super::files::Handle;
+
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum NetRequest {
+    Listen { host: String, port: u16 },
+    Shutdown { socket: Handle },
+    Close { handle: Handle },
+}
+
+impl NetRequest {
+    pub fn operation(&self) -> String {
+        match self {
+            Self::Listen { host, port } => format!("net.listen:{host}:{port}"),
+            Self::Shutdown { socket } => format!("net.shutdown_write:#{socket}"),
+            Self::Close { handle } => format!("net.close:#{handle}"),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum NetReply {
+    Listening { listener: Handle, port: u16 },
+    Done,
+}
+
+pub type NetOutcome = io::Result<NetReply>;
+
+pub fn render_net(outcome: &NetOutcome) -> String {
+    match outcome {
+        Ok(NetReply::Listening { listener, port }) => format!("Ok(listener #{listener} on {port})"),
+        Ok(NetReply::Done) => "Ok".to_string(),
+        Err(error) => format!("Err({:?})", error.kind()),
+    }
+}
+
+/// A host name or address spelled one way: addresses in their canonical text, names in lower case.
+pub fn canonical_host(host: &str) -> String {
+    literal(host).map_or_else(|| host.to_ascii_lowercase(), |address| address.to_string())
+}
+
+/// Whether `name` may name a host: an address, or letters, digits, dots, hyphens and underscores.
+pub fn valid_host(name: &str) -> bool {
+    literal(name).is_some()
+        || (!name.is_empty()
+            && name.len() <= 253
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')))
+}
+
+/// An address the grant does not admit, carried inside a `PermissionDenied` error so the guest sees which one.
+#[derive(Debug)]
+pub struct AddressDenied {
+    pub host: String,
+    pub address: IpAddr,
+    pub reason: &'static str,
+}
+
+impl fmt::Display for AddressDenied {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{} is {}, which {} does not admit",
+            self.address, self.reason, self.host
+        )
+    }
+}
+
+impl std::error::Error for AddressDenied {}
+
+impl AddressDenied {
+    pub fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+/// A call the capability's own rights or ports refuse, before any host operation.
+#[derive(Debug)]
+pub struct GrantDenied {
+    pub required: String,
+    pub granted: String,
+}
+
+impl fmt::Display for GrantDenied {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "needs {}, and the capability holds {}",
+            self.required, self.granted
+        )
+    }
+}
+
+impl std::error::Error for GrantDenied {}
+
+impl GrantDenied {
+    pub fn error(required: String, granted: String) -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, Self { required, granted })
+    }
+
+    pub fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+/// The address a host spelled as a literal; a name is `None`.
+pub fn literal(host: &str) -> Option<IpAddr> {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
+}
+
+/// Admits a resolved or connected address for the host a grant spelled: a literal reaches only itself, a name never reaches an internal network.
+pub fn admit(host: &str, address: IpAddr) -> io::Result<()> {
+    let denied = |reason| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            AddressDenied {
+                host: host.to_string(),
+                address,
+                reason,
+            },
+        )
+    };
+    match literal(host) {
+        Some(named) if named == address => Ok(()),
+        Some(_) => Err(denied("any other address")),
+        None => internal(address).map_or(Ok(()), |class| Err(denied(class))),
+    }
+}
+
+fn internal(address: IpAddr) -> Option<&'static str> {
+    match address {
+        IpAddr::V4(address) => internal_v4(address),
+        IpAddr::V6(address) => address
+            .to_ipv4_mapped()
+            .map_or_else(|| internal_v6(address), internal_v4),
+    }
+}
+
+fn internal_v4(address: Ipv4Addr) -> Option<&'static str> {
+    let [first, second, ..] = address.octets();
+    Some(if address.is_loopback() {
+        "a loopback address"
+    } else if address.is_private() {
+        "a private address"
+    } else if address.is_link_local() {
+        "a link-local address"
+    } else if address.is_unspecified() {
+        "an unspecified address"
+    } else if address.is_broadcast() || address.is_multicast() || first >= 240 {
+        "a broadcast, multicast or reserved address"
+    } else if first == 100 && (64..128).contains(&second) {
+        "a shared carrier-grade address"
+    } else {
+        return None;
+    })
+}
+
+fn internal_v6(address: Ipv6Addr) -> Option<&'static str> {
+    let first = address.segments()[0];
+    Some(if address.is_loopback() {
+        "a loopback address"
+    } else if address.is_unspecified() {
+        "an unspecified address"
+    } else if first & 0xffc0 == 0xfe80 {
+        "a link-local address"
+    } else if first & 0xfe00 == 0xfc00 {
+        "a private address"
+    } else if address.is_multicast() {
+        "a multicast address"
+    } else {
+        return None;
+    })
+}
+
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScriptedNetwork {
+    pub names: Vec<ScriptedName>,
+    pub servers: Vec<ScriptedServer>,
+    pub clients: Vec<ScriptedClient>,
+}
+
+/// What resolving a name answers, `delay_ms` late: the nth resolution gets the nth list, and the last list answers every later one.
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScriptedName {
+    pub name: String,
+    pub answers: Vec<Vec<String>>,
+    pub delay_ms: u64,
+}
+
+/// What a connection to `address:port` finds: it is refused, or it sends `response` in chunks, each `delay_ms` late.
+/// The nth connection to an endpoint meets the nth entry for it, and the last entry meets every later one.
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScriptedServer {
+    pub address: String,
+    pub port: u16,
+    pub refuse: bool,
+    pub response: Vec<String>,
+    pub delay_ms: u64,
+}
+
+/// A connection that arrives at the listener on `port` and sends `request`; `port` 0 meets any listener.
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScriptedClient {
+    pub port: u16,
+    pub request: Vec<String>,
+    pub delay_ms: u64,
+}
+
+const MAX_DELAY_MS: u64 = 86_400_000;
+
+impl ScriptedNetwork {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        for entry in &self.names {
+            if entry.name.is_empty() || literal(&entry.name).is_some() {
+                return Err("a scripted name needs a host name, not an address".to_string());
+            }
+            if entry.answers.is_empty() {
+                return Err(format!("scripted name `{}` has no answers", entry.name));
+            }
+            check_chunks(&[], entry.delay_ms, &entry.name)?;
+            for address in entry.answers.iter().flatten() {
+                if address.parse::<IpAddr>().is_err() {
+                    return Err(format!(
+                        "scripted name `{}` answers `{address}`, which is not an address",
+                        entry.name
+                    ));
+                }
+            }
+        }
+        for server in &self.servers {
+            if server.address.parse::<IpAddr>().is_err() {
+                return Err(format!(
+                    "scripted server `{}` needs an address",
+                    server.address
+                ));
+            }
+            if server.port == 0 {
+                return Err(format!("scripted server `{}` needs a port", server.address));
+            }
+            check_chunks(&server.response, server.delay_ms, &server.address)?;
+        }
+        for client in &self.clients {
+            check_chunks(&client.request, client.delay_ms, "a scripted client")?;
+        }
+        Ok(())
+    }
+}
+
+fn check_chunks(chunks: &[String], delay_ms: u64, owner: &str) -> Result<(), String> {
+    if chunks.iter().any(String::is_empty) {
+        return Err(format!(
+            "{owner} has an empty chunk, which would read as end of file"
+        ));
+    }
+    if delay_ms > MAX_DELAY_MS {
+        return Err(format!(
+            "{owner} needs a delay of at most {MAX_DELAY_MS} ms"
+        ));
+    }
+    Ok(())
+}

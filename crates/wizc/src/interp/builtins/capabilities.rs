@@ -70,7 +70,7 @@ impl CapabilityState {
         self.revoked.insert(id)
     }
 
-    fn revoked(&self, chain: &[Value]) -> bool {
+    pub(super) fn revoked(&self, chain: &[Value]) -> bool {
         chain.iter().any(|id| match id {
             Value::Int(id) => self.revoked.contains(id),
             _ => false,
@@ -416,6 +416,17 @@ impl dyn Host + '_ {
             C::ProcRead | C::ProcWrite | C::ProcWait => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
+            C::NetHost
+            | C::NetName
+            | C::NetConnect
+            | C::NetListen
+            | C::NetAccept
+            | C::NetRead
+            | C::NetWrite
+            | C::NetShutdown
+            | C::NetLocalPort
+            | C::ListenerRelease
+            | C::SocketRelease => self.net_builtin(op, args, module, span),
             C::Delegate => {
                 self.language_checked(EventKind::Delegated, &args[0], "delegate");
                 plain(structure(DELEGATED, vec![args.swap_remove(0)]))
@@ -438,18 +449,13 @@ impl dyn Host + '_ {
                 });
                 let id = self.capability_state().issue();
                 let Value::Struct { id: kind, fields } = &args[0] else {
-                    unreachable!("a checked directory argument")
+                    unreachable!("a checked capability argument")
                 };
                 let mut chain = items(&fields[2]).to_vec();
                 chain.push(Value::Int(id));
-                let narrowed = structure(
-                    *kind,
-                    vec![
-                        fields[0].clone(),
-                        fields[1].clone(),
-                        Value::List(WzList::new(chain)),
-                    ],
-                );
+                let mut kept = fields.iter().cloned().collect::<Vec<_>>();
+                kept[2] = Value::List(WzList::new(chain));
+                let narrowed = structure(*kind, kept);
                 let revoker = structure(REVOKER, vec![Value::Int(id)]);
                 plain(Value::Tuple(Heap::new(vec![narrowed, revoker])))
             }

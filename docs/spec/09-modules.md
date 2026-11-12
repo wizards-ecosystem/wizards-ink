@@ -308,9 +308,10 @@ module written in Wizzy the way `std.json` is, with no effect: `sha256`, `hmac_s
 incremental `Sha256`, whose published vectors are `test` blocks in the module
 ([chapter 13](13-effects.md#secrets)).
 
-`std.http`, `std.net`, `std.process` are later; their sketches live in
-[examples/future/](../../examples/future/), and each arrives together with its effect
-namespace.
+`std.net` is built into the compiler and declares `net.connect` and `net.listen`
+([chapter 13](13-effects.md#network-access)); `std.http` is a standard module written in Wizzy the way
+`std.json` is, with no effect of its own: it carries the `net.connect` of `http.get` and `http.post_text` and
+the `net.listen` of `http.serve` that the `net` primitives it calls carry.
 
 ## Testing
 

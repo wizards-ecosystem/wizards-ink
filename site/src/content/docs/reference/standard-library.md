@@ -1,11 +1,11 @@
 ---
 title: Standard library
-description: The prelude, the six host modules and the effect each one carries, std.json, std.crypto, and what the library does not contain yet.
+description: The prelude, the host modules and the effect each one carries, std.json, std.crypto, std.http, and what the library does not contain yet.
 sidebar:
   order: 4
 ---
 
-The standard library today is a prelude, six host modules, the numeric modules `std.num` and `std.bytes`, `std.json`, and `std.crypto`. The prelude is available
+The standard library today is a prelude, the host modules, the numeric modules `std.num` and `std.bytes`, `std.json`, `std.crypto`, and `std.http`. The prelude is available
 without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option` and
 `Result`, strings, binary data (`Bytes`), numeric operations, ranges, channels, and the
 common helpers. The numeric operations cover `Int`, `Float`, the fixed-width integers
@@ -47,6 +47,7 @@ effect its operations carry, which is what appears in a `uses` clause and in the
 | `std.time`    | The clock and sleeping                                                                   | `time`                |
 | `std.random`  | Seedable random draws, replayable by the runner                                          | `random`              |
 | `std.secrets` | Tokens, keys and bounded integers from the host's secure source, held as `Secret` values | `secrets`             |
+| `std.net`     | TCP connections and listeners, admitted at the address each one reaches                  | `net.connect`, `net.listen` |
 
 Two modules hold the numeric operations most programs never call. They need no effect, and
 each call names the value as its first argument:
@@ -87,11 +88,27 @@ specification](../spec/13-effects/#secrets) has the whole surface.
 `crypto.Sha256` from `crypto.sha256_start()` takes `update(&hash, data)` and `finish(hash)`.
 The published SHA-256 and HMAC-SHA256 vectors are `test` blocks in the module.
 
+`std.net` opens TCP connections and listeners. `net.host(caps, "example.com")` names a host and never resolves it,
+`net.connect(host, port)` carries `net.connect`, and `net.listen(caps, net.Bind(host: host, port: 8080))`
+and `net.accept(&listener)` carry `net.listen`. `net.read(&socket, max)` returns at most `max` bytes, an
+empty read is the end of the stream, and `net.write(&socket, data)` returns the count the host took, so a
+loop finishes a large write. A `Socket` or `Listener` is a resource: `close` it, or leave the scope that owns
+it. Each parking call suspends its task and no other. A name never reaches a loopback, private or link-local
+address; write the address as the host to reach one. `--allow net.connect:api.example.com:443` and
+`--allow net.listen:127.0.0.1:8080` bound a launch to one endpoint. There is no TLS.
+
+`std.http` is written in Wizzy over `std.net`. `http.serve(listener, handler)` answers each connection in its
+own task with a `Response` the handler built from a `Request`; a handler that panics answers 500 for its
+connection. `http.get(endpoint, "/v1/report")` and `http.post_text(endpoint, target, body)` return the body of
+a 2xx answer as `Result<String, http.Error>`, where an `http.Endpoint` holds a scheme (`"http"`), a
+`net.Host`, a port and a path prefix, and a redirect is followed only to the same host, port-checked and
+under the same prefix. The error is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`, `Invalid` or
+`Denied`. `examples/v0.3/http_service.wzi` serves `/greet` and `/health`.
+
 The exact signature of every prelude function and module operation, with its effect and
 behavior facts, is in the generated [prelude inventory](../spec/prelude-inventory/),
 which a test keeps equal to the compiler's own tables.
 
 Not in the library today: resource types such as file handles (`fs.read_text` and
-`fs.read_bytes` open and close in one call), networking, so no network byte I/O, HTTP,
-process control, and package APIs. Each arrives with its effect namespace at the milestone named on the
+`fs.read_bytes` open and close in one call), TLS, and package APIs. Each arrives with its effect namespace at the milestone named on the
 [roadmap](../../project/roadmap/).
