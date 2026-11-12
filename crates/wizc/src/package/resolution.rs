@@ -630,7 +630,8 @@ fn check_provenance(
 pub(super) fn enforce_evidence(policy: Policy, lock: &Lock) -> Result<(), CompilerError> {
     let bound = policy.max_evidence();
     for package in &lock.packages {
-        for class in &package.native {
+        for fact in &package.native {
+            let class = fact.split(' ').next().unwrap_or_default();
             let found = EvidenceClass::parse(class).unwrap_or(EvidenceClass::OpaqueNative);
             if found > bound {
                 return Err(refuse(
@@ -638,7 +639,7 @@ pub(super) fn enforce_evidence(policy: Policy, lock: &Lock) -> Result<(), Compil
                     LOCK_FILE,
                     None,
                     format_args!(
-                        "{} {} reaches `{class}` and the root's `max_evidence` is `{}`",
+                        "{} {} declares `{fact}` and the root's `max_evidence` is `{}`",
                         package.name,
                         package.version,
                         bound.name()

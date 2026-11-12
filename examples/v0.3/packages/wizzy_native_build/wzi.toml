@@ -1,0 +1,13 @@
+[package]
+name = "wizzy_native_build"
+version = "0.1.0"
+
+[plugin]
+entry = "main"
+reads = "inputs"
+writes = "outputs"
+environment = ["PATH"]
+tools = ["cc"]
+network = false
+native_compiler = true
+determinism = "tool_dependent"

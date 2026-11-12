@@ -65,6 +65,11 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
+    let launch = match locked_libraries(file) {
+        Ok(Some(sources)) => launch.with_components(sources),
+        Ok(None) => launch,
+        Err(error) => return fail(Format::Human, error),
+    };
     let what = match file {
         Some(file) => file.display().to_string(),
         None => ".".to_string(),
@@ -130,6 +135,21 @@ pub(super) fn run(
         return ExitCode::FAILURE;
     }
     code
+}
+
+/// The native libraries the project's lock holds, which the launch loads a binding's library from.
+fn locked_libraries(
+    file: Option<&Path>,
+) -> Result<Option<wizc::foreign::component::Sources>, wizc::compiler_control::CompilerError> {
+    let root = match file {
+        None => Path::new("."),
+        Some(path) if path.is_dir() => path,
+        Some(_) => return Ok(None),
+    };
+    let request = wizc::compiler_control::CompilerRequest::new(
+        wizc::compiler_control::CompilerProfile::default(),
+    );
+    wizc::package::launch_sources(&request, root)
 }
 
 pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {

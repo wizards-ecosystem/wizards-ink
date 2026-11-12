@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::fields::{Fields, PACKAGE_FILE_CODES};
-use super::file::{Pos, Section};
+use super::file::{Pos, Section, Value};
 use super::schema::Dependency;
 use super::{PACKAGE_FILE, refuse};
 
@@ -26,6 +26,8 @@ pub struct BuildStep {
     pub plugin: String,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    /// Native libraries the outputs hold, as `(name, output path)`, sorted by name.
+    pub libraries: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,9 +61,7 @@ impl PluginDecl {
         if !self.environment.is_empty() {
             grants.push(format!("env:{}", self.environment.join(",")));
         }
-        if !self.tools.is_empty() {
-            grants.push("process".to_string());
-        }
+        grants.extend(self.tools.iter().map(|tool| format!("process:{tool}")));
         if self.network {
             grants.push("net".to_string());
         }
@@ -87,7 +87,7 @@ impl PluginDecl {
     }
 }
 
-fn path_problem(path: &str, glob: bool) -> Option<String> {
+pub(super) fn path_problem(path: &str, glob: bool) -> Option<String> {
     if path.is_empty() || path.len() > 512 {
         return Some("it is empty or longer than 512 bytes".to_string());
     }
@@ -143,7 +143,7 @@ pub(super) fn read_step(
         &table,
         section.pos,
         &section.entries,
-        &["plugin", "inputs", "outputs"],
+        &["plugin", "inputs", "outputs", "libraries"],
     )?;
     let (plugin, at) = fields.require_string("plugin")?;
     if !dependencies.iter().any(|held| held.key == plugin) {
@@ -191,12 +191,78 @@ pub(super) fn read_step(
             format_args!("`{guarded}` is written by the toolchain, not by a plugin"),
         ));
     }
+    let libraries = libraries(request, &fields, &outputs)?;
     Ok(BuildStep {
         name: name.to_string(),
         plugin: plugin.to_string(),
         inputs,
         outputs,
+        libraries,
     })
+}
+
+/// `libraries = { libzstd = "native/libzstd.so" }`: each name is a library a binding loads, and each path one of the step's outputs.
+fn libraries(
+    request: &CompilerRequest,
+    fields: &Fields<'_>,
+    outputs: &[String],
+) -> Result<Vec<(String, String)>, CompilerError> {
+    let Some((entries, at)) = fields.inline("libraries")? else {
+        return Ok(Vec::new());
+    };
+    if entries.len() > MAX_LIST {
+        return Err(refuse(
+            "program-limit",
+            PACKAGE_FILE,
+            Some(at),
+            format_args!("`libraries` names at most {MAX_LIST} libraries"),
+        ));
+    }
+    let mut out: Vec<(String, String)> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        request.work(1)?;
+        let Value::Str(path) = &entry.value else {
+            return Err(fields.invalid(
+                entry.value_pos,
+                format_args!("`{}` in `libraries` is a path string", entry.key),
+            ));
+        };
+        if !is_library(&entry.key) {
+            return Err(fields.invalid(
+                entry.pos,
+                format_args!(
+                    "`{}` is not a library name: write letters, digits, `_`, `-` or `.`",
+                    entry.key
+                ),
+            ));
+        }
+        if !outputs.contains(path) {
+            return Err(fields.invalid(
+                entry.value_pos,
+                format_args!("`{path}` is not one of the step's `outputs`"),
+            ));
+        }
+        if out
+            .iter()
+            .any(|(name, held)| *name == entry.key || held == path)
+        {
+            return Err(fields.invalid(
+                entry.value_pos,
+                format_args!("`{}` or `{path}` is named twice in `libraries`", entry.key),
+            ));
+        }
+        out.push((entry.key.clone(), path.clone()));
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn is_library(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name
+            .chars()
+            .all(|c| c == '_' || c == '-' || c == '.' || c.is_ascii_alphanumeric())
 }
 
 pub(super) fn read_plugin(

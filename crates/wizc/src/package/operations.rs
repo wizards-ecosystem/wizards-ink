@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::foreign::component::{LockedLibrary, Sources};
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
@@ -957,6 +958,8 @@ pub struct TrustedStep {
     pub plugin: String,
     pub key: String,
     pub outputs: Vec<String>,
+    /// The declared tools the step ran, as `name:sha256`.
+    pub tools: Vec<String>,
     /// How many times the plugin ran: none when a verified cache entry answered.
     pub runs: u32,
 }
@@ -994,11 +997,49 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
         .map(|step| TrustedStep {
             step: step.row.step,
             plugin: step.row.plugin,
+            tools: step.row.tools,
             key: step.key,
             outputs: step.outputs.into_iter().map(|(path, _)| path).collect(),
             runs: step.runs,
         })
         .collect())
+}
+
+/// The libraries `wzi.lock` holds, with the project as the place their paths are read from; `None` when no step built one.
+pub fn launch_sources(
+    request: &CompilerRequest,
+    root: &Path,
+) -> Result<Option<Sources>, CompilerError> {
+    let project = Project::ambient(root)?;
+    let Some((lock, _)) = read_lock(request, &project)? else {
+        return Ok(None);
+    };
+    let libraries: Vec<LockedLibrary> = lock
+        .trust
+        .iter()
+        .flat_map(|row| &row.libraries)
+        .filter_map(|held| {
+            Some(LockedLibrary {
+                library: held.library.clone(),
+                triple: held.triple.clone(),
+                sha256: digest_bytes(&held.sha256)?,
+                path: held.path.clone().into(),
+            })
+        })
+        .collect();
+    Ok((!libraries.is_empty()).then(|| Sources {
+        root: project.root.clone(),
+        digests: BTreeMap::new(),
+        libraries,
+    }))
+}
+
+fn digest_bytes(hex: &str) -> Option<[u8; 32]> {
+    let mut bytes = [0u8; 32];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(2 * at..2 * at + 2)?, 16).ok()?;
+    }
+    Some(bytes)
 }
 
 fn place_output(project: &Project, path: &str, content: &[u8]) -> Result<(), CompilerError> {

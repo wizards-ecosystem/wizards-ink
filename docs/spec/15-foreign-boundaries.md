@@ -19,8 +19,8 @@ Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
 declaration produces its wrappers and calls the library through the closed shape table on the
 bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
-SQLite, zstd and a callback fixture). The lock file that holds the digests of components and
-libraries is the package lane's, and until it lands a launcher passes them as `Sources`. A launch
+SQLite, zstd and a callback fixture). `wzi run` passes the libraries `wzi.lock` holds to the launch as `Sources`
+([chapter 14](14-packages.md#build-plugins)); component digests are still passed by the launcher. A launch
 that holds no lock for a component's artifact or a binding's library refuses to run
 (`component-unlocked`, `native-unlocked`).
 

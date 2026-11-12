@@ -115,14 +115,17 @@ determinism = "reproducible"
 package without a `[plugin]`, with dependencies, or without `src/main.wzi` is `not-a-plugin`. Both tables are closed.
 A step's `plugin` is a key of `[dependencies]`. `inputs` are relative paths whose last name may hold `*`, and
 `outputs` are relative paths without it. Neither names `.wzi/`, an output is never also an input, `wzi.toml` and
-`wzi.lock` are never outputs, and two steps never share an output (`duplicate-output`). `entry`, `reads` and
+`wzi.lock` are never outputs, and two steps never share an output (`duplicate-output`). A step that builds
+native libraries adds `libraries = { libzstd = "native/libzstd.so" }`: each key names a library a
+[binding](15-foreign-boundaries.md) loads, and each value is one of the step's `outputs`. `entry`, `reads` and
 `writes` take the one value shown: a plugin runs the `main` module and reads and writes only what its step
 declares. `environment` lists variable names, `tools` bare executable names, `network` and `native_compiler` are
 booleans, and `determinism` is `reproducible` or `tool_dependent`. A plugin has no dependencies of its own and
 imports only `std`.
 
 **The allowance is derived** from the declaration: `fs.read` and `fs.write` always, `env` when `environment` is
-nonempty, `process` when `tools` is, and `net` when `network` is true. `Allowance::parse` and
+nonempty, `process:<tool>` for each of `tools` (the plugin may start those executables, compared as written, and no
+others), and `net` when `network` is true. A child's relative working directory is a directory of the staging directory. `Allowance::parse` and
 `Launch::authorize` check it before `main`, so a plugin that uses more is `undeclared-effect`, naming the effect,
 and a declaration that implies an effect this toolchain lacks is refused the same way. **Path scope is enforced
 per path:** both file grants are bound to the staging directory, a fresh directory under `.wzi/stage/` that holds
@@ -149,12 +152,28 @@ tools = []
 outputs = "3f9a0c1d2b4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 ```
 
+A step that declares `libraries` adds one `[[library]]` row for each, after the `[[trust]]` rows and ordered by
+step, name and target:
+
+```toml
+[[library]]
+step = "zstd"
+library = "libzstd"
+triple = "x86_64-linux"
+sha256 = "9f2c...e1"
+path = "native/libzstd.so"
+```
+
+A row holds the target the plugin ran on, the sha256 of the file and its project-relative path.
+`wzi run` hands these to the launch, where a binding's library is opened only if its bytes hash to the row
+([chapter 15](15-foreign-boundaries.md#calling-a-binding)); a row the file no longer matches is `missing-trust`.
+
 `artifact` is the plugin's tree digest, `inputs` the tree digest of the files the patterns name, `tools` the
 `name:sha256` of each declared tool as `PATH` resolves it, and `outputs` the tree digest of the output files. Every
 command that loads the project refuses with `error[missing-trust]` unless each step has a row that still matches its
 plugin, inputs, tools and the output files in the tree; there is no policy key and no flag that waives it. **A
 declared tool is an external child that inherits host authority:** the row pins its sha256 and nothing else
-confines it. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
+confines it, and `wzi audit --trust` prints `warning[unconfined-tool]` for each tool a step ran. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
 shows a plugin that gains a tool.
 
 ## Resolution
@@ -232,11 +251,11 @@ The lock lists every package of the graph, whatever the host, so the graph does 
 `dependencies` names the locked packages a package imports, as `name@version`, and a command that loads
 the lock refuses it (`lockfile-stale`) when they are not the ones the package file says. `authority`,
 `native` and `plugins` record the facts of [The install diff](#the-install-diff): the effects the package's
-`pub` functions declare and infer, the evidence classes of its foreign reaches, and its build steps.
+`pub` functions declare and infer, the foreign declarations it makes, and its build steps.
 `yanked = true` marks a locked version its registry has since yanked. A package verified under a pinned
 registry key also records `provenance = { registry = "ed25519:...", publisher = "ed25519:...", signature = "ed25519:..." }`.
 Rows of `[[acknowledgment]]` follow the packages, ordered by package, version, fact and digest. Rows of
-`[[trust]]` follow, ordered by step ([Build plugins](#build-plugins)).
+`[[trust]]` follow, ordered by step, and then rows of `[[library]]` ([Build plugins](#build-plugins)).
 
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
@@ -261,8 +280,9 @@ package change? The facts are, per package:
 1. **declared**: the effects its `pub` functions' `uses` clauses declare.
 2. **inferred**: the effects the compiler infers its `pub` functions can exercise (the `package` category of
    the authority manifest, [chapter 13](13-effects.md)).
-3. **native**: the [evidence classes](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) of its
-   foreign reaches.
+3. **native**: the [evidence class](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) of each
+   `binding` and `component` it declares, with its name and the library or artifact it loads, as
+   `trusted-native binding zstd libzstd`, so a package that swaps the library it loads changes the fact.
 4. **build**: its build steps.
 5. **provenance**: the registry or path it came from, and, under a pinned registry key, that key and the
    publisher's.
@@ -366,12 +386,12 @@ The root `[policy]` keys bound a graph. Each is checked wherever a lock is made 
 | Key | Values | Refusal | What is read |
 | --- | --- | --- | --- |
 | `require_provenance` | `any` (default), `signed` | `provenance-required` | each registry package has provenance under a pinned key; a path dependency is the root's own tree and is exempt |
-| `max_evidence` | `proved`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence classes in each lock row's `native` |
+| `max_evidence` | `proved`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence class that begins each entry of a lock row's `native` |
 | `build_from_source` | `true`, `false` (default) | `prebuilt-artifact` | each registry package holds only `wzi.toml` and `.wzi` files under `src/` |
 
-`max_evidence` is read from the lock's `native` classes, so it bounds a native artifact once a package has one.
-`build_from_source` refuses any other file in a registry package now and is where binding and native-library plugins
-attach their own checks later.
+`max_evidence` bounds a package that declares a `binding` or `component`, and `build_from_source` refuses a registry
+package that ships a prebuilt library: a native package ships the binding as `.wzi` source, and the consumer builds
+the library from sources in its own tree with a [build plugin](#build-plugins).
 
 `wzi add` of a name not yet required warns, on standard error, of each name its registry holds that reads like it or is
 one edit from it (`warning[near-name]`). An edit is an insertion, a deletion, a substitution or a swap of neighbouring
@@ -448,7 +468,5 @@ it changes when any of its inputs does.
 
 ## What this chapter does not decide
 
-Git sources, network registries, features, and a `language-level` key are not decided. A plugin that declares
-`tools`, `network = true` or `native_compiler = true` runs only where this toolchain has the effect the
-declaration implies; the binding and native-library plugins arrive with
-[ADR-0195](../decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md).
+Git sources, network registries, features, and a `language-level` key are not decided. A plugin that
+declares `network = true` runs only where this toolchain has the effect the declaration implies.

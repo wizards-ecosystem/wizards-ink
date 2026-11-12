@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use crate::api::{RetireWithRequest as _, Session};
+use crate::ast::{ForeignDef, ForeignKind, Item};
 use crate::compiler_control::{CompilerError, CompilerRequest};
+
+use crate::foreign::evidence::EvidenceClass;
 
 use super::activation::{self, Reach};
 use super::operations::finish;
@@ -15,6 +18,28 @@ pub(super) struct Facts {
     pub declared: Vec<String>,
     pub inferred: Vec<String>,
     pub native: Vec<String>,
+}
+
+/// A foreign declaration as fact 3 states it: the evidence class its contract claims, then what it is and the artifact it loads.
+fn foreign_fact(def: &ForeignDef) -> String {
+    let (class, kind) = match def.kind {
+        ForeignKind::Component => (EvidenceClass::ComponentEnforced, "component"),
+        ForeignKind::Binding => {
+            let trust = def
+                .clauses
+                .iter()
+                .find(|clause| clause.key.text == "trust")
+                .and_then(|clause| clause.words.first())
+                .and_then(|word| EvidenceClass::parse(&word.text));
+            (trust.unwrap_or(EvidenceClass::OpaqueNative), "binding")
+        }
+    };
+    format!(
+        "{} {kind} {} {}",
+        class.name(),
+        def.name.text,
+        def.origin.text
+    )
 }
 
 /// The facts of every member, in member order, read from the authority manifest of the project with the whole build list loaded.
@@ -55,13 +80,16 @@ pub(super) fn assess(
                 }
                 declared.extend(declaration.callable.declared.iter().flatten().cloned());
                 inferred.extend(declaration.callable.inferred.iter().cloned());
-                native.extend(
-                    declaration
-                        .callable
-                        .evidence
-                        .iter()
-                        .map(|fact| fact.class.clone()),
-                );
+            }
+            for module in &session.modules {
+                request.work(1)?;
+                if owner_of(&module.name) != member.scope.label {
+                    continue;
+                }
+                native.extend(module.ast().items.iter().filter_map(|item| match item {
+                    Item::Foreign(def) => Some(foreign_fact(def)),
+                    _ => None,
+                }));
             }
             facts[active.member] = Facts {
                 declared: declared.into_iter().collect(),

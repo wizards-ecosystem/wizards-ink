@@ -79,6 +79,16 @@ pub struct Trust {
     /// `name:sha256` of every declared tool, sorted.
     pub tools: Vec<String>,
     pub outputs: String,
+    pub libraries: Vec<TrustedLibrary>,
+}
+
+/// A native library a step built, as `wzi run` hands it to the launch: the name a binding loads, the target it was built for, its sha256 and its project-relative path.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct TrustedLibrary {
+    pub library: String,
+    pub triple: String,
+    pub sha256: String,
+    pub path: String,
 }
 
 impl LockedPackage {
@@ -190,21 +200,7 @@ impl Lock {
                 ],
             });
         }
-        for row in &self.trust {
-            doc.sections.push(Section {
-                name: "trust".to_string(),
-                array: true,
-                pos: Pos::default(),
-                entries: vec![
-                    text("step", &row.step),
-                    text("plugin", &row.plugin),
-                    text("artifact", &row.artifact),
-                    text("inputs", &row.inputs),
-                    Entry::new("tools", list(&row.tools)),
-                    text("outputs", &row.outputs),
-                ],
-            });
-        }
+        doc.sections.extend(trust_sections(&self.trust));
         emit(&doc)
     }
 
@@ -236,13 +232,14 @@ impl Lock {
         let mut packages: Vec<LockedPackage> = Vec::with_capacity(doc.sections.len());
         let mut acknowledgments: Vec<Acknowledgment> = Vec::new();
         let mut trust: Vec<Trust> = Vec::new();
+        let mut libraries: Vec<(String, TrustedLibrary)> = Vec::new();
         for section in &doc.sections {
             request.work(1)?;
             request.nodes(1)?;
             if !section.array
                 || !matches!(
                     section.name.as_str(),
-                    "package" | "acknowledgment" | "trust"
+                    "package" | "acknowledgment" | "trust" | "library"
                 )
             {
                 return Err(refuse(
@@ -250,7 +247,7 @@ impl Lock {
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: a lock holds `[[package]]`, `[[acknowledgment]]` and `[[trust]]` rows",
+                        "unknown table `{}`: a lock holds `[[package]]`, `[[acknowledgment]]`, `[[trust]]` and `[[library]]` rows",
                         section.name
                     ),
                 ));
@@ -265,6 +262,10 @@ impl Lock {
                     ),
                 )
             };
+            if section.name == "library" {
+                libraries.push(read_library(request, path, section)?);
+                continue;
+            }
             if section.name == "trust" {
                 let row = read_trust(request, path, section)?;
                 if trust.last().is_some_and(|last| last.step >= row.step) {
@@ -290,6 +291,7 @@ impl Lock {
             }
             packages.push(package);
         }
+        attach_libraries(path, &mut trust, libraries)?;
         check_held(request, path, &packages)?;
         Ok(Self {
             toolchain,
@@ -469,6 +471,39 @@ fn read_acknowledgment(
     })
 }
 
+fn trust_sections(trust: &[Trust]) -> Vec<Section> {
+    let section = |name: &str, entries| Section {
+        name: name.to_string(),
+        array: true,
+        pos: Pos::default(),
+        entries,
+    };
+    let rows = trust.iter().map(|row| {
+        let entries = vec![
+            text("step", &row.step),
+            text("plugin", &row.plugin),
+            text("artifact", &row.artifact),
+            text("inputs", &row.inputs),
+            Entry::new("tools", list(&row.tools)),
+            text("outputs", &row.outputs),
+        ];
+        section("trust", entries)
+    });
+    let libraries = trust.iter().flat_map(|row| {
+        row.libraries.iter().map(|library| {
+            let entries = vec![
+                text("step", &row.step),
+                text("library", &library.library),
+                text("triple", &library.triple),
+                text("sha256", &library.sha256),
+                text("path", &library.path),
+            ];
+            section("library", entries)
+        })
+    });
+    rows.chain(libraries).collect()
+}
+
 fn read_trust(
     request: &CompilerRequest,
     path: &str,
@@ -514,7 +549,72 @@ fn read_trust(
         inputs: digest("inputs")?,
         tools: held,
         outputs: digest("outputs")?,
+        libraries: Vec::new(),
     })
+}
+
+fn attach_libraries(
+    path: &str,
+    trust: &mut [Trust],
+    libraries: Vec<(String, TrustedLibrary)>,
+) -> Result<(), CompilerError> {
+    let keys: Vec<_> = libraries
+        .iter()
+        .map(|(step, held)| (step, &held.library, &held.triple))
+        .collect();
+    if keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(refuse(
+            LOCK_CODES.invalid,
+            path,
+            None,
+            format_args!(
+                "libraries are out of order or repeated: run `wzi audit --trust` to rewrite the lock"
+            ),
+        ));
+    }
+    for (step, library) in libraries {
+        let Some(row) = trust.iter_mut().find(|row| row.step == step) else {
+            return Err(refuse(
+                LOCK_CODES.invalid,
+                path,
+                None,
+                format_args!("`[[library]]` names the step `{step}`, which has no `[[trust]]` row"),
+            ));
+        };
+        row.libraries.push(library);
+    }
+    Ok(())
+}
+
+fn read_library(
+    request: &CompilerRequest,
+    path: &str,
+    section: &Section,
+) -> Result<(String, TrustedLibrary), CompilerError> {
+    let row = Fields::new(
+        request,
+        path,
+        LOCK_CODES,
+        "[[library]]",
+        section.pos,
+        &section.entries,
+        &["step", "library", "triple", "sha256", "path"],
+    )?;
+    let (sha256, sha_at) = row.require_string("sha256")?;
+    let (library_path, path_at) = row.require_string("path")?;
+    if !is_digest(sha256) {
+        return Err(row.invalid(sha_at, format_args!("`{sha256}` is not a digest")));
+    }
+    if let Some(why) = super::build::path_problem(library_path, false) {
+        return Err(row.invalid(path_at, format_args!("`{library_path}`: {why}")));
+    }
+    let library = TrustedLibrary {
+        library: row.require_string("library")?.0.to_string(),
+        triple: row.require_string("triple")?.0.to_string(),
+        sha256: sha256.to_string(),
+        path: library_path.to_string(),
+    };
+    Ok((row.require_string("step")?.0.to_string(), library))
 }
 
 fn inline_string(
@@ -531,4 +631,58 @@ fn inline_string(
     let table = format!("`{key}`");
     let fields = Fields::new(request, path, LOCK_CODES, &table, at, entries, &[inner])?;
     Ok(fields.require_string(inner)?.0.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler_control::CompilerProfile;
+
+    fn text(libraries: &[String]) -> String {
+        let digest = "ab".repeat(32);
+        format!(
+            "lock = \"{HEADER}\"
+toolchain = {{ version = \"1\" }}
+root = {{ name = \"app\" }}
+
+[[trust]]
+step = \"zstd\"
+plugin = \"p@0.1.0\"
+artifact = \"{digest}\"
+inputs = \"{digest}\"
+tools = []
+outputs = \"{digest}\"
+{}",
+            libraries.join("")
+        )
+    }
+
+    fn library(path: &str) -> String {
+        let digest = "cd".repeat(32);
+        format!(
+            "
+[[library]]
+step = \"zstd\"
+library = \"libzstd\"
+triple = \"x86_64-linux\"
+sha256 = \"{digest}\"
+path = \"{path}\"
+"
+        )
+    }
+
+    #[test]
+    fn a_library_row_round_trips_and_one_that_leaves_the_project_is_refused() {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let parse = |source: &str| Lock::parse(&request, "wzi.lock", source);
+        let lock = parse(&text(&[library("native/libzstd.so")])).expect("a library row");
+        assert_eq!(lock.trust[0].libraries[0].path, "native/libzstd.so");
+        assert_eq!(parse(&lock.emit()).expect("emitted rows read back"), lock);
+
+        let escaping = parse(&text(&[library("../libzstd.so")])).expect_err("outside the project");
+        assert_eq!(escaping.code(), "invalid-lockfile");
+        let repeated = parse(&text(&[library("native/a.so"), library("native/b.so")]))
+            .expect_err("the same library and target twice");
+        assert_eq!(repeated.code(), "invalid-lockfile");
+    }
 }
