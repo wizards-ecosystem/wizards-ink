@@ -263,17 +263,7 @@ impl Lock {
                 )
             };
             if section.name == "library" {
-                let (step, library) = read_library(request, path, section)?;
-                let key = (&step, &library.library, &library.triple);
-                if libraries
-                    .last()
-                    .is_some_and(|(last, held): &(String, TrustedLibrary)| {
-                        (last, &held.library, &held.triple) >= key
-                    })
-                {
-                    return Err(out_of_order(section));
-                }
-                libraries.push((step, library));
+                libraries.push(read_library(request, path, section)?);
                 continue;
             }
             if section.name == "trust" {
@@ -301,19 +291,7 @@ impl Lock {
             }
             packages.push(package);
         }
-        for (step, library) in libraries {
-            let Some(row) = trust.iter_mut().find(|row| row.step == step) else {
-                return Err(refuse(
-                    LOCK_CODES.invalid,
-                    path,
-                    None,
-                    format_args!(
-                        "`[[library]]` names the step `{step}`, which has no `[[trust]]` row"
-                    ),
-                ));
-            };
-            row.libraries.push(library);
-        }
+        attach_libraries(path, &mut trust, libraries)?;
         check_held(request, path, &packages)?;
         Ok(Self {
             toolchain,
@@ -573,6 +551,39 @@ fn read_trust(
         outputs: digest("outputs")?,
         libraries: Vec::new(),
     })
+}
+
+fn attach_libraries(
+    path: &str,
+    trust: &mut [Trust],
+    libraries: Vec<(String, TrustedLibrary)>,
+) -> Result<(), CompilerError> {
+    let keys: Vec<_> = libraries
+        .iter()
+        .map(|(step, held)| (step, &held.library, &held.triple))
+        .collect();
+    if keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(refuse(
+            LOCK_CODES.invalid,
+            path,
+            None,
+            format_args!(
+                "libraries are out of order or repeated: run `wzi audit --trust` to rewrite the lock"
+            ),
+        ));
+    }
+    for (step, library) in libraries {
+        let Some(row) = trust.iter_mut().find(|row| row.step == step) else {
+            return Err(refuse(
+                LOCK_CODES.invalid,
+                path,
+                None,
+                format_args!("`[[library]]` names the step `{step}`, which has no `[[trust]]` row"),
+            ));
+        };
+        row.libraries.push(library);
+    }
+    Ok(())
 }
 
 fn read_library(
