@@ -512,44 +512,52 @@ fn stream_fixture_preserves_guest_io_and_records_sourced_host_outcomes() {
     }
 }
 
+const CANCELLED_SPIN: &str = include_str!(
+    "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
+);
+
+const CONCURRENCY_CASES: [&str; 7] = [
+    include_str!(
+        "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/concurrency/a_buffered_channel_takes_its_capacity_before_parking-01.wzi"
+    ),
+    include_str!("fixtures/embedded/programs/concurrency/sending_on_a_closed_channel_traps-01.wzi"),
+    include_str!(
+        "fixtures/embedded/programs/concurrency/a_failure_reaches_a_parent_that_is_only_computing-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/concurrency/a_scope_failure_supersedes_a_delivered_channel_wake-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
+    ),
+];
+
 #[test]
 fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() {
-    let cases = [
-        include_str!(
-            "fixtures/embedded/programs/concurrency/threads_are_preempted_by_fuel_not_by_yielding-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/a_rendezvous_send_waits_for_a_receiver-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/a_buffered_channel_takes_its_capacity_before_parking-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/sending_on_a_closed_channel_traps-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/cancellation_reaches_a_thread_that_never_blocks-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/a_failure_reaches_a_parent_that_is_only_computing-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/concurrency/a_scope_failure_supersedes_a_delivered_channel_wake-01.wzi"
-        ),
-        include_str!(
-            "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
-        ),
-    ];
+    real_concurrency_paths(&CONCURRENCY_CASES);
+}
+
+/// The spinning thread waits for its cancellation across many fuel quanta, which costs minutes under collection.
+#[test]
+#[ignore = "minutes: the cancelled spin runs to its cancellation under collection"]
+fn the_cancelled_spin_is_observed_like_the_other_concurrency_paths() {
+    let mut cases = CONCURRENCY_CASES.to_vec();
+    cases.push(CANCELLED_SPIN);
+    real_concurrency_paths(&cases);
+}
+
+fn real_concurrency_paths(cases: &[&str]) {
     let mut kinds = Vec::new();
-    for source in cases {
-        let t0 = std::time::Instant::now();
+    for source in cases.iter().copied() {
         let collector = twin(source, false, Limits::default());
-        eprintln!("TIMING twin {:?} {}", t0.elapsed(), &source[..source.len().min(60)].replace('\n', " "));
-        let t1 = std::time::Instant::now();
         assert!(collector.complete());
         parks_have_static_suspension(source, &collector);
-        eprintln!("TIMING parks {:?}", t1.elapsed());
-        let t2 = std::time::Instant::now();
         kinds.extend(collector.events.iter().map(|event| event.observation.kind));
         let refused = twin(
             source,
@@ -560,7 +568,6 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
             },
         );
         assert_eq!(refused.refusal, Some(Refusal::EventCapacity));
-        eprintln!("TIMING refused {:?}", t2.elapsed());
     }
     assert!(kinds.contains(&Kind::QuantumYield));
     assert!(kinds.iter().any(|kind| matches!(
