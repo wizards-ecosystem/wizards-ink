@@ -8,7 +8,7 @@ use cap_std::fs::Dir;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::digest::tree_digest;
+use super::digest::{portable, tree_digest};
 use super::{PACKAGE_FILE, refuse};
 
 const MAX_TREE_FILES: usize = 4096;
@@ -236,11 +236,6 @@ pub(super) fn read_bounded(
     Ok(content)
 }
 
-const DEVICE_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
 /// The first path of `files` with a component some supported host cannot hold, or that another path only differs from in case.
 fn check_names(files: &Files) -> Result<(), (String, String)> {
     let mut seen: HashMap<String, &str> = HashMap::new();
@@ -264,27 +259,6 @@ fn check_names(files: &Files) -> Result<(), (String, String)> {
                 return Err((path.clone(), why));
             }
         }
-    }
-    Ok(())
-}
-
-/// Why `name` is not a file name every supported host accepts.
-pub(super) fn portable(name: &str) -> Result<(), String> {
-    if let Some(bad) = name
-        .chars()
-        .find(|c| c.is_control() || r#"\:<>"|?*"#.contains(*c))
-    {
-        return Err(format!("it contains {}", bad.escape_debug()));
-    }
-    if name.ends_with(['.', ' ']) {
-        return Err("it ends in a dot or a space".to_string());
-    }
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
-    if DEVICE_NAMES
-        .iter()
-        .any(|device| stem.eq_ignore_ascii_case(device))
-    {
-        return Err(format!("`{stem}` is a reserved device name on Windows"));
     }
     Ok(())
 }
@@ -393,7 +367,8 @@ pub(super) fn is_cached(project: &Project, tree: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_names, portable};
+    use super::check_names;
+    use crate::package::digest::portable;
 
     fn files(paths: &[&str]) -> super::Files {
         paths

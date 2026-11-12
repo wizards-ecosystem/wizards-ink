@@ -101,7 +101,7 @@ pub(super) fn path_problem(path: &str, glob: bool) -> Option<String> {
         if part.contains('*') && !(glob && at + 1 == parts.len()) {
             return Some("`*` is allowed only in the last name of an input pattern".to_string());
         }
-        if let Err(why) = super::store::portable(&part.replace('*', "x")) {
+        if let Err(why) = super::digest::portable(&part.replace('*', "x")) {
             return Some(format!("`{part}`: {why}"));
         }
     }

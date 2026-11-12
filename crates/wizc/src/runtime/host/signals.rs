@@ -212,6 +212,7 @@ mod os {
         std::process::exit(i32::from(code))
     }
 
+    #[expect(clippy::unnecessary_wraps, reason = "the signature the other platforms share")]
     pub(super) fn install() -> io::Result<()> {
         Ok(())
     }

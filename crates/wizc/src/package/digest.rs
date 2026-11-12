@@ -85,3 +85,29 @@ mod tests {
         assert_eq!(tree_digest(&files), sha256_hex(&listing));
     }
 }
+
+const DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Why `name` is not a file name every supported host accepts.
+pub(super) fn portable(name: &str) -> Result<(), String> {
+    if let Some(bad) = name
+        .chars()
+        .find(|c| c.is_control() || r#"\:<>"|?*"#.contains(*c))
+    {
+        return Err(format!("it contains {}", bad.escape_debug()));
+    }
+    if name.ends_with(['.', ' ']) {
+        return Err("it ends in a dot or a space".to_string());
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    if DEVICE_NAMES
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+    {
+        return Err(format!("`{stem}` is a reserved device name on Windows"));
+    }
+    Ok(())
+}
