@@ -355,6 +355,10 @@ impl Vm<'_> {
         true
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop over what can run, and the verdict when nothing can"
+    )]
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
         // No outstanding operation can complete: the machine is stuck, and the root takes the verdict where it waits.
         let mut stuck = false;
