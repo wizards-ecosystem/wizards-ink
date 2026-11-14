@@ -628,6 +628,25 @@ const SERVICE_WORLD: &str = r#"{
 }"#;
 
 #[test]
+fn a_service_whose_listener_never_hears_a_connection_ends_in_the_deadlock_verdict() {
+    let (driver, outcome) = simulate(SERVICE, &SimulationWorld::default(), &[]);
+    assert!(
+        outcome
+            .failure
+            .as_deref()
+            .is_some_and(|f| f.contains("every task is blocked")),
+        "{:?}",
+        outcome.failure
+    );
+    assert!(
+        driver.stdout.starts_with("listening on :8080"),
+        "{}",
+        driver.stdout
+    );
+    assert_eq!(driver.outstanding_operations(), 0);
+}
+
+#[test]
 fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     let (driver, outcome) = simulate(SERVICE, &world(SERVICE_WORLD), &[]);
     assert!(
