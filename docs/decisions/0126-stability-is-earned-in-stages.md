@@ -205,8 +205,7 @@ exists, so no project experiences anything.
 
 ## Acceptance
 
-[`crates/wizc/tests/program.rs`](../../crates/wizc/tests/program.rs) (readiness has three
-gates and keeps its linked anchors), plus research gate: the language-level rehearsal,
+Readiness has three gates and keeps its linked anchors, plus research gate: the language-level rehearsal,
 G-116, at milestone M3 (migrate the self-hosted compiler or a corpus of similar size
 through a rehearsed synthetic breaking change, transactionally).
 

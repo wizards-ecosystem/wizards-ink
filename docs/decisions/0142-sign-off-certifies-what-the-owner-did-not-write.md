@@ -77,8 +77,7 @@ stage under [ADR-0126](0126-stability-is-earned-in-stages.md).
 
 ## Acceptance
 
-`the_sign_off_rule_names_who_it_binds` in [crates/wizc/tests/law.rs](../../crates/wizc/tests/law.rs)
-holds CONTRIBUTING's sign-off section to naming the Developer Certificate of Origin, the
+Review holds CONTRIBUTING's sign-off section to naming the Developer Certificate of Origin, the
 contribution it binds, and the owner's own commits as outside it, so the published rule
 cannot drift from this record.
 

@@ -237,13 +237,12 @@ epoch. There is no pinned project yet, and a project pinned at the Foundation Ba
 
 ## Acceptance
 
-[crates/wizc/tests/thesis.rs](../../crates/wizc/tests/thesis.rs): the thesis block is
+Review checks that the thesis block is
 staged from [docs/vision.md](../vision.md) and never restated; the status facts are
 single-sourced; the retired phrases ("theory-first", "adoption-agnostic", "readable
 systems software", "AI-native", "AI-first") appear bare on no public surface; the identity
 register classifies each choice exactly once; and the evidence vocabulary is closed
-between [docs/design/formal.md](../design/formal.md) and
-[crates/wizc/tests/claims.rs](../../crates/wizc/tests/claims.rs).
+between [docs/design/formal.md](../design/formal.md) and the claims matrix.
 
 ## Rationale
 
