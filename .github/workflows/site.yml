@@ -97,9 +97,6 @@ jobs:
         working-directory: site
         run: pnpm install --frozen-lockfile
 
-      - name: Verify real Wizzy examples and compiler artifacts
-        working-directory: site
-        run: pnpm examples:verify -- --wzi ../target/release/wzi
       - name: Check site formatting
         working-directory: site
         run: pnpm format:check

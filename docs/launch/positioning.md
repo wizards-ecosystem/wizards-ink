@@ -152,5 +152,3 @@ voice to every page is [docs/writing.md](../writing.md).
 The rule covers living public prose, including the staged spec and design pages.
 Protected records, generated content, and quoted programs or transcripts retain their
 exact text under the [writing guide](../writing.md#rules).
-`site/scripts/site.test.mjs` enforces this boundary; changing it requires changing the
-test, not making exceptions per file.

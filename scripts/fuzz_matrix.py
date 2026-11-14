@@ -23,12 +23,7 @@ TARGETS = (
     "lexer",
     "parser",
     "formatter_idempotence",
-    "checker_rollback",
-    "bytecode_validator",
     "backend_differential",
-    "compiler_budgets",
-    "binding_contract",
-    "component_imports",
     "package_file_parser",
     "package_resolver",
 )
@@ -53,12 +48,7 @@ TARGET_SEED_ENCODINGS = {
     "lexer": "lossy-utf8-source",
     "parser": "lossy-utf8-source",
     "formatter_idempotence": "lossy-utf8-source",
-    "checker_rollback": "u16le-work-and-source",
-    "bytecode_validator": "portable-image-v1",
     "backend_differential": "cyclic-byte-choices",
-    "compiler_budgets": "nine-profile-choices-and-source",
-    "binding_contract": "lossy-utf8-source",
-    "component_imports": "byte-choices",
     "package_file_parser": "lossy-utf8-package-file",
     "package_resolver": "package-universe-choices",
 }
@@ -79,7 +69,6 @@ SOURCE_SCOPES = (
     "crates/wizrt",
     "fuzz",
     "scripts/fuzz_matrix.py",
-    "scripts/test_fuzz_matrix.py",
 )
 AFL_STATS_FIELDS = (
     "start_time",

@@ -53,7 +53,7 @@ to it, or teaches around it without restating it.
 
 | Fact | Owner | Everyone else |
 | --- | --- | --- |
-| Identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The thesis paragraph is copied byte for byte into the README and positioning, and `crates/wizc/tests/thesis.rs` binds the copies |
+| Identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The thesis paragraph is copied byte for byte into the README and positioning |
 | What a program means | [spec/](spec/README.md) | Design pages give rationale and yield to the chapter where they differ |
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
@@ -104,10 +104,9 @@ the machine-readable exports. Regenerated, never edited by hand.
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
    public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
    same change and run `python scripts/lanes.py`, which reports the rows that became ready.
-4. Regenerate the views and, before the change merges, run the gates: `cargo test` for
-   the documentation tests (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`,
-   `links.rs`, `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and
-   `node scripts/generate_agent_reference.mjs --check` for the agent reference.
+4. Regenerate the views and, before the change merges, run `pnpm --dir site check` to
+   stage and verify the site and `node scripts/generate_agent_reference.mjs --check` for
+   the agent reference.
 5. Do not open a new audit, handoff, or plan file for a change. Evidence goes to the bundle
    outside the tree, and narrative goes to the commit or pull request.
 

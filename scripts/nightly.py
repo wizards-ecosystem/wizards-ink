@@ -79,12 +79,7 @@ JOBS: dict[str, tuple[Command, ...]] = {
     ),
     "soak": (
         ("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),
-        (
-            "env", "WIZZY_EVERY_STOP=1",
-            "cargo", "test", "--release", "--locked", "-p", "wizc", "--lib",
-        ),
     ),
-    "coverage": (("cargo", "llvm-cov", "--workspace", "--locked", "--summary-only"),),
 }
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {

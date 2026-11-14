@@ -295,8 +295,6 @@ point; every Gate 2 blocker passes at one immutable candidate SHA before public 
 This is the one place that states current status; the roadmap states sequence and gates.
 The status block between the `status:start` and `status:end` markers is copied byte for
 byte into [README.md](README.md) and staged into the site, so the block, its copy, and the
-site change in one commit, and `crates/wizc/tests/thesis.rs` binds the copies to this
-page. Any change that marks a milestone or gate held updates this page, the matching
-claims-matrix rows, and the readiness boxes in the same change. Tests pin evidence links
-and forbidden status wording, but a human claim review is still required at every
-candidate SHA.
+site change in one commit. Any change that marks a milestone or gate held updates this page, the matching
+claims-matrix rows, and the readiness boxes in the same change. A human claim review is
+required at every candidate SHA.

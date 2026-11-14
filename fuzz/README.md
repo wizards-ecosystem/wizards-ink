@@ -9,41 +9,23 @@ case in a fresh forkserver child.
 | `lexer` | Token spans are contiguous, ordered UTF-8 boundaries that reconstruct the source |
 | `parser` | The recovered tree reconstructs the token stream and keeps every node and child in bounds |
 | `formatter_idempotence` | Formatting successful input twice produces the same bytes |
-| `checker_rollback` | Dropping a prepared candidate preserves the published session; committing the same edit agrees with a fresh session |
-| `bytecode_validator` | Every accepted image validates, re-encodes canonically, and decodes to the same image |
 | `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
-| `compiler_budgets` | Every compiler phase returns the same typed outcome, detail, and construction, retirement, answer, and publication accounting under the same boundary profile |
-| `binding_contract` | Arbitrary `binding` and `component` declaration text never panics the contract validation, and every refusal is a named diagnostic whose `unsupported-boundary` carries one of the seven closed reasons; a clean binding reads whole, every function of it fits the shape table, and arbitrary argument values are accepted or refused by `prepare` without reaching a library |
-| `component_imports` | An arbitrary set of imports and exports on a component either instantiates with exactly the declared imports and exports or is refused with `component-import-denied`, `component-world-mismatch` or `unsupported-boundary` naming the import |
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
 | `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
 
-The compiler-budget target keeps each phase result alive through observation and then
-retires it through its canonical request boundary. Lex, parse, and lower retire their
-prepaid `Arc` handles; analysis retires its admitted `ModuleData`; checking retires the
-complete module collection and `Checked` graph; and formatting retires either returned
-text or diagnostics. The harness keeps its one prepared, metered answer alive through
-`try_publish` and drops it afterward. The target performs no separate diagnostic
-allocation for analysis and no unmetered outcome formatting.
-
 ## Tracked seed corpora
 
-The checked corpus contains 64 seeds and 17,290 bytes. The selection considered the
-1,284 `.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
-then kept one compact seed for each materially different accepted, recovery, rollback,
-budget, backend, or bytecode shape.
+The checked corpus contains 38 seeds and 8,283 bytes. The selection considered the
+`.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
+then kept one compact seed for each materially different accepted, recovery, backend,
+or package shape.
 
 | Target | Input encoding | Seeds | Bytes |
 | --- | --- | ---: | ---: |
 | `lexer` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,251 |
 | `parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,841 |
 | `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 1,188 |
-| `checker_rollback` | Little-endian `u16` work limit in bytes 0 and 1; lossy UTF-8 source follows, limited to 16 KiB; bit 0 requests cancellation | 7 | 2,062 |
-| `bytecode_validator` | One canonical portable bytecode v1 image, limited to 1 MiB | 4 | 3,164 |
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
-| `compiler_budgets` | Nine bytes select the profile fields modulo six; lossy UTF-8 source follows, limited to 8 KiB | 7 | 2,330 |
-| `binding_contract` | Bytes from offset zero, decoded with lossy UTF-8, limited to 16 KiB | 4 | 1,439 |
-| `component_imports` | Three bytes pick the denied imports a component carries, whether it imports and exports the declared `log` and `run`, and whether the declaration lists `log` | 4 | 12 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,759 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
 
@@ -52,8 +34,7 @@ source fixture or generator, semantic coverage shape, and SHA-256 digest. For ea
 the runner rejects a missing or extra file, a digest or encoding mismatch, duplicate bytes
 or shapes, and fewer than three distinct shapes. After this validation it stages and
 replays every corpus and regression input twice through the matching target before AFL
-starts. Fuzz-workspace tests also decode and canonically re-encode every bytecode seed and
-check the exact backend selector, rollback header, and compiler-profile choices.
+starts. Fuzz-workspace tests also check the exact backend selector choices and replay every package seed.
 
 These seeds were derived from existing fixtures, accepted examples, or the target harness
 named by the inventory. The tracked corpus is not the output of `cargo afl cmin`. The
@@ -77,7 +58,7 @@ boundary. The unit fixture
 `cancelled_input_is_not_read_and_invalid_utf8_keeps_the_load_error` and the CLI fixture
 `formatting_refuses_source_size_before_reading_invalid_bytes_beyond_the_limit` cover the
 encoding error and its precedence against the source-byte limit. Pulling filesystem input
-loading into a lexer, parser, formatter, rollback, or phase-budget target would mix a
+loading into a lexer, parser, or formatter target would mix a
 different boundary into that target's invariant. The fixed target matrix therefore
 keeps this exact fixture coverage.
 

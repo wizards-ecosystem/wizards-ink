@@ -1,8 +1,0 @@
-component formatter from "formatter.wasm" {
-    world "wizzy:plugin/formatter"
-    import log(line: String) uses io
-    resource Session {
-        fn feed(s: read Session, text: String) -> Result<String, String>
-    }
-    fn open(width: Int32) -> Session
-}

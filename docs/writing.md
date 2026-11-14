@@ -111,8 +111,7 @@ Technical vocabulary and correct punctuation are never defects.
 7. No sentence only praises the design.
 8. Normative words are unchanged.
 9. The owning file was edited, and the views regenerated.
-10. `cargo test` documentation tests, `pnpm --dir site check`, and
-    `node scripts/generate_agent_reference.mjs --check` pass.
+10. `pnpm --dir site check` and `node scripts/generate_agent_reference.mjs --check` pass.
 
 ## Before and after
 

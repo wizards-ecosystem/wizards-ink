@@ -22,9 +22,9 @@ You need five things:
   CI checks the complete target set on that version separately.
 - A system linker, which rustup does not install except on the Windows GNU host;
   [getting started](README.md#getting-started) gives each system's route and its failure.
-- Python 3.13, which CI pins at 3.13.7, for `scripts/check.py` and the script tests.
-- Node 24.20.0 and pnpm 11.25.0 for the agent reference and site checks that
-  `scripts/check.py` runs; [site/README.md](site/README.md#local-development) has the setup.
+- Python 3.13, which CI pins at 3.13.7, for `scripts/check.py`.
+- Node 24.20.0 and pnpm 11.25.0 for the agent reference and the site build that
+  the merge tier runs; [site/README.md](site/README.md#local-development) has the setup.
 
 On Windows, choose a shallow checkout path. For a deeper path, enable Git's long-path
 support before cloning with `git config --global core.longpaths true`; this changes
@@ -49,48 +49,39 @@ Cheap checks run constantly so that a lot of code can land between the expensive
 nobody waits on the expensive ones. A lane, named in the table below, is a set of repository
 paths one contributor may write ([docs/lanes.md](docs/lanes.md)).
 
-`python scripts/check.py` runs the commit tier for the paths changed since `main`;
-`--tier merge` runs the merge tier for those paths
-([ADR-0173](docs/decisions/0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md));
-`--dry-run` prints either without running it. A tier
-that passed is stamped against the exact tree state and is not run again until the tree
-changes. On Linux, `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and
-writes a manifest with the digest of every retained report, which a declaration cites. That
-script is the authority for the nightly tier: it runs unattended on the laptop Linux runner,
-outside Actions, and `scripts/test_nightly.py` holds its jobs to the scheduled jobs in `ci.yml`.
-The Miri and sanitizer jobs use the nightly toolchain `nightly-2026-09-01`, named in
-`ci.yml` and `scripts/nightly.py`; moving it is a change of its own, and the next nightly
-run is its evidence.
+`python scripts/check.py` runs the commit tier; `--tier merge` runs the merge tier;
+`--dry-run` prints either without running it, `--keep-going` runs every check after a
+failure, and `--report DIR` writes a manifest a declaration can cite. On Linux,
+`python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and writes a manifest
+with the digest of every retained report. That script is the authority for the nightly
+tier: it runs unattended on the laptop Linux runner, outside Actions. The Miri and
+sanitizer jobs use the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
+`scripts/nightly.py`; moving it is a change of its own, and the next nightly run is its
+evidence.
 
 | Tier | When | What | Takes |
 | --- | --- | --- | --- |
-| Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
-| Commit | Every commit | `cargo fmt --all -- --check`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm`; a changed fixture runs only the test files that include it, `README.md`, `STATUS.md` and `docs/` changes run the documentation tests, and the whole populations in `native_agreement` and `core_oracle` run at the merge tier only | Minutes |
-| Merge | Once, before a lane's work merges to `main` | What the changed tracked paths need: the full suite below for a source change or any path no class names; the site workflow's blocking steps for a documentation or site change, with the documentation tests when the full suite does not run; the script tests, the lane check and the agent reference check every time | Minutes for a scoped run, about an hour for the full suite |
-| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, which runs the scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
+| Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
+| Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace` | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, and the site's install and build | Minutes |
+| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, which runs the scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak | Overnight |
 
-The full suite, from the repository root:
+The suite is minimal and mostly data. Corpus programs hold the expected output of
+each program, rewritten with `WIZZY_BLESS=1`, and the same runner checks that the VM and the native tier agree on each.
+Generated programs feed a differential check between backends and a metamorphic check,
+sampled in the commit tier and swept in the ignored soak run. The nightly fuzz targets are
+`lexer`, `parser`, `formatter_idempotence`, `backend_differential`, `package_file_parser`
+and `package_resolver`. About a dozen property tests pin user contracts such as formatter
+idempotence, lockfile round trips and SHA-256 and HMAC vectors, and thin boundary tests
+cover the CLI, the language server, capabilities and each host boundary. No test binds
+prose to code. A change adds at most one focused test, and only when it fixes a real bug;
+delete a test that restates the implementation.
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --all-targets --features stack-profile --locked -- -D warnings
-cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings
-cargo test --locked
-```
-
-Each must succeed; `cargo fmt --all` without `-- --check` rewrites the files instead of
-reporting them. The feature-enabled Clippy command checks the G-020 measurement
-runner, which `--all-targets` alone does not build; the WebAssembly Clippy command checks
-the code paths that compile only without the native backend. For a source change,
-`python scripts/check.py --tier merge` runs these five, the script tests, the audit harness
-tests with their evidence restored from its tag, the lane check, the release `wzi` build, the site's example verification, and the
-[documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory checks, and CLI
 acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
-The test matrix names this member `linux-x64`. Windows and macOS tests and coverage use
+The test matrix names this member `linux-x64`. Windows and macOS tests use
 GitHub-hosted runners and run only on a public repository, so this private repository does
 not start them. The nightly jobs in `ci.yml` run on request, and the laptop runner runs the
 same jobs for each new `main`. No hosted runner has executed them, so they supply no evidence
@@ -99,8 +90,6 @@ same jobs for each new `main`. No hosted runner has executed them, so they suppl
 
 A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is
 fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
-A check's result binds a revision, and a check that passed at a revision is not run again
-there.
 
 ## Handing work to main
 

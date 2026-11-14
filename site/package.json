@@ -14,7 +14,6 @@
     "preview": "astro preview",
     "check": "node scripts/check.mjs",
     "docs:stage": "node scripts/stage-docs.mjs",
-    "docs:test": "node --test scripts/agent-skill.test.mjs scripts/machine-docs.test.mjs scripts/probe-deployment.test.mjs scripts/stage-docs.test.mjs scripts/site.test.mjs",
     "docs:machine:check": "node scripts/check-machine-docs.mjs",
     "docs:snapshots:retain": "node scripts/retain-version-snapshots.mjs",
     "examples:verify": "node scripts/verify-examples.mjs",

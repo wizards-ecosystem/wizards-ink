@@ -43,9 +43,9 @@ contributor, human or AI. Design docs are law:
   ([CONTRIBUTING.md](CONTRIBUTING.md#checks-run-in-tiers),
   [ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)):
   `cargo check` and the changed module's tests while writing; `python scripts/check.py`
-  (format, Clippy, the touched tests) before a commit; `python scripts/check.py --tier merge`
+  (format, Clippy, the workspace tests) before a commit; `python scripts/check.py --tier merge`
   once, before a lane merges to `main`.
-- Unit tests colocated (`#[cfg(test)]`); corpus/integration tests in `tests/`.
+- Tests are a minimal data-driven suite (see CONTRIBUTING.md); a change adds at most one focused test, and only when it fixes a real bug.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
@@ -55,9 +55,8 @@ contributor, human or AI. Design docs are law:
 - The job is shipping the roadmap. Write substantial code between expensive checks, never
   long stretches without the cheap ones: the writing and commit tiers are feedback, the
   merge and nightly tiers are evidence.
-- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, Miri, soak, coverage)
+- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, Miri, ASan, soak)
   inside a task. They run unattended; read their retained results.
-- A check's result binds a revision. Never rerun a check where it already passed.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.
 - Rows are declared held at the owner's weekly sitting, or for M1 by the release delegate
@@ -87,7 +86,7 @@ contributor, human or AI. Design docs are law:
   edited in the file that owns it.
 - Update the affected documentation in the same change that makes it necessary.
 - Verify examples against a real run and regenerate the views. Before the change merges:
-  the documentation tests, `pnpm --dir site check`, and
+  `pnpm --dir site check` and
   `node scripts/generate_agent_reference.mjs --check`.
 - Review the prose for clarity and specificity before calling the task done.
 

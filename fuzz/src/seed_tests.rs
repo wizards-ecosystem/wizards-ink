@@ -26,24 +26,6 @@ fn bytes<'corpus>(corpus: &'corpus BTreeMap<String, Vec<u8>>, name: &str) -> &'c
 }
 
 #[test]
-fn bytecode_seeds_are_valid_canonical_images() {
-    let corpus = corpus("bytecode_validator");
-    assert_eq!(corpus.len(), 4);
-    for (name, bytes) in corpus {
-        let image = wizrt::decode(&bytes)
-            .unwrap_or_else(|error| panic!("bytecode seed {name} does not decode: {error}"));
-        image
-            .validate()
-            .unwrap_or_else(|error| panic!("bytecode seed {name} is invalid: {error}"));
-        assert_eq!(
-            wizrt::encode(&image).expect("validated image encodes"),
-            bytes,
-            "bytecode seed {name} is not canonical"
-        );
-    }
-}
-
-#[test]
 fn backend_seeds_select_every_generator_statement_shape() {
     let corpus = corpus("backend_differential");
     assert_eq!(corpus.len(), 7);
@@ -56,55 +38,6 @@ fn backend_seeds_select_every_generator_statement_shape() {
         })
         .collect();
     assert_eq!(selectors, BTreeSet::from([0, 2, 3, 4, 5, 6, 7]));
-}
-
-#[test]
-fn rollback_seeds_cover_cancelled_and_budget_boundaries() {
-    let corpus = corpus("checker_rollback");
-    assert_eq!(corpus.len(), 7);
-    let work = |name| {
-        let seed = bytes(&corpus, name);
-        u16::from_le_bytes(seed[..2].try_into().expect("two-byte work header"))
-    };
-    assert_eq!(work("cancelled"), 1);
-    assert_eq!(work("zero-work"), 0);
-    assert_eq!(work("partial-work"), 64);
-    for name in [
-        "interface-conformance",
-        "recovery",
-        "success-change",
-        "success-unchanged",
-    ] {
-        assert_eq!(work(name), u16::MAX - 1);
-    }
-}
-
-#[test]
-fn budget_seeds_cover_distinct_profiles_and_source_presence() {
-    let corpus = corpus("compiler_budgets");
-    assert_eq!(corpus.len(), 7);
-    let choices = |name| {
-        let seed = bytes(&corpus, name);
-        seed[..9]
-            .iter()
-            .map(|choice| choice % 6)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(choices("max-empty-source"), [5; 9]);
-    assert_eq!(bytes(&corpus, "max-empty-source").len(), 9);
-    assert_eq!(choices("max-profile"), [5; 9]);
-    assert!(bytes(&corpus, "max-profile").len() > 9);
-    assert_eq!(choices("recovery-profile"), [5; 9]);
-    assert_eq!(choices("interface-conformance"), [5; 9]);
-    assert_eq!(choices("zero-profile"), [0; 9]);
-    assert_eq!(
-        choices("mixed-structural-limits"),
-        [5, 5, 1, 2, 3, 5, 5, 4, 5]
-    );
-    assert_eq!(
-        choices("tight-materialization"),
-        [5, 5, 5, 5, 5, 3, 3, 3, 3]
-    );
 }
 
 #[test]

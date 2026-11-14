@@ -1,6 +1,0 @@
-// The smallest Wizzy program.
-// `uses io` is the machine-maintained effect clause: printing touches the world.
-
-fn main() uses io {
-    print("Hello, Wizzy!")
-}

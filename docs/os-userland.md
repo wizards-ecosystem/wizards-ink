@@ -37,9 +37,8 @@ commit; the command below is a procedure, not a recorded run:
 python3 scripts/os_handoff_gate.py --revision <reachable-commit> --remote https://github.com/wizards-ecosystem/wizards-ink.git --ref refs/heads/main --output target/os-handoff-final
 ```
 
-The [gate runner](../scripts/os_handoff_gate.py) and its
-[tests](../scripts/test_os_handoff_gate.py) own the executable checks. CI tests the runner;
-it does not schedule this manual, revision-specific qualification. The runner validates
+The [gate runner](../scripts/os_handoff_gate.py) owns the executable checks. CI does not
+schedule this manual, revision-specific qualification. The runner validates
 only the supported `rust-toolchain.toml` fields (`channel`, `profile`, `components`,
 `targets`), requires an exact release, a profile and the bare target, and rejects unknown
 fields, duplicate names and multi-token names. It acquires that complete configuration,
