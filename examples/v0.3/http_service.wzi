@@ -42,11 +42,12 @@ fn health(_req: http.Request) -> http.Response {
 
 fn preview(req: http.Request, session: Session) -> http.Response {
     match req.header("x-preview-token") {
-        Some(presented) => if verify(session, presented) {
-            http.ok("preview {session.id}")
-        } else {
-            http.respond(401, "the token does not match")
-        }
+        Some(presented) =>
+            if verify(session, presented) {
+                http.ok("preview {session.id}")
+            } else {
+                http.respond(401, "the token does not match")
+            }
         None => http.respond(401, "a preview token is required")
     }
 }
@@ -62,7 +63,9 @@ fn route(req: http.Request, session: Session) -> http.Response {
 
 fn main(caps: Caps) uses io, net.listen, secrets {
     let source = secrets.source(caps)
-    let session = match supervise { open_session(delegate(source), "preview") } {
+    let session = match supervise {
+        open_session(delegate(source), "preview")
+    } {
         Ok(opened) => opened
         Err(fault) => panic("minting the session failed: {fault.summary()}")
     }
