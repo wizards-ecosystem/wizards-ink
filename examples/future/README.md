@@ -21,7 +21,6 @@ deleted from here.
 | Sketch | What it shows |
 | --- | --- |
 | [effects.wzi](effects.wzi) | Effect rows in stored function types, the boundary v0.2 drew |
-| [capabilities.wzi](capabilities.wzi) | Authority as a value handed to `main` and attenuated |
 | [actors.wzi](actors.wzi) | State with behavior, serialized on its own green thread; the ordinary shared-service model of ADR-0135, landing at M6 |
 | [shared_state.wzi](shared_state.wzi) | `Shared<T>`, acyclic by type, in the expert shared-memory module of ADR-0135, landing at M6 |
 | [ai.wzi](ai.wzi) | AI as an ordinary package that declares its own effect |

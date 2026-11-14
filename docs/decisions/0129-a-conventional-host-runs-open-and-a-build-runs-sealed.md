@@ -55,7 +55,7 @@ those decisions become law without moving what ADR-0123 fixed.
   with `wzi run` and no flags. Its entry needs `io`; the launch grants exactly `io`; nobody
   is asked. That launch is the open mode this record names, and it is already the corpus's
   shape.
-- [examples/future/capabilities.wzi](../../examples/future/capabilities.wzi) is the
+- [examples/v0.3/capabilities.wzi](../../examples/v0.3/capabilities.wzi) is the
   restricted launch: `wzi run report.wzi --allow fs.read:./data --allow
   net:api.example.com`, with `main` attenuating the root to `./data` and one host. Today
   that command line is refused by name, because a scoped grant is an attenuation and

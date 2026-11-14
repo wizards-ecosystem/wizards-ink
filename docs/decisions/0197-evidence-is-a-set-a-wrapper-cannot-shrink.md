@@ -35,7 +35,7 @@ property of the wrapper only, the first caller would erase it.
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is the accepted program. Once it
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is the accepted program. Once it
 compresses with zstd ([ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md))
 and formats through a plugin ([ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)),
 its capability listing reads as below. The spelling is the decided one:

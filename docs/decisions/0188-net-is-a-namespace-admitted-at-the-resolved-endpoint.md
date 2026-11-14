@@ -14,7 +14,7 @@
 `net` is named in three pages and defined in none.
 [spec/13](../spec/13-effects.md) line 15 lists "`net` when `std.net` arrives", and
 [design/effects.md](../design/effects.md) line 164 says "`std.net` does not exist". The only program
-that uses it is a design sketch, [`examples/future/http_service.wzi`](../../examples/future/http_service.wzi),
+that uses it is a design sketch, [`examples/future/http_service.wzi`](../../examples/v0.3/http_service.wzi),
 which declares `uses io, net` and writes `caps.net.listen(8080)`: the same field-read attenuation
 ADR-0184 removes, and one effect for both a client and a server. A manifest that says only `net` cannot
 tell a program that calls out from one that accepts connections, and the consumers that motivate this
@@ -30,7 +30,7 @@ G-072 threat model records it as C11. A language that admits at the name repeats
 
 ## Program
 
-[`examples/future/http_service.wzi`](../../examples/future/http_service.wzi) is the sketch; it moves to
+[`examples/future/http_service.wzi`](../../examples/v0.3/http_service.wzi) is the sketch; it moves to
 `examples/v0.3/http_service.wzi` with the decided spellings, and it serves `/greet` and `/health`:
 
 ```wzi no-parse

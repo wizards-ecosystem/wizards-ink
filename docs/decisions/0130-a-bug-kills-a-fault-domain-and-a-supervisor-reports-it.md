@@ -44,7 +44,7 @@ dies today, and reports the death to the code that drew the domain.
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is the accepted
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is the accepted
 program: `http.serve` runs one green thread per connection and every handler is an
 ordinary function. Under today's law a `greet` that indexes past the end of a query
 string panics, the scope that owns the serve loop records the failure, every other

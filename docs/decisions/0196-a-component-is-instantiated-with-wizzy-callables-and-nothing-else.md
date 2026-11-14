@@ -38,7 +38,7 @@ of licenses, and WASI 0.3.0 (2026-06-11) moved asynchronous calls into the canon
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is the accepted program, and
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is the accepted program, and
 G-078's acceptance is its plugin: an untrusted formatter, denied the filesystem and the network. The
 declaration and its use, in the spellings this record decides:
 

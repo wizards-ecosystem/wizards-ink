@@ -44,7 +44,7 @@ body's, and a deep recursion in the body spends the service's call budget.
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is the accepted program, and
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is the accepted program, and
 ADR-0130's account of it stands: one out-of-range index in one handler ends every connection. With the
 construct decided here, the handler is:
 

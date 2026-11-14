@@ -60,7 +60,7 @@ makes core Wasm and `wasip1` first-class and holds the Component Model as a watc
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is a service
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is a service
 over the standard library's outer ring ([ADR-0028](0028-stdlib-scope.md)). The sketch
 stops at `std.http` and `std.json` because that is where the standard library stops. A
 service that stores anything needs SQLite; one that ships anything compressed needs zstd;

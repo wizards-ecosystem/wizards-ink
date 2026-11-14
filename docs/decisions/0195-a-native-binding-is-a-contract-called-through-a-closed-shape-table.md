@@ -46,7 +46,7 @@ signatures known to the Rust compiler. Each has a different answer under ADR-018
 
 ## Program
 
-[examples/future/http_service.wzi](../../examples/future/http_service.wzi) is the accepted program:
+[examples/v0.3/http_service.wzi](../../examples/v0.3/http_service.wzi) is the accepted program:
 ADR-0128 records that a service which "ships anything compressed needs zstd". The binding it needs, in
 the spellings this record decides, with the call that uses it:
 
