@@ -1,0 +1,4 @@
+// check-fail
+fn f(xs: List<Int>) {
+    xs.len() @ //~ ERROR closed-punctuation
+}

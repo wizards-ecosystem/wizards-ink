@@ -1,0 +1,4 @@
+// check-fail
+fn main() {
+    nowhere() @ //~ ERROR closed-punctuation
+}

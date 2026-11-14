@@ -1,0 +1,8 @@
+// check-fail
+fn f() -> Int {
+    "not an int"
+}
+
+fn main() uses io {
+    print("hi"
+} //~ ERROR expected

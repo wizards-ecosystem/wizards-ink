@@ -1,0 +1,7 @@
+// check-fail
+fn (a: Int) { //~ ERROR expected
+    let b = zzz_one
+}
+fn (c: Int) { //~ ERROR expected
+    let d = zzz_two
+}

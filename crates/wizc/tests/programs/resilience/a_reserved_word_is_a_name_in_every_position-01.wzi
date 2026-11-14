@@ -1,0 +1,7 @@
+// check-fail
+fn main() uses io {
+    let xs = [1, 2]
+    for spec in xs { //~ ERROR reserved-word
+        print("{spec}") //~ ERROR reserved-word
+    }
+}

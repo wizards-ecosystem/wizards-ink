@@ -1,0 +1,20 @@
+// check-fail
+fn first_even(xs: List<Int>) -> Int {
+    var found = 0
+    for x in xs {
+        if x % 2 == 0 {
+            found = x
+            break found //~ ERROR no-loop-values
+        }
+        if x < 0 {
+            continue 1 //~ ERROR no-loop-values
+        }
+    }
+    found
+}
+
+fn main() {
+    let _total = loop { //~ ERROR no-loop-values
+        break
+    }
+}

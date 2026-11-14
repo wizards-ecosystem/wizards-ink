@@ -1,0 +1,5 @@
+// check-fail
+const T = scope { 1 } //~ ERROR expected-item
+fn main() {
+    let _ = T
+}

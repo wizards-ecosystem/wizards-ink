@@ -1,0 +1,9 @@
+// check-fail
+fn broken() {
+    let m = [: //~ ERROR map-entry-needs-a-key
+} //~ ERROR expected
+
+fn later() -> Int {
+    let xs = [1, 2]
+    xs.len()
+}

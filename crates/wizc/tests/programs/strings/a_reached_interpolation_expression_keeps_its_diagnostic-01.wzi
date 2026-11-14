@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    print("value: {1 + }") //~ ERROR expected-expression
+    print("after")
+}

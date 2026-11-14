@@ -1,0 +1,13 @@
+// check-fail
+struct Vector {
+    x: Int
+    y: Int
+}
+
+fn +(a: Vector, b: Vector) -> Vector { //~ ERROR no-operator-overloading
+    Vector(x: a.x + b.x, y: a.y + b.y)
+}
+
+fn operator==(a: Vector, b: Vector) -> Bool { //~ ERROR no-operator-overloading
+    a.x == b.x && a.y == zzz_canary
+}

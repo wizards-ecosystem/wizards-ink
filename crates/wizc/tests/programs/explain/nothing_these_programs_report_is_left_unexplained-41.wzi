@@ -1,0 +1,5 @@
+// check-fail
+fn f() {
+    /* note */ //~ ERROR no-block-comments
+    let _ = 1
+}

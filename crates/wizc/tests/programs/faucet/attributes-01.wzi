@@ -1,0 +1,12 @@
+// check-fail
+@inline //~ ERROR closed-punctuation
+fn small() {
+}
+
+#[test] //~ ERROR closed-punctuation
+fn checked() {
+    #[allow(unused)] //~ ERROR closed-punctuation
+    let _x = 1
+    @deprecated("use (other) instead") //~ ERROR closed-punctuation
+    let _y = 2
+}

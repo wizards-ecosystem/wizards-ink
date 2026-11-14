@@ -1,0 +1,18 @@
+// check-fail
+fn both(a: Bool, b: Bool) -> Bool {
+    a and b //~ ERROR no-word-operators
+}
+
+fn either(a: Bool, b: Bool) -> Bool {
+    a or b //~ ERROR no-word-operators
+}
+
+fn neither(a: Bool) -> Bool {
+    not a //~ ERROR no-word-operators
+}
+
+fn main() {
+    let and = 1
+    let not = and + 1
+    let _or = not
+}

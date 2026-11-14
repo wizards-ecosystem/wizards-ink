@@ -1,0 +1,4 @@
+// check-fail
+struct { //~ ERROR expected
+    x: zzz_canary
+}

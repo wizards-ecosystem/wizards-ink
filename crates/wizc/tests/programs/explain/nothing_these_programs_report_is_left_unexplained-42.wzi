@@ -1,0 +1,8 @@
+// check-fail
+fn f(n: Int) -> Int {
+    if n < 1 > 2 { //~ ERROR comparison-chain
+        1
+    } else {
+        0
+    }
+}

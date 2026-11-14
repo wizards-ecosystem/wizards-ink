@@ -1,0 +1,4 @@
+// check-fail
+fn main() {
+    let _ = 1.
+} //~ ERROR expected

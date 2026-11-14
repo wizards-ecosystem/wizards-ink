@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let brace = raw "{" //~ ERROR raw-prefix-touches-quote
+    print("{brace}")
+}

@@ -1,0 +1,7 @@
+// check-fail
+fn main() uses io {
+    let pairs = [(1, 2)]
+    for (spec, b) in pairs { //~ ERROR reserved-word
+        print("{spec} {b}") //~ ERROR reserved-word
+    }
+}

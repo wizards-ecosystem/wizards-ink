@@ -1,0 +1,7 @@
+// check-fail
+fn outer() -> Int {
+    fn helper("a{missing}": String) -> Int { //~ ERROR local-named-function
+        1
+    }
+    helper("a")
+}

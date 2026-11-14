@@ -1,0 +1,4 @@
+// check-fail
+fn main() {
+    let values = [:] //~ ERROR map-entry-needs-a-key
+}

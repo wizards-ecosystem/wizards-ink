@@ -1,0 +1,24 @@
+// check-fail
+fn takes_int(value: Int) -> Int { value }
+
+fn left_name() -> Bool { missing_left and true } //~ ERROR no-word-operators
+fn right_name() -> Bool { false or missing_right } //~ ERROR no-word-operators
+fn prefix_name() -> Bool { not missing_not } //~ ERROR no-word-operators
+fn pointer_name() -> Int { *missing_pointer } //~ ERROR no-pointers
+fn raw_name() -> Int { &raw const missing_raw } //~ ERROR no-pointers
+
+fn nested_errors() -> Bool {
+    not missing_nested and takes_int("wrong") //~ ERROR no-word-operators ERROR no-word-operators
+}
+
+fn nested_type_error() -> Int {
+    *takes_int("wrong") //~ ERROR no-pointers
+}
+
+fn query_operand(value: Int) -> Bool {
+    value and true //~ ERROR no-word-operators
+}
+
+fn effect_operand() -> Bool uses io {
+    not print("retained") //~ ERROR no-word-operators
+}

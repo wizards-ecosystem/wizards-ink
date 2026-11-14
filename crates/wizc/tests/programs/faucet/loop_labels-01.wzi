@@ -1,0 +1,29 @@
+// check-fail
+fn first_marked(grid: List<List<Bool>>) -> Int {
+    var found = 0
+    'rows: for row in grid { //~ ERROR no-loop-labels
+        for cell in row {
+            if cell {
+                found += 1
+                break 'rows //~ ERROR no-loop-labels
+            }
+        }
+    }
+    found
+}
+
+fn count(grid: List<List<Bool>>) -> Int {
+    var seen = 0
+    rows: for row in grid { //~ ERROR no-loop-labels
+        for cell in row {
+            if cell {
+                continue rows //~ ERROR no-loop-labels
+            }
+            seen += 1
+        }
+        if seen > 3 {
+            break rows //~ ERROR no-loop-labels
+        }
+    }
+    seen
+}

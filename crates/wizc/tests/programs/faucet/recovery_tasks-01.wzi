@@ -1,0 +1,4 @@
+// check-fail
+fn escaping_child() -> Int {
+    *(scope { spawn 1 }) //~ ERROR no-pointers
+}

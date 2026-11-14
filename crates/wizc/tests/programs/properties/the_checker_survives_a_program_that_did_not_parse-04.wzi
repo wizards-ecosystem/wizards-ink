@@ -1,0 +1,2 @@
+// check-fail
+fn main() { let = } //~ ERROR expected ERROR expected-expression ERROR expected-pattern

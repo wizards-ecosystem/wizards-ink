@@ -1,0 +1,9 @@
+// check-fail
+fn identity(opaque: Int) -> Int { //~ ERROR keyword-name
+    opaque //~ ERROR keyword-name
+}
+
+fn main() {
+    let opaque = identity(1) //~ ERROR keyword-name
+    assert opaque == 1 //~ ERROR keyword-name
+}

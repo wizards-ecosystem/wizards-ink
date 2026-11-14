@@ -1,0 +1,4 @@
+// check-fail
+enum { //~ ERROR expected
+    P(zzz_canary)
+}

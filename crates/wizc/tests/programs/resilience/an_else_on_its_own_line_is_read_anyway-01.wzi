@@ -1,0 +1,5 @@
+// check-fail
+fn f(a: Bool) -> Int {
+    if a { 1 }
+    else { zzz_canary } //~ ERROR else-on-its-own-line
+}

@@ -1,0 +1,4 @@
+// check-fail
+fn text() -> String {
+    """content""" //~ ERROR multiline-string-opener
+}

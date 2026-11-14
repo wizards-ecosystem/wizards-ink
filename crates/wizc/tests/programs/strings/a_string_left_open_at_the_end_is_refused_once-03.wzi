@@ -1,0 +1,2 @@
+// check-fail
+requires{"""{  //~ ERROR multiline-string-opener ERROR reserved-word

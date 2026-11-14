@@ -1,0 +1,38 @@
+// check-fail
+fn takes_int(value: Int) -> Int { value }
+
+fn left_name() -> Int { missing_left &= 3 } //~ ERROR no-bit-assignment
+fn right_name(bits: Int) -> Int { bits |= missing_right } //~ ERROR no-bit-assignment
+fn nested_type(bits: Int) -> Int { bits &= takes_int("wrong") } //~ ERROR no-bit-assignment
+
+fn continuation(bits: Int, value: Int) -> Int {
+    bits
+        |= value //~ ERROR no-bit-assignment
+}
+
+fn nested(bits: Int, value: Int, other: Int) -> Int {
+    bits &= value |= other //~ ERROR no-bit-assignment ERROR no-bit-assignment
+}
+
+fn absent_and(bits: Int) -> Int {
+    bits &= //~ ERROR no-bit-assignment
+} //~ ERROR expected-expression
+
+fn absent_or(bits: Int) -> Int {
+    bits |= //~ ERROR no-bit-assignment
+} //~ ERROR expected-expression
+
+fn spaced_and(bits: Int) -> Int { bits & = 3 } //~ ERROR expected ERROR expected-expression
+fn spaced_or(bits: Int) -> Int { bits | = 3 } //~ ERROR expected ERROR expected-expression
+
+fn comparison_and(bits: Int, other: Int, rhs: Int) -> Int {
+    bits & (other == rhs)
+}
+
+fn comparison_or(bits: Int, other: Int, rhs: Int) -> Int {
+    bits | (other == rhs)
+}
+
+fn effect_operand(bits: Int) -> Int uses io {
+    bits |= print("retained") //~ ERROR no-bit-assignment
+}

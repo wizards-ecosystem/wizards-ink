@@ -1,0 +1,5 @@
+// check-fail
+fn main() {
+    do { //~ ERROR expected ERROR no-do-while
+    }
+} //~ ERROR expected-item

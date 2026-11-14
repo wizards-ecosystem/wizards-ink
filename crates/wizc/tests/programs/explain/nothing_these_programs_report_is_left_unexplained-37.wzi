@@ -1,0 +1,5 @@
+// check-fail
+fn f() {
+    while { //~ ERROR while-needs-condition
+    }
+}

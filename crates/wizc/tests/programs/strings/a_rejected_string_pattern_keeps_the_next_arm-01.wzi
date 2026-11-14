@@ -1,0 +1,8 @@
+// check-fail
+fn closer(character: String) -> String {
+    match character {
+        "(" => ")"
+        "{" => "}" //~ ERROR expected ERROR pattern-string-hole
+        _ => missing
+    }
+}

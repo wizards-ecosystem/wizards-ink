@@ -1,0 +1,6 @@
+// check-fail
+fn main() {
+    var n = 1
+    n; //~ ERROR no-semicolons
+    n = 2
+}

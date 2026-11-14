@@ -1,0 +1,7 @@
+// check-fail
+fn text() -> String {
+    raw"""
+    first
+  too shallow //~ ERROR multiline-string-indent
+    """
+}

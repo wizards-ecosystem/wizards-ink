@@ -1,0 +1,5 @@
+// check-fail
+impl Foo for Bar { //~ ERROR no-user-traits
+    fn a() {
+    }
+}

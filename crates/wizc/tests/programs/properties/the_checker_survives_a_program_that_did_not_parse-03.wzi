@@ -1,0 +1,3 @@
+// check-fail
+struct { //~ ERROR expected
+ //~ ERROR expected

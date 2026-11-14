@@ -1,0 +1,4 @@
+// check-fail
+fn main() uses io {
+    print("hi"
+} //~ ERROR expected

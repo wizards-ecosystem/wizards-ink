@@ -1,0 +1,5 @@
+// check-fail
+fn main() {
+    let a = where + 1 //~ ERROR no-where-clause
+    print("{a}")
+}

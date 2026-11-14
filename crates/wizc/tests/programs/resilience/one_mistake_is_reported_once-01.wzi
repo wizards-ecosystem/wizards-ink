@@ -1,0 +1,6 @@
+// check-fail
+trait Foo { //~ ERROR no-user-traits
+}
+
+fn g() {
+}

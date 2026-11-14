@@ -1,0 +1,7 @@
+// check-fail
+fn read(p: *const Int) -> Int { //~ ERROR no-pointers
+    *p + 1 //~ ERROR no-pointers
+}
+
+fn bump(counter: &mut Int, table: **Int) { //~ ERROR no-pointers ERROR no-pointers
+}

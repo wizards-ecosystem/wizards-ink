@@ -1,0 +1,23 @@
+// check-fail
+fn conform(value: Int) -> Int { //~ ERROR keyword-name
+    value
+}
+
+fn main() {
+    let conform = conform(1) //~ ERROR keyword-name ERROR keyword-name
+    assert conform == 1 //~ ERROR keyword-name
+}
+
+struct Rule {
+    conform: Bool //~ ERROR keyword-name
+}
+
+fn strict(rule: Rule) -> Rule {
+    match rule {
+        Rule(conform: _) => Rule(conform: true) //~ ERROR keyword-name ERROR keyword-name
+    }
+}
+
+fn applies(rule: conform) -> Bool { //~ ERROR keyword-name
+    true
+}

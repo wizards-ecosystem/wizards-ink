@@ -1,0 +1,4 @@
+// check-fail
+let = zzz_canary //~ ERROR expected
+fn main() {
+}

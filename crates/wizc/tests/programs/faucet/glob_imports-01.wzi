@@ -1,0 +1,6 @@
+// check-fail
+import std.fs.* //~ ERROR no-glob-imports
+import std.json.{parse, Value} //~ ERROR no-glob-imports
+
+fn main() {
+}

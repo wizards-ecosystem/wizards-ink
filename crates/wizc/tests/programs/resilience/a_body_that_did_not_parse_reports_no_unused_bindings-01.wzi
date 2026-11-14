@@ -1,0 +1,7 @@
+// check-fail
+fn f(r: Result<Int, String>) -> Result<Int, String> {
+    match r {
+        Ok(n) => Ok(n @) //~ ERROR closed-punctuation
+        Err(e) => Err(e)
+    }
+}

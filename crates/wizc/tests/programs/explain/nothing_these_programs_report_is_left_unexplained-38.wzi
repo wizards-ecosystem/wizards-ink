@@ -1,0 +1,5 @@
+// check-fail
+fn f() {
+    var n = 0
+    n++ //~ ERROR no-increment
+}

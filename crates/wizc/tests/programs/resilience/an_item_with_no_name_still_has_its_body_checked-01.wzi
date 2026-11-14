@@ -1,0 +1,4 @@
+// check-fail
+fn (a: Int) { //~ ERROR expected
+    let b = zzz_canary
+}

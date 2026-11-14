@@ -1,0 +1,4 @@
+// check-fail
+fn main() uses io {
+    print("count: { let n = 1 }") //~ ERROR unparsed-hole
+}

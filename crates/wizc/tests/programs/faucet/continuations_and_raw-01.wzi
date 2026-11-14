@@ -1,0 +1,15 @@
+// check-fail
+fn continued(and: Bool, or: Bool) -> Bool {
+    true
+        and and //~ ERROR no-word-operators
+        or or //~ ERROR no-word-operators
+}
+
+fn raw_const(value: Int) -> Int { &raw const value } //~ ERROR no-pointers
+fn raw_mut(value: Int) -> Int { &raw mut value } //~ ERROR no-pointers
+fn takes_value(value: Int) -> Int { value }
+fn raw_argument(value: Int) -> Int { takes_value(&raw mut value) } //~ ERROR no-pointers
+
+fn raw_missing() -> Int { &raw const } //~ ERROR expected-expression ERROR no-pointers
+fn raw_missing_argument() -> Int { takes_value(&raw mut) } //~ ERROR expected-expression ERROR no-pointers
+fn after_missing() -> Int { 7 }

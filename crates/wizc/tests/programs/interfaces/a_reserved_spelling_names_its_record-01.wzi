@@ -1,0 +1,18 @@
+// check-fail
+struct Plugin {
+    interface: String //~ ERROR keyword-name
+}
+
+fn name(interface: Plugin) -> String { //~ ERROR keyword-name
+    interface.interface //~ ERROR keyword-name ERROR keyword-name
+}
+
+fn renamed(plugin: Plugin, text: String) -> Plugin {
+    match plugin {
+        Plugin(interface: _) => Plugin(interface: text) //~ ERROR keyword-name ERROR keyword-name
+    }
+}
+
+fn describe(plugin: interface) -> String { //~ ERROR keyword-name
+    name(plugin)
+}

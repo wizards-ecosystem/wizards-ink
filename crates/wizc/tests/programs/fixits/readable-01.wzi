@@ -1,0 +1,4 @@
+// check-fail
+fn f() {
+    let x = 1; //~ ERROR no-semicolons
+}

@@ -1,0 +1,5 @@
+// check-fail
+fn text() -> String {
+    """
+    first""" //~ ERROR multiline-string-closer
+}

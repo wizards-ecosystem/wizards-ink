@@ -1,0 +1,11 @@
+// check-fail
+enum A {
+    P Q //~ ERROR expected
+}
+
+fn later() -> Int {
+    "s"
+}
+
+fn main() {
+}

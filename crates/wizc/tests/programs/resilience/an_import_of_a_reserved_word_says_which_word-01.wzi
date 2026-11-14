@@ -1,0 +1,6 @@
+// check-fail
+import spec as spec_module //~ ERROR reserved-word
+
+fn main() uses io {
+    print("hi")
+}

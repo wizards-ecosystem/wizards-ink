@@ -1,0 +1,9 @@
+// check-fail
+fn main() uses io {
+    print("""
+    fn main() { //~ ERROR unparsed-hole
+        let x = 1;
+    }
+    """)
+    print("after")
+}

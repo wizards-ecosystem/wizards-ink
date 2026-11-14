@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let xs = ["a"]
+    print("{ let y = "{xs.len()}" }") //~ ERROR unparsed-hole
+}

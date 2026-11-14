@@ -1,0 +1,4 @@
+// check-fail
+test "brace literal" {
+    assert "{" == "{" //~ ERROR unparsed-hole
+}

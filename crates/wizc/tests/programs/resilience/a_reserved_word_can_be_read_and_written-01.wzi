@@ -1,0 +1,8 @@
+// check-fail
+fn spec(where: Int) -> Int { //~ ERROR no-where-clause ERROR reserved-word
+    where + 1 //~ ERROR no-where-clause
+}
+
+fn main() uses io {
+    print("{spec(where: 1)}") //~ ERROR no-where-clause ERROR reserved-word
+}

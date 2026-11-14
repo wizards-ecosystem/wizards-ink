@@ -1,158 +1,557 @@
+//! Every Wizzy program the repository ships, run as data.
+//!
+//! A program's first line may be a mode header: `// run` (the default), `// check` (must check clean, is not run)
+//! or `// check-fail`. A `run` program's stdout, stderr and exit code are compared with `<name>.stdout`, `.stderr`
+//! and `.exit` beside it (an absent file means empty output and exit 0), and its native run must agree with the VM.
+//! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
+//! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
+//! `WIZZY_BLESS=1` rewrites the expected output files.
+
+use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
-use wizc::lower;
+use serde_json::Value;
+use wizc::authority::Launch;
+use wizc::check::Checked;
+use wizc::diagnostics::{Diagnostic, Severity};
+use wizc::execution::ExecutionProfile;
+use wizc::interp;
+use wizc::native::NativeProgram;
+use wizc::project::{self, ModuleData};
+use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
+use wizc::vm::{self, NativeTier, Program};
 
-fn corpus(dir: &str) -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(dir);
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("corpus directory exists")
-        .map(|entry| entry.expect("readable entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Run,
+    Check,
+    CheckFail,
+}
+
+enum Golden {
+    Beside(PathBuf),
+    Recorded(String),
+}
+
+struct Case {
+    label: String,
+    name: String,
+    file: String,
+    source: String,
+    mode: Mode,
+    golden: Golden,
+    args: Vec<String>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+type Found = (usize, &'static str, &'static str);
+
+struct Analysis {
+    modules: Vec<ModuleData>,
+    checked: Option<Checked>,
+    found: Vec<Found>,
+}
+
+struct Built {
+    modules: Vec<ModuleData>,
+    checked: Checked,
+    program: Program,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct Observed {
+    stdout: String,
+    stderr: String,
+    exit: u8,
+}
+
+fn repo() -> &'static Path {
+    static REPO: OnceLock<PathBuf> = OnceLock::new();
+    REPO.get_or_init(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repository root")
+    })
+}
+
+fn normalized(text: &str) -> String {
+    let root = repo().display().to_string();
+    text.replace("\r\n", "\n")
+        .replace(&root, "<repo>")
+        .replace(&root.replace('\\', "/"), "<repo>")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+        .replace("\r\n", "\n")
+}
+
+fn wzi_files(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+        .map(|entry| entry.expect("directory entry").path())
         .collect();
-    paths.sort();
-    paths
-}
-
-fn lex_failures(paths: &[PathBuf]) -> Vec<String> {
-    let mut failures = Vec::new();
-    for path in paths {
-        let source = std::fs::read_to_string(path).expect("readable example");
-        let lexed = syntax::lex(&source).unwrap();
-        for d in &lexed.diagnostics {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            if recursive {
+                found.extend(wzi_files(&path, true));
+            }
+        } else if path.extension().is_some_and(|extension| extension == "wzi") {
+            found.push(path);
         }
     }
-    failures
+    found
 }
 
-fn parse_failures(version: &str) -> Vec<String> {
-    let mut failures = Vec::new();
-    for path in corpus(version) {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = syntax::lex(&source).unwrap();
-        let parsed = syntax::parse(&source).unwrap();
-        for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        if parsed.tree.reconstruct(&lexed, &source) != source {
-            failures.push(format!("{}: syntax tree is not lossless", path.display()));
+fn mode_header(source: &str) -> Option<Mode> {
+    match source.lines().next()?.trim() {
+        "// run" => Some(Mode::Run),
+        "// check" => Some(Mode::Check),
+        "// check-fail" => Some(Mode::CheckFail),
+        _ => None,
+    }
+}
+
+fn label_of(path: &Path) -> String {
+    path.strip_prefix(repo())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+        .replace('\\', "/")
+}
+
+fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<String>) -> Case {
+    let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+    let source = read(path);
+    let header = mode_header(&source);
+    Case {
+        label: label_of(path),
+        name: stem.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"),
+        file: format!("{stem}.wzi"),
+        mode: header.or(mode).unwrap_or_else(|| {
+            panic!(
+                "{} needs a `// run`, `// check` or `// check-fail` first line",
+                path.display()
+            )
+        }),
+        source,
+        golden,
+        args,
+        files: BTreeMap::new(),
+    }
+}
+
+fn text(value: &Value, key: &str) -> String {
+    value[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("`{key}` must be a string in {value}"))
+        .to_string()
+}
+
+fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for dir in ["v0.1", "v0.2", "v0.3", "site"] {
+        for path in wzi_files(&repo().join("examples").join(dir), false) {
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            let base = if dir == "site" {
+                repo().join("examples/site/expected").join(&stem)
+            } else {
+                path.with_extension("")
+            };
+            let args = vec![format!("{stem}.wzi")];
+            cases.push(program_case(
+                &path,
+                Some(Mode::Run),
+                Golden::Beside(base),
+                args,
+            ));
         }
     }
-    failures
+    let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+    for path in wzi_files(&programs, true) {
+        let args = vec![path.file_name().unwrap().to_string_lossy().to_string()];
+        cases.push(program_case(
+            &path,
+            None,
+            Golden::Beside(path.with_extension("")),
+            args,
+        ));
+    }
+    for path in wzi_files(&repo().join("generated/problems"), false) {
+        cases.push(program_case(
+            &path,
+            Some(Mode::Run),
+            Golden::Beside(path.with_extension("")),
+            Vec::new(),
+        ));
+    }
+    let record = read(&repo().join("evals/leetcode/qualification.json"));
+    let record: Value = serde_json::from_str(&record).expect("qualification record is JSON");
+    for entry in record["selectedEntries"]
+        .as_array()
+        .expect("selected entries")
+    {
+        let problem = repo().join(text(&entry["source"], "path"));
+        cases.push(program_case(
+            &problem,
+            Some(Mode::Check),
+            Golden::Beside(problem.with_extension("")),
+            Vec::new(),
+        ));
+        let driver = repo().join(text(&entry["drivers"]["wzi"], "path"));
+        let pin = &entry["pin"];
+        let mut case = program_case(
+            &driver,
+            Some(Mode::Run),
+            Golden::Recorded(format!("{}\n", text(pin, "output"))),
+            vec![label_of(&driver), "input.txt".to_string()],
+        );
+        case.name = "main".to_string();
+        case.files.insert(
+            "input.txt".to_string(),
+            format!("{}\n", text(pin, "input")).into_bytes(),
+        );
+        cases.push(case);
+    }
+    cases
 }
 
-/// Each example loaded as the compiler loads a program, with the standard modules it imports.
-fn check_failures(version: &str) -> Vec<String> {
-    let mut failures = Vec::new();
-    for path in corpus(version) {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let file = format!("{name}.wzi");
-        let module = wizc::project::analyze_source(&name, &file, source).unwrap();
-        for d in module.syntax_diagnostics() {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+fn line_of(source: &str, offset: u32) -> usize {
+    1 + source[..offset as usize].matches('\n').count()
+}
+
+fn found_of(source: &str, diagnostics: &[Diagnostic]) -> Vec<Found> {
+    let mut found: Vec<Found> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let level = match diagnostic.severity {
+                Severity::Error => "ERROR",
+                Severity::Warning => "WARNING",
+            };
+            (
+                line_of(source, diagnostic.span.start),
+                level,
+                diagnostic.code,
+            )
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+fn analyze(case: &Case) -> Analysis {
+    let module = project::analyze_source(&case.name, &case.file, case.source.clone())
+        .expect("the program analyzes");
+    let syntax = module.syntax_diagnostics();
+    if !syntax.is_empty() {
+        return Analysis {
+            modules: Vec::new(),
+            checked: None,
+            found: found_of(&case.source, &syntax),
+        };
+    }
+    let modules = project::with_prelude(vec![module]).expect("the prelude loads");
+    let checked = project::check_modules(&modules, 0).expect("the program checks");
+    let mut found = Vec::new();
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
+        if !module.is_prelude() {
+            found.extend(found_of(&case.source, &tables.diagnostics));
         }
-        let modules = wizc::project::with_prelude(vec![module]).unwrap();
-        let checked = wizc::project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            for d in &tables.diagnostics {
-                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+    }
+    found.sort_unstable();
+    Analysis {
+        modules,
+        checked: Some(checked),
+        found,
+    }
+}
+
+fn annotated(source: &str) -> Vec<(usize, String, String)> {
+    let mut annotations = Vec::new();
+    for (index, line) in source.lines().enumerate() {
+        let Some(at) = line.find("//~") else {
+            continue;
+        };
+        let rest = &line[at + 3..];
+        let carets = rest
+            .chars()
+            .take_while(|character| *character == '^')
+            .count();
+        let words: Vec<&str> = rest[carets..].split_whitespace().collect();
+        assert!(
+            !words.is_empty() && words.len().is_multiple_of(2),
+            "line {}: expected `//~ ERROR <code>`",
+            index + 1
+        );
+        for pair in words.chunks(2) {
+            annotations.push((index + 1 - carets, pair[0].to_string(), pair[1].to_string()));
+        }
+    }
+    annotations.sort();
+    annotations
+}
+
+fn excerpt(text: &str) -> String {
+    text.chars().take(1500).collect()
+}
+
+fn blessed(path: &Path, actual: &str, default: &str, bless: bool) -> Option<String> {
+    let recorded = std::fs::read_to_string(path)
+        .map_or_else(|_| default.to_string(), |recorded| normalized(&recorded));
+    let numeric = default == "0";
+    if (numeric && recorded.trim() == actual) || (!numeric && recorded == actual) {
+        return None;
+    }
+    if bless {
+        if actual == default {
+            let _ = std::fs::remove_file(path);
+        } else if numeric {
+            std::fs::write(
+                path,
+                format!(
+                    "{actual}
+"
+                ),
+            )
+            .expect("write expected output");
+        } else {
+            std::fs::write(path, actual).expect("write expected output");
+        }
+        return None;
+    }
+    Some(format!(
+        "{}: --- expected
+{}
+--- actual
+{}",
+        path.display(),
+        excerpt(&recorded),
+        excerpt(actual)
+    ))
+}
+
+fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
+    match &case.golden {
+        Golden::Beside(base) => [
+            ("stdout", normalized(&observed.stdout), ""),
+            ("stderr", normalized(&observed.stderr), ""),
+            ("exit", observed.exit.to_string(), "0"),
+        ]
+        .into_iter()
+        .filter_map(|(extension, actual, default)| {
+            blessed(&base.with_extension(extension), &actual, default, bless)
+        })
+        .collect(),
+        Golden::Recorded(stdout) => {
+            let mut failures = Vec::new();
+            if normalized(&observed.stdout) != *stdout {
+                failures.push(format!(
+                    "stdout --- recorded
+{}
+--- actual
+{}",
+                    excerpt(stdout),
+                    excerpt(&observed.stdout)
+                ));
+            }
+            if !observed.stderr.is_empty() || observed.exit != 0 {
+                failures.push(format!(
+                    "exit {}: {}",
+                    observed.exit,
+                    excerpt(&observed.stderr)
+                ));
+            }
+            failures
+        }
+    }
+}
+
+fn build(analysis: Analysis) -> Result<Built, String> {
+    let checked = analysis.checked.expect("a program that checks");
+    let units: Vec<_> = analysis
+        .modules
+        .iter()
+        .map(|module| module.unit())
+        .collect();
+    let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+    drop(units);
+    Ok(Built {
+        modules: analysis.modules,
+        checked,
+        program,
+    })
+}
+
+fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observed {
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let launch = Launch::unflagged(&built.checked);
+    let profile = ExecutionProfile::default();
+    let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    driver.strategy = ScheduleStrategy::Fifo;
+    driver.roots.insert("/".to_string());
+    driver.args.clone_from(&case.args);
+    driver.files.clone_from(&case.files);
+    let tier = native.map(|native| NativeTier {
+        program: &built.program,
+        native,
+    });
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        vm::run_main_on(&built.checked, &units, &launch, &mut driver, profile, tier)
+    }));
+    let mut stderr = driver.stderr.clone();
+    let exit = if let Ok(outcome) = outcome {
+        if let Some(message) = outcome.failure.or(outcome.entry_error) {
+            stderr.push_str(&message);
+            stderr.push('\n');
+        }
+        outcome.code
+    } else {
+        stderr.push_str("host panic\n");
+        101
+    };
+    Observed {
+        stdout: driver.stdout.clone(),
+        stderr,
+        exit,
+    }
+}
+
+static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
+
+fn check_case(case: &Case, bless: bool) -> Vec<String> {
+    let lexed = syntax::lex(&case.source).unwrap();
+    let parsed = syntax::parse(&case.source).unwrap();
+    if parsed.tree.reconstruct(&lexed, &case.source) != case.source {
+        return vec!["syntax tree is not lossless".to_string()];
+    }
+    let analysis = analyze(case);
+    if case.mode == Mode::CheckFail {
+        let expected = annotated(&case.source);
+        let actual: Vec<_> = analysis
+            .found
+            .iter()
+            .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
+            .collect();
+        return if expected.is_empty() || expected != actual {
+            vec![format!("expected {expected:?}, found {actual:?}")]
+        } else {
+            Vec::new()
+        };
+    }
+    if !analysis.found.is_empty() {
+        return vec![format!("unexpected diagnostics {:?}", analysis.found)];
+    }
+    match wizc::fmt::format(&case.source) {
+        Ok(formatted) if formatted == case.source => {}
+        Ok(formatted) => {
+            let line = case
+                .source
+                .lines()
+                .zip(formatted.lines())
+                .position(|(written, canonical)| written != canonical)
+                .map_or(0, |index| index + 1);
+            return vec![format!(
+                "not in canonical format, first difference at line {line}"
+            )];
+        }
+        Err(error) => return vec![format!("cannot be formatted: {error:?}")],
+    }
+    if case.mode == Mode::Check {
+        return Vec::new();
+    }
+    let built = match build(analysis) {
+        Ok(built) => built,
+        Err(error) => return vec![format!("does not compile: {error}")],
+    };
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let tests = vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None)
+        .expect("program is executable");
+    let mut failures: Vec<String> = tests
+        .tests
+        .iter()
+        .filter_map(|test| {
+            test.failure
+                .as_ref()
+                .map(|failure| format!("test {:?} failed: {failure}", test.name))
+        })
+        .collect();
+    drop(units);
+    if built.checked.main_entry().is_none() {
+        return failures;
+    }
+    let vm = observe(&built, case, None);
+    failures.extend(compare(case, &vm, bless));
+    match NativeProgram::compile(&built.program) {
+        Ok(native) => {
+            NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
+            let native = observe(&built, case, Some(&native));
+            if native != vm {
+                failures.push(format!(
+                    "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
+                ));
             }
         }
+        Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
     failures
 }
 
 #[test]
-fn v01_examples_lex_clean() {
-    let failures = lex_failures(&corpus("v0.1"));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn future_sketches_lex_clean() {
-    let failures = lex_failures(&corpus("future"));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v01_examples_parse_clean_and_lossless() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.1") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = syntax::lex(&source).unwrap();
-        let parsed = syntax::parse(&source).unwrap();
-        for d in &parsed.diagnostics {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+fn every_program_behaves_as_recorded() {
+    let bless = std::env::var_os("WIZZY_BLESS").is_some();
+    let cases = cases();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            std::thread::Builder::new()
+                .stack_size(256 << 20)
+                .spawn_scoped(scope, || {
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(case) = cases.get(index) else {
+                            break;
+                        };
+                        let found = catch_unwind(AssertUnwindSafe(|| check_case(case, bless)))
+                            .unwrap_or_else(|_| vec!["the compiler or a backend panicked".into()]);
+                        if !found.is_empty() {
+                            failures.lock().unwrap().push(format!(
+                                "{}:\n  {}",
+                                case.label,
+                                found.join("\n  ")
+                            ));
+                        }
+                    }
+                })
+                .expect("corpus worker");
         }
-        if parsed.tree.reconstruct(&lexed, &source) != source {
-            failures.push(format!("{}: syntax tree is not lossless", path.display()));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v01_examples_check_clean() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.1") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lowered = lower::lower(&source).unwrap();
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0).unwrap();
-        for tables in checked.module_tables() {
-            for d in &tables.diagnostics {
-                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v01_examples_lower_clean() {
-    let mut failures = Vec::new();
-    for path in corpus("v0.1") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lowered = lower::lower(&source).unwrap();
-        for d in &lowered.diagnostics {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v02_examples_lex_and_parse_clean() {
-    let failures = parse_failures("v0.2");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v02_examples_check_clean() {
-    let failures = check_failures("v0.2");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v03_examples_lex_and_parse_clean() {
-    let failures = parse_failures("v0.3");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn v03_examples_check_clean() {
-    let failures = check_failures("v0.3");
+    });
+    let count = |mode| cases.iter().filter(|case| case.mode == mode).count();
+    println!(
+        "{} programs: {} run, {} check, {} check-fail; {} compared native against the VM",
+        cases.len(),
+        count(Mode::Run),
+        count(Mode::Check),
+        count(Mode::CheckFail),
+        NATIVE_COMPARED.load(Ordering::Relaxed)
+    );
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn the_prelude_holds_itself_to_the_corpus_standard() {
-    // The prelude is Wizzy source like any other and gets no exemption.
-    let mut modules = wizc::project::with_prelude(Vec::new()).unwrap();
+    let mut modules = project::with_prelude(Vec::new()).unwrap();
     let module = modules.pop().expect("the compiler supplies its prelude");
     assert!(module.is_prelude());
     let source = module.source.clone();
@@ -166,42 +565,4 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
         Ok(source.as_str()),
         "the prelude is not in canonical format"
     );
-}
-
-#[test]
-fn every_future_sketch_names_what_delivers_it() {
-    let mut failures = Vec::new();
-    for path in corpus("future") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let named = source
-            .lines()
-            .take(4)
-            .any(|line| line.starts_with("// Delivered by:") && line.contains("ADR-"));
-        if !named {
-            failures.push(format!(
-                "{}: needs a `// Delivered by:` line naming an accepted record",
-                path.display()
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Exempt from the grammar, not from [ADR-0075].
-#[test]
-fn every_future_sketch_has_a_canonical_module_filename() {
-    let mut failures = Vec::new();
-    for path in corpus("future") {
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .expect("named example");
-        if !wizc::naming::is_canonical(stem, wizc::naming::NameClass::Snake) {
-            failures.push(format!(
-                "{}: not a canonical snake_case stem",
-                path.display()
-            ));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

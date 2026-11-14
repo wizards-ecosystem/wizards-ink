@@ -1,0 +1,21 @@
+// check-fail
+resource Token { id: Int }
+fn close(token: Token) {
+    match token {
+        Token(id: id) => { assert id >= 0 }
+    }
+}
+
+fn moved_child() -> Int {
+    let token = Token(id: 1)
+    close(token)
+    let invalid = *token //~ ERROR no-pointers
+    invalid
+}
+
+fn unconsumed_child() -> Int {
+    let token = Token(id: 1)
+    let _ = *token //~ ERROR no-pointers
+    close(token)
+    1
+}

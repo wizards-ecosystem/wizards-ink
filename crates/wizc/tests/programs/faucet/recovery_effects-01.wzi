@@ -1,0 +1,8 @@
+// check-fail
+import std.random
+
+fn child() -> Int {
+    *(scope { //~ ERROR no-pointers
+        random.int(0, 10)
+    })
+}

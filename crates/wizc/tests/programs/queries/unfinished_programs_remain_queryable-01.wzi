@@ -1,0 +1,19 @@
+// check-fail
+import absent
+
+fn make() -> Int {
+    1
+}
+
+fn consume(value: Int) {
+    let _ = value
+}
+
+fn broken() {
+    let value: Int =
+    let next = 1 //~ ERROR expected ERROR expected-expression
+}
+
+fn main() {
+    consume(???)
+}

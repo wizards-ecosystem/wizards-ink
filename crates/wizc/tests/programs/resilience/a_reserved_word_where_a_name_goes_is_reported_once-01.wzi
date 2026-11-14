@@ -1,0 +1,9 @@
+// check-fail
+struct Query {
+    where: String //~ ERROR no-where-clause
+}
+
+fn main() uses io {
+    let q = Query(where: "x") //~ ERROR no-where-clause
+    print(q.where) //~ ERROR no-where-clause
+}
