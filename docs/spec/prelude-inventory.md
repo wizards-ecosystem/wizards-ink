@@ -674,7 +674,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.net` | `connect` | `fn connect(Host, Int) -> Result<Socket, Error>` | primitive | net.connect | state, suspend |
 | `std.net` | `host` | `fn host(Caps, String) -> Result<Host, Error>` | primitive | none | state, nonportable |
 | `std.net` | `host` | `fn host(Host, Int) -> Result<Host, Error>` | primitive | none | state, nonportable |
-| `std.net` | `listen` | `fn listen(Caps, Bind) -> Result<Listener, Error>` | primitive | net.listen | state, nonportable |
+| `std.net` | `listen` | `fn listen(Caps, Bind) -> Result<Listener, Error>` | primitive | net.listen | state, suspend |
 | `std.net` | `local_port` | `fn local_port(read Listener) -> Int` | primitive | none | state, nonportable |
 | `std.net` | `name` | `fn name(Host) -> String` | primitive | none | none |
 | `std.net` | `read` | `fn read(inout Socket, Int) -> Result<Bytes, Error>` | primitive | none | state, suspend |
