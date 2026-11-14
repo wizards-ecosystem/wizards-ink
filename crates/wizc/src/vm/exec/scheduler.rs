@@ -366,7 +366,8 @@ impl Vm<'_> {
                 if self.take_signal() {
                     continue;
                 }
-                return Err(self.deadlock(site));
+                // No operation can complete, so this is the stuck machine: the root's wait takes the verdict where it resumes.
+                break;
             }
             if self.ready.is_empty() {
                 continue;
