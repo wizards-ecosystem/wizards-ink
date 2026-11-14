@@ -1,5 +1,0 @@
-import std.time
-
-fn main() uses io, time {
-    print("host: {time.now_ms()}")
-}

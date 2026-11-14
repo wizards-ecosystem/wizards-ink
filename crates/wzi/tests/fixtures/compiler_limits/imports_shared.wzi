@@ -1,5 +1,0 @@
-import shared
-
-fn main() {
-    let _ = shared.value()
-}

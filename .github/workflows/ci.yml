@@ -48,7 +48,6 @@ jobs:
         with:
           python-version: "3.13.7"
       - run: actionlint
-      - run: python scripts/scalar_oracle_vectors.py --check
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings

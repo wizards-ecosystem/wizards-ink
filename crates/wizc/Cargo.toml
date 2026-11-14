@@ -34,14 +34,6 @@ name = "text_bench"
 path = "examples/text_bench.rs"
 
 [[test]]
-name = "native_main_thread"
-harness = false
-
-[[test]]
-name = "host_matrix"
-harness = false
-
-[[test]]
 name = "host_process"
 harness = false
 

@@ -1,9 +1,0 @@
-import std.fs
-
-fn main(caps: Caps) uses fs, io {
-    let dir = fs.read_write(caps, "ROOT").unwrap()
-    for name in ["b.txt", "a.txt", "c.txt"] {
-        fs.write_text(dir, name, "x").unwrap()
-    }
-    print("listed {fs.list_dir(dir, ".").unwrap().join(",")}")
-}

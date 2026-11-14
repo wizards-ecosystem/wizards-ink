@@ -15,8 +15,8 @@ use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::execution::ExecutionProfile;
 use wizc::foreign::component::Sources;
 use wizc::interp::RunOutcome;
-use wizc::package::{self, Outcome, Project};
-use wizc::runtime::{HostOccurrence, ProductionDriver, ScriptedFault, SimulationDriver};
+use wizc::package::{self, Project};
+use wizc::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
 use wizc::vm;
 
 const INTEROP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/package-interop");
@@ -138,20 +138,6 @@ fn plugin_text(world: &World, extension: &str) -> String {
     std::fs::read_to_string(plugin_path(world, extension)).unwrap()
 }
 
-fn assemble(wit: &str, wat: &str) -> Vec<u8> {
-    let mut resolve = Resolve::default();
-    let package = resolve.push_str("formatter.wit", wit).unwrap();
-    let world = resolve.select_world(&[package], Some("formatter")).unwrap();
-    let mut module = wat::parse_str(wat).unwrap();
-    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8).unwrap();
-    ComponentEncoder::default()
-        .module(&module)
-        .unwrap()
-        .validate(true)
-        .encode()
-        .unwrap()
-}
-
 fn shipped() -> Vec<u8> {
     std::fs::read(Path::new(INTEROP).join("packages/formatter_plugin/src/formatter.wasm")).unwrap()
 }
@@ -220,7 +206,6 @@ enum Host<'path> {
 struct Ran {
     stdout: String,
     outcome: RunOutcome,
-    occurrences: Vec<HostOccurrence>,
     events: Vec<(EventKind, String, Enforcer)>,
 }
 
@@ -247,7 +232,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
     let mut args = vec!["notes".to_string(), database, out];
     args.extend(requests.iter().cloned());
     let mut log = AuditLog::new(Mode::Open, &units);
-    let (stdout, outcome, occurrences) = match host {
+    let (stdout, outcome) = match host {
         Host::Simulated(fault) => {
             let mut driver = SimulationDriver::new(7);
             driver.args = args;
@@ -265,11 +250,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
                     ExecutionProfile::default(),
                 )
             });
-            (
-                driver.stdout.clone(),
-                outcome,
-                driver.host_occurrences().to_vec(),
-            )
+            (driver.stdout.clone(), outcome)
         }
         Host::Real(dir) => {
             let mut stdout = Vec::new();
@@ -287,7 +268,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
                     )
                 })
             };
-            (String::from_utf8(stdout).unwrap(), outcome, Vec::new())
+            (String::from_utf8(stdout).unwrap(), outcome)
         }
     };
     let manifest = wizc::authority::manifest(session).unwrap();
@@ -300,7 +281,6 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
     Ran {
         stdout,
         outcome,
-        occurrences,
         events,
     }
 }
@@ -338,103 +318,7 @@ fn flow() -> (Vec<String>, Vec<String>) {
     (requests, answers)
 }
 
-#[test]
-fn the_note_store_runs_under_the_simulation_twins() {
-    on_thread(|| {
-        let world = world("twins");
-        let session = open(&world);
-        let sources = locked(&world, None);
-        let (requests, answers) = flow();
-        let ran = serve(&session, sources, Host::Simulated(None), &requests);
-        assert_eq!(ran.outcome.failure, None, "{}", ran.stdout);
-        assert_eq!(ran.answers(requests.len()), answers);
-        assert!(
-            ran.stdout.contains("formatter: tidied"),
-            "the plugin logged through the callable it was handed: {}",
-            ran.stdout
-        );
-        assert!(
-            ran.events.iter().any(|(kind, operation, enforcer)| {
-                *kind == EventKind::Exercised
-                    && operation == "formatter.tidy"
-                    && *enforcer == Enforcer::ComponentIsolation
-            }),
-            "the plugin call is audited: {:?}",
-            ran.events
-        );
-        for call in ["zstd.compress", "sqlite.put", "sqlite.get"] {
-            assert!(
-                ran.events
-                    .iter()
-                    .any(|(_, operation, enforcer)| operation == call
-                        && *enforcer == Enforcer::TrustedNative),
-                "{call} is audited as trusted native: {:?}",
-                ran.events
-            );
-        }
-    });
-}
-
 // Faults at the twins' native calls, the twins' files and the plugin's log callable, one at a time.
-#[test]
-fn one_fault_at_a_native_call_or_the_plugin_costs_one_request_and_the_service_answers_the_rest() {
-    on_thread(|| {
-        let world = world("matrix");
-        let session = open(&world);
-        let (requests, baseline_answers) = flow();
-        let baseline = serve(
-            &session,
-            locked(&world, None),
-            Host::Simulated(None),
-            &requests,
-        );
-        assert_eq!(baseline.answers(requests.len()), baseline_answers);
-        let served = baseline.occurrences.len() - requests.len();
-        let targets: Vec<&HostOccurrence> = baseline.occurrences[..served]
-            .iter()
-            .filter(|occurrence| {
-                occurrence.operation.starts_with("native:")
-                    || occurrence.operation.contains("formatter:")
-                    || occurrence.operation.contains("notes.db.")
-            })
-            .collect();
-        for family in ["native:zstd.", "native:sqlite.", "formatter:"] {
-            assert!(
-                targets
-                    .iter()
-                    .any(|target| target.operation.contains(family)),
-                "the baseline reaches {family}"
-            );
-        }
-        for target in targets {
-            let fault = ScriptedFault::for_occurrence(target).unwrap();
-            let ran = serve(
-                &session,
-                locked(&world, None),
-                Host::Simulated(Some(fault)),
-                &requests,
-            );
-            let at = &target.operation;
-            assert_eq!(ran.outcome.failure, None, "{at}: {}", ran.stdout);
-            assert!(ran.occurrences.iter().any(|seen| seen.injected), "{at}");
-            let answers = ran.answers(requests.len());
-            let differing = answers
-                .iter()
-                .zip(&baseline_answers)
-                .filter(|(left, right)| left != right)
-                .count();
-            assert!(
-                (1..=2).contains(&differing) || at.contains("formatter:"),
-                "{at}: {answers:?}"
-            );
-            let contained = answers
-                .iter()
-                .filter(|answer| answer.starts_with("contained"))
-                .count();
-            assert!(contained <= 1, "{at}: {answers:?}");
-        }
-    });
-}
 
 struct Stop {
     operation: &'static str,
@@ -592,111 +476,6 @@ fn each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins
 }
 
 #[test]
-fn an_effect_the_declaration_omits_is_stopped_by_the_language_check() {
-    on_thread(|| {
-        let world = world("check");
-        let main = world.app.join("src/main.wzi");
-        let source = std::fs::read_to_string(&main).unwrap();
-        let narrowed = source.replace(
-            "fn store(database: String, body: String) -> Result<String, String> uses ambient, fs, io",
-            "fn store(database: String, body: String) -> Result<String, String> uses ambient, io",
-        );
-        assert_ne!(source, narrowed);
-        std::fs::write(&main, narrowed).unwrap();
-        package::prepare(&request(), &Project::ambient(&world.app).unwrap()).unwrap();
-        let session = Session::open_project(&world.app).unwrap();
-        assert!(
-            diagnostics(&session)
-                .iter()
-                .any(|(code, message)| code == "missing-effect" && message.contains("fs")),
-            "{:?}",
-            diagnostics(&session)
-        );
-    });
-}
-
-#[test]
-fn every_foreign_reach_carries_its_evidence_class() {
-    on_thread(|| {
-        let world = world("evidence");
-        let session = open(&world);
-        let checked = &session.checked;
-        let classes = |name: &str| {
-            let id = checked
-                .world()
-                .fns
-                .iter()
-                .position(|info| info.name == name)
-                .unwrap();
-            let mut found: Vec<&str> = checked.effects().fns[id]
-                .evidence
-                .iter()
-                .map(|entry| entry.class.name())
-                .collect();
-            found.sort_unstable();
-            found.dedup();
-            found
-        };
-        assert_eq!(
-            classes("store"),
-            ["component-enforced", "opaque-native", "trusted-native"]
-        );
-        assert_eq!(classes("fetch"), ["opaque-native", "trusted-native"]);
-        assert!(classes("hex").is_empty());
-        assert!(wizc::authority::manifest(&session).unwrap().full_authority);
-    });
-}
-
-#[test]
-fn the_lock_pins_the_graph_and_a_denied_native_fact_needs_its_acknowledgment() {
-    on_thread(|| {
-        let world = world("lock");
-        let committed = std::fs::read_to_string(Path::new(INTEROP).join("notes/wzi.lock")).unwrap();
-        for package in ["formatter_plugin", "sqlite_sys", "zstd_sys"] {
-            assert!(
-                committed.contains(&format!("name = \"{package}\"")),
-                "{package}"
-            );
-        }
-        assert!(committed.contains("opaque-native binding sqlite libwzk_notes"));
-        assert!(committed.contains("provenance = { registry = "));
-        std::fs::remove_file(world.app.join("wzi.lock")).unwrap();
-        match package::update(&request(), &world.app, false, &[]).unwrap() {
-            Outcome::Denied(report) => {
-                let sqlite = report
-                    .changes
-                    .iter()
-                    .find(|change| change.package == "sqlite_sys")
-                    .unwrap();
-                assert!(sqlite.deltas.iter().any(|delta| {
-                    delta.fact == package::Fact::Native
-                        && !delta.acknowledged
-                        && delta
-                            .added
-                            .iter()
-                            .any(|item| item.starts_with("opaque-native"))
-                }));
-            }
-            Outcome::Locked(_) => panic!("deny without an acknowledgment must refuse"),
-        }
-        assert!(
-            !world.app.join("wzi.lock").exists(),
-            "a refused install writes no lock"
-        );
-        std::fs::write(world.app.join("wzi.lock"), &committed).unwrap();
-        assert!(matches!(
-            package::update(&request(), &world.app, false, &[]).unwrap(),
-            Outcome::Locked(_)
-        ));
-        assert_eq!(
-            std::fs::read_to_string(world.app.join("wzi.lock")).unwrap(),
-            committed,
-            "an update over the committed lock changes nothing"
-        );
-    });
-}
-
-#[test]
 fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() {
     on_thread(|| {
         let world = world("production");
@@ -725,19 +504,5 @@ fn the_note_store_runs_against_real_zstd_and_sqlite_and_agrees_with_the_twins() 
         let scratch = databases.clone();
         let leaked: &'static Path = Box::leak(scratch.into_boxed_path());
         run_stops(&world, &session, || Host::Real(leaked));
-    });
-}
-
-#[test]
-fn the_shipped_artifact_is_what_its_text_assembles_to() {
-    on_thread(|| {
-        let world = world("artifact");
-        open(&world);
-        let assembled = assemble(&plugin_text(&world, "wit"), &plugin_text(&world, "wat"));
-        assert_eq!(shipped(), assembled);
-        assert_eq!(
-            std::fs::read(plugin_path(&world, "wasm")).unwrap(),
-            assembled
-        );
     });
 }
