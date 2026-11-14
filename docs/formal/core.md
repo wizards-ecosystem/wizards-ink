@@ -644,9 +644,9 @@ now | monotonic | entropy | secret-bytes(count) | exit(code)
 submit(op) | complete(block) | abandon(op) | signal
 process-spawn(spec) | process-close(handle) | process-identity(child)
 process-liveness(id) | process-terminate(id)
-net-listen(host, port) | net-shutdown(socket) | net-close(handle)
+net-shutdown(socket) | net-close(handle)
 op ::= sleep(milliseconds) | pipe-read(pipe, max) | pipe-write(pipe, octets) | child-wait(child)
-     | net-connect(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
+     | net-connect(host, port) | net-listen(host, port) | net-accept(listener) | net-read(socket, max) | net-write(socket, octets)
 choose(runnable-task-ids, event)
 ```
 

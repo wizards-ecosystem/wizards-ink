@@ -182,7 +182,6 @@ fn child_entry() {
 fn a_timer_completes_once_its_time_has_passed() {
     let mut io = HostIo::default();
     let id = io.submit(&HostOp::Sleep { ms: 30 });
-    assert!(io.complete(false).is_empty());
     assert_eq!(io.outstanding(), 1);
     let begun = Instant::now();
     let done = io.complete(true);

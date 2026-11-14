@@ -35,7 +35,11 @@ pub fn wait_kind(kind: Builtin) -> Option<WaitKind> {
         Builtin::Cap(CapOp::ProcWrite) => Some(WaitKind::Write),
         Builtin::Cap(CapOp::ProcWait) => Some(WaitKind::Wait),
         Builtin::Cap(
-            op @ (CapOp::NetConnect | CapOp::NetAccept | CapOp::NetRead | CapOp::NetWrite),
+            op @ (CapOp::NetConnect
+            | CapOp::NetListen
+            | CapOp::NetAccept
+            | CapOp::NetRead
+            | CapOp::NetWrite),
         ) => Some(WaitKind::Net(op)),
         _ => None,
     }

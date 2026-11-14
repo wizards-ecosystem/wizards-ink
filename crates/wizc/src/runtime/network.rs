@@ -7,7 +7,6 @@ use super::files::Handle;
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum NetRequest {
-    Listen { host: String, port: u16 },
     Shutdown { socket: Handle },
     Close { handle: Handle },
 }
@@ -15,25 +14,17 @@ pub enum NetRequest {
 impl NetRequest {
     pub fn operation(&self) -> String {
         match self {
-            Self::Listen { host, port } => format!("net.listen:{host}:{port}"),
             Self::Shutdown { socket } => format!("net.shutdown_write:#{socket}"),
             Self::Close { handle } => format!("net.close:#{handle}"),
         }
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum NetReply {
-    Listening { listener: Handle, port: u16 },
-    Done,
-}
-
-pub type NetOutcome = io::Result<NetReply>;
+pub type NetOutcome = io::Result<()>;
 
 pub fn render_net(outcome: &NetOutcome) -> String {
     match outcome {
-        Ok(NetReply::Listening { listener, port }) => format!("Ok(listener #{listener} on {port})"),
-        Ok(NetReply::Done) => "Ok".to_string(),
+        Ok(()) => "Ok".to_string(),
         Err(error) => format!("Err({:?})", error.kind()),
     }
 }

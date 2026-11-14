@@ -66,11 +66,8 @@ fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
         HostRequest::WriteText { path, text } => path.len() + text.len(),
         HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
         HostRequest::Native { call, digest } => call.len() + digest.len(),
-        HostRequest::Fs(_)
-        | HostRequest::Op(_)
-        | HostRequest::Process(_)
-        | HostRequest::Network(_) => {
-            unreachable!("these programs make no capability, process or network requests")
+        HostRequest::Fs(_) | HostRequest::Op(_) | HostRequest::Process(_) => {
+            unreachable!("these programs make no capability or process requests")
         }
     }
 }

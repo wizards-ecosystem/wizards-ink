@@ -258,6 +258,7 @@ struct Reaching {
     effect: &'static str,
     operation: &'static str,
     capability: &'static str,
+    host: Option<String>,
     site: Option<SourceSite>,
     task: Option<Task>,
 }
@@ -514,8 +515,11 @@ impl RuntimeDriver for AuditDriver<'_> {
                 self.exercised("process", &op.operation(), None);
                 None
             }
-            HostOp::Connect { .. } => Some(("net.connect", "net.connect", "net.Host")),
-            HostOp::Accept { .. } => Some(("net.listen", "net.accept", "net.Listener")),
+            HostOp::Connect { .. } => Some(("net.connect", "net.connect", "net.Host", None)),
+            HostOp::Listen { host, .. } => {
+                Some(("net.listen", "net.listen", "net.Host", Some(host.clone())))
+            }
+            HostOp::Accept { .. } => Some(("net.listen", "net.accept", "net.Listener", None)),
             HostOp::Recv { .. } => {
                 self.exercised("net", "net.read", None);
                 None
@@ -526,13 +530,14 @@ impl RuntimeDriver for AuditDriver<'_> {
             }
         };
         let id = self.inner.submit(op);
-        if let Some((effect, operation, capability)) = reaching {
+        if let Some((effect, operation, capability, host)) = reaching {
             self.reaching.push((
                 id,
                 Reaching {
                     effect,
                     operation,
                     capability,
+                    host,
                     site: self.site,
                     task: self.task,
                 },
@@ -551,13 +556,16 @@ impl RuntimeDriver for AuditDriver<'_> {
                 continue;
             };
             let (_, reaching) = self.reaching.swap_remove(at);
-            if let Ok(Reply::Socket { peer, .. }) = &completion.result {
-                let (site, task) = (self.site, self.task);
-                (self.site, self.task) = (reaching.site, reaching.task);
-                self.through = Some(reaching.capability);
-                self.exercised(reaching.effect, reaching.operation, Some(peer.clone()));
-                (self.site, self.task) = (site, task);
-            }
+            let target = match (&completion.result, &reaching.host) {
+                (Ok(Reply::Socket { peer, .. }), _) => peer.clone(),
+                (Ok(Reply::Listening { port, .. }), Some(host)) => format!("{host}:{port}"),
+                _ => continue,
+            };
+            let (site, task) = (self.site, self.task);
+            (self.site, self.task) = (reaching.site, reaching.task);
+            self.through = Some(reaching.capability);
+            self.exercised(reaching.effect, reaching.operation, Some(target));
+            (self.site, self.task) = (site, task);
         }
         completions
     }
@@ -576,10 +584,6 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.inner.process(request)
     }
     fn network(&mut self, request: NetRequest) -> NetOutcome {
-        if let NetRequest::Listen { host, port } = &request {
-            self.through = Some("net.Host");
-            self.exercised("net.listen", "net.listen", Some(format!("{host}:{port}")));
-        }
         self.inner.network(request)
     }
     fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {

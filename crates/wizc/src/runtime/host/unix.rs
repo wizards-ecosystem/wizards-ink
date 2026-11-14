@@ -199,6 +199,7 @@ impl Os {
                 Pending::Wait { op, child: *child }
             }
             HostOp::Connect { .. }
+            | HostOp::Listen { .. }
             | HostOp::Accept { .. }
             | HostOp::Recv { .. }
             | HostOp::Send { .. } => return self.net.start(op, request),
@@ -232,11 +233,15 @@ impl Os {
         if !done.is_empty() || (self.pending() == 0 && timeout.is_none()) {
             return done;
         }
-        let ticking = self.net.ticking()
-            || self.pending.iter().any(|pending| match pending {
-                Pending::Wait { child, .. } => self.children[child].exit_fd.is_none(),
-                _ => false,
-            });
+        let timeout = match (timeout, self.net.deadline()) {
+            (Some(wait), Some(limit)) => Some(wait.min(limit)),
+            (None, Some(limit)) => Some(limit),
+            (wait, None) => wait,
+        };
+        let ticking = self.pending.iter().any(|pending| match pending {
+            Pending::Wait { child, .. } => self.children[child].exit_fd.is_none(),
+            _ => false,
+        });
         let timeout = match (timeout, ticking) {
             (Some(wait), true) => Some(wait.min(TICK)),
             (None, true) => Some(TICK),

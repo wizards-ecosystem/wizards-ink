@@ -240,11 +240,13 @@ unwind through the root's cleanup like any cancellation, and a delivered signal 
 `complete(true)` through the same descriptor set or completion port as a host completion
 ([host semantics](host-semantics.md#signals)).
 
-Sockets and listeners are nonblocking and share the platform's wait with the pipes: their descriptors join the
-`poll(2)` set on Unix, and the Windows backend ticks every 5 ms while one is pending. A name cannot be
-resolved without blocking, so `net.connect` resolves, admits every candidate address, connects with a
-30-second limit and admits the peer on its own thread, and the scheduler sees one parked operation; abandoning
-it drops the reply and the thread's socket closes when the thread ends, so no handle is ever leaked. See
+Sockets and listeners wake the same host wait as pipes: on Unix their descriptors join the `poll(2)` set
+and a connect is a nonblocking connect polled for writability then checked with `SO_ERROR`; on Windows each
+socket joins the completion port and uses `WSARecv`, `WSASend`, `AcceptEx` and `ConnectEx`, so a packet is the
+only wake. A name cannot be resolved without blocking (getaddrinfo has no asynchronous form), so a short-lived
+thread resolves it and wakes the wait, and its answer returns as a completion; `net.connect` then admits every
+candidate address, connects with a 30-second limit that is a timer in the wait, and admits the peer. Abandoning
+the operation drops the answer and closes the socket, so no handle is ever leaked. See
 [ADR-0188](../decisions/0188-net-is-a-namespace-admitted-at-the-resolved-endpoint.md).
 
 ## Schedule independence is an M6 decision

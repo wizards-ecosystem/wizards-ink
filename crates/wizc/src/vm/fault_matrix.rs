@@ -1362,7 +1362,6 @@ fn copy_target(
         },
         HostRequest::Op(op) => HostRequest::Op(bounds::host_op(op)?),
         HostRequest::Process(request) => HostRequest::Process(bounds::proc_request(request)?),
-        HostRequest::Network(request) => HostRequest::Network(bounds::net_request(request)?),
     };
     Ok(crate::runtime::HostOccurrence {
         index: target.index,

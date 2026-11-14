@@ -226,6 +226,7 @@ impl CapOp {
             | Self::ProcWrite
             | Self::ProcWait
             | Self::NetConnect
+            | Self::NetListen
             | Self::NetAccept
             | Self::NetRead
             | Self::NetWrite => BuiltinBehavior {
@@ -292,6 +293,7 @@ impl CapOp {
                 | Self::ProcWrite
                 | Self::ProcWait
                 | Self::NetConnect
+                | Self::NetListen
                 | Self::NetAccept
                 | Self::NetRead
                 | Self::NetWrite

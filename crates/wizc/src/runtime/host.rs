@@ -5,8 +5,13 @@ use std::time::{Duration, Instant};
 use super::files::Handle;
 use super::network::{NetOutcome, NetRequest};
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(unix)]
 mod net;
+#[cfg(windows)]
+#[path = "host/net_windows.rs"]
+mod net;
+#[cfg(not(target_family = "wasm"))]
+mod resolve;
 pub mod signals;
 #[cfg(all(unix, not(target_family = "wasm")))]
 mod unix;
@@ -58,6 +63,7 @@ pub enum HostOp {
     Write { pipe: Handle, bytes: Vec<u8> },
     Wait { child: Handle },
     Connect { host: String, port: u16 },
+    Listen { host: String, port: u16 },
     Accept { listener: Handle },
     Recv { socket: Handle, max: u64 },
     Send { socket: Handle, bytes: Vec<u8> },
@@ -71,6 +77,7 @@ impl HostOp {
             Self::Write { pipe, bytes } => format!("process.write:#{pipe}:{} bytes", bytes.len()),
             Self::Wait { child } => format!("process.wait:#{child}"),
             Self::Connect { host, port } => format!("net.connect:{host}:{port}"),
+            Self::Listen { host, port } => format!("net.listen:{host}:{port}"),
             Self::Accept { listener } => format!("net.accept:#{listener}"),
             Self::Recv { socket, max } => format!("net.read:#{socket}:{max}"),
             Self::Send { socket, bytes } => format!("net.write:#{socket}:{} bytes", bytes.len()),
@@ -91,6 +98,7 @@ pub enum Reply {
     Count(u64),
     Exit(ExitStatus),
     Socket { handle: Handle, peer: String },
+    Listening { handle: Handle, port: u16 },
 }
 
 #[derive(Debug)]
@@ -108,6 +116,7 @@ impl Completion {
             Ok(Reply::Exit(ExitStatus::Exited(code))) => format!("Ok(Exited({code}))"),
             Ok(Reply::Exit(ExitStatus::Signaled(signal))) => format!("Ok(Signaled({signal}))"),
             Ok(Reply::Socket { handle, peer }) => format!("Ok(socket #{handle} with {peer})"),
+            Ok(Reply::Listening { handle, port }) => format!("Ok(listener #{handle} on {port})"),
             Err(error) => format!("Err({:?})", error.kind()),
         };
         format!("host.complete:#{}=>{outcome}", self.op.0)
