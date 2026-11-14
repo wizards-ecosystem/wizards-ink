@@ -1,6 +1,0 @@
-fn main() uses io {
-    print("start")
-    var xs = ???
-    xs.sort()
-    print("ok")
-}

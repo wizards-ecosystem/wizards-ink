@@ -1,7 +1,0 @@
-test "early" {
-    return
-}
-
-test "after" {
-    assert true
-}

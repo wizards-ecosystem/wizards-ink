@@ -1,5 +1,0 @@
-import a
-
-fn main() uses io {
-    print(a.hi())
-}

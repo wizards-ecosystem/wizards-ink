@@ -1,5 +1,0 @@
-fn main() uses io {
-    var f = fn() { print("a") }
-    f = fn() { print("b") }
-    f()
-}

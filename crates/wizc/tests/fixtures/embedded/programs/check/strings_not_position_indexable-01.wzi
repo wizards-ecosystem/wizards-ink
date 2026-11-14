@@ -1,3 +1,0 @@
-fn f(s: String) -> String {
-    s[0]
-}

@@ -1,5 +1,0 @@
-fn main() {
-    let _ = supervise restart(limit: -1) {
-        1
-    }
-}

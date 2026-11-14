@@ -1,8 +1,0 @@
-fn down(n: Int) -> Int {{
-    let step = fn(value: Int) -> Int {{ down(value) }}
-    if n == 0 {{ 0 }} else {{ step(n - 1) }}
-}}
-
-fn main() uses io {{
-    print("{{down({depth})}}")
-}}

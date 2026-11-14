@@ -1,8 +1,0 @@
-fn len(_values: List<Int>) -> Int {
-    99
-}
-
-fn main() uses io {
-    let values = [1, 2]
-    print("{values.len()}")
-}

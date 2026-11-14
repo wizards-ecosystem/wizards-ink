@@ -1,6 +1,0 @@
-struct Hooks {
-    // One spelling: `uses fs`.
-    both: fn() uses (fs.read, fs.write)
-}
-
-fn main() {}

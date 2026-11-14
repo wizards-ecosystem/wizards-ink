@@ -1,9 +1,0 @@
-fn zap(l: inout Ledger) uses io {
-    close(l)
-}
-
-fn main() uses io {
-    var a = Ledger(name: "a")
-    zap(&a)
-    close(a)
-}

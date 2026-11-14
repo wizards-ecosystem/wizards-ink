@@ -1,3 +1,0 @@
-fn reject(_channel: Channel<fn() -> Int>) {}
-
-fn main() {}

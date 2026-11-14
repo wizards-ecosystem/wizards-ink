@@ -1,9 +1,0 @@
-fn call(f: fn()) {
-    f()
-}
-
-fn main() uses io {
-    let g = fn() { print("x") }
-    g.call()
-    call(g)
-}

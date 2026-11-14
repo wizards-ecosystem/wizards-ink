@@ -1,6 +1,0 @@
-fn main() uses io {
-    var data = Bytes()
-    data.push(1)
-    data.push(2)
-    print("{data[1..3]}")
-}

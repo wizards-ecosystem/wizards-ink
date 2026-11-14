@@ -1,9 +1,0 @@
-fn clamp(x: Int, low: Int = 0, high: Int = 100) -> Int {
-    if x < low { low } else if x > high { high } else { x }
-}
-
-fn f() {
-    let _ = clamp(-5)
-    let _ = clamp(50, high: 10)
-    let _ = clamp(5, 0, 10)
-}

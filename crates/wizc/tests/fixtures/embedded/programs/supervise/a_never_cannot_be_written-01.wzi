@@ -1,7 +1,0 @@
-fn stop() -> Never {
-    0
-}
-
-fn main() {
-    stop()
-}

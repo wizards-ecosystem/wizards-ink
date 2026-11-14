@@ -1,4 +1,0 @@
-fn retry(f: fn() -> Int) -> Int uses io {
-    print("trying")
-    f()
-}

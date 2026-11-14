@@ -1,8 +1,0 @@
-fn main() uses io {
-    let values = [Ledger(name: "first"), Ledger(name: "second"), Ledger(name: "third")]
-    for value in values {
-        match value {
-            Ledger(name: n) => print("visited {n}")
-        }
-    }
-}

@@ -1,8 +1,0 @@
-fn call_it(v: inout Int, f: fn() -> Int) -> Int {
-    f()
-}
-
-fn g() -> Int {
-    var xs = [1, 2, 3]
-    call_it(&xs[0], fn() { xs[0] })
-}

@@ -1,7 +1,0 @@
-fn add(value: Int, amount: Int = 1) -> Int {
-    value + amount
-}
-
-fn main() {
-    let _ = add(41)
-}

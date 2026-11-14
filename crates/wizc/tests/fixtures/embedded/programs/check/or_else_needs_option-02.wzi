@@ -1,4 +1,0 @@
-fn f(o: Int?) {
-    let x = o ?? 2
-    let _ = x
-}

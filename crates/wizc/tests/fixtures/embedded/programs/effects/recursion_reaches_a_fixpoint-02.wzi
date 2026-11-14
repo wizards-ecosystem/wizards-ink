@@ -1,6 +1,0 @@
-fn down(n: Int) {
-    if n > 0 {
-        print("{n}")
-        down(n - 1)
-    }
-}

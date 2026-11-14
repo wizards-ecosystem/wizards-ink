@@ -1,4 +1,0 @@
-// A parameter whose type writes its row is bounded by it, so it may be kept.
-fn keep(cb: fn(Int) -> Int uses io) -> fn(Int) -> Int uses io {
-    cb
-}

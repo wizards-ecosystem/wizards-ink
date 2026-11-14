@@ -1,5 +1,0 @@
-import std.json
-
-pub struct User {
-    name: String
-}

@@ -1,5 +1,0 @@
-fn f(n: Int) {
-    for x in n {
-        let _ = x
-    }
-}

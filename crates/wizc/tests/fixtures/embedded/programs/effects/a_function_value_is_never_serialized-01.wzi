@@ -1,9 +1,0 @@
-fn loud() uses io {
-    print("loud")
-}
-
-fn main() uses io {
-    let _: Channel<fn() uses io> = channel(1)
-    let handler: fn() uses io = loud
-    print("{handler}")
-}

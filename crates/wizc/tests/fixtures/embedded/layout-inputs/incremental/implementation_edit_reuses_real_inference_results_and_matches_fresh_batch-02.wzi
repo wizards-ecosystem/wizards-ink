@@ -1,3 +1,0 @@
-fn change(x: Int) -> Int { x + 1 }
-fn keep() -> Int { change(1) }
-fn main() {}

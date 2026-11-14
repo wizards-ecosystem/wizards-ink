@@ -1,9 +1,0 @@
-struct P {{
-    x: Int
-    y: Int
-}}
-{sw}fn f() {{
-    var p = P(x: 1, y: 2)
-    swap2(&p.x, &p.y)
-    let _ = p
-}}

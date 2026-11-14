@@ -1,7 +1,0 @@
-fn pick(n: Int) uses io {
-    let kept = Ledger(name: "kept {n}")
-    match n {
-        0 => close(kept)
-        _ => print("skipped {n}")
-    }
-}

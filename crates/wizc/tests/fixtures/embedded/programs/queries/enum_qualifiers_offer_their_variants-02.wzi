@@ -1,9 +1,0 @@
-pub enum TokenKind {
-    Word(String)
-    End
-}
-
-pub enum Wrapped {
-    Wrapped(Int)
-    Empty
-}

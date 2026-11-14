@@ -1,6 +1,0 @@
-enum Void {}
-
-struct A {
-    v: Void
-    a: A
-}

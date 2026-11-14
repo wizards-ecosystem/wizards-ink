@@ -1,7 +1,0 @@
-fn len(s: String) -> Int {
-    99
-}
-
-fn f(s: String) -> Int {
-    s.len()
-}

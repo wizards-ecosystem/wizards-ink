@@ -1,4 +1,0 @@
-pub opaque struct Handle<T> {
-    inner: T
-    extra: Int
-}

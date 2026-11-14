@@ -1,7 +1,0 @@
-fn pick(xs: List<Int>) -> Int {
-    xs.map(???).len()
-}
-
-fn main() uses io {
-    print("{pick([1])}")
-}

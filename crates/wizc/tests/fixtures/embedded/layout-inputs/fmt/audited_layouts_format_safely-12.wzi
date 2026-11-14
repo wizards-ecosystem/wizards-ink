@@ -1,3 +1,0 @@
-fn f() { // sig note
-    let a = 1
-}

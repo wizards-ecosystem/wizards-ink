@@ -1,8 +1,0 @@
-struct Window {
-    range: Range
-}
-
-fn main() uses io {
-    let stored = Window(range: 0..2)
-    print("a\u{E9}".byte_slice(stored.range))
-}

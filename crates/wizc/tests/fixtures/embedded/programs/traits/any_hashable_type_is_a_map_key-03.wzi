@@ -1,5 +1,0 @@
-fn main() uses io {
-    var m = Map<List<Int>, Int>()
-    m[[1, 2]] = 7
-    print("{m[[1, 2]] ?? 0}")
-}

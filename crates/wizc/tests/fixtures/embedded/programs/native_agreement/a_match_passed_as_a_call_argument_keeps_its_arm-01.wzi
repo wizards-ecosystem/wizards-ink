@@ -1,7 +1,0 @@
-fn id(n: Int) -> Int {
-    n
-}
-
-fn main() uses io {
-    print("{id(match Some(7) { Some(q) => q, _ => 5 })}")
-}

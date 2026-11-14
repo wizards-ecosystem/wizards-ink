@@ -1,7 +1,0 @@
-fn lonely() -> Int {
-    ???
-}
-
-fn main() uses io {
-    print("nobody calls lonely")
-}

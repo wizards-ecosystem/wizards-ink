@@ -1,8 +1,0 @@
-struct Box<T> {
-    make: fn() -> T
-}
-
-fn main() uses io {
-    let b = Box(make: fn() -> Int { 1 })
-    print("{b.make()}")
-}

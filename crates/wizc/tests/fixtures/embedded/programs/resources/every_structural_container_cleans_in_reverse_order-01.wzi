@@ -1,9 +1,0 @@
-fn main() uses io {
-    let tuple = (Ledger(name: "tuple-a"), Ledger(name: "tuple-b"))
-    let optional: Ledger? = Some(Ledger(name: "optional"))
-    let list = [Ledger(name: "list-a"), Ledger(name: "list-b")]
-    var deque = Deque<Ledger>()
-    deque.push_back(Ledger(name: "deque-a"))
-    deque.push_back(Ledger(name: "deque-b"))
-    let map = ["a": Ledger(name: "map-a"), "b": Ledger(name: "map-b")]
-}

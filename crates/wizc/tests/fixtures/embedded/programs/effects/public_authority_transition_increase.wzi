@@ -1,6 +1,0 @@
-import std.io
-
-pub fn answer() -> Int uses io {
-    print("answering")
-    1
-}

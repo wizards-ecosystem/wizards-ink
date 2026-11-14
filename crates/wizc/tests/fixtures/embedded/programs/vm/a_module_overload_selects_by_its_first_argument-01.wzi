@@ -1,7 +1,0 @@
-import std.num
-
-fn main() {
-    assert num.wrapping_add(Uint8(250), Uint8(10)) == Uint8(4)
-    assert num.saturating_add(Int8(120), Int8(10)) == Int8(127)
-    assert num.to_bits(Float32(1.5)) == Uint32(0x3fc00000)
-}

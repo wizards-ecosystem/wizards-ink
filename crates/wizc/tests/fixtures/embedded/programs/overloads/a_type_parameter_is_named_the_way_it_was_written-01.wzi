@@ -1,7 +1,0 @@
-fn g(x: List<Int>) -> Int {
-    1
-}
-
-fn g<Elem>(x: List<Elem>) -> Int {
-    2
-}

@@ -1,8 +1,0 @@
-pub enum Shape {
-    Square(Int)
-    Dot
-}
-
-pub fn area(width: Int, height: Int) -> Int {
-    width * height
-}

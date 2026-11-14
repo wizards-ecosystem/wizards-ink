@@ -1,6 +1,0 @@
-fn main() uses io {
-    var count = 10
-    let report = fn() -> Int { count }
-    count = 99
-    print("{report()}")
-}

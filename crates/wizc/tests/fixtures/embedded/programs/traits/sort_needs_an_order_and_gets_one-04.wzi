@@ -1,4 +1,0 @@
-fn f(ms: List<Map<String, Int>>) {
-    var copy = ms
-    copy.sort()
-}

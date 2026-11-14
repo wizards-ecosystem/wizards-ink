@@ -1,3 +1,0 @@
-fn wide(alpha: Bool, beta: Bool, gamma: Bool, delta: Bool, epsilon: Bool) -> Bool {
-    alpha && beta && gamma && delta && epsilon && alpha && beta && gamma && delta && epsilon
-}

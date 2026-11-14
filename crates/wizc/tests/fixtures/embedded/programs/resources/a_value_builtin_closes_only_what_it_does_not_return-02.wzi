@@ -1,5 +1,0 @@
-fn main() uses io {
-    let chosen: Result<Ledger, Ledger> = Ok(Ledger(name: "chosen"))
-    let value = chosen.unwrap_or(Ledger(name: "fallback"))
-    close(value)
-}

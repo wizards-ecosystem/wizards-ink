@@ -1,7 +1,0 @@
-fn twice<T: Show + Copy>(x: T) -> String {
-    "{x} {x}"
-}
-
-fn main() uses io {
-    print(twice(1))
-}

@@ -1,5 +1,0 @@
-pub fn answer<resource T>(x: T, f: fn() -> Int) -> T {
-    let _ = f()
-    let _ = x
-    ???
-}

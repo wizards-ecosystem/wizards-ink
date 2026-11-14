@@ -1,8 +1,0 @@
-fn unused() -> Int {
-    let a = -???
-    a.abs() + 1
-}
-
-fn main() uses io {
-    print("done")
-}

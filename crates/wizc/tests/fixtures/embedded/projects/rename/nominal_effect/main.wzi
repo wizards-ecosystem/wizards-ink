@@ -1,6 +1,0 @@
-import alpha
-import beta
-
-fn a() uses alpha.cache.read {}
-
-fn b() uses beta.cache.read {}

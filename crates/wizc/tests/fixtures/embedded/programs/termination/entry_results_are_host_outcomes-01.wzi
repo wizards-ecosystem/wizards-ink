@@ -1,6 +1,0 @@
-import std.io
-
-fn main() -> Result<(), String> uses io {
-    io.eprint("guest:")
-    Err("problem")
-}

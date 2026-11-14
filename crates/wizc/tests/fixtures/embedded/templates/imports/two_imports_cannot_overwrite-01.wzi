@@ -1,4 +1,0 @@
-import std.fs as services
-import std.env as services
-
-fn main() {}

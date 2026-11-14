@@ -1,2 +1,0 @@
-fn f(x: Int = {1}) uses a, b {
-}

@@ -1,8 +1,0 @@
-fn build() -> Result<List<Ledger>, String> uses io {
-    Ok([Ledger(name: "a"), try Err("failed")])
-}
-
-fn main() uses io {
-    let _ = build()
-    print("done")
-}

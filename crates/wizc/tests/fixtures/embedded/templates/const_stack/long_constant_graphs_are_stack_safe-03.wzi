@@ -1,5 +1,0 @@
-let c{0} = true
-let unused_bad = 1 / 0
-let lazy_bad = 1 / 0
-let safe = false && lazy_bad == 0
-let wide = [

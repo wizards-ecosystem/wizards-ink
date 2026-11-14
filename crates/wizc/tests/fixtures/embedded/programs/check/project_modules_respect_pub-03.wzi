@@ -1,5 +1,0 @@
-import geometry
-
-fn f() -> Int {
-    geometry.helper()
-}

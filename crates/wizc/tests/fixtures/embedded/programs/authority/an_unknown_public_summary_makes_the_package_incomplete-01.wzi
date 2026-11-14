@@ -1,7 +1,0 @@
-pub fn shown() -> Int {
-    ???
-}
-
-fn main() uses io {
-    print("main never calls shown")
-}

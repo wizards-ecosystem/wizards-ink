@@ -1,9 +1,0 @@
-resource Token {
-    id: Int
-}
-
-fn close(t: Token) -> Int {
-    return 0
-}
-
-fn main() {}

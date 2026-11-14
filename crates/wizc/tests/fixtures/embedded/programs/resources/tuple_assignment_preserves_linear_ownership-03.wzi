@@ -1,5 +1,0 @@
-fn main() uses io {
-    var first = Ledger(name: "old-first")
-    var second = Ledger(name: "old-second")
-    (first, second) = (Ledger(name: "new-first"), Ledger(name: "new-second"))
-}

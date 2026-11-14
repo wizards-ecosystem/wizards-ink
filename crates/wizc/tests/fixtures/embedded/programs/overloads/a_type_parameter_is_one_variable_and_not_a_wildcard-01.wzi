@@ -1,7 +1,0 @@
-fn f(x: (Int, String)) -> Int {
-    1
-}
-
-fn f<T>(x: (T, T)) -> Int {
-    2
-}

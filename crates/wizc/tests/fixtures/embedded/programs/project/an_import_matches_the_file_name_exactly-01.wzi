@@ -1,5 +1,0 @@
-import A as imported_a
-
-fn main() uses io {
-    print(imported_a.hi())
-}

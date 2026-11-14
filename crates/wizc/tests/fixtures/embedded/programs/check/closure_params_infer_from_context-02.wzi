@@ -1,3 +1,0 @@
-fn f(xs: List<Int>) -> List<String> {
-    xs.map(fn(n) { "{n}" })
-}

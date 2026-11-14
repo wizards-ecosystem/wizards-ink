@@ -1,4 +1,0 @@
-struct User {
-    id: Int
-    name: String
-}

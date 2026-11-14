@@ -1,3 +1,0 @@
-import lib
-
-fn main() uses lib.cache {}

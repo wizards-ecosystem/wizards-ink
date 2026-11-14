@@ -1,9 +1,0 @@
-pub interface Sink {
-    fn write(sink: inout Self, line: String) uses io
-}
-
-pub fn log_all<S: Sink>(sink: inout S, lines: List<String>) uses io {
-    for line in lines {
-        sink.write(line)
-    }
-}

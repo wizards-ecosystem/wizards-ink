@@ -1,7 +1,0 @@
-fn main() uses io {{
-    var xs: List<Int> = []
-    for _ in 0..{n} {{
-        xs.push(xs.len())
-    }}
-    print("{{xs.len()}} {{xs[xs.len() - 1]}}")
-}}

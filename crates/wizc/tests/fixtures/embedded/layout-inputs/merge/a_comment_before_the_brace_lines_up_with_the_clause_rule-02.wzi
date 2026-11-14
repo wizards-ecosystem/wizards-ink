@@ -1,5 +1,0 @@
-fn f() -> Int // c
-    uses a, b
-{
-    1
-}

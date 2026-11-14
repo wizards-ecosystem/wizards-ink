@@ -1,8 +1,0 @@
-fn main() uses io {
-    var xs = [1, 2, 3, 4]
-    let snapshot = xs
-    for i in 0..xs.len() {
-        xs[i] = xs[i] * 3
-    }
-    print("{xs} {snapshot}")
-}

@@ -1,9 +1,0 @@
-fn apply(f: fn(), g: fn(), h: fn(), i: fn(), j: fn()) {
-    f()
-}
-
-let appliers = [apply]
-
-fn main() {
-    appliers[0](fn() {}, fn() {}, fn() {}, fn() {}, fn() {})
-}

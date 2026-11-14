@@ -1,7 +1,0 @@
-fn g(n: Int) -> Int {
-    n
-}
-
-fn f() {
-    let _ = g == g
-}

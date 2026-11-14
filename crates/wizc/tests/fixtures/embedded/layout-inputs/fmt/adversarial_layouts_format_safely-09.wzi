@@ -1,3 +1,0 @@
-fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
-    Pair(first: p.second, second: p.first)
-}

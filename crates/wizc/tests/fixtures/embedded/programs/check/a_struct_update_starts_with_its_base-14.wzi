@@ -1,9 +1,0 @@
-struct Point {
-    x: Int
-    y: Int
-}
-
-fn f(p: Point) {
-    let x = 3
-    let _ = Point(..p, x, x: 2)
-}

@@ -1,5 +1,0 @@
-let say = print
-
-pub fn greet(f: fn(String) = say) {
-    f("printed through a constant default")
-}

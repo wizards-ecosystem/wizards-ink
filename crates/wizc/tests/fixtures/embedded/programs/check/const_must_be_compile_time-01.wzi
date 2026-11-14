@@ -1,5 +1,0 @@
-fn now() -> Int {
-    7
-}
-
-let T = now()

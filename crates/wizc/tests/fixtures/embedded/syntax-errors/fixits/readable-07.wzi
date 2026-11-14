@@ -1,4 +1,0 @@
-fn main() uses io {
-    print("a");
-    print("b");
-}

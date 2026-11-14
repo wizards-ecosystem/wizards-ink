@@ -1,7 +1,0 @@
-fn half(value: Float) -> Float {
-    value / 2.0
-}
-
-fn main() uses io {
-    print("{half(5.0)}")
-}

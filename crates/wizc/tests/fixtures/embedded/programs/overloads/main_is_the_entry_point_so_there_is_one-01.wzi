@@ -1,7 +1,0 @@
-fn main(n: Int) uses io {
-    print("a")
-}
-
-fn main(s: String) uses io {
-    print("b")
-}

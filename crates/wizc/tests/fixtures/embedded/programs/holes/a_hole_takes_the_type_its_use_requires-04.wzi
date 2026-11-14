@@ -1,7 +1,0 @@
-fn apply() -> Int {
-    ???(1)
-}
-
-fn main() uses io {
-    print("{apply()}")
-}

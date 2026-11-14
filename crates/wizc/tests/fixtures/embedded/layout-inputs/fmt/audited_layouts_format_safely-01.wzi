@@ -1,5 +1,0 @@
-struct P {
-    // the coordinates
-    x: Int,
-    y: Int
-}

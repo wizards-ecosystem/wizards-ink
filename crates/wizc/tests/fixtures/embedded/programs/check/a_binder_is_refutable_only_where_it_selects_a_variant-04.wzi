@@ -1,4 +1,0 @@
-fn main() {
-    let Some(x) = ???
-    let _ = x
-}

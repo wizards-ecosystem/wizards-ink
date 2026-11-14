@@ -1,7 +1,0 @@
-fn identity<T>(value: T) -> T {
-    value
-}
-
-fn main() {
-    let _ = identity<Int>(42)
-}

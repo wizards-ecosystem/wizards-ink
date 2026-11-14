@@ -1,9 +1,0 @@
-import shapes
-
-fn main() {
-    let box = shapes.Box(value: 1)
-    let _ = map(box, 2)
-    let _ = box.map(3)
-    let _ = box.maap(3)
-    let _ = shapes.map(box, 4)
-}

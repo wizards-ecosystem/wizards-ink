@@ -1,7 +1,0 @@
-fn signed(a: $TYPE) uses io {
-    print("{a.checked_neg()} {num.wrapping_neg(a)} {num.saturating_neg(a)} {a.checked_abs()} {num.wrapping_abs(a)} {num.saturating_abs(a)}")
-}
-
-fn division(a: $TYPE, b: $TYPE) uses io {
-    print("{num.wrapping_div(a, b)} {num.saturating_div(a, b)}")
-}

@@ -1,9 +1,0 @@
-fn main() uses io {
-    var r = Ledger(name: "r0")
-    close(r)
-    var xs = [1, 2, 3]
-    while let Some(k) = xs.pop() {
-        r = Ledger(name: "r{k}")
-    }
-    print("end")
-}

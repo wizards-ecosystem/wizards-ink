@@ -1,3 +1,0 @@
-fn main() {
-    let _ = sqrt(-1.0)
-}

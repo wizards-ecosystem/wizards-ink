@@ -1,3 +1,0 @@
-fn duplicate<resource T>(value: T) -> (T, T) {
-    (value, value)
-}

@@ -1,3 +1,0 @@
-pub fn secret() -> Int {
-    42
-}

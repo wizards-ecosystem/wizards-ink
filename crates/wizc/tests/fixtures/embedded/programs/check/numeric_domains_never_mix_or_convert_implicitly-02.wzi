@@ -1,5 +1,0 @@
-fn main() {
-    let a: Uint8 = 1
-    let b: Uint16 = 2
-    let _c = a + b
-}

@@ -1,3 +1,0 @@
-pub fn bump(n: Int) -> Int {
-    n + 1
-}

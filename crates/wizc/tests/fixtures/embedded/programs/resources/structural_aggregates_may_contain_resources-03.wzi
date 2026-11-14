@@ -1,3 +1,0 @@
-fn main() uses io {
-    let t = (1, Ledger(name: "a"))
-}

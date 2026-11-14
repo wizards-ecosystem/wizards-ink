@@ -1,8 +1,0 @@
-import std.fs
-
-fn main() uses fs.read {
-    match fs.read_text("input") {
-        Ok(_) => {}
-        Err(_) => {}
-    }
-}

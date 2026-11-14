@@ -1,4 +1,0 @@
-fn main(caps: Caps) {
-    var seen: Map<Caps, Int> = Map()
-    seen[caps] = 1
-}

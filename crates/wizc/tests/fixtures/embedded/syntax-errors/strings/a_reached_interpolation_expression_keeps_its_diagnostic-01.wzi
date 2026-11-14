@@ -1,4 +1,0 @@
-fn main() uses io {
-    print("value: {1 + }")
-    print("after")
-}

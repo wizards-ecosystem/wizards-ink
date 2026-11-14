@@ -1,6 +1,0 @@
-/// Not about this one.
-
-/// About this one.
-fn main() uses io {
-    print("hi")
-}

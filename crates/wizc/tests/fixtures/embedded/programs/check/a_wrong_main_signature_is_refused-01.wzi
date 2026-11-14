@@ -1,3 +1,0 @@
-fn main(x: Int) uses io {
-    print("{x}")
-}

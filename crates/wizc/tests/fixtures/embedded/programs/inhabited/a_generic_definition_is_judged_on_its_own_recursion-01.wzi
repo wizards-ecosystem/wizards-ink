@@ -1,4 +1,0 @@
-struct Loop<T> {
-    t: T
-    more: Loop<T>
-}

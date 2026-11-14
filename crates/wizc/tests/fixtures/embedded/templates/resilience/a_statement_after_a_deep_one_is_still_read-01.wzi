@@ -1,4 +1,0 @@
-fn main() {{
-    let x = {deep}
-    let y = zzz_canary
-}}

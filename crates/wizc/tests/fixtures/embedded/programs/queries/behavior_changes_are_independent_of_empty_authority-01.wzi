@@ -1,3 +1,0 @@
-pub fn answer(ch: Channel<Int>) -> Int? {
-    None
-}

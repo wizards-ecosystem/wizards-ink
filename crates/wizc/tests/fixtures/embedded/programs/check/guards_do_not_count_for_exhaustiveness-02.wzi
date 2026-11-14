@@ -1,7 +1,0 @@
-fn f(n: Int) -> String {
-    match n {
-        x if x < 0 => "neg"
-        0 => "zero"
-        _ => "pos"
-    }
-}

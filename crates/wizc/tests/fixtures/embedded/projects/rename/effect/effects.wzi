@@ -1,3 +1,0 @@
-pub effect audit
-
-fn reserved() uses audit {}

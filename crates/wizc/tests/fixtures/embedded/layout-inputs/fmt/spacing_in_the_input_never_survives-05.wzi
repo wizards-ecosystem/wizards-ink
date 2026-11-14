@@ -1,5 +1,0 @@
-fn bump(xs: inout List<Int>) {
-    for    i    in    0..xs.len() {
-        xs[i]    +=    1
-    }
-}

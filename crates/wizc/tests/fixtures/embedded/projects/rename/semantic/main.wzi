@@ -1,9 +1,0 @@
-import models as records
-
-fn main() uses io {
-    let user: records.User<Int> = records.make(id: 1, name: "Ada")
-    print(records.describe(user))
-    print("{records.default_id}")
-    let choice = records.Choice.Value(3)
-    print(records.describe(choice))
-}

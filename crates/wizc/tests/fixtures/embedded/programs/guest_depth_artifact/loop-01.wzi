@@ -1,9 +1,0 @@
-fn main() uses io {
-    var sum = 0
-    var remaining = 20
-    while remaining > 0 {
-        sum += 5
-        remaining -= 1
-    }
-    if sum == 100 { print("100") } else { panic("wrong answer") }
-}

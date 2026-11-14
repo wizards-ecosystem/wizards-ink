@@ -1,7 +1,0 @@
-fn window() -> Range {
-    0..3
-}
-
-fn main() uses io {
-    print("a\u{E9}".slice(window()))
-}

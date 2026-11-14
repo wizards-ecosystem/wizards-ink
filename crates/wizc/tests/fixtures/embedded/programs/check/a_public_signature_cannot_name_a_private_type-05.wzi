@@ -1,3 +1,0 @@
-pub fn mapped() -> Map<String, Closed> {
-    Map<String, Closed>()
-}

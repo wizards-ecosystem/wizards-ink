@@ -1,7 +1,0 @@
-fn edge($PARAMS) -> Int {
-    $EXPRESSION
-}
-
-fn main() uses io {
-    print("{edge($ARGUMENTS)}")
-}

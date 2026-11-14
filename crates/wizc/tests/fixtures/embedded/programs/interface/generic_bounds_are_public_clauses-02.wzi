@@ -1,3 +1,0 @@
-pub fn pick<T: Ord>(first: T, second: T) -> T {
-    first
-}

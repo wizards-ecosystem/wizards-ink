@@ -1,3 +1,0 @@
-struct Alpha {{
-    a: Alpha
-}}{MAIN}

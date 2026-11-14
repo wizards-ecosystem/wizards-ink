@@ -1,5 +1,0 @@
-import std.fs
-
-pub fn exists(path: String) -> Bool uses fs {
-    fs.exists(path)
-}

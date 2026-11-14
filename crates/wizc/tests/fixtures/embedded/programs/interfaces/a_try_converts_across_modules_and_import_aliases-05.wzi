@@ -1,9 +1,0 @@
-pub enum AppError {
-    Usage(String)
-}
-
-conform ParseError to ConvertsTo<AppError> {
-    fn convert(error: ParseError) -> AppError {
-        AppError.Usage("not a number")
-    }
-}

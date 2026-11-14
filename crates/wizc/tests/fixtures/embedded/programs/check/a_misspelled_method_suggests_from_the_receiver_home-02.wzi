@@ -1,6 +1,0 @@
-import shapes
-
-fn main() {
-    let t = shapes.thing()
-    let _ = t.frobnicat()
-}

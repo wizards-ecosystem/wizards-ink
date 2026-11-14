@@ -1,5 +1,0 @@
-import geometry as shapes
-
-fn main() {
-    assert shapes.answer() == 42
-}

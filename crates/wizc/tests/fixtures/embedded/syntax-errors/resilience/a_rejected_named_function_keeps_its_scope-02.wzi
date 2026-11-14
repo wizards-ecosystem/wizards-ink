@@ -1,6 +1,0 @@
-fn outer() -> Int {
-    fn helper(x: Int) -> Int {
-        x + missing
-    }
-    helper(1)
-}

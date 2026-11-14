@@ -1,8 +1,0 @@
-fn main() {
-    let v = Some(Some(1))
-    let Some(Some(x)) = v
-    let w = Some(1)
-    let Some(1) = w
-    let Some(_) | None = w
-    let _ = x
-}

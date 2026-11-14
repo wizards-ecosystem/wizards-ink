@@ -1,2 +1,0 @@
-struct Pair { left: Int, right: Int }
-fn sum(Pair(left: left, right: right): Pair, _: Int = 0) -> Int { left + right }

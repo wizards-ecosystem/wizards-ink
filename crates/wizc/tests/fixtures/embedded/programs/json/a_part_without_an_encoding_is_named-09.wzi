@@ -1,8 +1,0 @@
-import std.json
-
-struct User {
-    name: String as "id"
-    id: Int
-}
-
-fn main() {}

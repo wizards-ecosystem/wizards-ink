@@ -1,8 +1,0 @@
-fn main() uses io {
-    let ch: Channel<Int> = channel(1)
-    scope {
-        let _ = spawn ch.send(5)
-        let got = [1].map(fn(x) { x + (ch.receive() ?? 0) })
-        print("{got}")
-    }
-}

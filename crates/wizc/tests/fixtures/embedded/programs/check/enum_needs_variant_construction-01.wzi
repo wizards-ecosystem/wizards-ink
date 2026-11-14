@@ -1,8 +1,0 @@
-enum Shape {
-    Empty
-}
-
-fn f() {
-    let s = Shape
-    let _ = s
-}

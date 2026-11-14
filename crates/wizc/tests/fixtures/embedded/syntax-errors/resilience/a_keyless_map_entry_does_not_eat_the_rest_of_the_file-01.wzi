@@ -1,8 +1,0 @@
-fn broken() {
-    let m = [:
-}
-
-fn later() -> Int {
-    let xs = [1, 2]
-    xs.len()
-}

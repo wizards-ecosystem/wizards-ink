@@ -1,4 +1,0 @@
-fn f() {
-    var m = Map<Float, Int>()
-    let _ = m.len()
-}

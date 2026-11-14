@@ -1,7 +1,0 @@
-fn now() -> Int {
-    7
-}
-
-fn f(t: Int = now()) -> Int {
-    t
-}

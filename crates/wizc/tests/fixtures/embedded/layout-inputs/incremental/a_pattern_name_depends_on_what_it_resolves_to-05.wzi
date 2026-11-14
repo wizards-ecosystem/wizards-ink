@@ -1,6 +1,0 @@
-fn inspect(v: Int) -> Int {
-    match v {
-        Color.Red => 1
-        _ => 0
-    }
-}

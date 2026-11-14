@@ -1,9 +1,0 @@
-import lexer.TokenKind as Kind
-
-fn describe(kind: Kind) -> String {
-    match kind {
-        end => "end"
-    }
-}
-
-fn main() {}

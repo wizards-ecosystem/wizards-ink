@@ -1,6 +1,0 @@
-fn main() uses io {
-    let pair = (1, 2)
-    if let (a, b) = pair {
-        print("{a} {b}")
-    }
-}

@@ -1,5 +1,0 @@
-
-struct BadField { value: List<Ledger> }
-enum BadPayload { Value(Deque<Ledger>) }
-fn bad_parameter(value: Map<Int, Ledger>) {}
-fn bad_return() -> (Ledger, Int) { ??? }

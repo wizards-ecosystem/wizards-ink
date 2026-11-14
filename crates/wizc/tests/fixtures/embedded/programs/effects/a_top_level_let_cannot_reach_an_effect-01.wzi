@@ -1,6 +1,0 @@
-fn shout() -> Int uses io {
-    print("x")
-    1
-}
-
-let N = shout()

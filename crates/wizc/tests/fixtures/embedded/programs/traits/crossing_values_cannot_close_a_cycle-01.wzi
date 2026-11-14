@@ -1,5 +1,0 @@
-fn main() {
-    let inner: Channel<Int> = channel(1)
-    let outer: Channel<Channel<Int>> = channel(1)
-    outer.send(inner)
-}

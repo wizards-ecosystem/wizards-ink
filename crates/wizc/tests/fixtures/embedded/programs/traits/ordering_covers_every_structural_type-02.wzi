@@ -1,3 +1,0 @@
-fn f(a: Map<String, Int>, b: Map<String, Int>) -> Bool {
-    a < b
-}

@@ -1,7 +1,0 @@
-fn g(a: Int, b: Int) -> Int {
-    a
-}
-
-fn f() {
-    let _ = g(1, a: 2)
-}

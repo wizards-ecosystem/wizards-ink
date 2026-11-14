@@ -1,5 +1,0 @@
-fn f() uses io {
-    for _ in 0..3 {
-        print("x")
-    }
-}

@@ -1,6 +1,0 @@
-fn main() uses io {
-    let ch: Channel<Int> = channel(0)
-    scope {
-        print("{ch.receive() ?? 0}")
-    }
-}

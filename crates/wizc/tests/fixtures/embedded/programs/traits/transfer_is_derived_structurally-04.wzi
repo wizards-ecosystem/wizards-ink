@@ -1,8 +1,0 @@
-fn relay<T>(ch: Channel<T>, value: T) {
-    ch.send(value)
-}
-
-fn main() {
-    let ch: Channel<Int> = channel(1)
-    relay(ch, 1)
-}

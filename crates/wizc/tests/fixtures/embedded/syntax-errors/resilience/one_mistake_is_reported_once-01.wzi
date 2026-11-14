@@ -1,5 +1,0 @@
-trait Foo {
-}
-
-fn g() {
-}

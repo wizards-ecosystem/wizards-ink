@@ -1,7 +1,0 @@
-fn build() -> Map<Int, Ledger> {
-    [1: Ledger(name: "displaced"), 1: Ledger(name: "survives")]
-}
-
-fn main() uses io {
-    let _ = build()
-}

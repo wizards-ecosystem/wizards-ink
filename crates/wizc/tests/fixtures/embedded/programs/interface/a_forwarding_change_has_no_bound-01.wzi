@@ -1,3 +1,0 @@
-pub fn apply(action: fn() -> Int) -> Int {
-    1
-}

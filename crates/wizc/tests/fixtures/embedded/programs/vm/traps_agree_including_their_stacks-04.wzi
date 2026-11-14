@@ -1,4 +1,0 @@
-fn main() uses io {
-    let absent: Int? = None
-    print("{absent.unwrap()}")
-}

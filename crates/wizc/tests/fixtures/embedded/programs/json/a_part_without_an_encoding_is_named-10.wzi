@@ -1,7 +1,0 @@
-import std.json
-
-enum Event {
-    Moved(x: Int as "at", y: Int as "at")
-}
-
-fn main() {}

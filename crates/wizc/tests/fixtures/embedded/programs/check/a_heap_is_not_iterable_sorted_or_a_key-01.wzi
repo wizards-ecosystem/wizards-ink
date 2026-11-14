@@ -1,7 +1,0 @@
-fn main() uses io {
-    var h = Heap<Int>()
-    h.push(1)
-    for x in h {
-        print("{x}")
-    }
-}

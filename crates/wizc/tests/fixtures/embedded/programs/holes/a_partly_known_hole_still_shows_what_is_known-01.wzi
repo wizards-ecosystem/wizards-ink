@@ -1,8 +1,0 @@
-fn apply(f: fn(Int) -> Int, n: Int) -> Int {
-    f(n)
-}
-
-fn main() uses io {
-    let g = ???
-    print("{apply(g, 1)}")
-}

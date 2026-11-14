@@ -1,9 +1,0 @@
-fn bump(n: inout Int) {
-    n += 1
-}
-
-fn main() uses io {
-    var m = ["a": 1]
-    bump(&m["z"])
-    print("{m}")
-}

@@ -1,9 +1,0 @@
-fn increment(value: Int) -> Int {
-    value + 1
-}
-
-fn main() uses io {
-    let named = increment
-    let closure = fn(value: Int) { increment(value) }
-    print("{named(1)} {closure(2)}")
-}

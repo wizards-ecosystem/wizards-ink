@@ -1,7 +1,0 @@
-fn parse(s: String) -> Result<Int, ParseError> {
-    s.parse_int()
-}
-
-fn f(s: String) -> Result<Int, ParseError> {
-    Ok(try s.trim().parse_int())
-}

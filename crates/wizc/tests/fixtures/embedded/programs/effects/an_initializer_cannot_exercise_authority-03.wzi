@@ -1,8 +1,0 @@
-fn ask() -> Int uses io {
-    print("leaked")
-    1
-}
-
-let n = ask()
-
-fn main() {}

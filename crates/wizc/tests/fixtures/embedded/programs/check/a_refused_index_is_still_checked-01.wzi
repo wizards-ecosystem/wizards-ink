@@ -1,7 +1,0 @@
-pub opaque struct Token {
-    raw: List<Int>
-}
-
-pub fn token() -> Token {
-    Token(raw: List())
-}

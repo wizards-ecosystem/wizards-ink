@@ -1,9 +1,0 @@
-import std.json
-
-fn save<T>(value: T) -> String {
-    json.write(value)
-}
-
-fn main() uses io {
-    print(save(1))
-}

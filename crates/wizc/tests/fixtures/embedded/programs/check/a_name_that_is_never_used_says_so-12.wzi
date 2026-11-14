@@ -1,3 +1,0 @@
-fn f(unused: Int) -> Int {
-    1
-}

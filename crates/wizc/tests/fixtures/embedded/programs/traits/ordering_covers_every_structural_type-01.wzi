@@ -1,7 +1,0 @@
-struct P {
-    x: Int
-}
-
-fn f(a: P, b: P) -> Bool {
-    a < b
-}

@@ -1,6 +1,0 @@
-fn main() uses io {
-    let pairs = [(1, 2)]
-    for (spec, b) in pairs {
-        print("{spec} {b}")
-    }
-}

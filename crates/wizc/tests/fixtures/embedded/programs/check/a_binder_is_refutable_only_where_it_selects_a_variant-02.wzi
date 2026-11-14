@@ -1,6 +1,0 @@
-import geometry
-
-fn main() {
-    let geometry.Point(x: a, ..) = geometry.point()
-    let _ = a
-}

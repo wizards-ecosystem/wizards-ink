@@ -1,5 +1,0 @@
-fn f() -> Int {
-    var used = 5
-    used += 1
-    used
-}

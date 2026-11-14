@@ -1,5 +1,0 @@
-fn main() {
-    let _ = supervise {
-        1
-    }
-}

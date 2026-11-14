@@ -1,9 +1,0 @@
-
-resource Marker { n: Int }
-fn close(value: Marker) { match value { Marker(n: _) => () } }
-fn touch(number: inout Int, marker: inout Marker) { number += 1 }
-fn main() {
-    var number = 1
-    var marker = Marker(n: 2)
-    touch(marker: &marker, number: &number)
-}

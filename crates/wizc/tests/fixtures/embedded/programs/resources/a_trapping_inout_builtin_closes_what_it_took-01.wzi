@@ -1,5 +1,0 @@
-fn main() uses io {
-    var ledgers = [Ledger(name: "first"), Ledger(name: "second")]
-    let guard = Ledger(name: "guard")
-    ledgers.swap(0, 9)
-}

@@ -1,6 +1,0 @@
-fn literal(1: Int) {}
-fn duplicate((x, x): (Int, Int)) {}
-fn exclusive((x, y): inout (Int, Int)) {}
-fn positional((x, y): (Int, Int)) {}
-fn uppercase(Red: Int) {}
-fn main() { positional(x: (1, 2)) }

@@ -1,7 +1,0 @@
-fn main() {
-    scope {
-        let task = spawn 7
-        let tasks: Channel<Task<Int>> = channel(1)
-        tasks.send(task)
-    }
-}

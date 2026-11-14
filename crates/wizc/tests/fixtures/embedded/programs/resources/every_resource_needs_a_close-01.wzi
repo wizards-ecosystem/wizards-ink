@@ -1,5 +1,0 @@
-resource Token {
-    id: Int
-}
-
-fn main() {}

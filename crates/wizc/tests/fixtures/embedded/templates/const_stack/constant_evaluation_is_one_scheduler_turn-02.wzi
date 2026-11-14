@@ -1,8 +1,0 @@
-
-fn main() uses io {
-    scope {
-        let child = spawn print("child")
-        print("{c0}")
-        child.join()
-    }
-}

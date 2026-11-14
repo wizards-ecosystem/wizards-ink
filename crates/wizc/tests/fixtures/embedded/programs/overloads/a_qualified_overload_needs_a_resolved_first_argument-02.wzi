@@ -1,3 +1,0 @@
-pub fn f(_values: List<Int>) {}
-
-pub fn f(_values: List<String>) {}

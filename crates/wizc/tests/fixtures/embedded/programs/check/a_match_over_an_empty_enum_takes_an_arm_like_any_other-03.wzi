@@ -1,7 +1,0 @@
-enum Empty {}
-
-fn payload(value: Result<Empty, String>) -> Int {
-    match value {
-        Err(_) => 1
-    }
-}

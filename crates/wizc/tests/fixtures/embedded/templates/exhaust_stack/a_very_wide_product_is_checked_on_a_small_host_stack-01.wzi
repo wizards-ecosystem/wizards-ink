@@ -1,5 +1,0 @@
-fn classify(value: ({types})) -> Int {{
-    match value {{
-        ({fields}) => 1
-    }}
-}}

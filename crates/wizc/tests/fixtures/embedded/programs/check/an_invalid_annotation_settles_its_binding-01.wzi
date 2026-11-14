@@ -1,5 +1,0 @@
-fn main() {
-    let empty: List<Missing> = []
-    let pairs: Map<String, Missing> = Map()
-    let _ = (empty, pairs)
-}

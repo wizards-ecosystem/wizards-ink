@@ -1,7 +1,0 @@
-fn closer(character: String) -> String {
-    match character {
-        "(" => ")"
-        "{" => "}"
-        _ => missing
-    }
-}

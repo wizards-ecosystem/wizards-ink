@@ -1,7 +1,0 @@
-import std.random
-
-fn child() -> Int {
-    *(scope {
-        random.int(0, 10)
-    })
-}

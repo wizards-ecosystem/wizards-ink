@@ -1,6 +1,0 @@
-import std.nope
-
-fn main() {
-    nope.first()
-    nope.second()
-}

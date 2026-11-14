@@ -1,6 +1,0 @@
-import alpha.Kind as AlphaKind
-import beta.Kind as BetaKind
-
-fn main() {
-    let value = Shared
-}

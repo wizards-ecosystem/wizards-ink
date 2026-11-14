@@ -1,8 +1,0 @@
-struct User {
-    id: Int
-    name: String as "user_name"
-}
-
-fn f(u: User) {
-    let _ = User(..u, user_name: "b")
-}

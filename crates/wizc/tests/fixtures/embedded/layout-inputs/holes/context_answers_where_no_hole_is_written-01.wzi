@@ -1,7 +1,0 @@
-struct User {
-    id: Int
-}
-
-fn f() -> User {
-    
-}

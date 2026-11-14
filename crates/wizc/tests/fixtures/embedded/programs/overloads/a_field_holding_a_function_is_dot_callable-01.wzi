@@ -1,8 +1,0 @@
-struct Handler {
-    f: fn(Int) -> Int
-}
-
-fn main() uses io {
-    let h = Handler(f: fn(x: Int) -> Int { x + 1 })
-    print("{h.f(3)}")
-}

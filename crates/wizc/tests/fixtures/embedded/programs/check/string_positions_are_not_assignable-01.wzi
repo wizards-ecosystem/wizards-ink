@@ -1,5 +1,0 @@
-fn main() {
-    var text = "abc"
-    text[0..1] = "x"
-    text[0] = "y"
-}

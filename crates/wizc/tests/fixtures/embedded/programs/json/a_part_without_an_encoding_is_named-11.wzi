@@ -1,7 +1,0 @@
-import std.json
-
-struct Note {
-    text: String as ""
-}
-
-fn main() {}

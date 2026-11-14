@@ -1,5 +1,0 @@
-fn main() uses io {
-    var xs = [3, 1, 2]
-    xs.sort()
-    print("{xs}")
-}

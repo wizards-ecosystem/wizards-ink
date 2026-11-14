@@ -1,9 +1,0 @@
-fn add(a: Int, b: Int) -> Int {
-    a + b
-}
-
-fn main() uses io {
-    let x: Int = 1
-    let y = add(x, 2)
-    print("v={y}")
-}

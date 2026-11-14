@@ -1,6 +1,0 @@
-fn main() {
-    let a: Int8 = 1
-    let _b = -a
-    let _c = ~a & 0x0f
-    let _d = 6 & 3 | 8 ^ 1 << 2 >> 1
-}

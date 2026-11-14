@@ -1,5 +1,0 @@
-import std.io
-
-pub fn sync(url: String) -> String uses io {
-    "got {url}"
-}

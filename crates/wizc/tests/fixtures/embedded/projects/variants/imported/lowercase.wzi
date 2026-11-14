@@ -1,7 +1,0 @@
-import types as domain
-
-fn bad(color: domain.Color) -> Int {
-    match color {
-        red => 1
-    }
-}

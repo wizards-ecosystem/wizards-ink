@@ -1,3 +1,0 @@
-pub fn countdown(value: Int) -> Int {
-    if value <= 0 { 0 } else { countdown(value - 1) }
-}

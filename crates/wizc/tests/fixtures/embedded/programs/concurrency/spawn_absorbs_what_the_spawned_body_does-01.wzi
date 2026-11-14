@@ -1,9 +1,0 @@
-fn quiet() {
-    scope {
-        let _ = spawn print("loud")
-    }
-}
-
-fn main() uses io {
-    quiet()
-}

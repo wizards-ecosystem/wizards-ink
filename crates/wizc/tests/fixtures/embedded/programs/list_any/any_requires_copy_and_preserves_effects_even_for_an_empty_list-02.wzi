@@ -1,9 +1,0 @@
-fn noisy(value: Int) -> Bool uses io {
-    print("{value}")
-    true
-}
-
-fn main() {
-    let empty = List<Int>()
-    let _ = empty.any(noisy)
-}

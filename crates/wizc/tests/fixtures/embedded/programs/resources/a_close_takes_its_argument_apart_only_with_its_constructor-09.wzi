@@ -1,9 +1,0 @@
-resource Vault {
-    name: String
-}
-
-fn close(_: Vault) uses io {
-    print("closing")
-}
-
-fn main() {}

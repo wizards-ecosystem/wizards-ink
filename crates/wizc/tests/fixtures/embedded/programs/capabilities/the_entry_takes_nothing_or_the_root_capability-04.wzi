@@ -1,6 +1,0 @@
-fn consume(_caps: Caps) {}
-
-fn main(caps: Caps) -> Result<(), String> {
-    consume(caps)
-    Ok(())
-}

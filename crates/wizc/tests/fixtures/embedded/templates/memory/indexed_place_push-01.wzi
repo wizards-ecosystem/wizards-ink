@@ -1,8 +1,0 @@
-fn main() uses io {
-    let count = __COUNT__
-    var lists: List<List<Int>> = [[], []]
-    for value in 0..count {
-        lists[value % 2].push(value)
-    }
-    print("{lists[0].len() + lists[1].len()}")
-}

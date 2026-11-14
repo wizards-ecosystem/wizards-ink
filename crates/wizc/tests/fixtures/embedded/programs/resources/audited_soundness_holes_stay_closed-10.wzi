@@ -1,9 +1,0 @@
-fn eat(l: Ledger) -> Int uses io {
-    close(l)
-    1
-}
-
-fn main() uses io {
-    let e = Ledger(name: "e")
-    assert 1 == 1, "{eat(e)}"
-}

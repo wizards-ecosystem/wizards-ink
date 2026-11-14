@@ -1,5 +1,0 @@
-import std.io
-
-fn helper() -> Int uses io {
-    1
-}

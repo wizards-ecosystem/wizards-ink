@@ -1,5 +1,0 @@
-pub let say = print
-
-fn main() uses io {
-    say("x")
-}

@@ -1,6 +1,0 @@
-import std.json
-import shapes
-
-fn main() uses io {
-    print(json.write(shapes.unit()))
-}

@@ -1,6 +1,0 @@
-fn main() uses io {
-    let r = Ledger(name: "r")
-    print("start")
-    let y = (panic("callee"))(1)
-    close(r)
-}

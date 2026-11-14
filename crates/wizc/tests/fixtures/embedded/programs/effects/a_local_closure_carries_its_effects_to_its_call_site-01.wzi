@@ -1,4 +1,0 @@
-fn f() uses io {
-    let shout = fn() { print("x") }
-    shout()
-}

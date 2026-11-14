@@ -1,8 +1,0 @@
-fn main() uses io {
-    scope {
-        let task = spawn 42
-        let first = task.join()
-        let second = task.join()
-        print("{first} {second}")
-    }
-}

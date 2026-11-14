@@ -1,3 +1,0 @@
-fn f(a: fn(Int) -> Int, b: fn(Int) -> Int) -> Bool {
-    a == b
-}

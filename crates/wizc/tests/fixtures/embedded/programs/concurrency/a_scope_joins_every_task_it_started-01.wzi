@@ -1,6 +1,0 @@
-fn main() uses io {
-    scope {
-        let _ = spawn print("child ran")
-    }
-    print("scope closed")
-}

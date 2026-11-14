@@ -1,3 +1,0 @@
-struct Padding {{ flag: Bool }}
-fn independent() -> Int {{ 2 }}
-{body}

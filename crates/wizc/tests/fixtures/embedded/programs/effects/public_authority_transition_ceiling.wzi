@@ -1,7 +1,0 @@
-import std.io
-
-pub effect audit
-
-pub fn answer() -> Int uses audit, io {
-    1
-}

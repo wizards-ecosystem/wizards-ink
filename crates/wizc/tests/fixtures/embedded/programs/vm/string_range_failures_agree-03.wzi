@@ -1,7 +1,0 @@
-fn backwards() -> Range {
-    1..=0
-}
-
-fn main() uses io {
-    print("a\u{E9}".slice(backwards()))
-}

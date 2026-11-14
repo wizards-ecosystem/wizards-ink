@@ -1,5 +1,0 @@
-import std.fs as files
-
-fn read(path: String) -> Result<String, files.Error> uses files.read {
-    files.read_text(path)
-}

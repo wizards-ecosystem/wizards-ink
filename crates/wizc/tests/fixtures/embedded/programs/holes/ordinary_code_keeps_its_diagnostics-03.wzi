@@ -1,5 +1,0 @@
-fn main() uses io {
-    let f = fn(x) { -x }
-    let g = fn(x) { ~x }
-    print("{f(1)} {g(2)}")
-}

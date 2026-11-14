@@ -1,9 +1,0 @@
-fn descend(ledger: Ledger, remaining: Int) uses io {
-    let forward = fn(next: Ledger, count: Int) { descend(next, count) }
-    if remaining == 0 { close(ledger) } else { forward(ledger, remaining - 1) }
-}
-
-fn main() uses io {
-    let ledger = open("closure").unwrap()
-    descend(ledger, 5000)
-}

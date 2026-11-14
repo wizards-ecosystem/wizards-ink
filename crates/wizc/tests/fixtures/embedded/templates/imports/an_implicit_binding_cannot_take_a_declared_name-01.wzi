@@ -1,5 +1,0 @@
-import std.fs
-
-fn fs() {}
-
-fn main() {}

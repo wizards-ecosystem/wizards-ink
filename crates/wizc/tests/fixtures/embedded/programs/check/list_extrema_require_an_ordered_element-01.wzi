@@ -1,8 +1,0 @@
-fn identity(n: Int) -> Int {
-    n
-}
-
-fn main() {
-    let callbacks = [identity]
-    let _ = callbacks.min()
-}

@@ -1,4 +1,0 @@
-fn leaf() -> Int { 9 }
-let saved = 1
-leaf()
-saved

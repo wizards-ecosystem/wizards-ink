@@ -1,5 +1,0 @@
-import spec as spec_module
-
-fn main() uses io {
-    print("hi")
-}

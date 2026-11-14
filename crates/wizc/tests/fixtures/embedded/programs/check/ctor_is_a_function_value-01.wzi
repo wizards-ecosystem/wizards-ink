@@ -1,7 +1,0 @@
-struct Wrap {
-    value: Int
-}
-
-fn f(xs: List<Int>) -> List<Wrap> {
-    xs.map(Wrap)
-}

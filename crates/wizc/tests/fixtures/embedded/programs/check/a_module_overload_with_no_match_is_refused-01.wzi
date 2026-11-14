@@ -1,5 +1,0 @@
-import std.num
-
-fn main() {
-    let _ = num.wrapping_neg(Uint8(1))
-}

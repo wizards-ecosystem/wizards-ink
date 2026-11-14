@@ -1,7 +1,0 @@
-fn f() -> fn() -> Int {
-    var count = 0
-    fn() {
-        count += 1
-        count
-    }
-}

@@ -1,9 +1,0 @@
-fn make_channel() -> Channel<Int> {
-    channel(1)
-}
-
-fn main() {
-    scope {
-        let _ = spawn make_channel()
-    }
-}

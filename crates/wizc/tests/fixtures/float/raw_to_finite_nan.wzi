@@ -1,4 +1,0 @@
-fn main() uses io {
-    let zero: Float32 = 0.0
-    print("{Float(zero / zero)}")
-}

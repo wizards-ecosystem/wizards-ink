@@ -1,4 +1,0 @@
-fn main() uses io {{
-    let _ = {}1{}
-    print("done")
-}}

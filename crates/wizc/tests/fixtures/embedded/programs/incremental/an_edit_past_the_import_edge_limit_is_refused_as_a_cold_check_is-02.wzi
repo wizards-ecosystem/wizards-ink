@@ -1,6 +1,0 @@
-import helper
-import other
-
-fn main() {
-    let _ = helper.value() + other.value()
-}

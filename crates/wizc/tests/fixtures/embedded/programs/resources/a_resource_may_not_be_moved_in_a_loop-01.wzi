@@ -1,6 +1,0 @@
-fn main() uses io {
-    let l = Ledger(name: "a")
-    for _ in 0..3 {
-        close(l)
-    }
-}

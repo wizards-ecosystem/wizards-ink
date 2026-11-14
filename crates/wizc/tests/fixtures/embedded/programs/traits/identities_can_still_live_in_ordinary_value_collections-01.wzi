@@ -1,8 +1,0 @@
-fn main() {
-    scope {
-        let tasks = [spawn 1]
-        let channels: List<Channel<Int>> = [channel(1)]
-        let _ = tasks
-        let _ = channels
-    }
-}

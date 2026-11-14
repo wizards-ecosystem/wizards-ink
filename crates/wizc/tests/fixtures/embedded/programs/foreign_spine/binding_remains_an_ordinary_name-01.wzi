@@ -1,8 +1,0 @@
-fn bump(binding: Int) -> Int {
-    binding + 1
-}
-
-fn main() {
-    let binding = bump(2)
-    assert (binding == 3)
-}

@@ -1,4 +1,0 @@
-fn main() uses io {
-    let flags = 6
-    print("{flags & 3}")
-}

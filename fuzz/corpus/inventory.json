@@ -195,7 +195,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/syntax-errors/resilience/an_unreadable_character_in_a_list_is_one_diagnostic-01.wzi"
+          "crates/wizc/tests/programs/resilience/an_unreadable_character_in_a_list_is_one_diagnostic-01.wzi"
         ],
         "path": "unreadable-token.wzi",
         "sha256": "ceeb4b5f0ffcb66bb99d3d1f2b0d0fce6a7b0c0ccab2666563fb4ac980716627",
@@ -318,7 +318,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/syntax-errors/resilience/an_item_after_a_broken_one_is_still_checked-01.wzi"
+          "crates/wizc/tests/programs/resilience/an_item_after_a_broken_one_is_still_checked-01.wzi"
         ],
         "path": "item-recovery.wzi",
         "sha256": "da1ae503a2b136b7f1b008a93e3e07a3415fa0c8f24a320028ecbee16202dcee",
@@ -336,7 +336,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/syntax-errors/strings/a_raw_triple_string_keeps_layout_recovery-01.wzi"
+          "crates/wizc/tests/programs/strings/a_raw_triple_string_keeps_layout_recovery-01.wzi"
         ],
         "path": "string-recovery.wzi",
         "sha256": "ab456143bc70fc2fc0c559624ba718420296b35704ef09926f8a28956f0b6b3f",
@@ -345,7 +345,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/syntax-errors/resilience/an_unreadable_character_in_a_list_is_one_diagnostic-01.wzi"
+          "crates/wizc/tests/programs/resilience/an_unreadable_character_in_a_list_is_one_diagnostic-01.wzi"
         ],
         "path": "token-recovery.wzi",
         "sha256": "ceeb4b5f0ffcb66bb99d3d1f2b0d0fce6a7b0c0ccab2666563fb4ac980716627",

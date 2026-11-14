@@ -1,9 +1,0 @@
-fn main() uses io {
-    let l = Ledger(name: "a")
-    let n = 2
-    match n {
-        1 => close(l)
-        _ => print("no")
-    }
-    close(l)
-}

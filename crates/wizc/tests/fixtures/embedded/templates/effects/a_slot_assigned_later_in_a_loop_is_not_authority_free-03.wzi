@@ -1,6 +1,0 @@
-var n = 0
-    while n < 2 {
-        n += 1
-        f()
-        f = fn() { print("x") }
-    }

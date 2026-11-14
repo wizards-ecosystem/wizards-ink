@@ -1,4 +1,0 @@
-fn main() {
-    var n = 1
-    n--
-}

@@ -1,3 +1,0 @@
-fn lengths(text: String) -> (Int, Int) {
-    (text.len(), len(text))
-}

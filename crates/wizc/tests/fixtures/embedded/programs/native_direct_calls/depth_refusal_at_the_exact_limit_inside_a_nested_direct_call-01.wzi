@@ -1,7 +1,0 @@
-fn down(remaining: Int) -> Int {
-    if remaining == 0 { 0 } else { 1 + down(remaining - 1) }
-}
-
-fn main() uses io {
-    print("{down(62)}")
-}

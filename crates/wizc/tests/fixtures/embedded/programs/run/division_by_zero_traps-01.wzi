@@ -1,4 +1,0 @@
-fn main() {
-    let z = 0
-    let _ = 1 / z
-}

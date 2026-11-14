@@ -1,6 +1,0 @@
-fn main() uses io {
-    var i = 0
-    while i < 3 {
-        let _n: Int = "s"
-    }
-}

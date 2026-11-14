@@ -1,3 +1,0 @@
-fn main() uses io {
-    print("count: { let n = 1 }")
-}

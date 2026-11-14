@@ -1,4 +1,0 @@
-fn main() uses io {
-    let m = [: [1, 2]]
-    print("{m.len()}")
-}

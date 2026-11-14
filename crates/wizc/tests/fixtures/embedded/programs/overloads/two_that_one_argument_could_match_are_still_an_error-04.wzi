@@ -1,5 +1,0 @@
-let n: Int = 1
-
-fn n(x: Int) -> Int {
-    x
-}

@@ -1,8 +1,0 @@
-fn n() -> Int {
-    let a: Int = ~???
-    a
-}
-
-fn main() uses io {
-    print("{n()}")
-}

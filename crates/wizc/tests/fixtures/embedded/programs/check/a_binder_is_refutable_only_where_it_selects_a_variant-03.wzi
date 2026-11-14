@@ -1,6 +1,0 @@
-import geometry
-
-fn main() {
-    let geometry.Shape.Circle(r) = geometry.shape()
-    let _ = r
-}

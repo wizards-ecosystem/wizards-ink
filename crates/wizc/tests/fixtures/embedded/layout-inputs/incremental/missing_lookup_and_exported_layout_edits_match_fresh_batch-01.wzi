@@ -1,3 +1,0 @@
-fn use_it() -> Int { missing() }
-fn independent() -> Int { 7 }
-fn main() {}

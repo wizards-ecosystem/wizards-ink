@@ -1,3 +1,0 @@
-fn main() {
-    let _data = [1, 256].to_bytes()
-}

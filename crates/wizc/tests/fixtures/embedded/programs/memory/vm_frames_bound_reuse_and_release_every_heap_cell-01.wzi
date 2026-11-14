@@ -1,7 +1,0 @@
-fn main() uses io {
-    var xs = [0]
-    for i in 1..100 {
-        xs = [i]
-    }
-    print("{xs[0]}")
-}

@@ -1,8 +1,0 @@
-fn main() uses io {
-    print("hi")
-}
-
-test "unfinished" {
-    let n: Int = ???
-    assert n == 1
-}

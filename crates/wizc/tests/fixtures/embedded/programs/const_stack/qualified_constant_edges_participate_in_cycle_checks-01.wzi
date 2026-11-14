@@ -1,3 +1,0 @@
-import right
-
-pub let left_value = right.right_value

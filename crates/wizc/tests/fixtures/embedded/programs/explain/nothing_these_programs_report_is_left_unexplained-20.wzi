@@ -1,5 +1,0 @@
-fn f(n: Int) -> Int {
-    match n {
-        _(x) => x
-    }
-}

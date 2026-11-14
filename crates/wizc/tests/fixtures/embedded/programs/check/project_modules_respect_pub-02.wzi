@@ -1,7 +1,0 @@
-import geometry
-
-fn f() -> Float {
-    let p = geometry.Point(x: 1.0, y: 2.0)
-    let _ = p
-    geometry.area(3.0, 4.0)
-}

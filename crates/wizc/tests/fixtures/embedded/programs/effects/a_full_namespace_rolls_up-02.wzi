@@ -1,7 +1,0 @@
-import std.fs
-
-fn f() -> Bool uses fs {
-    let _ = fs.read_text("a")
-    let _ = fs.write_text("a", "b")
-    fs.exists("a")
-}

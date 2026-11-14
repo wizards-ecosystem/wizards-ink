@@ -1,8 +1,0 @@
-fn main() uses io {
-    let total = scope {
-        let a = spawn 20
-        let b = spawn 22
-        a.join() + b.join()
-    }
-    print("{total}")
-}

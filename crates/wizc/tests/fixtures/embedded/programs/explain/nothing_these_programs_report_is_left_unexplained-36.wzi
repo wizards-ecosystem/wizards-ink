@@ -1,9 +1,0 @@
-import std.fs
-import std.env as fs
-import std.io as io
-
-fn env() {}
-
-import std.env
-
-fn main() {}

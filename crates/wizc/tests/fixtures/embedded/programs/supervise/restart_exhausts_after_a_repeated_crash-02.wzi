@@ -1,9 +1,0 @@
-fn flaky(tag: String) -> Int uses io {
-    print("run {tag}")
-    panic("always {tag}")
-}
-
-fn main() uses io {
-    let tag = "x"
-    print("{flaky(tag)}")
-}

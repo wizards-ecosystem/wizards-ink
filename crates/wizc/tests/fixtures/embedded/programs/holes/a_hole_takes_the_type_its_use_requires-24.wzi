@@ -1,5 +1,0 @@
-fn main() uses io {
-    var s = ???
-    s -= "x"
-    print(s)
-}

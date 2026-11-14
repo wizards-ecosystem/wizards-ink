@@ -1,4 +1,0 @@
-fn f() {
-    heal(&party.members[i])
-    reverse(&xs[2..8])
-}

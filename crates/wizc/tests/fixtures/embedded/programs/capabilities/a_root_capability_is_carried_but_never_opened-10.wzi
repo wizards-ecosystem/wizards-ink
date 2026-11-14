@@ -1,4 +1,0 @@
-fn main(caps: Caps) {
-    var roots = [caps]
-    roots.sort()
-}

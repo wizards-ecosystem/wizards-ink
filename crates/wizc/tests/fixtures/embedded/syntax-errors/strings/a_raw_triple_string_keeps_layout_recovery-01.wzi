@@ -1,6 +1,0 @@
-fn text() -> String {
-    raw"""
-    first
-  too shallow
-    """
-}

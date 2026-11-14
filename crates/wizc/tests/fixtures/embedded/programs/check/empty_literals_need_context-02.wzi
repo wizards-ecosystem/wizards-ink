@@ -1,4 +1,0 @@
-fn f() {
-    let xs: List<Int> = []
-    let _ = xs
-}

@@ -1,4 +1,0 @@
-fn main() uses io {
-    let n = ??? + 1
-    print("{n}")
-}

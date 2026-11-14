@@ -1,3 +1,0 @@
-fn (a: Int) {
-    let b = zzz_canary
-}

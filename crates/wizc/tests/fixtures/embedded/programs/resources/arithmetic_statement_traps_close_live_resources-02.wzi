@@ -1,4 +1,0 @@
-fn main() uses io {
-    let ledger = Ledger(name: "held")
-    let _ = 1 / 0
-}

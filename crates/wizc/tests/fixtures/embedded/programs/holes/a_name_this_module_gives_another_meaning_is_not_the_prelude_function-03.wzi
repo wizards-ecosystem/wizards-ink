@@ -1,6 +1,0 @@
-import sum
-
-fn main() {
-    let value: Int = ???
-    assert value == sum.one()
-}

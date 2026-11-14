@@ -1,4 +1,0 @@
-struct P {
-    a: Int
-    a: Int
-}

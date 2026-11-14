@@ -1,3 +1,0 @@
-fn main() uses io {
-    print("{to_bytes([1, 256])}")
-}

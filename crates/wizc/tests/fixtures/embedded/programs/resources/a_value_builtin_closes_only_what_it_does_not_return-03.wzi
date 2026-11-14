@@ -1,5 +1,0 @@
-fn main() uses io {
-    let failed: Result<Ledger, Ledger> = Err(Ledger(name: "error"))
-    let value = failed.unwrap_or(Ledger(name: "fallback"))
-    close(value)
-}

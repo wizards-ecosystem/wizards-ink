@@ -1,9 +1,0 @@
-fn bump(n: inout Int, by: Int) {
-    n += by
-}
-
-fn f() {
-    var xs = [1, 2]
-    bump(&xs[xs.len() - 1], 10)
-    let _ = xs
-}

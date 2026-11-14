@@ -1,7 +1,0 @@
-fn classify<T: Ord>(value: Heap<T>) -> Int {
-    1
-}
-
-fn classify(value: Heap<Int>) -> Int {
-    2
-}

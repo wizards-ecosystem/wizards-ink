@@ -1,6 +1,0 @@
-fn main() uses io {
-    var ledgers = [Ledger(name: "a"), Ledger(name: "b")]
-    for i in 0..ledgers.len() {
-        print(label(&ledgers[i]))
-    }
-}

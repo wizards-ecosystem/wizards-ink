@@ -1,7 +1,0 @@
-pub interface Named {
-    fn name(value: Self) -> String
-}
-
-pub struct Dog {
-    age: Int
-}

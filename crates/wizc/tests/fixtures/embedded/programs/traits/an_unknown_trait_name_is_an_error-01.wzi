@@ -1,3 +1,0 @@
-fn f<T: Sortable>(x: T) -> T {
-    x
-}

@@ -1,7 +1,0 @@
-fn descend(n: Int) -> Int {
-    if n == 0 { 0 } else { 1 + descend(n - 1) }
-}
-
-fn main() uses io {
-    print("{descend(300)}")
-}

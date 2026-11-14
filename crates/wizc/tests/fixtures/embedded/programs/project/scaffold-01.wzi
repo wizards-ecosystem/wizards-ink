@@ -1,4 +1,0 @@
-fn main() uses io {
-    let xs = [1, 2, 3]
-    print("{xs.map(fn(n) { n * 2 })}")
-}

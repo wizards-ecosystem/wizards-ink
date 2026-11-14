@@ -1,4 +1,0 @@
-fn f() {
-    var m = Map<(Int, Float), Int>()
-    m[(1, 2.0)] = 3
-}

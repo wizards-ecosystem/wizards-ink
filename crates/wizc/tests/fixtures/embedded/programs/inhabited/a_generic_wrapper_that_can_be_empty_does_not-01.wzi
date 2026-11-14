@@ -1,8 +1,0 @@
-enum Maybe<T> {
-    Nothing
-    Just(T)
-}
-
-struct A {
-    b: Maybe<A>
-}

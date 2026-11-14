@@ -1,8 +1,0 @@
-fn replace(entry: inout List<Int>?) {
-    entry = None
-}
-
-fn main() {
-    let groups: Map<String, List<Int>> = ["k": []]
-    let _ = groups["k"].is_some()
-}

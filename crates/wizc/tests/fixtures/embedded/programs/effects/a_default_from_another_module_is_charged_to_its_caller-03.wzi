@@ -1,3 +1,0 @@
-pub fn greet(f: fn(String) = print) {
-    f("printed through a builtin default")
-}

@@ -1,5 +1,0 @@
-import lib
-
-fn main() uses io {
-    lib.greet()
-}

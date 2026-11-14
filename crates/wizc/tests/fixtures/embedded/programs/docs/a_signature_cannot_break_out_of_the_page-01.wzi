@@ -1,4 +1,0 @@
-/// Quotes: "like this".
-pub fn wrap(xs: List<String>) -> List<String> {
-    xs
-}

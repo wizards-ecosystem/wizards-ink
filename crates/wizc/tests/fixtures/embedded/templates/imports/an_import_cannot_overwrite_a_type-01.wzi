@@ -1,5 +1,0 @@
-import std.fs as Record
-
-struct Record {}
-
-fn main() {}

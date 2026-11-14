@@ -1,4 +1,0 @@
-test "prints" {
-    print("x")
-    assert 1 == 1
-}

@@ -1,3 +1,0 @@
-fn f<T>(a: T, b: T) -> Bool {
-    a == b
-}

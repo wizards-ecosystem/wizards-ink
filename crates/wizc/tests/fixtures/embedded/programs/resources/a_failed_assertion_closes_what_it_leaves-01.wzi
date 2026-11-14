@@ -1,4 +1,0 @@
-fn main() uses io {
-    let ledger = open("held").unwrap()
-    assert 1 == 2
-}

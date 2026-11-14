@@ -1,7 +1,0 @@
-fn two(a: Int, b: Int) -> Int {
-    a + b
-}
-
-fn f() {
-    let _ = two(1)
-}

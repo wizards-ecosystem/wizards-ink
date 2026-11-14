@@ -1,7 +1,0 @@
-fn f() {
-    let total = price +
-        tax
-    let name = raw
-        .trim()
-        .to_lower()
-}

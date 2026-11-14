@@ -1,6 +1,0 @@
-import vault
-
-fn main() {
-    let t = vault.token()
-    let _ = t.run(1)
-}

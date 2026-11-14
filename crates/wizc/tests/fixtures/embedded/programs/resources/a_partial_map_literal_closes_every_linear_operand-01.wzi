@@ -1,8 +1,0 @@
-fn main() uses io {
-    let map: Map<Int, Ledger> = [
-        1: Ledger(name: "first"),
-        1: Ledger(name: "second"),
-        2: panic("stop"),
-    ]
-    let _ = map
-}

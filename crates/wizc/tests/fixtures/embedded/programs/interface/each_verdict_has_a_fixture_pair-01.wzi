@@ -1,7 +1,0 @@
-pub fn bump(n: Int) -> Int {
-    n + 1
-}
-
-pub fn other() -> Int {
-    2
-}

@@ -1,9 +1,0 @@
-fn main() uses io {
-    var table = Map<Int, Int>()
-    for i in 0..16 {
-        table[15 - i] = i + 1
-    }
-    let low = table[0] ?? -1
-    let high = table[15] ?? -1
-    print("{low + high}")
-}

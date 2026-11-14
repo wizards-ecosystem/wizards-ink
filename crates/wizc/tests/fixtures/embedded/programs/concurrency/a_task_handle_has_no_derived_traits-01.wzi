@@ -1,6 +1,0 @@
-fn main() uses io {
-    scope {
-        let t = spawn 1
-        print("{t}")
-    }
-}

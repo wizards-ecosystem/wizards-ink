@@ -1,7 +1,0 @@
-import std.fs
-
-fn main() uses fs.read, io {
-    let first = fs.read_text("a.txt").unwrap_or("")
-    let second = fs.read_text("b.txt").unwrap_or("")
-    print("{first}{second}")
-}

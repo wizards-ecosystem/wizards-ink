@@ -1,5 +1,0 @@
-import alpha as store
-
-pub fn answer() -> Int uses io {
-    store.run()
-}

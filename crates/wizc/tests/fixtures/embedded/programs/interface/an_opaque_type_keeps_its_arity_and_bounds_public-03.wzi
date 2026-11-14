@@ -1,3 +1,0 @@
-pub opaque struct Handle<T: Ord> {
-    inner: T
-}

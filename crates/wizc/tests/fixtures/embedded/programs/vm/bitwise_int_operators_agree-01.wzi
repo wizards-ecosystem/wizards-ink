@@ -1,7 +1,0 @@
-fn main() uses io {
-    let zero = 0
-    let one = 1
-    let five = 5
-    print("{~zero} {five & 3} {five | 2} {five ^ 3}")
-    print("{one << 63} {(one << 63) << 1} {(-2) >> 1}")
-}

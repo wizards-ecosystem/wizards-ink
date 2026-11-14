@@ -1,3 +1,0 @@
-fn main() {}
-
-fn main(_caps: Caps) {}

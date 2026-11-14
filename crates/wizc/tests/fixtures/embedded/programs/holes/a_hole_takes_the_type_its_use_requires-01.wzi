@@ -1,7 +1,0 @@
-fn first() -> Int {
-    if let Some(v) = ??? { v } else { 0 }
-}
-
-fn main() uses io {
-    print("{first()}")
-}

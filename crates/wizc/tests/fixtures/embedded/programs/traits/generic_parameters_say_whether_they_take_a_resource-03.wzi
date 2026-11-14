@@ -1,8 +1,0 @@
-fn shown<resource T: Show>(x: T) -> String {
-    "{x}"
-}
-
-struct Pair<resource A, B> {
-    first: A
-    second: B
-}

@@ -1,7 +1,0 @@
-fn main() {
-    let a: Uint8 = 1
-    let _b = Uint16(a)
-    let _c = Int32(Int(a) * 2)
-    let _d = a << 3
-    let _e = Float32(Float(a))
-}

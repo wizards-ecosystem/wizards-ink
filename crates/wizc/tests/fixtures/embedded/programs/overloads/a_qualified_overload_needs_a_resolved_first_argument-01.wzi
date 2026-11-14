@@ -1,5 +1,0 @@
-import shapes
-
-fn main() {
-    shapes.f([])
-}

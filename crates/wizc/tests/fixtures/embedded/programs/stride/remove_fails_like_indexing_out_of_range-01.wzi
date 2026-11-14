@@ -1,5 +1,0 @@
-fn main() uses io {
-    var xs = [1, 2, 3]
-    print("{xs.remove(1)}")
-    print("{xs.remove(2)}")
-}

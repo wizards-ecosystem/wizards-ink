@@ -1,5 +1,0 @@
-let total: Uint8 = 200 + 100
-
-fn main() uses io {
-    print("{total}")
-}

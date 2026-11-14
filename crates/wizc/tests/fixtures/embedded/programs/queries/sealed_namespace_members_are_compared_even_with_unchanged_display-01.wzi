@@ -1,5 +1,0 @@
-pub effect cache.read
-
-pub fn answer() -> Int uses cache {
-    1
-}

@@ -1,7 +1,0 @@
-fn any(xs: List<Int>, _holds: fn(Int) -> Bool) -> Bool {
-    xs.len() == 0
-}
-
-fn main() uses io {
-    print("{any([1], fn(_) { true })} {[1].any(fn(_) { true })}")
-}

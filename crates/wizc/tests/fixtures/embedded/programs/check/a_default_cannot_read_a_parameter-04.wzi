@@ -1,5 +1,0 @@
-let k = 7
-
-fn f(a: Int = 5, b: Int = 2 + 3, c: Int = k) -> Int {
-    a + b + c
-}

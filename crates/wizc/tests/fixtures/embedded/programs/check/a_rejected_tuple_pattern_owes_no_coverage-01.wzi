@@ -1,5 +1,0 @@
-fn main() {
-    let _ = match 1 {
-        (a, b) => 0
-    }
-}

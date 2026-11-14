@@ -1,5 +1,0 @@
-import lexer.Private
-
-fn main() uses io {
-    print("{Private.Hidden}")
-}

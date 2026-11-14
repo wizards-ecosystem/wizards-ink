@@ -1,5 +1,0 @@
-// Kept through a local, a bare parameter still escapes where the local is returned.
-fn keep(cb: fn(Int) -> Int) -> fn(Int) -> Int {
-    let held = cb
-    held
-}

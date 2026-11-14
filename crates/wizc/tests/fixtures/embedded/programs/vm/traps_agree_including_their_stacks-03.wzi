@@ -1,7 +1,0 @@
-fn at(xs: List<Int>, i: Int) -> Int {
-    xs[i]
-}
-
-fn main() uses io {
-    print("{at([1], 4)}")
-}

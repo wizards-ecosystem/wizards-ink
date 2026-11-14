@@ -1,3 +1,0 @@
-pub fn peek() -> Int {
-    secret()
-}

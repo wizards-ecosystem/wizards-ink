@@ -1,7 +1,0 @@
-fn f(n: Int) -> Int {
-    n
-}
-
-fn f<T>(x: T) -> Int {
-    1
-}

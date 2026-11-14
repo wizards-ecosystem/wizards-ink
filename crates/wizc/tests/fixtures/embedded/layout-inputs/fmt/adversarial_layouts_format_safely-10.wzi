@@ -1,3 +1,0 @@
-fn apply(f: fn(Int) -> Int, x: Int) -> Int {
-    f(f(x))
-}

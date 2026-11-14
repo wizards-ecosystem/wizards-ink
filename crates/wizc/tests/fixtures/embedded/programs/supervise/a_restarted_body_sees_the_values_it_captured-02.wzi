@@ -1,7 +1,0 @@
-fn main() uses io {
-    let seed = [0]
-    var mine = seed
-    mine.push(mine.len())
-    print("attempt holds {mine.len()} entries")
-    panic("always")
-}

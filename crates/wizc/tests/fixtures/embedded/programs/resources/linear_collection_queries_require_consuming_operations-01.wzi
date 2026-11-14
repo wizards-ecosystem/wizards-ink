@@ -1,4 +1,0 @@
-fn main() uses io {
-    let values = [Ledger(name: "a")]
-    let value = values[0]
-}

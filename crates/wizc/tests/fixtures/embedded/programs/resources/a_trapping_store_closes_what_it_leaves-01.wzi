@@ -1,5 +1,0 @@
-fn main() uses io {
-    let ledger = open("held").unwrap()
-    var xs = [1, 2, 3]
-    xs[9] = 0
-}

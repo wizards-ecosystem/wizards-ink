@@ -1,9 +1,0 @@
-struct Red {}
-
-enum Color {
-    Red
-}
-
-fn ambiguous() {
-    let _ = Red
-}

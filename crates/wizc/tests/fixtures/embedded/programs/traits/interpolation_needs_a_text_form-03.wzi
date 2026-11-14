@@ -1,7 +1,0 @@
-struct P {
-    go: fn(Int) -> Int
-}
-
-fn f(p: P) -> String {
-    "{p}"
-}

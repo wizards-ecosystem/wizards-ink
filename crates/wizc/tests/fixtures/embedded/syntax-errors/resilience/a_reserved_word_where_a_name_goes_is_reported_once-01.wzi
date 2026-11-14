@@ -1,8 +1,0 @@
-struct Query {
-    where: String
-}
-
-fn main() uses io {
-    let q = Query(where: "x")
-    print(q.where)
-}

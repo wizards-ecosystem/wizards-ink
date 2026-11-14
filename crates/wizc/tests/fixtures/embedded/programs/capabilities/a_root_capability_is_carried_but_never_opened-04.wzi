@@ -1,3 +1,0 @@
-fn main(caps: Caps) uses io {
-    print("{caps}")
-}

@@ -1,4 +1,0 @@
-fn main() uses io {
-    let text = "ab"
-    print("{text.code_point()}")
-}

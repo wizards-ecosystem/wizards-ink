@@ -1,5 +1,0 @@
-fn relay<T>(channel: Channel<T>, value: T) {
-    channel.send(value)
-}
-
-fn main() {}

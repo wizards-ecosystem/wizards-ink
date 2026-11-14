@@ -1,9 +1,0 @@
-fn ordered<T>(a: T, b: T, c: T) -> Bool {
-    a < b <= c
-}
-
-fn main() {
-    let first = fn(x: Int) -> Int { x }
-    let _ = first < first <= first
-    let _ = 1 < "a" <= 3
-}

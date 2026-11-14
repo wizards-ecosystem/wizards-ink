@@ -1,7 +1,0 @@
-pub struct Store {
-    n: Int
-}
-
-pub fn save(s: Store) uses io {
-    print("saved {s.n}")
-}

@@ -1,8 +1,0 @@
-fn crash(l: inout Ledger) uses io {
-    assert false, "panic before mutation"
-}
-
-fn main() uses io {
-    var ledger = Ledger(name: "held")
-    crash(&ledger)
-}

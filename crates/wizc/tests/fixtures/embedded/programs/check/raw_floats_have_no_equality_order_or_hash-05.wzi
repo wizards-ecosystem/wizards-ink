@@ -1,4 +1,0 @@
-fn main() {
-    var xs: List<Float32> = [1.0]
-    sort(&xs)
-}

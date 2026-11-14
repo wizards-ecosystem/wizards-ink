@@ -1,9 +1,0 @@
-import std.num
-
-fn main() uses io {
-    let a: Float32 = 1.0
-    let b = a
-    print(
-        "{a} {b} {num.to_bits(a) == num.to_bits(b)} {num.total_key(a) < num.total_key(b)}",
-    )
-}

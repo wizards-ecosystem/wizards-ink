@@ -1,3 +1,0 @@
-fn main() {
-    let _m = Map<Float32, Int>()
-}

@@ -1,4 +1,0 @@
-fn main(caps: Caps) uses io {
-    let other = caps
-    print("{caps == other}")
-}

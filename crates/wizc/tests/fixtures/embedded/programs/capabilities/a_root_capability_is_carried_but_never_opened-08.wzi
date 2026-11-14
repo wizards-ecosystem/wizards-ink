@@ -1,3 +1,0 @@
-fn hold(_channel: Channel<Caps>) {}
-
-fn main() {}

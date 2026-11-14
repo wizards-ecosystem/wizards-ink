@@ -1,8 +1,0 @@
-enum Color {
-    Red
-    Rgb(Int)
-}
-
-fn choose() -> Color {
-    ???
-}

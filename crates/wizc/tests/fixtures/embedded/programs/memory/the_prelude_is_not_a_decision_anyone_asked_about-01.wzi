@@ -1,3 +1,0 @@
-fn main() uses io {
-    print("{[1, 2].map(fn(n) { n * 2 })}")
-}

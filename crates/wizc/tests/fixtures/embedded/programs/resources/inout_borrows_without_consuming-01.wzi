@@ -1,5 +1,0 @@
-fn main() uses io {
-    var l = Ledger(name: "a")
-    print(label(&l))
-    close(l)
-}

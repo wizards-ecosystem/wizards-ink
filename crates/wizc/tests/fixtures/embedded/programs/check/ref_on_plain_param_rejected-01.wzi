@@ -1,8 +1,0 @@
-fn g(x: Int) -> Int {
-    x
-}
-
-fn f() {
-    var n = 0
-    let _ = g(&n)
-}

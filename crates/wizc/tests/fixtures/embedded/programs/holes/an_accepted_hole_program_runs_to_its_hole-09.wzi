@@ -1,7 +1,0 @@
-fn n() -> Int {
-    ???.len()
-}
-
-fn main() uses io {
-    print("{n()}")
-}

@@ -1,5 +1,0 @@
-fn f() {
-    var xs = [1, 2]
-    xs.push(3)
-    let _ = xs.len()
-}

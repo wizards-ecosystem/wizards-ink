@@ -1,9 +1,0 @@
-fn put(xs: inout List<Int>, slot: inout Int) {
-    slot = xs.len()
-}
-
-fn main() uses io {
-    var xs = [1, 2, 3]
-    xs.put(&xs[0])
-    print("{xs}")
-}

@@ -1,8 +1,0 @@
-import generic
-
-fn main() uses io {
-    let boxed = generic.Boxed<String>(value: generic.identity<String>("qualified"))
-    let choice = generic.Choice.Value<Int>(7)
-    let number = generic.unwrap_or<Int>(choice, 0)
-    print("{boxed.value} {number}")
-}

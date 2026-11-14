@@ -1,7 +1,0 @@
-fn f() -> Int {
-    (return 7)[0]
-}
-
-fn main() uses io {
-    print("{f()}")
-}

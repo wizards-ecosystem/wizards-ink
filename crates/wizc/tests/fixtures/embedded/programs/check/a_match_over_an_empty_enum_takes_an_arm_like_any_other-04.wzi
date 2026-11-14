@@ -1,5 +1,0 @@
-enum Empty {}
-
-fn whole(value: Empty) -> Int {
-    match value {}
-}

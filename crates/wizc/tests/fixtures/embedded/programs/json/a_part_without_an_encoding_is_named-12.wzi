@@ -1,7 +1,0 @@
-import std.json
-
-fn leak<T: json.Json>(value: T) -> Bool {
-    emits_null()
-}
-
-fn main() {}

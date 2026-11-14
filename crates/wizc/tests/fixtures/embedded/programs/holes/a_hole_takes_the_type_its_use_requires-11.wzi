@@ -1,7 +1,0 @@
-fn main() uses io {
-    for x in ??? {
-        match x {
-            Nope(v) => print("{v.frobnicate()}")
-        }
-    }
-}

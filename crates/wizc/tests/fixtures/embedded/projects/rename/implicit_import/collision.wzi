@@ -1,8 +1,0 @@
-import geometry
-
-fn shapes() {}
-
-fn main() {
-    assert geometry.area(2, 3) == 6
-    shapes()
-}

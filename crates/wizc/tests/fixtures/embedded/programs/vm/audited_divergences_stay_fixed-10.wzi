@@ -1,7 +1,0 @@
-fn down(n: Int) -> Int {
-    if n == 0 { 0 } else { down(n - 1) + 1 }
-}
-
-fn main() uses io {
-    print("{down(4000)}")
-}

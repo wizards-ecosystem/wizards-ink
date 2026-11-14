@@ -1,4 +1,0 @@
-fn f() {
-    var used = 5
-    used = 6
-}

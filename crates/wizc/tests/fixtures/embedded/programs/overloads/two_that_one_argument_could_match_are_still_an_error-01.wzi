@@ -1,7 +1,0 @@
-fn f(n: Int) -> Int {
-    n
-}
-
-fn f(m: Int) -> Int {
-    m
-}

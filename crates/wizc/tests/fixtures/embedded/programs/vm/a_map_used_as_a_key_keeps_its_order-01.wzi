@@ -1,9 +1,0 @@
-fn main() uses io {
-    var m = Map<Map<String, Int>, Int>()
-    m[["b": 1, "a": 2]] = 7
-    print("{m}")
-    var n = Map<Map<String, Int>, Int>()
-    n[["a": 2, "b": 1]] = 9
-    print("{n}")
-    print("{m[["a": 2, "b": 1]] ?? 0} {m[["b": 1, "a": 2]] ?? 0}")
-}

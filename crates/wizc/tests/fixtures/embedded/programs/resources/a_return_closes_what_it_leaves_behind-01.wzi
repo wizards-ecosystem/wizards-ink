@@ -1,8 +1,0 @@
-fn go() -> Int uses io {
-    let l = Ledger(name: "a")
-    return 7
-}
-
-fn main() uses io {
-    print("{go()}")
-}

@@ -1,5 +1,0 @@
-fn main() uses io {
-    var xs = [Some(2), None, Some(1)]
-    xs.sort()
-    print("{xs}")
-}

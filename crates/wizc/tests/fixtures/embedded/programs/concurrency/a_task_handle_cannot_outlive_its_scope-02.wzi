@@ -1,7 +1,0 @@
-fn main() uses io {
-    var kept: Task<Int>? = None
-    scope {
-        kept = Some(spawn 1)
-    }
-    print("{kept.unwrap().join()}")
-}

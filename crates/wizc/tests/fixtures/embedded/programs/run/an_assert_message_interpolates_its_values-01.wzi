@@ -1,4 +1,0 @@
-fn main() {
-    let total = 90
-    assert total == 100, "percentages must sum to 100, got {total}"
-}

@@ -1,7 +1,0 @@
-
-resource Token { id: Int }
-fn close(Token(id: _): Token) {}
-fn closure_resource_parameter() {
-    let consume = fn(Token(id: _): Token) {}
-    consume(Token(id: 1))
-}

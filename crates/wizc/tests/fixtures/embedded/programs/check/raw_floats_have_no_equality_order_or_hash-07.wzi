@@ -1,6 +1,0 @@
-fn main() {
-    let _m = Map<Uint8, Int>()
-    let _s = Set<Int128>()
-    var xs: List<Uint64> = [3, 1]
-    sort(&xs)
-}

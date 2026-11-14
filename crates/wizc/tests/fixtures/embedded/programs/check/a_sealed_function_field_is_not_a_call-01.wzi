@@ -1,7 +1,0 @@
-pub opaque struct Token {
-    run: fn(Int) -> Int
-}
-
-pub fn token() -> Token {
-    Token(run: fn(n) { n + 41 })
-}

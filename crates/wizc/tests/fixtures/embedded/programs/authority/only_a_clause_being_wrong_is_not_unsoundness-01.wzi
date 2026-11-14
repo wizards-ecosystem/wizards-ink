@@ -1,9 +1,0 @@
-import std.io
-
-fn f() {
-    print("x")
-}
-
-fn main() uses io {
-    f()
-}

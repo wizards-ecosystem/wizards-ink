@@ -1,5 +1,0 @@
-pub enum Kind {
-    One
-}
-
-pub let limit = 1
