@@ -29,7 +29,7 @@ SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang
 COMMIT = (
     ("cargo", "fmt", "--all", "--check"),
     ("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"),
-    ("cargo", "test", "--locked", "--workspace"),
+    ("cargo", "test", "--locked", "--workspace", "--no-fail-fast"),
 )
 MERGE = (
     *COMMIT,
