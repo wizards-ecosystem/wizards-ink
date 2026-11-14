@@ -66,6 +66,11 @@ const exactRoutes = [
     "design/evidence/memory-results",
     "Memory results",
   ],
+  [
+    "benchmarks/runtime/README.md",
+    "design/evidence/runtime",
+    "Runtime evidence",
+  ],
   ["benchmarks/scale/README.md", "design/evidence/scale", "Scale evidence"],
   [
     "benchmarks/scale/RESULTS.md",
@@ -173,6 +178,7 @@ for (const name of [
   "evals/agents/README.md",
   "evals/backend-artifact-store/README.md",
   "evals/large-file/README.md",
+  "evals/package-interop/README.md",
   "evals/leetcode/AUTHORING.md",
   "evals/leetcode/README.md",
   "evals/leetcode/harness/README.md",

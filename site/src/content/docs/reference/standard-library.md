@@ -39,14 +39,14 @@ The host modules are imported with `import std.<module>`, which binds `<module>`
 effect its operations carry, which is what appears in a `uses` clause and in the
 `wzi capabilities` report:
 
-| Module        | What it provides                                                                         | Effect                |
-| ------------- | ---------------------------------------------------------------------------------------- | --------------------- |
-| `std.io`      | Standard output and standard error                                                       | `io`                  |
-| `std.fs`      | File reads and writes as text or bytes, existence, and directory listing                 | `fs.read`, `fs.write` |
-| `std.env`     | Program arguments and environment variables                                              | `env`                 |
-| `std.time`    | The clock and sleeping                                                                   | `time`                |
-| `std.random`  | Seedable random draws, replayable by the runner                                          | `random`              |
-| `std.secrets` | Tokens, keys and bounded integers from the host's secure source, held as `Secret` values | `secrets`             |
+| Module        | What it provides                                                                         | Effect                      |
+| ------------- | ---------------------------------------------------------------------------------------- | --------------------------- |
+| `std.io`      | Standard output and standard error                                                       | `io`                        |
+| `std.fs`      | File reads and writes as text or bytes, existence, and directory listing                 | `fs.read`, `fs.write`       |
+| `std.env`     | Program arguments and environment variables                                              | `env`                       |
+| `std.time`    | The clock and sleeping                                                                   | `time`                      |
+| `std.random`  | Seedable random draws, replayable by the runner                                          | `random`                    |
+| `std.secrets` | Tokens, keys and bounded integers from the host's secure source, held as `Secret` values | `secrets`                   |
 | `std.net`     | TCP connections and listeners, admitted at the address each one reaches                  | `net.connect`, `net.listen` |
 
 Two modules hold the numeric operations most programs never call. They need no effect, and

@@ -296,28 +296,28 @@ in the registry. `--undo` allows the version again.
 
 ## What is refused
 
-| Code                                       | When                                                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `unknown-package-field`                    | `wzi.toml` has a key or table outside the schema, reported at its line and column                 |
-| `lockfile-stale`                           | The lock is absent or disagrees with `wzi.toml` or a path dependency                              |
-| `not-cached`                               | A locked artifact is not in `.wzi/cache` and `--offline` forbids fetching it                      |
-| `artifact-mismatch`                        | A cached or served file does not hash to its name                                                 |
-| `unknown-version`, `yanked-version`        | A requirement names a version the registry lacks, or one that was yanked                          |
-| `dependency-cycle`, `self-dependency`      | Packages depend on each other or on themselves                                                    |
-| `dependency-shadows-module`                | A package has a module named like one of its dependencies                                         |
-| `two-majors-in-one-importer`               | One package names a dependency at two major versions                                              |
-| `invalid-package-path`                     | A file of a package has a name some host cannot hold, or two names that differ only in case       |
-| `registry-busy`                            | Another publish or yank holds the package's index entry                                           |
-| `reserved-package-name`, `confusable-name` | A name is `std`, or reads like another package's or is one edit from it                           |
-| `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists |
-| `owner-not-listed`, `registry-key-mismatch`, `owner-order` | A publish would sign as an unlisted owner, or with another registry key |
-| `provenance-required`, `evidence-exceeds-policy`, `prebuilt-artifact` | The graph breaks `require_provenance`, `max_evidence` or `build_from_source` |
-| `unknown-module`                           | An import names a package this package does not depend on, reported by the checker on that import |
-| `policy-denied`                            | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
-| `missing-trust`                            | A build step has no trust row, or its plugin, inputs, tools or outputs changed since it was given |
-| `undeclared-output`, `undeclared-effect`   | A plugin wrote a file its step does not declare, or uses an effect its `[plugin]` does not imply  |
-| `nonreproducible-plugin`                   | A plugin that declares `reproducible` wrote different outputs on a second run                     |
-| `unassessable-authority`                   | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
+| Code                                                                                                         | When                                                                                              |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `unknown-package-field`                                                                                      | `wzi.toml` has a key or table outside the schema, reported at its line and column                 |
+| `lockfile-stale`                                                                                             | The lock is absent or disagrees with `wzi.toml` or a path dependency                              |
+| `not-cached`                                                                                                 | A locked artifact is not in `.wzi/cache` and `--offline` forbids fetching it                      |
+| `artifact-mismatch`                                                                                          | A cached or served file does not hash to its name                                                 |
+| `unknown-version`, `yanked-version`                                                                          | A requirement names a version the registry lacks, or one that was yanked                          |
+| `dependency-cycle`, `self-dependency`                                                                        | Packages depend on each other or on themselves                                                    |
+| `dependency-shadows-module`                                                                                  | A package has a module named like one of its dependencies                                         |
+| `two-majors-in-one-importer`                                                                                 | One package names a dependency at two major versions                                              |
+| `invalid-package-path`                                                                                       | A file of a package has a name some host cannot hold, or two names that differ only in case       |
+| `registry-busy`                                                                                              | Another publish or yank holds the package's index entry                                           |
+| `reserved-package-name`, `confusable-name`                                                                   | A name is `std`, or reads like another package's or is one edit from it                           |
+| `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists                |
+| `owner-not-listed`, `registry-key-mismatch`, `owner-order`                                                   | A publish would sign as an unlisted owner, or with another registry key                           |
+| `provenance-required`, `evidence-exceeds-policy`, `prebuilt-artifact`                                        | The graph breaks `require_provenance`, `max_evidence` or `build_from_source`                      |
+| `unknown-module`                                                                                             | An import names a package this package does not depend on, reported by the checker on that import |
+| `policy-denied`                                                                                              | A `deny` in `[policy]` has no acknowledgment for a changed fact; the error lists the commands     |
+| `missing-trust`                                                                                              | A build step has no trust row, or its plugin, inputs, tools or outputs changed since it was given |
+| `undeclared-output`, `undeclared-effect`                                                                     | A plugin wrote a file its step does not declare, or uses an effect its `[plugin]` does not imply  |
+| `nonreproducible-plugin`                                                                                     | A plugin that declares `reproducible` wrote different outputs on a second run                     |
+| `unassessable-authority`                                                                                     | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the
 [CLI reference](../../reference/cli/) lists the commands.
