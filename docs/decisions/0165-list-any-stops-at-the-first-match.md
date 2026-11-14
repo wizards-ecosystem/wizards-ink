@@ -69,7 +69,7 @@ Other WZA-015 library and syntax requests remain separate decisions.
 
 ## Acceptance
 
-[list_any.rs](../../crates/wizc/tests/list_any.rs) checks exact visitation, no callback for
+`list_any.rs` checks exact visitation, no callback for
 an empty list, early stopping before a later panic, caller snapshots, direct and UFCS
 shadowing, callback effects, the `Copy` refusal, suspension, panic and cancellation
 cleanup, and typed call-depth refusal. Tree and VM observations must agree on their shared

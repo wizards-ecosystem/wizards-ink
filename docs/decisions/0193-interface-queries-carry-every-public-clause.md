@@ -40,7 +40,7 @@ error[mislabelled-version]: 1.2.4 over 1.2.3 widens a public clause
 
 `wzi authority-transition` already compares one function before and after an edit, and the same verdict
 type serves it after this record
-([crates/wizc/tests/authority_transition.rs](../../crates/wizc/tests/authority_transition.rs)).
+(`crates/wizc/tests/authority_transition.rs`).
 
 ## Decision
 

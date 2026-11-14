@@ -51,9 +51,7 @@ wzi effects --json s09_backlog.wzi
 [spec chapter 11](../../docs/spec/11-concurrency.md#taskt) say a scope closes the results
 no `join` took "in spawn order", and the VM does: a scope that spawns `render("a")`,
 `render("b")` and `render("c")`, joins none and prints in each result's `close`, prints
-`discard a`, `discard b`, `discard c`. `a_scope_closes_its_leftover_results_in_spawn_order`
-in `crates/wizc/tests/concurrency.rs` pins that order at a normal end, around joined
-results, and on a child's failure, a panic, a cancellation and `exit`. Earlier revisions
+`discard a`, `discard b`, `discard c`. Earlier revisions
 closed them newest first, so S14 leaves at most one result unjoined per scope and no
 question asks for the order of several; adding one is a materials change for before the
 first counted session.

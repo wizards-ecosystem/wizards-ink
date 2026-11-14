@@ -7,7 +7,7 @@
 ## Problem
 
 [ADR-0007](0007-comments-doc-comments.md) settles `///`, and
-[docs.rs](../../crates/wizc/tests/docs.rs) enforces that the first paragraph reaches hover,
+`docs.rs` enforces that the first paragraph reaches hover,
 the rendered page and every query-API client. Undecided: whether a doc comment has
 **sections** — parameters, returns, panics, examples — and whether examples in one are
 checked the way spec fences will be.

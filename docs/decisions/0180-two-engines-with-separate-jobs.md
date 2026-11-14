@@ -102,18 +102,18 @@ separate jobs, and neither engine sits inside the other.**
   pointwise proofs and ownership rules are about the lowering and carry over.
 - **Tooling:** what each process-level walker comparison proved, and where that now lives:
   - `wzi run` and `wzi test` forwarding `--max-call-depth` to the walker:
-    [`call_depth_defaults.rs`](../../crates/wizc/tests/call_depth_defaults.rs) and
-    [`treewalker_stack.rs`](../../crates/wizc/tests/treewalker_stack.rs) drive the walker with a profile
+    `call_depth_defaults.rs` and
+    `treewalker_stack.rs` drive the walker with a profile
     in-process, and the CLI tests still pin forwarding on the VM.
   - Launch refusal and capability entries: authority is checked before the engine is chosen, and
-    [`capabilities.rs`](../../crates/wizc/tests/capabilities.rs) runs both engines in-process.
-  - Entry errors on stderr: [`termination.rs`](../../crates/wizc/tests/termination.rs) compares both.
+    `capabilities.rs` runs both engines in-process.
+  - Entry errors on stderr: `termination.rs` compares both.
   - Host-only observation reports: `runtime_observations.rs` under `crates/wizc/tests/` keeps the
     walker's categories. Writing such a report to a directory had no other caller and goes with the flag.
   - Site examples: each example's stdout is still compared with its stored expected file on the VM.
   - The LeetCode catalogue's `test` blocks and the comparison families' `wizzy-tree` route had no
     in-process twin at that scale. In-process, the walker now sees one recorded example per qualified
-    program ([`leetcode.rs`](../../crates/wizc/tests/leetcode.rs)). The VM's answers stay checked by the
+    program (`leetcode.rs`). The VM's answers stay checked by the
     test blocks' assertions and by the independent oracles on every case, so the VM loses no evidence.
     What goes is the walker's own exposure to those populations.
 

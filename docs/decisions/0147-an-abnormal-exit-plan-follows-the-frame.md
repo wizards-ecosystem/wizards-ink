@@ -44,13 +44,13 @@ compiled writebacks, 2,886 have a place plan that differs from the call's plan b
 ## Program
 
 - `defaults_and_named_arguments_keep_source_acquisition_order`
-  ([`call_plans/tests.rs`](../../crates/wizc/src/vm/compile/call_plans/tests.rs)) compiles one
+  (`call_plans/tests.rs`) compiles one
   call whose pending plan at the call instruction names the seated argument owners and the
   enclosing scope, while the checker's span plan for the same expression names only the
   enclosing scope. The same instruction runs the first plan if it traps before dispatch and
   the second when its callee fails after dispatch.
 - `a_failed_writeback_retains_callee_depth_through_owned_return_cleanup`
-  ([`depth_tests.rs`](../../crates/wizc/src/vm/exec/depth_tests.rs)) invalidates an `inout`
+  (`depth_tests.rs`) invalidates an `inout`
   place while the callee runs, so writing the parameter back fails after return. The caller
   unwinds with the writeback place span as its key, not the call's.
 - [`examples/v0.2/resources.wzi`](../../examples/v0.2/resources.wzi): `combine` opens two

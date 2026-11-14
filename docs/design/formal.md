@@ -19,9 +19,7 @@ names its evidence class in the sentence that claims it. The vocabulary below is
 
 **Historical status, 2026-09-04: the executable-relation gate for that implementation is held.**
 [formal/core.md](../formal/core.md) closes the machine relation, static judgments, total
-surface elaboration, and primitive boundary for the shipped language. Its
-[executable index](../formal/core-index.md) is checked against every rule, lowered AST
-variant, fixture path, and proposition. T1 to T7 are `specified`; none is `argued` or
+surface elaboration, and primitive boundary for the shipped language. T1 to T7 are `specified`; none is `argued` or
 `mechanized`.
 
 The older rule, “each theorem lands before or with the feature it guarantees,” is gone.
@@ -34,9 +32,7 @@ proof track needs.
 declared guest-call depth and resource-limit transitions in Core. The
 [runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its implementation
 evidence and [STATUS.md](../../STATUS.md) states what holds today. The historical relation
-gate and existing arithmetic/inout conformance do not establish those transitions; the
-extension's own fixtures are attached to their rule families in the
-[executable index](../formal/core-index.md). No Foundation milestone or new proof is
+gate and existing arithmetic/inout conformance do not establish those transitions. No Foundation milestone or new proof is
 declared here.
 
 ## Evidence classes

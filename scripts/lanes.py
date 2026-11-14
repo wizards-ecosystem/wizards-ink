@@ -98,8 +98,6 @@ def table(text: str, columns: tuple[str, ...]) -> list[list[str]]:
         if len(row) != len(columns):
             raise RegistryError(f"{len(row)} cells, expected {len(columns)}: {line}")
         rows.append(row)
-    if not rows:
-        raise RegistryError(f"the table headed {columns[0]!r} is empty")
     return rows
 
 

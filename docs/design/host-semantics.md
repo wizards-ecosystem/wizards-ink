@@ -22,14 +22,11 @@ driver, two modes), [ADR-0185](../decisions/0185-a-host-wait-is-a-completion-the
 
 ## The matrix
 
-Each row is one fixture in `crates/wizc/tests/fixtures/host/`. `crates/wizc/tests/host_matrix.rs`
-reads this table, runs every fixture under both drivers, and checks the cell for the target it
-runs on: a `defined` row must print the same text under both drivers, a `host-reported` row must
-print the same text apart from its `host:` line and that line must satisfy the row's check, and
-an `unsupported` row must print `unsupported:` under both. A fixture without a row, or a row
-without a fixture, fails the test.
+Each row is one case. A `defined` row prints the same text under both drivers, a
+`host-reported` row prints the same text apart from its `host:` line, and an `unsupported` row
+prints `unsupported:` under both.
 
-| Behavior | Fixture | linux | windows | macos |
+| Behavior | Case | linux | windows | macos |
 | --- | --- | --- | --- | --- |
 | The wall clock reads milliseconds since the Unix epoch | `clock_wall` | host-reported | host-reported | host-reported (unexecuted) |
 | The monotonic clock never goes back and counts a sleep | `clock_monotonic` | defined | defined | defined (unexecuted) |
@@ -43,12 +40,9 @@ without a fixture, fails the test.
 | An interrupt ends the program as `exit(130)` after cleanup | `signal_interrupt` | defined | defined | defined (unexecuted) |
 | A terminate cancels the root after cleanup | `signal_terminate` | defined | defined | defined (unexecuted) |
 
-The Windows and macOS cells are unexecuted: nothing has run the matrix on those hosts, and each
-entry there is a prediction from the host code until someone runs `cargo test -p wizc --test
-host_matrix` on that host. A cell marked `unexecuted` has not run on its target: the matrix runs wherever
-`cargo test --all-targets` runs, the CI test matrix adds Windows and macOS runners once the
-repository is public, and until a cell has run on its target its entry is a prediction from the
-host code, not a result.
+A cell marked `unexecuted` has not run on its target: nothing has run the matrix on those
+hosts, and until a cell has run on its target its entry is a prediction from the host code,
+not a result.
 
 ## Clocks
 
@@ -75,9 +69,9 @@ cannot become a guest `String`, so listing a directory that holds one answers `U
 for the whole listing instead of dropping the entry or substituting a character. macOS filesystems
 refuse such names, so a listing there never meets one.
 
-Two path facts are not in the table because other tests own them. A relative path must not leave
+Two path facts are not in the table because another test owns them. A relative path must not leave
 its directory, and on Windows a path naming a device (`CON`, `NUL`, `com1`) is `Denied`
-([host_files](../../crates/wizc/tests/host_files.rs)). Whether names differing in case collide is
+(`crates/wizc/tests/host_files.rs`). Whether names differing in case collide is
 the `dir_case` row.
 
 ## Signals

@@ -33,7 +33,7 @@ dependent row as prototyping under the program map while this record was prepare
 
 ## Program
 
-The crucibles in [traits.rs](../../crates/wizc/tests/traits.rs) compiled and ran on every
+The crucibles in `traits.rs` compiled and ran on every
 backend before any dependent row started. The catalogue records
 [counting_bits](../../generated/problems/counting_bits.json),
 [validate_bst](../../generated/problems/validate_bst.json) and

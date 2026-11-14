@@ -51,7 +51,7 @@ proof (what the fixed point compares and what a reader is asked to trust at the 
 [generated/selfhost/](../../generated/selfhost/) is a compiler for a small language written
 in Wizzy: 2,298 lines of source in nine modules, lexer through evaluator, plus a 78-line
 test module, 47 tests, passing on both backends. It is the largest Wizzy program in the
-repository. [crates/wizc/tests/selfhost.rs](../../crates/wizc/tests/selfhost.rs) keeps it
+repository. `crates/wizc/tests/selfhost.rs` keeps it
 checking clean and in canonical form on every run, and runs its own tests on both backends
 in the nightly gate.
 
@@ -164,7 +164,7 @@ subset.
 
 Research gate: the fixed point A builds B builds C (G-113), at milestone M4, retained as
 fixed-point artifacts and reproducibility logs that reproduce from a clean machine. Today's
-rehearsal gate is [crates/wizc/tests/selfhost.rs](../../crates/wizc/tests/selfhost.rs),
+rehearsal gate is `crates/wizc/tests/selfhost.rs`,
 which holds the rehearsal checking clean, canonical, and passing its own 47 tests on both
 backends.
 

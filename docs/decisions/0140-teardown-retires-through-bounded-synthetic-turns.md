@@ -41,7 +41,7 @@ the bound a statement about execution rather than about the runtime.
 >   the same path.
 >
 > Each runs on the VM in the test of the same name in
-> [`crates/wizc/tests/memory.rs`](../../crates/wizc/tests/memory.rs).
+> `crates/wizc/tests/memory.rs`.
 
 ## Decision
 
@@ -120,7 +120,7 @@ counter needs to record an exception.
 >   frame ([ADR-0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md),
 >   note of 2026-09-27), and that state is released when the machine drops:
 >   `tearing_down_a_vm_with_a_resident_task_releases_its_state` in
->   [`memory.rs`](../../crates/wizc/tests/memory.rs) drops a machine from a host panic while a
+>   `memory.rs` drops a machine from a host panic while a
 >   child is resident, with and without direct calls in flight, and finds nothing live or
 >   deferred and the next run unaffected
 >   ([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)). Nothing is deferred in

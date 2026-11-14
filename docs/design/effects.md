@@ -227,7 +227,7 @@ operation stays rejected through two layers of generic storage, an alias, a retu
 closure and a module boundary, and the safe version passes through the same layers
 without spreading unrelated authority into any signature
 ([G-047](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)), as
-`tested` by the paired programs in `crates/wizc/tests/effects.rs`.
+`implemented`.
 
 ## Machine-maintenance hygiene
 

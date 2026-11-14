@@ -293,8 +293,7 @@ memory engine of [memory.md](memory.md) decides copies and reuse in the emitted 
 walker therefore counts a constructor, a closure, a range, an interpolation, a map index, a `for` over a map (a
 tuple per entry), a default argument that builds a value (at each call that omits it), and any builtin that builds a
 value or grows storage, which is every builtin but the exhaustive list of those that read or compute in place
-(`builtin_allocates`, beside the builtin table). `tests/effects.rs` runs one probe of each builtin and form on the
-VM and holds the list and the walker to the machine's allocation counters. `wzi effects` and `wzi doc` show the
+(`builtin_allocates`, beside the builtin table). `wzi effects` and `wzi doc` show the
 clause beside the `uses` clause.
 
 `wzi publish` is built on another branch and will call `versionCheck` on the registry's previous release; until

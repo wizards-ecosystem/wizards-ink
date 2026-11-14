@@ -98,7 +98,7 @@ form needs its one layout stated, or the freeze covers a form with no canonical 
 
 Each catalogue record above carries an executable claim check under
 [ADR-0098](0098-catalogue-findings-carry-executable-claim-checks.md), enforced by
-[problems.rs](../../crates/wizc/tests/problems.rs). Those checks fail when the named
+`problems.rs`. Those checks fail when the named
 feature lands, by design: the failing gate is the review prompt for the record.
 
 ```wzi no-parse
@@ -245,7 +245,7 @@ type, exhaustiveness, shorthand, docs, and rename cases for labeled payloads; ge
 resource, opaque, nested, and copy-on-write cases for copy-with; side-effecting middle
 operands, integer and float domains, `Ord` generics, and direction diagnostics for chains;
 and one formatter fixture per form. The catalogue gate
-[problems.rs](../../crates/wizc/tests/problems.rs) exists today and turns red at landing.
+`problems.rs` exists today and turns red at landing.
 
 ## Rationale
 

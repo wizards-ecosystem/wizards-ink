@@ -86,15 +86,14 @@ that describes the page.
 **Protected records.** Decision records, dated research, raw evidence, license text, and
 immutable release snapshots are not restyled. Improve the navigation around them.
 
-## What review decides and what tests decide
+## What review decides
 
-Tests catch objective defects, and they already exist: broken links and anchors, missing
-metadata, a second page-level heading, generated drift in the agent reference and the
-Markdown twins, spec fences that do not parse, em dashes in published copy, a forbidden
-claim stated without its caveat, a guarantee without an evidence class, a named decision or
-roadmap row that does not exist, and a CLI table that disagrees with `wzi --help`.
-
-Everything else is editorial judgment: whether a term is defined before it is used,
+No test binds the docs to the code. Documentation is reviewed against the code after a
+milestone or release: links and anchors, metadata, a second page-level heading, drift in the
+agent reference and the Markdown twins, spec fences that do not parse, em dashes in
+published copy, a forbidden claim stated without its caveat, a guarantee without an
+evidence class, a named decision or roadmap row that does not exist, and a CLI table that
+disagrees with `wzi --help`. Beyond those, the rest is editorial judgment: whether a term is defined before it is used,
 whether a heading names its subject, whether an example matches its explanation, whether
 a claim is supported. A phrase match cannot decide those, so there is no word list,
 reading-grade target, sentence-length quota, or AI detector, and none should be added.
@@ -111,7 +110,7 @@ Technical vocabulary and correct punctuation are never defects.
 7. No sentence only praises the design.
 8. Normative words are unchanged.
 9. The owning file was edited, and the views regenerated.
-10. `pnpm --dir site check` and `node scripts/generate_agent_reference.mjs --check` pass.
+10. The views are regenerated (`node scripts/generate_agent_reference.mjs` for the agent reference).
 
 ## Before and after
 

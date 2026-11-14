@@ -109,8 +109,7 @@ fn dashboard(id: Int) -> Page uses fs.read {
   scope, normally or by early return or an abnormal signal, first guarantees every child
   task has completed, failed, or been cancelled; a child that still cannot run when its
   owner has finished unwinding under deadlock passes to the scope above
-  ([spec 11](../spec/11-concurrency.md)). This is `specified` as T7 and `tested` on the VM
-  in `crates/wizc/tests/concurrency.rs`.
+  ([spec 11](../spec/11-concurrency.md)). This is `specified` as T7 and `implemented` on the VM.
 - A task's result belongs to its scope, so no handle outlives it either: the scope closes
   every result no join took as it leaves, and a handle the checker sees leave the scope
   is `task-escapes-scope`.
@@ -169,8 +168,7 @@ host-result mapping, and unwind machine.
   A spawn whose child root is refused admission frees the task slot before anything is
   published, and the spawning frame closes the captures it would have moved. That refusal
   needs a declared call-depth limit of 0, under which `main` itself is refused, so only a
-  host entry with guest resource arguments reaches it: `a_refused_spawn_closes_what_it_would_have_moved`
-  in `crates/wizc/src/vm/exec/depth_tests.rs` tests it on the VM and the native tier.
+  host entry with guest resource arguments reaches it on the VM and the native tier.
 - A task's result belongs to the scope that started it. The scope keeps every child's
   result in spawn order, dropping from that record only what no handle can reach and
   nothing needs to close. A linear task result moves out to its one joiner. When the

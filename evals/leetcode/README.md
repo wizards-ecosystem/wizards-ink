@@ -18,7 +18,7 @@ an audit program that disagrees with them is evidence, not a proposal.
 | --- | --- |
 | `README.md` | This file: purpose, layout, rubric, how to run |
 | `AUTHORING.md` | How a problem file is written, verified idioms, verified gotchas |
-| `qualification.json` | The qualified comparison solutions with their sizes, readability, allocations, diagnostics, pinned examples and run bindings, plus all 150 dispositions; `crates/wizc/tests/leetcode.rs` pins it to the files |
+| `qualification.json` | The qualified comparison solutions with their sizes, readability, allocations, diagnostics, pinned examples and run bindings, plus all 150 dispositions |
 | `problems/lcNNNN_slug.wzi` | One LeetCode problem per file with inline `test` blocks |
 | `problems/manifest.json` | All 150 catalog entries, actual files, recovered reviews, and separate current verification |
 | `problems/catalog.json` | All 150 selected task identities and original scope predictions, including unattempted entries |
@@ -131,4 +131,4 @@ python scripts/restore_evidence.py
 
 The restored paths are ignored, so the tree stays clean. CI and the merge tier run it before the
 harness tests and fail if the tag cannot be fetched. Without the data on a developer's machine, the
-tests that read it skip and name this command, and `crates/wizc/tests/leetcode.rs` passes.
+tests that read it skip and name this command.

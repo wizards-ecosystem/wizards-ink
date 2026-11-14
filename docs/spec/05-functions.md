@@ -356,10 +356,8 @@ reach back into the frame that started it.
 
 That reducer pattern, where handlers take and return values and the
 runtime owns the state, is Wizzy's standard architecture for long-lived state. The compiler
-reuses storage it finds unique in place instead of copying it. That is `tested` in
-`crates/wizc/tests/in_place.rs`: 50,000 pushes through a local, a field or an `inout` call each
-finish inside a time budget on both backends, and a value the program still shares is copied.
-No test compares this pattern's speed with mutation.
+reuses storage it finds unique in place instead of copying it. That is `implemented`: a value the
+program still shares is copied. Nothing compares this pattern's speed with mutation.
 
 ### Function types and effects
 

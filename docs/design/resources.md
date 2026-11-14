@@ -70,8 +70,8 @@ error[use-after-move]: this linear value was already moved
    = help: a linear value is not copyable: use it before the move, or have the callee give it back
 ```
 
-Guarantees, `specified` in [spec/12](../spec/12-resources.md) and `tested` in
-`crates/wizc/tests/resources.rs` across the supported runtime paths. A `close` that creates a
+Guarantees, `specified` in [spec/12](../spec/12-resources.md) and `implemented` across the supported
+runtime paths. A `close` that creates a
 resource in its own cleanup is outside them: it grows memory until the host aborts the
 process ([STATUS.md](../../STATUS.md#known-defects-and-limitations)).
 

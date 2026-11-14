@@ -171,7 +171,7 @@ then the class stays `specified`, and no public wording moves ahead of it.
 - **Tooling.** The reserved-word diagnostics for `actor` and `shared` in
   [parser.rs](../../crates/wizc/src/syntax/parser.rs) name this record and the milestone
   it delivers at, pinned by
-  [overloads.rs](../../crates/wizc/tests/overloads.rs); simulation and replay cover
+  `overloads.rs`; simulation and replay cover
   multicore schedules through the one runtime driver
   ([ADR-0083](0083-one-runtime-driver.md)), so a multicore trace replays on one thread.
 - **Native and component boundaries.** A native call runs dirty and is not a

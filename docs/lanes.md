@@ -58,8 +58,8 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| capability-runtime | crates/wizc/tests/capabilities.rs crates/wizc/tests/authority.rs crates/wizc/tests/capability_threats.rs | G-070, G-071, G-134 | none | G-070, G-071 and G-134 are held |
-| packages | crates/wzi/src/scaffold.rs crates/wzi/src/scaffold/ | G-073, G-074, G-075, G-076 | none | G-073 to G-076 are held |
+| capability-runtime | crates/wizc/tests/capability_threats.rs | G-070, G-071, G-134 | none | G-070, G-071 and G-134 are held |
+| packages | crates/wzi/src/scaffold.rs | G-073, G-074, G-075, G-076 | none | G-073 to G-076 are held |
 | foreign | crates/wizc/src/native/ | G-077, G-078, G-079, G-081, G-082, G-083, G-098 | none | Those seven rows are held |
 | supervision | evals/backend-artifact-store/ | G-090 | none | G-090 is held |
 
@@ -87,7 +87,6 @@ released loan is deleted, because a loan nobody holds changes no grant.
 
 | Surface | Path | Why shared | Held by | For |
 | --- | --- | --- | --- | --- |
-| manifest-tests | crates/wizc/tests/authority.rs | G-053 qualifies controlled manifest facts while capability-model owns the authority-model tests | free | - |
 
 ### Requesting and releasing one
 

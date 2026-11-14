@@ -35,7 +35,7 @@ scope spawns a task whose result holds a file handle, once joined and once not, 
 the same output on the VM and under eight simulation seeds. The ownership fixtures
 `an_unjoined_task_result_closes_when_its_scope_exits` and
 `a_failing_scope_closes_its_unjoined_results_in_its_own_task` in
-[concurrency.rs](../../crates/wizc/tests/concurrency.rs) print the close at scope exit on
+`concurrency.rs` print the close at scope exit on
 the VM and the native tier.
 
 ## Decision
@@ -95,7 +95,7 @@ The fixtures named under Program, the escape refusals
 `a_task_handle_cannot_outlive_its_scope-01` to `-06`, the backstop fixture
 `a_join_after_its_scope_exits_fails-01`, the four-state ownership model with `Owner::Scope`
 and `Event::ScopeExit`, and the Core rules `[S-SCOPE]`, `[S-CLEANUP-PLAN]`, `[R-JOIN]` and
-`[R-SCOPE]` with their fixtures in [core-index.md](../formal/core-index.md).
+`[R-SCOPE]` with their fixtures in `core-index.md`.
 
 ## Rationale
 

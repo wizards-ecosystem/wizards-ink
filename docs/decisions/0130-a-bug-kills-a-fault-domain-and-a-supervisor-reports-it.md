@@ -55,9 +55,9 @@ Wizzy and the outcome is the one the readiness record calls a liability.
 this record builds on and does not change: `dashboard` leaves its scope "normally, by
 `return`, or by a panic" only after every task it started has finished, and a failing
 child is re-raised from the `scope` expression, which
-[crates/wizc/tests/concurrency.rs](../../crates/wizc/tests/concurrency.rs)
+`crates/wizc/tests/concurrency.rs`
 (`a_failing_child_cancels_its_siblings_and_re_raises`) and
-[crates/wizc/tests/resources.rs](../../crates/wizc/tests/resources.rs)
+`crates/wizc/tests/resources.rs`
 (`panic_cleanup_keeps_the_primary_and_suppresses_close_failures`) pin.
 
 The shape this record reserves, sketched and not built:

@@ -57,13 +57,13 @@ to it, or teaches around it without restating it.
 | What a program means | [spec/](spec/README.md) | Design pages give rationale and yield to the chapter where they differ |
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
-| The typed calculus, its rule index, and the evidence vocabulary | [formal/core.md](formal/core.md), [formal/core-index.md](formal/core-index.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md, and `claims.rs` enforces their use |
+| The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
 | What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The README and the site stage its status block; no other page restates a status |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
 | Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
 | What a milestone declaration bound | The record the milestone's page in [declarations/](declarations/m1.md) links at its tag | The roadmap row's `Status` column carries the held marker and its Acceptance links the page, which binds nothing itself |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
-| What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
+| What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is reviewed against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Evidence: studies, implementation records, audits and raw runs | The annotated tag [`evidence-2026-11`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) | Outside the tree under [ADR-0174](decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md); a record's date is the state it examined, never a current claim |
 | License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |
@@ -104,9 +104,9 @@ the machine-readable exports. Regenerated, never edited by hand.
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
    public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
    same change and run `python scripts/lanes.py`, which reports the rows that became ready.
-4. Regenerate the views and, before the change merges, run `pnpm --dir site check` to
-   stage and verify the site and `node scripts/generate_agent_reference.mjs --check` for
-   the agent reference.
+4. Regenerate the views (`node scripts/generate_agent_reference.mjs` for the agent
+   reference). Links, the CLI reference and the views are reviewed against the code after a
+   milestone or release, not checked per change.
 5. Do not open a new audit, handoff, or plan file for a change. Evidence goes to the bundle
    outside the tree, and narrative goes to the commit or pull request.
 

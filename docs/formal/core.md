@@ -13,17 +13,14 @@ chapters remain normative for syntax and primitive data operations. The generate
 behavior table used here.
 
 **Evidence status.** The relation and propositions T1-T7 are `specified`: every domain,
-judgment, transition, and elaboration they quantify over is defined below and indexed by
-[core-index.md](core-index.md). No proposition is `argued` or `mechanized`; this document
+judgment, transition, and elaboration they quantify over is defined below. No proposition is `argued` or `mechanized`; this document
 states propositions and does not claim proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
 accepted, specified, and implemented: the
 [runtime record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-runtime-2026-09-05.md) is its implementation
-evidence, [STATUS.md](../../STATUS.md) states what holds today, and the
-[index](core-index.md) attaches the extension's own fixtures to the rule families they
-exercise. Existing pre-extension fixtures do not establish these transitions.
+evidence, and [STATUS.md](../../STATUS.md) states what holds today.
 
 The relation covers the shipped compiler:
 modules, nominal data, generics and derived traits, fixed-width integers and raw floats,
@@ -1391,10 +1388,7 @@ artifact in this repository.
   or process result is produced only after every structural child and cleanup plan it
   owns has retired.
 
-The [rule index](core-index.md) ties each proposition and each shipped surface form to
-checker/backend fixtures, including the independent reference model that exercises the
-G-027 budget transitions. Tests are conformance evidence, not proofs of these
-propositions.
+Tests are conformance evidence, not proofs of these propositions.
 
 ---
 
@@ -1407,4 +1401,4 @@ propositions.
   authority result in this Core is presented as flow evidence.
 - `Shared`, actors, components, refinements, tagged strings, and user trait
   implementations are not shipped and have no placeholder rule.
-  Their ADR must extend this grammar and index before implementation can claim the gate.
+  Their ADR must extend this grammar and its rules before implementation can claim the gate.

@@ -2,9 +2,9 @@
 
 This directory holds the generated evidence of
 [ADR-0041](../docs/decisions/0041-evidence-source.md). Agents write Wizzy programs
-against the specification and the compiler; the harness
-([crates/wizc/tests/generated.rs](../crates/wizc/tests/generated.rs)) runs everything they
-write through `check`, `fmt`, `run` and `test` on both backends and sorts what fails.
+against the specification and the compiler; the corpus runner
+([crates/wizc/tests/corpus.rs](../crates/wizc/tests/corpus.rs)) runs the checked-in
+`problems/` programs on the VM and natively and compares each with its recorded output.
 
 Generated programs test whether a new user can express a complete task using the spec
 and compiler feedback. They complement the designer-written acceptance corpus and supply
@@ -116,12 +116,8 @@ continuation and intent-specific loops (ADRs 0091, 0093, 0096 and 0117). These f
 the historical rationale in those later decisions; they create no current waiting period,
 fixed guest-depth limit or bootstrap declaration.
 
-The current source is [`selfhost/`](selfhost/), and
-[`crates/wizc/tests/selfhost.rs`](../crates/wizc/tests/selfhost.rs) owns its checks.
-Ordinary tests check that the source is clean and canonical, and run the folding
-transformation's tests on both backends.
-Running all of the rehearsal's own tests on both backends is an explicitly ignored nightly
-check; a passing ordinary test run does not establish that full rehearsal result.
+The current source is [`selfhost/`](selfhost/). No test runs it, so a passing test run does
+not establish a rehearsal result.
 
 ## The graded problem catalogue
 
@@ -129,5 +125,4 @@ check; a passing ordinary test run does not establish that full rehearsal result
 [ADR-0068](../docs/decisions/0068-leetcode-evidence.md). Its standard algorithm solutions
 span every required category, record reference and achieved complexity separately, and
 compare the resulting Wizzy with Python and Rust. Unlike the disposable generated
-population, every catalogue record and solution is a build input: the gate discovers them,
-checks category and metadata completeness, and runs their test blocks on both backends.
+population, every solution is a build input: the corpus runner discovers and runs each one.

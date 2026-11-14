@@ -200,9 +200,8 @@ refusals. The stack floor and the window count are representation guards, never 
 declared limit
 ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
 continuation controls, independent transition reference and portable countdown retain
-separate evidence scopes in the runtime record; the direct path's controls are `tested` in
-`crates/wizc/tests/native_direct_calls.rs`
-([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)).
+separate evidence scopes in the runtime record; the direct path's controls are
+`implemented` ([native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md)).
 Larger host stacks or silently routing every call through VM do not implement this contract.
 
 Backend specifics decided by the research pass ([research/runtime.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime.md)):
@@ -227,7 +226,7 @@ library functions are Wizzy source in the prelude, so nothing calls back from Ru
 guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and
 none exists. Scheduler slots are **recycled**: a `Task<T>` handle owns the answer, so a
 retiring task's slot goes back on a free list, and slot storage follows peak live tasks
-rather than total spawns, `tested` in `crates/wizc/src/vm/exec/tests/tasks.rs`. Channels are reference-counted like any other value.
+rather than total spawns. Channels are reference-counted like any other value.
 
 **Cranelift's division of labor.** It contributes register allocation and local
 optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
@@ -299,8 +298,7 @@ that the compiler owns
   ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)).
 - Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer recipe).
   For a request that completes, it yields a full tree with error nodes and does not panic:
-  `tested` on the named inputs of `crates/wizc/tests/resilience.rs` and fuzzed nightly by
-  `fuzz/fuzz_targets/parser.rs`, neither of which is a proof. An operation over budget,
+  fuzzed nightly by `fuzz/fuzz_targets/parser.rs`, which is not a proof. An operation over budget,
   cancelled or unable to allocate publishes no tree ([pass contracts](#pass-contracts)).
 - Query order: those cells run lex, parse, lower, analyze, check, and
   `Session::query_counts` counts each. Inside a check, a definition's body result depends
@@ -560,10 +558,8 @@ of the frontier integration record measures the two separately.
 Editors and other tools work with incomplete programs. Following Hazel's marked-calculus
 principle, **the checker produces a typed result for every parseable program**: an error
 node gets an error type that unifies with everything, so a mistake does not repeat through
-what uses it. That is `tested` for two shapes: a binding with an invalid annotation draws no
-`cannot-infer` (`an_invalid_annotation_settles_its_binding` in `crates/wizc/tests/check.rs`),
-and whatever a hole leaves unknown reports only the hole (`a_hole_never_cascades` in
-`crates/wizc/tests/holes.rs`). `???` is a
+what uses it. That is `implemented` for two shapes: a binding with an invalid annotation draws no
+`cannot-infer`, and whatever a hole leaves unknown reports only the hole. `???` is a
 first-class **typed hole**. This is `examples/site/diagnostics/typed_hole.wzi`:
 
 ```wzi
@@ -608,8 +604,7 @@ a fit**, however well it types, so the ranking separates code that would compile
 that would compile at this position. A function that still has a hole is exempt from clause
 checking in both directions, because a clause describes a body and this body is not written
 yet. *Executing* a hole panics with the type that belonged there ("reached a hole: `???`
-here has to be Int"), identically on both backends, `tested` in
-`crates/wizc/tests/holes.rs`; Hazel-style evaluation *around* holes is a research option for
+here has to be Int"), identically on both backends; Hazel-style evaluation *around* holes is a research option for
 later.
 
 ## Pass contracts

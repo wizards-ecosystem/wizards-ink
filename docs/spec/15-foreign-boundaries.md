@@ -13,8 +13,7 @@ the component declaration, and
 Core: `[S-BINDING]`, `[S-COMPONENT]`, `[G-EVIDENCE]` and `[R-DIRTY]` in
 [the Core rules](../formal/core.md).
 
-**Status.** The declarations parse, format and validate (`implemented`, `tested` by
-`crates/wizc/tests/foreign_spine.rs`), and the dirty entry, the evidence set and the
+**Status.** The declarations parse, format and validate (`implemented`), and the dirty entry, the evidence set and the
 `component-trap` failure cause exist. A `component` declaration produces its wrappers and
 runs on the bytecode VM (`implemented`, `tested` by `crates/wizc/tests/component.rs`). A `binding`
 declaration produces its wrappers and calls the library through the closed shape table on the

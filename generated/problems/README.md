@@ -7,15 +7,12 @@ solution, the data-structure machinery it needs, and a reading comparison with P
 Rust. A record may cover two categories only when it explains why the problem genuinely
 exercises both.
 
-The integration gate in
-[`crates/wizc/tests/problems.rs`](../../crates/wizc/tests/problems.rs) discovers records
-rather than enumerating filenames. It rejects missing metadata, unknown or uncovered
-categories, orphan solutions, regression below the established 36-record evidence floor,
-false `meets` grades, and unrecorded reading or bound misses.
-Schema-2 findings also carry executable premises: an `absent` compiler-inventory entry or a
+The corpus runner in
+[`crates/wizc/tests/corpus.rs`](../../crates/wizc/tests/corpus.rs) runs each solution
+here on the VM and natively and compares it with its recorded output.
+Schema-2 findings also carry premises: an `absent` compiler-inventory entry or a
 complete source probe with the exact errors it must still produce. A language change that
-closes a finding therefore fails this gate until the record is reviewed. The gate also
-checks canonical formatting and runs every test block on both backends. Complexity grades
+closes a finding means the record needs review. Complexity grades
 remain structural reviews of the recorded algorithms; executing examples cannot by itself
 prove an asymptotic bound. A structural review expands every whole-value operation
 (`concat`, `chars`, `slice`, `join`, sorting, hashing, and equality) at the point where it

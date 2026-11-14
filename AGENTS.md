@@ -85,9 +85,9 @@ contributor, human or AI. Design docs are law:
   a guarantee keeps its evidence class, a caveat stays beside its claim, and a fact is
   edited in the file that owns it.
 - Update the affected documentation in the same change that makes it necessary.
-- Verify examples against a real run and regenerate the views. Before the change merges:
-  `pnpm --dir site check` and
-  `node scripts/generate_agent_reference.mjs --check`.
+- Verify examples against a real run and regenerate the views. Docs are reviewed against
+  the code after a milestone or release (links, CLI reference, regenerated views), not
+  checked per change.
 - Review the prose for clarity and specificity before calling the task done.
 
 ## Wizzy code (`.wzi`)

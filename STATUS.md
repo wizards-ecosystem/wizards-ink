@@ -132,7 +132,7 @@ predictability result is claimed until it holds.
   `compiler-allocation-failed`. `check`, `fmt`, `fix`, `serve`,
   `lsp` and `mcp` accept a validated `--compiler-limits` object, other commands use `V1`,
   and the migrated convenience surface uses an internal unbounded profile while still
-  returning typed allocation failures ([frontend tests](crates/wzi/tests/compiler_limits.rs)).
+  returning typed allocation failures.
   [ADR-0177](docs/decisions/0177-three-kinds-of-compiler-limit.md) sorts the limits into program, answer and request limits; an
   editor and a cold check can differ only in whether a request stops near a request limit.
   The two superlinear paths the accounting exposed are repaired, the language server

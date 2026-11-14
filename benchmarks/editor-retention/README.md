@@ -11,7 +11,8 @@ and the arenas' logical capacity stop growing.
 
 ## What runs
 
-`crates/wizc/tests/retention.rs` is both the gate and the soak. It generates synthetic
+Nothing in the tree runs this measurement now; [RESULTS.md](RESULTS.md) records its last
+run. The soak generated synthetic
 projects in a scratch directory and drives them through the public `Session` API, the
 same path `wzi`, the language server and the MCP service use. It installs a counting
 global allocator, because live allocated bytes is the quantity the plateau is about;

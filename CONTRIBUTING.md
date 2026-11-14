@@ -38,8 +38,9 @@ cargo test --locked
 ```
 
 [AGENTS.md](AGENTS.md) contains the working standards for every contributor.
-For documentation, read [docs/writing.md](docs/writing.md) and run the
-[documentation checks](docs/README.md#changing-a-fact) before the change merges.
+For documentation, read [docs/writing.md](docs/writing.md) and follow
+[how to change a fact](docs/README.md#changing-a-fact); docs are reviewed against the code
+after a milestone or release, not checked per change.
 
 ## Checks run in tiers
 
@@ -300,8 +301,8 @@ The repository owns facts; the site presents them. [docs/README.md](docs/README.
 each kind of fact to its canonical file and explains
 [how to change it](docs/README.md#changing-a-fact).
 
-A fact with a canonical source is never restated in an authored page. It is staged,
-generated, or bound by a drift test. `site/scripts/stage-docs.mjs` stages repository
+A fact with a canonical source is never restated in an authored page. It is staged or
+generated. `site/scripts/stage-docs.mjs` stages repository
 Markdown one way and requires every Markdown file to be routed or explicitly excluded.
 Authored site pages teach and navigate; generated pages are never edited by hand.
 
@@ -315,8 +316,7 @@ Read [docs/writing.md](docs/writing.md) before changing a reader-facing page. Pr
 normative words and evidence limits. Every sample must follow the accepted ADRs; every
 `wzi` fence in the spec is syntax-checked. Use relative Markdown links.
 
-After editing the owner, regenerating views, and running the
-[documentation checks](docs/README.md#changing-a-fact), review twice:
+After editing the owner and regenerating views, review twice:
 
 1. **Technical:** changed meaning, dropped conditions, unsupported claims, and examples
    that disagree with their explanation.
