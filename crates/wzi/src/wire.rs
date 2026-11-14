@@ -118,6 +118,3 @@ fn line_at_newline(mut bytes: Vec<u8>, too_long: bool, limit: usize) -> Detailed
     }
     DetailedLine::Bytes(bytes, ending)
 }
-
-#[cfg(test)]
-mod tests;

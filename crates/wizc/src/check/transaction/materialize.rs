@@ -17,13 +17,6 @@ pub(super) trait Reservation<T> {
     fn write(self, value: T) -> Box<T>;
 }
 
-#[cfg(test)]
-impl<T> Reservation<T> for Box<std::mem::MaybeUninit<T>> {
-    fn write(self, value: T) -> Box<T> {
-        Self::write(self, value)
-    }
-}
-
 impl<T> Reservation<T> for BoxReservation<T> {
     fn write(self, value: T) -> Box<T> {
         self.write(value)
@@ -160,82 +153,5 @@ impl JournalPolicy for Metered<'_> {
     ) -> Result<(), Self::Error> {
         let required = self.required(values.len(), count)?;
         materialize::reserve_set(self.0, values, capacity, required)
-    }
-}
-
-#[cfg(test)]
-pub(super) struct Unmetered;
-
-#[cfg(test)]
-impl<T> Measure<T> for Unmetered {
-    fn retirement(&self, _: &T) -> Result<u64, std::convert::Infallible> {
-        Ok(0)
-    }
-}
-
-#[cfg(test)]
-impl JournalPolicy for Unmetered {
-    type Error = std::convert::Infallible;
-    type Box<T> = Box<std::mem::MaybeUninit<T>>;
-
-    fn work(&self, _: usize) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn charge_node(&self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn add(&self, _: u64, _: u64) -> Result<u64, Self::Error> {
-        Ok(0)
-    }
-    fn dispose(&self, _: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn debt(&self, _: u64) -> Option<u64> {
-        None
-    }
-
-    fn lookup(&self, _: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn prepare_box<T>(&self) -> Result<Self::Box<T>, Self::Error> {
-        Ok(Box::new_uninit())
-    }
-    fn grow<T>(&self, values: &mut Vec<T>, _: &mut u64, count: usize) -> Result<(), Self::Error> {
-        values.reserve(count);
-        Ok(())
-    }
-    fn map_insert<K: Eq + Hash, V>(
-        &self,
-        values: &mut HashMap<K, V>,
-        _: &MapStorage,
-        new_entry: bool,
-    ) -> Result<(), Self::Error> {
-        values.reserve(usize::from(new_entry));
-        Ok(())
-    }
-    fn map_remove<K: Eq + Hash, V>(
-        &self,
-        _: &mut HashMap<K, V>,
-        _: &MapStorage,
-        _: bool,
-    ) -> Result<Option<RestoreCredit>, Self::Error> {
-        Ok(None)
-    }
-    fn set<K: Eq + Hash>(
-        &self,
-        values: &mut HashSet<K>,
-        _: &mut u64,
-        count: usize,
-    ) -> Result<(), Self::Error> {
-        values.reserve(count);
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-pub(super) fn unmetered<T>(result: Result<T, std::convert::Infallible>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => match error {},
     }
 }

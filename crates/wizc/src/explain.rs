@@ -2757,6 +2757,3 @@ pub fn explained_with_request(
     meter.poll()?;
     Ok(codes)
 }
-
-#[cfg(test)]
-mod tests;

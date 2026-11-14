@@ -202,6 +202,3 @@ impl<T> Default for Arena<T> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

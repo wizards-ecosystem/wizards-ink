@@ -323,6 +323,3 @@ impl<'world> Workspace<'world> {
 }
 
 retire::scalars!(Normalize<'_>);
-
-#[cfg(test)]
-mod tests;

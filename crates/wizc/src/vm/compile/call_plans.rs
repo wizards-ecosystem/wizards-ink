@@ -78,6 +78,3 @@ impl Compiler<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

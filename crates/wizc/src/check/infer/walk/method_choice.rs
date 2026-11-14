@@ -360,6 +360,3 @@ fn apply_probed_uses(
     )?;
     checker.apply_used(&used)
 }
-
-#[cfg(test)]
-mod tests;

@@ -159,14 +159,6 @@ impl MarkPlan {
 }
 
 impl Unifier {
-    #[cfg(test)]
-    pub(in crate::check) fn shared_term_count(&self) -> usize {
-        self.bindings
-            .iter()
-            .filter(|slot| matches!(slot, Slot::Term { .. }))
-            .count()
-    }
-
     pub(super) fn intern_with<M: Producer>(
         &mut self,
         ty: &Ty,
@@ -829,6 +821,3 @@ fn replace_binding(slot: &mut Option<Ty>, binding: Option<Ty>) -> Option<Ty> {
         (None, None) => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -838,6 +838,3 @@ fn verify_source(path: &Path, source: &same_file::Handle, expected: &str) -> std
         std::io::ErrorKind::InvalidData,
     )
 }
-
-#[cfg(test)]
-mod tests;

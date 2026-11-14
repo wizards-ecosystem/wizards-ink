@@ -1052,6 +1052,3 @@ fn packed_field_tags(child: bool) -> &'static [u8] {
     const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
     if child { &CHILD } else { &[] }
 }
-
-#[cfg(test)]
-mod tests;

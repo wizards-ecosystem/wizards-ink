@@ -61,18 +61,6 @@ pub(super) struct Transaction<'input> {
 }
 
 impl<'input> Transaction<'input> {
-    #[cfg(test)]
-    pub(super) fn new(checker: &mut Checker<'input>, enabled: bool) -> CheckResult<Self> {
-        let prepared = PreparedTransaction::prepare_in(checker.budget, checker, enabled)?;
-        Ok(prepared.open(checker))
-    }
-
-    #[cfg(test)]
-    pub(super) fn candidate(checker: &mut Checker<'input>) -> CheckResult<Self> {
-        let prepared = PreparedTransaction::candidate_in(checker.budget, checker)?;
-        Ok(prepared.open(checker))
-    }
-
     pub(super) fn is_open(&self) -> bool {
         self.checkpoint.is_some()
     }
@@ -123,58 +111,3 @@ impl<'input> Transaction<'input> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-pub(super) struct InferenceTransaction<'checker, 'input> {
-    checker: &'checker mut Checker<'input>,
-    transaction: Transaction<'input>,
-}
-
-#[cfg(test)]
-impl<'checker, 'input> InferenceTransaction<'checker, 'input> {
-    pub(super) fn new(checker: &'checker mut Checker<'input>, enabled: bool) -> CheckResult<Self> {
-        let transaction = Transaction::new(checker, enabled)?;
-        Ok(Self {
-            checker,
-            transaction,
-        })
-    }
-    pub(super) fn candidate(checker: &'checker mut Checker<'input>) -> CheckResult<Self> {
-        let transaction = Transaction::candidate(checker)?;
-        Ok(Self {
-            checker,
-            transaction,
-        })
-    }
-    pub(super) fn rollback(&mut self) -> CheckResult<()> {
-        self.transaction.rollback(self.checker)
-    }
-    pub(super) fn commit(&mut self) -> CheckResult<()> {
-        self.transaction.commit(self.checker)
-    }
-}
-
-#[cfg(test)]
-impl<'input> std::ops::Deref for InferenceTransaction<'_, 'input> {
-    type Target = Checker<'input>;
-    fn deref(&self) -> &Self::Target {
-        self.checker
-    }
-}
-
-#[cfg(test)]
-impl std::ops::DerefMut for InferenceTransaction<'_, '_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.checker
-    }
-}
-
-#[cfg(test)]
-impl Drop for InferenceTransaction<'_, '_> {
-    fn drop(&mut self) {
-        self.transaction.restore(self.checker);
-    }
-}
-
-#[cfg(test)]
-mod tests;

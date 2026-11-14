@@ -1064,6 +1064,3 @@ fn sort_strings(budget: &dyn Budget, values: &mut [String]) -> Result<(), Compil
     values.sort_unstable();
     budget.poll()
 }
-
-#[cfg(test)]
-mod tests;

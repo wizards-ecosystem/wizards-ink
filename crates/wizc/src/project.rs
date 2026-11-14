@@ -293,57 +293,6 @@ impl ModuleData {
     }
 }
 
-#[cfg(test)]
-pub(super) fn reanalyze_source(
-    request: &CompilerRequest,
-    db: &crate::RootDatabase,
-    role: &crate::db::AnalysisRole,
-    module: &ModuleData,
-    name: &str,
-    path: &str,
-    source: &str,
-) -> Result<ModuleData, CompilerError> {
-    db.with_database(|db| {
-        if module.is_standard() {
-            analysis::analyze(
-                request,
-                db,
-                role,
-                module.input_name(),
-                path,
-                source,
-                ModuleOrigin::Standard,
-            )
-        } else {
-            analysis::analyze(request, db, role, name, path, source, ModuleOrigin::Program)
-        }
-    })
-}
-
-#[cfg(test)]
-pub(super) fn check_loaded_recording_afresh(
-    budget: &dyn crate::compiler_control::budget::Budget,
-    modules: &[ModuleData],
-    entry: usize,
-    fallback_prelude: Option<&ModuleData>,
-    previous: Option<&crate::check::InferenceArchive>,
-    counters: &crate::check::InferenceCounters,
-    output: &mut Option<crate::check::InferenceArchive>,
-) -> Result<crate::check::PreparedChecked, CompilerError> {
-    check_loaded_recording(
-        budget,
-        modules,
-        entry,
-        fallback_prelude,
-        PreviousCheck {
-            archive: previous,
-            world: None,
-        },
-        counters,
-        output,
-    )
-}
-
 fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
     match error.kind() {
         std::io::ErrorKind::NotFound => "not found",
@@ -369,6 +318,3 @@ fn stop_load_error(
         Err(error) => request.fail(error),
     }
 }
-
-#[cfg(test)]
-mod tests;

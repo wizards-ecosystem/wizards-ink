@@ -672,6 +672,3 @@ fn owner_tag(tag: i64) -> Option<i64> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-mod tests;

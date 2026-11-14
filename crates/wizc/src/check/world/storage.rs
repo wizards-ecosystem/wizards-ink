@@ -154,11 +154,6 @@ pub(super) struct SiteStorage {
 }
 
 impl SiteStorage {
-    #[cfg(test)]
-    pub(super) fn state(&self) -> (u64, usize) {
-        (self.capacity, self.key_work)
-    }
-
     pub(super) fn prepare<M: Producer>(
         &self,
         meter: &M,

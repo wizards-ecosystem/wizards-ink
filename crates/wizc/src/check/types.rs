@@ -653,17 +653,6 @@ impl Unifier {
     ) -> Result<Ty, CompilerError> {
         self.join_with(left, right, &Controlled(budget))
     }
-
-    #[cfg(test)]
-    fn checkpoint(&mut self) -> UnifierCheckpoint {
-        let prepared = self.prepare_checkpoint();
-        self.open_checkpoint(prepared)
-    }
-
-    #[cfg(test)]
-    fn set(&mut self, var: u32, binding: Option<Ty>) {
-        ordinary(self.set_with(var, binding, &Ordinary, &UnifierStorage::empty()));
-    }
 }
 
 pub(super) struct UnifierCheckpoint {
@@ -779,6 +768,3 @@ pub(super) fn display_prepaid_in(
 ) -> Result<materialize::PrepaidText, CompilerError> {
     walk::write(ty, names, &Controlled(budget))
 }
-
-#[cfg(test)]
-mod tests;

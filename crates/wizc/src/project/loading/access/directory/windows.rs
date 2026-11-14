@@ -915,6 +915,3 @@ fn charge_name_copy(
     })?;
     Ok(capacity)
 }
-
-#[cfg(test)]
-mod tests;

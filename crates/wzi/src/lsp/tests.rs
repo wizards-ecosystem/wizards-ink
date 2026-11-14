@@ -1,28 +1,11 @@
-mod documents;
-mod features;
-mod identity;
-mod metering;
-mod protocol;
-mod transport;
-
 use std::io::Cursor;
 
 use serde_json::{Value, json};
-use wizc::compiler_control::{CompilerLimits, CompilerProfile};
 
 use crate::lsp::identity::to_uri;
+use crate::serve::test_support::{PROGRAM, scratch};
 
 const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
-
-fn request_profile(work: u64, storage: u64) -> CompilerProfile {
-    CompilerLimits {
-        work,
-        storage,
-        ..CompilerLimits::V1
-    }
-    .validate()
-    .unwrap()
-}
 
 fn talk(messages: &[Value]) -> Vec<Value> {
     talk_raw(&frame(messages)).0
@@ -135,4 +118,149 @@ fn reply(out: &[Value], id: i64) -> Value {
         .find(|message| message["id"] == json!(id))
         .unwrap_or_else(|| panic!("a reply to {id}"))
         .clone()
+}
+
+#[test]
+fn hover_completion_and_definition_answer() {
+    let path = scratch("lsp_queries.wzi", PROGRAM);
+    let document = json!({ "uri": to_uri(&path) });
+    let replies = talk(&script(&[
+        &opened(&path, PROGRAM),
+        &[
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+                "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "textDocument/definition",
+                "params": { "textDocument": document, "position": { "line": 5, "character": 17 } },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 4, "method": "textDocument/completion",
+                "params": { "textDocument": document, "position": { "line": 6, "character": 10 } },
+            }),
+        ],
+        &bye(),
+    ]));
+    let hover = reply(&replies, 2)["result"]["contents"]["value"]
+        .as_str()
+        .expect("hover text")
+        .to_string();
+    assert!(hover.contains("fn double"), "{hover}");
+    assert!(hover.contains("fn(Int) -> Int"), "{hover}");
+    assert_eq!(
+        reply(&replies, 3)["result"]["range"]["start"]["line"],
+        json!(0)
+    );
+    let items = reply(&replies, 4)["result"]["items"]
+        .as_array()
+        .expect("items")
+        .clone();
+    assert!(items.iter().any(|item| item["label"] == json!("total")));
+    assert!(items.iter().any(|item| item["label"] == json!("double")));
+}
+
+#[test]
+fn a_fix_it_reaches_the_editor_as_a_code_action() {
+    let path = scratch("lsp_fix.wzi", BROKEN);
+    let document = json!({ "uri": to_uri(&path) });
+    let replies = talk(&script(&[
+        &opened(&path, BROKEN),
+        &[
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": document,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 0 },
+                    },
+                    "context": { "diagnostics": [] },
+                },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": document,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 0 },
+                    },
+                    "context": { "diagnostics": [], "only": ["refactor"] },
+                },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 4, "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": document,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 0 },
+                    },
+                    "context": { "diagnostics": "not an array" },
+                },
+            }),
+        ],
+        &bye(),
+    ]));
+    let actions = reply(&replies, 2)["result"]
+        .as_array()
+        .expect("actions")
+        .clone();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["kind"], json!("quickfix"));
+    let edits = actions[0]["edit"]["changes"]
+        .as_object()
+        .expect("changes")
+        .values()
+        .next()
+        .expect("edits")
+        .as_array()
+        .expect("a list")
+        .clone();
+    assert_eq!(edits[0]["newText"], json!(" uses io"));
+    assert_eq!(reply(&replies, 3)["result"], json!([]));
+    assert_eq!(reply(&replies, 4)["error"]["code"], -32602);
+}
+
+#[test]
+fn opening_a_document_publishes_its_diagnostics() {
+    let path = scratch("lsp_open.wzi", PROGRAM);
+    let replies = talk(&script(&[&opened(&path, BROKEN), &bye()]));
+    let found = publishes(&replies, "lsp_open.wzi").expect("a publish")["params"]["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .clone();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], json!("missing-effect"));
+    assert_eq!(found[0]["severity"], json!(1));
+}
+
+#[test]
+fn initialize_announces_what_the_server_can_do() {
+    let replies = talk(&script(&[
+        &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+        &bye(),
+    ]));
+    let capabilities = &replies[0]["result"]["capabilities"];
+    assert_eq!(capabilities["hoverProvider"], json!(true));
+    assert_eq!(capabilities["definitionProvider"], json!(true));
+    assert_eq!(capabilities["renameProvider"], json!(true));
+    assert_eq!(capabilities["documentFormattingProvider"], json!(true));
+    assert_eq!(capabilities["codeActionProvider"], json!(false));
+    assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
+
+    let supported = talk(&script(&[
+        &[json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": code_action_initialize_params(),
+        })],
+        &bye(),
+    ]));
+    assert_eq!(
+        supported[0]["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
 }

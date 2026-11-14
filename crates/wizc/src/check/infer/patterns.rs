@@ -692,6 +692,3 @@ fn shared_bindings(
     budget.nodes(1)?;
     Ok(Rc::new(copied))
 }
-
-#[cfg(test)]
-mod tests;

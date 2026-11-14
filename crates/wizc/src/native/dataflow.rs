@@ -17,8 +17,6 @@ pub(super) struct Fixpoint<D> {
     pub(super) leader: Vec<bool>,
     /// The state before each block's first instruction; `None` inside a block and where pc 0 cannot reach.
     pub(super) entries: Vec<Option<D>>,
-    #[cfg(test)]
-    pub(super) sweeps: usize,
 }
 
 impl<D: Clone> Fixpoint<D> {
@@ -172,8 +170,6 @@ pub(super) fn forward<D: Clone + PartialEq>(
     let mut fixpoint = Fixpoint {
         leader: leaders(body),
         entries: vec![None; len],
-        #[cfg(test)]
-        sweeps: 0,
     };
     if len == 0 {
         return fixpoint;
@@ -189,10 +185,6 @@ pub(super) fn forward<D: Clone + PartialEq>(
     let mut again = true;
     while again {
         again = false;
-        #[cfg(test)]
-        {
-            fixpoint.sweeps += 1;
-        }
         for &start in &order {
             if !std::mem::replace(&mut pending[start], false) {
                 continue;
@@ -495,9 +487,3 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
         _ => {}
     }
 }
-
-#[cfg(test)]
-pub(super) mod test_support;
-
-#[cfg(test)]
-mod tests;

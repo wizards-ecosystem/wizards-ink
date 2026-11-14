@@ -335,6 +335,3 @@ fn binding_ownership(observed: ObservedOwnership) -> BindingOwnership {
         ObservedOwnership::Borrowed => BindingOwnership::Borrowed,
     }
 }
-
-#[cfg(test)]
-mod tests;

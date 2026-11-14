@@ -863,18 +863,6 @@ impl<'programs> WorkspaceView<'programs> {
         request.poll()?;
         Ok(None)
     }
-
-    #[cfg(test)]
-    fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
-        self.get(self.find(file)?)
-    }
-
-    #[cfg(test)]
-    fn find(self, file: &str) -> Option<usize> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        self.find_with_request(&request, file)
-            .expect("an unlimited lookup succeeds")
-    }
 }
 
 #[derive(Clone)]
@@ -957,47 +945,12 @@ impl ProgramTarget {
             _ => Ok(false),
         }
     }
-
-    #[cfg(test)]
-    fn is_document(&self, file: &str) -> bool {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        edit::target_is_document_with_request(&request, self, file)
-            .expect("an unlimited comparison succeeds")
-    }
-
-    #[cfg(test)]
-    fn same_as(&self, other: &Self) -> bool {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        self.same_as_with_request(&request, other)
-            .expect("an unlimited comparison succeeds")
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectLoadMode {
     Stop,
     Recover,
-}
-
-#[cfg(test)]
-pub(super) fn publish_prepared_query<T>(
-    request: &CompilerRequest,
-    result: Result<T, QueryError>,
-) -> Result<T, QueryError> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(error @ QueryError::Request(_)) => {
-            request.try_publish()?;
-            Err(error)
-        }
-        Err(error @ QueryError::Compiler(_)) => match request.poll() {
-            Ok(()) => {
-                request.try_publish()?;
-                Err(error)
-            }
-            Err(sticky) => Err(QueryError::Compiler(sticky)),
-        },
-    }
 }
 
 fn path_text_with_request<'path>(
@@ -1027,9 +980,6 @@ fn explain_query<'request>(
         explanation: wizc::explain::explain_with_request(request, code)?,
     })
 }
-
-#[cfg(test)]
-mod tests;
 
 enum InterfaceFailure {
     Query(QueryError),

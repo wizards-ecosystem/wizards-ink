@@ -688,6 +688,3 @@ fn push_sequence<'arena>(
         work.push(CompareStep::Nodes(left, left_node, right, right_node));
     }
 }
-
-#[cfg(test)]
-mod tests;

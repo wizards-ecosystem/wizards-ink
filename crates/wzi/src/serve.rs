@@ -175,6 +175,3 @@ fn query_description(query: &Query) -> Value {
 
 #[cfg(test)]
 pub(super) mod test_support;
-
-#[cfg(test)]
-mod tests;

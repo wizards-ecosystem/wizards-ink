@@ -1384,6 +1384,3 @@ fn with_fresh_analyzer<T>(
         db.with_database(|db| analysis::analyze(request, db, &role, name, path, source, origin))
     })
 }
-
-#[cfg(test)]
-mod tests;

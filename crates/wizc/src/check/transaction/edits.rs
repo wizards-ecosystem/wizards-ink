@@ -218,27 +218,6 @@ where
 }
 
 impl<T: 'static> Journal<T> {
-    #[cfg(test)]
-    pub(super) fn modify<U: Clone + 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut U + 'static,
-        update: impl FnOnce(&mut U),
-    ) {
-        super::materialize::unmetered(self.modify_with(
-            at,
-            |value| {
-                update(value);
-                Ok(())
-            },
-            |value| Ok(value.clone()),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ));
-    }
-
     pub(in crate::check) fn modify_in<U: BeforeImage + Retirement + 'static>(
         &mut self,
         at: impl Fn(&mut T) -> &mut U + 'static,
@@ -256,25 +235,6 @@ impl<T: 'static> Journal<T> {
                 target_capacity: &mut 0,
             },
         )
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn push<U: 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
-        value: U,
-    ) {
-        super::materialize::unmetered(self.append_with(
-            at,
-            1,
-            0,
-            |target| target.push(value),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ));
     }
 
     pub(in crate::check) fn prepare_push_in<'journal, U: Retirement + 'static, F>(
@@ -306,25 +266,6 @@ impl<T: 'static> Journal<T> {
             budget,
             length,
         })
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn extend<U: 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
-        values: impl IntoIterator<Item = U>,
-    ) {
-        super::materialize::unmetered(self.append_with(
-            at,
-            0,
-            0,
-            |target| target.extend(values),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ));
     }
 
     pub(in crate::check) fn prepare_extend_in<'journal, U: Retirement + 'static, F>(
@@ -361,22 +302,6 @@ impl<T: 'static> Journal<T> {
         })
     }
 
-    #[cfg(test)]
-    pub(in crate::check) fn pop<U: Clone + 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
-    ) -> Option<U> {
-        super::materialize::unmetered(self.pop_with(
-            at,
-            |value| Ok(value.clone()),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ))
-    }
-
     pub(in crate::check) fn pop_in<U: BeforeImage + Retirement + 'static>(
         &mut self,
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
@@ -392,30 +317,6 @@ impl<T: 'static> Journal<T> {
                 target_capacity: &mut 0,
             },
         )
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn insert<K: Eq + Hash + Clone + 'static, V: 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
-        key: K,
-        value: V,
-    ) {
-        super::materialize::unmetered(self.insert_with(
-            at,
-            InsertedKey {
-                key,
-                copy: |key: &K| Ok(key.clone()),
-                bytes: 0,
-            },
-            value,
-            &MapStorage::default(),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ));
     }
 
     pub(in crate::check) fn insert_in<K: Key + Retirement + 'static, V: Retirement + 'static>(
@@ -443,25 +344,6 @@ impl<T: 'static> Journal<T> {
                 target_capacity: &mut 0,
             },
         )
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn remove<K: Eq + Hash + Clone + 'static, V: 'static>(
-        &mut self,
-        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
-        key: K,
-    ) {
-        super::materialize::unmetered(self.remove_with(
-            at,
-            key,
-            0,
-            &MapStorage::default(),
-            Edit {
-                policy: &super::materialize::Unmetered,
-                undo_capacity: &mut 0,
-                target_capacity: &mut 0,
-            },
-        ));
     }
 
     pub(in crate::check) fn remove_in<K: Key + Retirement + 'static, V: Retirement + 'static>(
@@ -534,32 +416,6 @@ impl<T: 'static> Journal<T> {
         } else {
             update(value)
         }
-    }
-
-    #[cfg(test)]
-    fn append_with<U: 'static, F: Fn(&mut T) -> &mut Vec<U> + 'static, M: JournalPolicy>(
-        &mut self,
-        at: F,
-        count: usize,
-        introduced: u64,
-        append: impl FnOnce(&mut Vec<U>),
-        mut edit: Edit<'_, M>,
-    ) -> Result<(), M::Error> {
-        edit.policy.work(count)?;
-        let reservation = self.prepare_undo::<Extended<F>, _>(&mut edit)?;
-        let target = at(&mut self.value);
-        edit.policy.grow(target, edit.target_capacity, count)?;
-        let length = target.len();
-        if let Some(reservation) = reservation {
-            let rollback = edit.policy.add(1, introduced)?;
-            self.undo.push(Undo {
-                restore: reservation.write(Extended { at, length }),
-                commit: edit.policy.debt(1),
-                rollback: edit.policy.debt(rollback),
-            });
-        }
-        append(target);
-        Ok(())
     }
 
     fn prepare_undo<R: Restore<T> + 'static, M: JournalPolicy>(

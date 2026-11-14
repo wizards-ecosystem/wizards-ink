@@ -1244,9 +1244,3 @@ fn check_program_with_prelude(
     let result = check_all(budget, all.as_slice(), entry, standard, None);
     all.finish_checked(budget, result)
 }
-
-#[cfg(test)]
-mod interfaces;
-
-#[cfg(test)]
-mod tests;

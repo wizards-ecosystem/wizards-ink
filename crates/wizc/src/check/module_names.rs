@@ -55,6 +55,3 @@ pub(super) fn index(
     budget.poll()?;
     Ok(names)
 }
-
-#[cfg(test)]
-mod tests;

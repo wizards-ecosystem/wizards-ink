@@ -786,13 +786,6 @@ pub(in crate::vm) fn text(value: &str) -> Result<String, AggregateReason> {
     Ok(copy)
 }
 
-#[cfg(test)]
-pub(super) fn owned<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
-    size_of::<T>()
-        .checked_add(extra(value)?)
-        .ok_or(AggregateReason::ReportBytes)
-}
-
 pub(super) fn strings_extra(values: &[String]) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();
     weight.elements::<String>(values.len())?;

@@ -759,51 +759,6 @@ impl Program {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn finish_places(&mut self) {
-        if self.paths.first().is_some_and(Vec::is_empty) {
-            return;
-        }
-        self.paths.insert(0, Vec::new());
-        for body in &mut self.bodies {
-            for op in &mut body.code {
-                match op {
-                    Op::Load(
-                        _,
-                        Operand {
-                            place: Place { path, .. },
-                            ..
-                        },
-                    ) if *path != 0 => *path += 1,
-                    Op::ReadPath(
-                        _,
-                        Operand {
-                            place: Place { path, .. },
-                            ..
-                        },
-                    )
-                    | Op::CheckPlace(_, path) => *path += 1,
-                    Op::WritePath(target, _) => target.path += 1,
-                    Op::TupleWrite(_, target, _, source, _) => {
-                        *target += 1;
-                        *source += 1;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for writeback in self.writebacks.iter_mut().flatten() {
-            writeback.source.place.path += 1;
-        }
-        for vacancy in self
-            .cleanups
-            .iter_mut()
-            .flat_map(|plan| &mut plan.vacancies)
-        {
-            vacancy.path += 1;
-        }
-    }
-
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }

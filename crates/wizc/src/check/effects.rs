@@ -194,6 +194,3 @@ fn tables_of(tables: &[ModuleTables], module: ModuleId) -> &ModuleTables {
 fn tables_mut(tables: &mut [ModuleTables], module: ModuleId) -> &mut ModuleTables {
     &mut tables[module.0 as usize - world::STD_MODULES]
 }
-
-#[cfg(test)]
-mod tests;

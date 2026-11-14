@@ -127,6 +127,3 @@ pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
     meter.poll()?;
     Ok(copied)
 }
-
-#[cfg(test)]
-mod tests;

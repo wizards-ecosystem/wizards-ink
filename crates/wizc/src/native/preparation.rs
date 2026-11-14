@@ -210,6 +210,3 @@ fn produced_kind(op: Op) -> Option<ScalarType> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

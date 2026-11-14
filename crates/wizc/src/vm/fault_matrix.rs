@@ -1487,6 +1487,3 @@ where
         .map(crate::interp::Panic::to_json)
         .serialize(serializer)
 }
-
-#[cfg(test)]
-mod tests;

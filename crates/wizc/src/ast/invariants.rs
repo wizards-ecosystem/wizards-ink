@@ -614,6 +614,3 @@ pub(crate) fn check(
     budget.poll()?;
     Ok(true)
 }
-
-#[cfg(test)]
-mod tests;

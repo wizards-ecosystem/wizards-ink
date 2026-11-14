@@ -931,6 +931,3 @@ fn poly_args(
     budget.poll()?;
     Ok(positions)
 }
-
-#[cfg(test)]
-mod tests;

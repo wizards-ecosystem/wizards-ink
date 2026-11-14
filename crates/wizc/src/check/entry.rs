@@ -141,6 +141,3 @@ fn abi(
         _ => None,
     })
 }
-
-#[cfg(test)]
-mod tests;

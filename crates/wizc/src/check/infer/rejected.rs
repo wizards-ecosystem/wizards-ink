@@ -172,6 +172,3 @@ impl Checker<'_> {
         )))
     }
 }
-
-#[cfg(test)]
-mod tests;

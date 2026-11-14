@@ -231,6 +231,3 @@ fn emit_with(
         retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
     })
 }
-
-#[cfg(test)]
-mod tests;

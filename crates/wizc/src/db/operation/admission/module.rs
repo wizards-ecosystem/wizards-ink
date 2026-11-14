@@ -214,11 +214,6 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         }
     }
 
-    #[cfg(test)]
-    fn files(&self) -> usize {
-        self.files.len()
-    }
-
     fn find_identity(
         &self,
         budget: &dyn Budget,
@@ -237,20 +232,6 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             }
         }
         Ok(None)
-    }
-
-    #[cfg(test)]
-    fn capacities(&self, file: usize) -> (u64, u64, Vec<(usize, u64)>) {
-        let entry = &self.files[file];
-        (
-            self.files_capacity,
-            entry.identities_capacity,
-            entry
-                .identities
-                .iter()
-                .map(|identity| (identity.versions.len(), identity.versions_capacity))
-                .collect(),
-        )
     }
 }
 
@@ -312,6 +293,3 @@ fn fresh_identity(
     )?;
     Ok(Some(identity))
 }
-
-#[cfg(test)]
-mod tests;

@@ -35,19 +35,6 @@ pub(in crate::check) struct Outline {
 }
 
 impl Outline {
-    #[cfg(test)]
-    pub(super) fn describe(&self) -> String {
-        self.atoms
-            .iter()
-            .map(|atom| match atom {
-                Atom::Scalar(value) => format!("scalar:{value}"),
-                Atom::Text(value) => format!("text:{value}"),
-                Atom::Definition(value) => format!("definition:{}:{}", value.module, value.name),
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     pub(super) fn freeze(self, budget: &dyn Budget) -> Result<Arc<Self>, CompilerError> {
         budget.nodes(1)?;
         budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
@@ -781,11 +768,6 @@ pub(in crate::check) struct Catalog {
 }
 
 impl Catalog {
-    #[cfg(test)]
-    pub(super) fn evaluations_unborrowed(&self) -> bool {
-        self.evaluations.try_borrow_mut().is_ok()
-    }
-
     pub(super) fn with_evaluations<T>(
         &self,
         budget: &dyn Budget,
@@ -864,16 +846,6 @@ impl Catalog {
         let (slot, version) = entry.create(|| (slot, version)).into_inner();
         let old = self.replacements.insert(slot, version);
         retire::finish(budget, old, Ok(()))
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn new_in(
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        sources: &[SourceModule<'_>],
-        const_tys: &[Ty],
-    ) -> Result<Self, CompilerError> {
-        Self::new_with(budget, world, sources, const_tys, None)
     }
 
     pub(in crate::check) fn new_bound(

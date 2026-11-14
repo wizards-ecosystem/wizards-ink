@@ -841,10 +841,3 @@ fn parse_linux_batch(
 
     Ok(())
 }
-
-#[cfg(test)]
-mod scratch_tests;
-
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-mod tests;

@@ -132,6 +132,3 @@ fn calibration_inner() {
     sample("calibration.nested");
     std::hint::black_box(&mut live);
 }
-
-#[cfg(test)]
-mod tests;

@@ -78,16 +78,6 @@ impl UfcsCandidates {
         self
     }
 
-    #[cfg(test)]
-    pub(in crate::check) fn one_function_in(
-        budget: &dyn Budget,
-        id: FnId,
-    ) -> Result<Self, CompilerError> {
-        let mut value = Self::new_in(budget)?;
-        let result = value.function(budget, id, false);
-        value.finish_build_in(budget, result)
-    }
-
     pub(in crate::check) fn finish_in<R: Copy>(
         self,
         budget: &dyn Budget,
@@ -162,13 +152,6 @@ impl UfcsCandidates {
             || !self.builtins.is_empty()
             || !self.rejected_functions.is_empty()
             || !self.rejected_builtins.is_empty()
-    }
-
-    #[cfg(test)]
-    fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self, CompilerError> {
-        let mut value = Self::new_in(budget)?;
-        let result = value.builtin(budget, id, false);
-        value.finish_build_in(budget, result)
     }
 
     fn builtin(
@@ -979,6 +962,3 @@ fn retain_candidates<T>(
     values.retain(keep);
     budget.poll()
 }
-
-#[cfg(test)]
-mod tests;

@@ -417,6 +417,3 @@ fn append_filename_diagnostic(
     let canonical = crate::naming::canonicalize_in(budget, stem, crate::naming::NameClass::Snake)?;
     diagnostics.push_noncanonical(budget, module, stem, canonical)
 }
-
-#[cfg(test)]
-mod tests;

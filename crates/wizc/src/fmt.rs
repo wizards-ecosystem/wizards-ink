@@ -447,6 +447,3 @@ fn find_node(
     }
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests;

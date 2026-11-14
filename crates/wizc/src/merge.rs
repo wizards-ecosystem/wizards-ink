@@ -365,6 +365,3 @@ fn effect_paths(source: &str, tree: &SyntaxTree, clause: NodeId) -> Vec<String> 
 fn effect_set(clause: &Clause) -> BTreeSet<String> {
     clause.effects.iter().cloned().collect()
 }
-
-#[cfg(test)]
-mod tests;

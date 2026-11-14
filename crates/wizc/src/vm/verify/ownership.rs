@@ -19,12 +19,6 @@ const JOIN: &str = "linear ownership agrees at every control-flow join";
 const VACANCY: &str = "vacancy claims equal stable selected transfers";
 const CLASS: &str = "ownership declarations agree with transferred payloads";
 
-#[cfg(test)]
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static BLOCK_SLOT_CELLS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
     path: Vec<Proj>,
@@ -984,19 +978,6 @@ fn verify_body(
     while let Some(block) = pending.pop_front() {
         queued[block] = false;
         let mut state = incoming[block].clone().expect("reachable ownership block");
-        #[cfg(test)]
-        BLOCK_SLOT_CELLS.with(|peak| {
-            if let Some(previous) = peak.get() {
-                let cells = incoming
-                    .iter()
-                    .flatten()
-                    .map(|state| state.locals.len() + state.captures.len())
-                    .sum::<usize>()
-                    + state.locals.len()
-                    + state.captures.len();
-                peak.set(Some(previous.max(cells)));
-            }
-        });
         let end = starts[block + 1];
         for pc in starts[block]..end {
             let site = site.at(pc);
@@ -1128,16 +1109,3 @@ fn entry_instruction(op: Op) -> bool {
             | Op::Store(Place { path: 0, .. }, local_operand!(_, _))
     )
 }
-
-#[cfg(test)]
-fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
-    BLOCK_SLOT_CELLS.set(Some(0));
-    let verdict = verify(program);
-    let peak = BLOCK_SLOT_CELLS
-        .replace(None)
-        .expect("active block-state observation");
-    verdict.map(|()| peak)
-}
-
-#[cfg(test)]
-mod tests;

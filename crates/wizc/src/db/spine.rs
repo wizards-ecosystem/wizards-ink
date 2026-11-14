@@ -4,13 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-#[cfg(test)]
-use crate::check::ReadyChecked;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::project;
-#[cfg(test)]
-use crate::project::ModuleData;
 
 use super::Db;
 use super::accounting::{ArenaStore, ProgramHandle};
@@ -146,22 +142,3 @@ fn own(
     store.adopt(budget, root.root(), Owned::Program(version.0))?;
     Ok(root)
 }
-
-/// `version`'s check, from its cell or computed by `work`; a miss admits publication first.
-#[cfg(test)]
-fn checked(
-    db: &dyn Db,
-    version: ProgramHandle,
-    work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    checked_recording(db, version, || {
-        work().map(|(modules, ready)| CheckOutput {
-            modules,
-            ready,
-            inference: None,
-        })
-    })
-}
-
-#[cfg(test)]
-mod tests;

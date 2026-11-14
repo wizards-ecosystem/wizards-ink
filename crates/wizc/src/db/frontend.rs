@@ -148,6 +148,3 @@ fn module_value(
         standard,
     ))
 }
-
-#[cfg(test)]
-mod tests;

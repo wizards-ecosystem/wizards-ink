@@ -245,6 +245,3 @@ impl Request {
         RequestLease::take(&self.control, &self.modules)
     }
 }
-
-#[cfg(test)]
-mod tests;

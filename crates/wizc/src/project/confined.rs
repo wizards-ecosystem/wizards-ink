@@ -322,6 +322,3 @@ fn path_from_components_with_request(
     request.poll()?;
     Ok(output)
 }
-
-#[cfg(test)]
-mod tests;

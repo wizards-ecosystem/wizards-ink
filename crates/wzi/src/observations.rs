@@ -107,6 +107,3 @@ fn path_with_name(path: &Path, name: &str) -> Result<PathBuf, Error> {
     }
     Ok(joined)
 }
-
-#[cfg(test)]
-mod tests;

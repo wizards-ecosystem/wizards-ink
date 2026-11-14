@@ -103,13 +103,6 @@ pub(crate) enum QueryAnswer<'request> {
     Sarif(OwnedSarifReport<'request>),
 }
 
-#[cfg(test)]
-impl QueryAnswer<'_> {
-    pub(crate) fn to_value(&self) -> serde_json::Value {
-        serde_json::to_value(self).expect("compiler query answer serializes")
-    }
-}
-
 impl QueryAnswer<'_> {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         match self {

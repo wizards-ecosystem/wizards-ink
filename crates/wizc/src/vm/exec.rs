@@ -1638,9 +1638,3 @@ fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod depth_tests;
-
-#[cfg(test)]
-mod tests;

@@ -124,16 +124,6 @@ impl Ledger {
         Ok(self.commit_begin(prepared))
     }
 
-    #[cfg(test)]
-    pub(in crate::db) fn precharge(
-        &mut self,
-        account: &PhaseAccount,
-        usage: CompilerUsage,
-    ) -> Result<(), CompilerError> {
-        let meter = self.control.clone();
-        self.precharge_with(&meter, account, usage)
-    }
-
     #[inline]
     pub(in crate::db) fn precharge_with(
         &mut self,

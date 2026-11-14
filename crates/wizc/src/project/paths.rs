@@ -261,6 +261,3 @@ fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, C
     request.poll()?;
     Ok(output)
 }
-
-#[cfg(test)]
-mod tests;

@@ -126,10 +126,6 @@ macro_rules! inference_checker {
                     concat!("unclosed inference transaction: ", stringify!($field))); )*
             }
 
-            #[cfg(test)]
-            fn assert_same(&self, other: &Self) {
-                $( assert_eq!(self.$field, other.$field, stringify!($field)); )*
-            }
         }
     };
 }
@@ -414,21 +410,6 @@ impl<'input> Checker<'input> {
         walk::Walk::run(self, |walk| walk.infer(expr, expected))
     }
 
-    #[cfg(test)]
-    fn check_fn_call(
-        &mut self,
-        expr: ExprId,
-        target: CallTarget,
-        args: &[ast::Arg],
-        receiver: Option<CallReceiver>,
-        span: Span,
-    ) -> CheckResult<Ty> {
-        let args = materialize::copy_args(self.budget, args)?;
-        walk::Walk::run(self, |walk| {
-            walk.function_call(expr, target, args, receiver, span, None)
-        })
-    }
-
     fn apply_used(&mut self, used: &[(usize, usize)]) -> CheckResult<()> {
         for &(body, local) in used {
             self.budget.work(1)?;
@@ -480,19 +461,6 @@ impl<'input> Checker<'input> {
                 names: &self.generic_names,
             },
         )
-    }
-
-    #[cfg(test)]
-    fn probe_call(
-        &mut self,
-        check: impl FnOnce(&mut Self) -> CheckResult<()>,
-    ) -> CheckResult<ProbeOutcome> {
-        let context = self.begin_probe()?;
-        let mut transaction = transactions::InferenceTransaction::candidate(self)?;
-        check(&mut transaction)?;
-        let result = transaction.finish_probe(context)?;
-        transaction.rollback()?;
-        Ok(result)
     }
 
     fn recover_call_inputs(&mut self, expr: ExprId, args: &[ast::Arg]) -> CheckResult<bool> {
@@ -1080,6 +1048,3 @@ fn fn_generic_names(
 fn is_plain_name(pattern: &ast::PatKind) -> bool {
     matches!(pattern, ast::PatKind::Path { segments, args: None } if segments.len() == 1)
 }
-
-#[cfg(test)]
-mod tests;

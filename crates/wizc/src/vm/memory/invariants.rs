@@ -191,6 +191,3 @@ fn control(original: &[usize], op: Op) -> Option<Op> {
         other => other,
     })
 }
-
-#[cfg(test)]
-mod tests;

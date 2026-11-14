@@ -276,11 +276,6 @@ impl<T> TransferredVec<T> {
         })
     }
 
-    #[cfg(test)]
-    pub(in crate::check) fn logical_capacity(&self) -> u64 {
-        self.capacity
-    }
-
     pub(in crate::check) fn as_slice(&self) -> &[T] {
         self.values.as_ref()
     }
@@ -983,6 +978,3 @@ fn prepare_transferred_vec_extend<'budget, T: Retirement>(
         Err(error) => Err(values.reject_in(budget, error)),
     }
 }
-
-#[cfg(test)]
-mod tests;

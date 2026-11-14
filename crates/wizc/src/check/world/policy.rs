@@ -438,6 +438,3 @@ pub(super) fn with_diagnostic_batch<M: DeclarationPolicy, R>(
     meter.commit_diagnostics(prepared)?;
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

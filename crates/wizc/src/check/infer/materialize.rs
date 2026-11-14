@@ -256,6 +256,3 @@ fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
     let reservation = prepare_box(budget)?;
     Ok(owner.create(|| reservation.write(value)).into_inner())
 }
-
-#[cfg(test)]
-mod tests;

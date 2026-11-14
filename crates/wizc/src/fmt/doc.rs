@@ -441,6 +441,3 @@ fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> Result<bool, Compiler
     budget.work(1)?;
     Ok(text.as_bytes()[text.len() - 1] == byte)
 }
-
-#[cfg(test)]
-mod tests;

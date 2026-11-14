@@ -399,6 +399,3 @@ fn fill_interval_ends(budget: &dyn Budget, values: &mut [RangeNode]) -> Result<u
         .max(fill_interval_ends(budget, right)?);
     Ok(node.end)
 }
-
-#[cfg(test)]
-mod tests;

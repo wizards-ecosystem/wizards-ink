@@ -1215,11 +1215,6 @@ pub(super) struct Evaluations {
 }
 
 impl Evaluations {
-    #[cfg(test)]
-    pub(super) fn sizes(&self) -> (usize, usize) {
-        (self.lookups.len(), self.versions.len())
-    }
-
     pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
@@ -1380,16 +1375,6 @@ impl Dependencies {
             super::count_owner(budget, &mut counts.namespace_anchors)?;
         }
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) fn lookup_owner(&self, index: usize) -> &Arc<Outline> {
-        &self.lookups[index].1
-    }
-
-    #[cfg(test)]
-    pub(super) fn namespace_owner(&self) -> Option<&std::sync::Weak<crate::check::world::World>> {
-        self.namespace.as_ref()
     }
 
     pub(super) fn capture(

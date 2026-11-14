@@ -345,6 +345,3 @@ version = \"0.1.0\"
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

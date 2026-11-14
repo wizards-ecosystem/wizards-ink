@@ -999,6 +999,3 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

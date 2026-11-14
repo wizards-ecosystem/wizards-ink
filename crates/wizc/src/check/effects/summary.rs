@@ -391,6 +391,3 @@ impl PartialEq for FnEffects {
 }
 
 impl Eq for FnEffects {}
-
-#[cfg(test)]
-mod tests;

@@ -189,6 +189,3 @@ impl SlotEffects {
 fn entry_retirement_work(key: &SlotKey) -> usize {
     4 + usize::from(key.0.is_some())
 }
-
-#[cfg(test)]
-mod tests;

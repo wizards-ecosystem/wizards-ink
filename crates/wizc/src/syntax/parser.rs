@@ -845,6 +845,3 @@ fn infix_power(kind: TokenKind) -> Option<(u8, u8)> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-mod tests;

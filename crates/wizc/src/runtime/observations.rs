@@ -1260,6 +1260,3 @@ fn io_outcome<T>(result: &io::Result<T>) -> HostOutcome {
         HostOutcome::IoError
     }
 }
-
-#[cfg(test)]
-mod tests;

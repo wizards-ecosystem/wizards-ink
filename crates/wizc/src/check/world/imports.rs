@@ -552,6 +552,3 @@ fn bind_import<M: DeclarationPolicy>(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

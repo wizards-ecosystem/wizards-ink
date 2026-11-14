@@ -19,15 +19,6 @@ use super::{
 pub(in crate::db) const RELEASE_ON_LEASING_THREAD: &str =
     "an arena release on the thread that holds the store's lease would wait for itself";
 
-#[cfg(test)]
-thread_local! {
-    static RETURN_OBSERVER: std::cell::RefCell<Option<ReturnObserver>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-type ReturnObserver = Box<dyn FnMut(ArenaCounts)>;
-
 enum StoreArenas {
     Ready(Box<Arenas>),
     Leased(ThreadId),
@@ -38,25 +29,12 @@ struct StoreState {
     counts: ArenaCounts,
 }
 
-#[cfg(test)]
-#[must_use]
-pub(in crate::db) struct ObservedReturns;
-
-#[cfg(test)]
-impl Drop for ObservedReturns {
-    fn drop(&mut self) {
-        RETURN_OBSERVER.with(|observer| observer.borrow_mut().take());
-    }
-}
-
 /// One database's arenas: metered work runs on a lease outside the mutex; releases wait for it
 /// and charge nothing.
 /// Results drop after the lease returns, and failures release first, so it returns the arenas whole.
 pub(crate) struct ArenaStore {
     state: Mutex<StoreState>,
     returned: Condvar,
-    #[cfg(test)]
-    inside_next_lease: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl ArenaStore {
@@ -317,17 +295,6 @@ impl ArenaStore {
         arenas.adopt(budget, root, owned)
     }
 
-    #[cfg(test)]
-    pub(in crate::db) fn mutex_is_available(&self) -> bool {
-        self.state.try_lock().is_ok()
-    }
-
-    /// `work`, run on the leasing thread as soon as the next metered lease is out.
-    #[cfg(test)]
-    pub(in crate::db) fn inside_next_lease(&self, work: impl FnOnce() + Send + 'static) {
-        *self.inside_next_lease.lock().unwrap() = Some(Box::new(work));
-    }
-
     fn lease(&self, budget: &dyn Budget) -> Result<StoreLease<'_>, CompilerError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let leased = StoreArenas::Leased(std::thread::current().id());
@@ -344,8 +311,6 @@ impl ArenaStore {
             store: self,
             arenas: Some(arenas),
         };
-        #[cfg(test)]
-        self.run_inside_lease();
         Ok(lease)
     }
 
@@ -374,14 +339,6 @@ impl ArenaStore {
             }
         }
     }
-
-    #[cfg(test)]
-    fn run_inside_lease(&self) {
-        let work = self.inside_next_lease.lock().unwrap().take();
-        if let Some(work) = work {
-            work();
-        }
-    }
 }
 
 impl fmt::Debug for ArenaStore {
@@ -398,8 +355,6 @@ impl Default for ArenaStore {
                 counts: ArenaCounts::default(),
             }),
             returned: Condvar::new(),
-            #[cfg(test)]
-            inside_next_lease: Mutex::new(None),
         }
     }
 }
@@ -438,8 +393,6 @@ impl Drop for StoreLease<'_> {
         state.arenas = StoreArenas::Ready(arenas);
         drop(state);
         self.store.returned.notify_all();
-        #[cfg(test)]
-        observe_return(counts);
     }
 }
 
@@ -475,22 +428,4 @@ impl PreparedCheck<'_> {
             .check = Some(checked);
         self.lease.cells += 1;
     }
-}
-
-/// A guard under which `observe` sees the counts each time a store returns a lease on this thread.
-#[cfg(test)]
-pub(in crate::db) fn observe_returns(
-    observe: impl FnMut(ArenaCounts) + 'static,
-) -> ObservedReturns {
-    RETURN_OBSERVER.with(|observer| *observer.borrow_mut() = Some(Box::new(observe)));
-    ObservedReturns
-}
-
-#[cfg(test)]
-fn observe_return(counts: ArenaCounts) {
-    RETURN_OBSERVER.with(|observer| {
-        if let Some(observe) = observer.borrow_mut().as_mut() {
-            observe(counts);
-        }
-    });
 }

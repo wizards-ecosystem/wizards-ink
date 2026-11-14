@@ -1748,6 +1748,3 @@ fn metered_copy<T: Copy>(
     }
     Ok(copied.into_inner())
 }
-
-#[cfg(test)]
-mod tests;

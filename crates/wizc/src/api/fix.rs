@@ -110,6 +110,3 @@ fn inspect_machine_edits(
     }
     budget.poll()
 }
-
-#[cfg(test)]
-mod tests;

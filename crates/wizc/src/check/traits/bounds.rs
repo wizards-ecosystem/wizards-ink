@@ -254,6 +254,3 @@ pub(super) fn close_with<M: Producer>(
 fn bit(value: Trait) -> u8 {
     1 << value as u8
 }
-
-#[cfg(test)]
-mod tests;

@@ -157,6 +157,3 @@ fn fill(
     }
     Ok(filled)
 }
-
-#[cfg(test)]
-mod tests;

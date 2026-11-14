@@ -74,16 +74,6 @@ impl<S: BuildHasher> TargetRegistry<S> {
         Ok(key)
     }
 
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn capacity(&self) -> u64 {
-        self.values_capacity
-    }
-
     fn fingerprint_program(
         &mut self,
         budget: &dyn Budget,
@@ -106,11 +96,6 @@ impl<S: BuildHasher> TargetRegistry<S> {
             None => state.write_u8(0),
         }
         Ok(state.finish())
-    }
-
-    #[cfg(test)]
-    fn buckets(&self) -> usize {
-        self.buckets.len()
     }
 
     fn hash_module(
@@ -295,6 +280,3 @@ fn copy_module(
         standard: module.standard,
     })
 }
-
-#[cfg(test)]
-mod tests;

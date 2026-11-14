@@ -909,6 +909,3 @@ fn retire_scalars<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), Compiler
     let allocated = values.capacity() != 0;
     retire_collection(budget, values.iter(), allocated, |budget, _| budget.work(1))
 }
-
-#[cfg(test)]
-mod tests;

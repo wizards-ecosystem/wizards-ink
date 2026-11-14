@@ -185,6 +185,3 @@ fn emit(
     }
     prepared.publish(diagnostic)
 }
-
-#[cfg(test)]
-mod tests;

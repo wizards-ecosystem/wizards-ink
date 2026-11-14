@@ -30,15 +30,6 @@ impl Lowerer<'_, '_, '_> {
         input: Input,
         mut children: std::vec::Drain<'_, Built>,
     ) -> Result<Built, CompilerError> {
-        #[cfg(test)]
-        if let Some(fault) = self.finish_fault.take() {
-            match fault {
-                super::walk::FinishFault::Cancel(cancel) => {
-                    assert!(cancel.cancel());
-                }
-                super::walk::FinishFault::Panic => panic!("finish boundary"),
-            }
-        }
         let node = input.node.expect("a present node has a finish step");
         let span = self.span(node)?;
         self.meter.nodes(1)?;

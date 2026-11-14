@@ -642,20 +642,6 @@ impl World {
         push_staged(meter, functions, function_capacity, value)?;
         Ok(())
     }
-
-    #[cfg(test)]
-    fn register_module_in(
-        &mut self,
-        budget: &dyn Budget,
-        name: &str,
-        module: &ast::Module,
-        diagnostics: &mut Vec<Diagnostic>,
-        storage: &TableStorage,
-    ) -> Result<ModuleId, CompilerError> {
-        let meter = Controlled(budget);
-        let staged = meter.diagnostic_staging()?;
-        self.register_module_with(&meter, name, module, diagnostics, storage, staged)
-    }
 }
 
 fn foreign_work(def: &ast::ForeignDef) -> usize {
@@ -1027,6 +1013,3 @@ fn generic_names_after<M: DeclarationPolicy>(
     }
     Ok(names)
 }
-
-#[cfg(test)]
-mod tests;

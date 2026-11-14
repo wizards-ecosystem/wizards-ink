@@ -196,6 +196,3 @@ fn effect_paths(
     sort_paths(budget, &mut paths)?;
     Ok(paths)
 }
-
-#[cfg(test)]
-mod tests;

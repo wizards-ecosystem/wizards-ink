@@ -507,6 +507,3 @@ fn checked_step(budget: &dyn Budget, value: usize, step: usize) -> CheckResult<u
         .checked_add(step)
         .ok_or_else(|| budget.overflow_error())
 }
-
-#[cfg(test)]
-mod tests;

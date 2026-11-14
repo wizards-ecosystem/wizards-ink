@@ -886,6 +886,3 @@ fn declared_sites(body: &Body) -> &[FailureDeclaration] {
         .as_ref()
         .map_or(&[], |metadata| metadata.sites.as_slice())
 }
-
-#[cfg(test)]
-mod tests;

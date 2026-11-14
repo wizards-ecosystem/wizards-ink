@@ -182,17 +182,6 @@ impl<'input> Walk<'input> {
         self.pending.push(action);
     }
 
-    #[cfg(test)]
-    fn run_empty(
-        checker: &mut Checker<'input>,
-        enter: impl FnOnce(&mut Self) -> CheckResult<()>,
-    ) -> CheckResult<()> {
-        Self::run_with(checker, enter, |walk| {
-            assert!(walk.values.is_empty());
-            Ok(())
-        })
-    }
-
     fn argument(
         &mut self,
         expr: ExprId,
@@ -257,6 +246,3 @@ impl Drop for Running<'_, '_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

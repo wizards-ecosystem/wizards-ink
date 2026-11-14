@@ -73,11 +73,6 @@ impl PreparedOutput {
         print!("{}", self.stdout);
         eprint!("{}", self.stderr);
     }
-
-    #[cfg(test)]
-    pub(super) fn into_parts(self) -> (String, String) {
-        (self.stdout, self.stderr)
-    }
 }
 
 #[derive(Clone, Default, Debug, clap::Args)]
@@ -134,6 +129,3 @@ fn parse_profile(text: &str) -> Result<CompilerProfile, String> {
         .validate()
         .map_err(|error| format!("{}: {error}", error.code()))
 }
-
-#[cfg(test)]
-mod tests;

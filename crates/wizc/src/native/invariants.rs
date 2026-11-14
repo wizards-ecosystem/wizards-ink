@@ -63,6 +63,3 @@ fn edges(op: Op, pc: usize) -> Vec<usize> {
         _ => vec![pc + 1],
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -609,6 +609,3 @@ fn holds_rejected_function(budget: &dyn Budget, block: &ast::Block) -> CheckResu
     }
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests;

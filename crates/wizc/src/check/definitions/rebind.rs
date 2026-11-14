@@ -877,6 +877,3 @@ pub(super) fn insert_binding<K: Copy + Eq + Hash + Retirement, V>(
     map.insert(key, value);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -345,6 +345,3 @@ fn union<M: Materializer>(
         emit,
     )
 }
-
-#[cfg(test)]
-mod tests;

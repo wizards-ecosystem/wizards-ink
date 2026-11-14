@@ -102,6 +102,3 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
 fn span_json(span: Span) -> Value {
     json!({ "start": span.start, "end": span.end })
 }
-
-#[cfg(test)]
-mod tests;

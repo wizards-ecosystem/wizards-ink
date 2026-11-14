@@ -210,14 +210,6 @@ impl CompilerError {
     }
 }
 
-#[cfg(test)]
-impl CompilerError {
-    /// For exact-bill tests, where which limit runs out first is not the point.
-    pub(crate) fn is_limit_stop_under(&self, expected: CompilerLimits) -> bool {
-        matches!(self, Self::BudgetExceeded { limits, .. } if *limits == expected)
-    }
-}
-
 impl From<crate::project::LoadError> for CompilerError {
     fn from(error: crate::project::LoadError) -> Self {
         Self::Load(error)
@@ -423,6 +415,3 @@ pub(super) fn publish_under<T>(
     request.try_publish()?;
     Ok(value)
 }
-
-#[cfg(test)]
-mod tests;

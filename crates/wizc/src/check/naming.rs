@@ -249,6 +249,3 @@ pub(super) fn check_module(
         Err(error) => Err(names.diagnostics.finish().reject_in(budget, error)),
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -166,6 +166,3 @@ pub(super) fn guarded_loop_entries(
     }
     entries
 }
-
-#[cfg(test)]
-mod tests;

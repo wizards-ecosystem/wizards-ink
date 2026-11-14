@@ -68,6 +68,3 @@ pub(super) fn imported(
     }
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests;

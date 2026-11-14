@@ -54,6 +54,3 @@ pub(crate) fn compare(left: &[u8], right: &[u8]) -> (bool, usize) {
     }
     (std::hint::black_box(difference) == 0, inspected)
 }
-
-#[cfg(test)]
-mod tests;

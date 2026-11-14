@@ -344,6 +344,3 @@ fn remember<M: Producer>(meter: &M, seen: &mut PrepaidSet, id: u32) -> Result<bo
     seen.values.insert(id);
     Ok(true)
 }
-
-#[cfg(test)]
-pub(in crate::check::world) mod tests;

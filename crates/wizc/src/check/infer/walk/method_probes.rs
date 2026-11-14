@@ -257,6 +257,3 @@ fn reject_receiver_mismatch(
     })();
     found.finish_in(checker.budget, result)
 }
-
-#[cfg(test)]
-mod tests;

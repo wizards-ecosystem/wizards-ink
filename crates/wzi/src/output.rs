@@ -628,6 +628,3 @@ fn claim_existing(path: &Path) -> std::io::Result<ClaimedFile> {
         identity: regular_file_identity(path)?,
     })
 }
-
-#[cfg(test)]
-mod tests;

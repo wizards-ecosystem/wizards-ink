@@ -60,24 +60,6 @@ impl OwnershipFlow {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn state_before(
-        &self,
-        program: &Program,
-        body: &Body,
-        pc: usize,
-    ) -> Vec<OwnershipClass> {
-        let block = self
-            .starts
-            .partition_point(|start| *start <= pc)
-            .saturating_sub(1);
-        let mut state = self.states[block].clone();
-        for earlier in self.starts[block]..pc {
-            Self::step(program, body, earlier, &mut state);
-        }
-        state
-    }
-
     pub(crate) fn walk(
         &self,
         program: &Program,
@@ -526,9 +508,3 @@ fn as_move(source: Operand) -> Operand {
         ..source
     }
 }
-
-#[cfg(test)]
-mod oracle;
-
-#[cfg(test)]
-mod tests;

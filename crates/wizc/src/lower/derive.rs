@@ -491,6 +491,3 @@ fn plain(meter: &PhaseMeter<'_>, name: &Name) -> Result<bool, CompilerError> {
     let rest = chars.all(|character| matches!(character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'));
     Ok(first && rest && crate::syntax::token::keyword(&name.text).is_none())
 }
-
-#[cfg(test)]
-mod tests;

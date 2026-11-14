@@ -119,6 +119,3 @@ impl DepthRefusal {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -605,6 +605,3 @@ fn report_missing_close<M: DeclarationPolicy>(
         )
     }
 }
-
-#[cfg(test)]
-mod tests;

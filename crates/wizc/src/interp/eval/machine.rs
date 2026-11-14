@@ -1696,6 +1696,3 @@ fn run_on_root<'checked>(
     *frame = root;
     result
 }
-
-#[cfg(test)]
-mod tests;

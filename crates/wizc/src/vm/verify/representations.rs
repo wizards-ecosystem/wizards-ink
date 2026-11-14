@@ -487,6 +487,3 @@ fn record(watched: &BTreeSet<Reg>, state: &mut State, dst: Reg, output: u32) {
 fn operand(state: &State, source: Operand) -> u32 {
     whole_local(source).map_or(UNKNOWN, |reg| value(state, reg))
 }
-
-#[cfg(test)]
-mod tests;

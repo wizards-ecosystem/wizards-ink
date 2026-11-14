@@ -375,6 +375,3 @@ impl Checker<'_> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

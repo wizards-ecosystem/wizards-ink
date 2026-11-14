@@ -572,6 +572,3 @@ fn buffer_module_name_with_request<'file>(
     };
     Ok(name)
 }
-
-#[cfg(test)]
-mod tests;

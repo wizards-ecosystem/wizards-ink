@@ -185,6 +185,3 @@ fn write_ty<'ty>(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

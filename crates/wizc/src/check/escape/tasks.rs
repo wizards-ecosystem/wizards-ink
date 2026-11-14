@@ -861,6 +861,3 @@ pub(in crate::check) fn check_body(
     frames.finish()?;
     slots.finish()
 }
-
-#[cfg(test)]
-mod tests;

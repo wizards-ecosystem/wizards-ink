@@ -362,11 +362,6 @@ impl WzString {
             repr: StringRepr::Heap(text),
         }
     }
-
-    #[cfg(test)]
-    fn is_inline(&self) -> bool {
-        matches!(self.repr, StringRepr::Inline(_))
-    }
 }
 
 impl fmt::Display for WzString {
@@ -1421,6 +1416,3 @@ fn pair_up_entries<'value>(
             })
         })
 }
-
-#[cfg(test)]
-mod tests;

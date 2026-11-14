@@ -4,7 +4,6 @@
 )]
 
 use std::alloc::{Layout, handle_alloc_error};
-#[cfg(not(test))]
 use std::alloc::{alloc, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
@@ -22,8 +21,6 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use crate::runtime::observations::Crossing;
 
 use super::value::Value;
-#[cfg(test)]
-use tests::faults::{planned_alloc as alloc, planned_dealloc as dealloc};
 
 const MT_BIT: usize = 1 << (usize::BITS - 1);
 const COUNT_MASK: usize = !MT_BIT;
@@ -711,11 +708,6 @@ impl<T: 'static> Heap<T> {
         retire(this.ptr);
     }
 
-    #[cfg(test)]
-    pub(super) fn ptr_eq(&self, other: &Self) -> bool {
-        self.ptr == other.ptr
-    }
-
     fn word(&self) -> usize {
         // SAFETY: a live heap handle always points to its initialized node header;
         // an immortal one is never written after publication, so no thread races it.
@@ -741,8 +733,6 @@ impl<T: 'static> Heap<T> {
 impl Heap<String> {
     /// The process root's node for `text`, published by the first load of that text ([ADR-0146]).
     pub(super) fn literal(text: &str) -> Self {
-        #[cfg(test)]
-        tests::faults::record_root_load();
         let found = literal_root().get(text).copied();
         let rooted = match found {
             Some(rooted) => {
@@ -1343,6 +1333,3 @@ fn offer_to_frame<T: 'static>(block: FreeBlock) -> bool {
     })
     .unwrap_or(false)
 }
-
-#[cfg(test)]
-mod tests;

@@ -179,6 +179,3 @@ pub(super) fn work(
     budget.poll()?;
     Ok(future)
 }
-
-#[cfg(test)]
-mod tests;

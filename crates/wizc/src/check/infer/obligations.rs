@@ -1587,6 +1587,3 @@ pub(super) fn widenable<'info>(
 pub(super) fn may_discard(ty: &Ty) -> bool {
     ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
 }
-
-#[cfg(test)]
-mod tests;

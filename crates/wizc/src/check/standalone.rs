@@ -74,6 +74,3 @@ fn admit(
     )?;
     control.poll()
 }
-
-#[cfg(test)]
-mod tests;

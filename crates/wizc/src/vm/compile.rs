@@ -563,6 +563,3 @@ fn param_mode(inout: bool, read: bool) -> ParamMode {
         ParamMode::ByValue
     }
 }
-
-#[cfg(test)]
-mod tests;

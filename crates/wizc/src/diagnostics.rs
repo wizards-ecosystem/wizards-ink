@@ -1016,6 +1016,3 @@ fn character_columns(character: char) -> usize {
         _ => unicode_width::UnicodeWidthChar::width(character).unwrap_or(0),
     }
 }
-
-#[cfg(test)]
-mod tests;

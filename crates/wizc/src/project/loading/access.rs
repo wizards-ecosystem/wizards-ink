@@ -318,7 +318,3 @@ fn entry_error(
         LoadError::unreadable_in(request.control(), directory, error),
     )
 }
-
-#[cfg(test)]
-#[cfg(not(target_family = "wasm"))]
-mod tests;

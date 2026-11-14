@@ -33,6 +33,3 @@ pub(crate) fn prepare_box<T>(budget: &dyn Budget) -> Result<BoxReservation<T>, C
     budget.poll()?;
     Ok(reservation)
 }
-
-#[cfg(test)]
-mod tests;

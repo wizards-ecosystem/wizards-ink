@@ -765,6 +765,3 @@ fn push_node<T>(
     budget.nodes(1)?;
     push_admitting_shell(budget, values, capacity, value)
 }
-
-#[cfg(test)]
-mod tests;

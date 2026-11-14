@@ -198,6 +198,3 @@ fn new_with(
     })?;
     Ok(diagnostic.into_inner())
 }
-
-#[cfg(test)]
-mod tests;

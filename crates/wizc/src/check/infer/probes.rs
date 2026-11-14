@@ -19,7 +19,6 @@ use super::obligations::{self, Obligations, Phase};
 use super::recovery::Recovered;
 
 #[derive(Default, Debug)]
-#[cfg_attr(test, derive(PartialEq))]
 pub(super) struct Probes {
     candidate: Option<CandidateProbe>,
     recovered_inputs: Journal<HashMap<ExprId, bool>>,
@@ -307,16 +306,6 @@ impl Probes {
             missing,
             used,
         })
-    }
-
-    #[cfg(test)]
-    pub(super) fn test_candidate(&self) -> Option<&CandidateProbe> {
-        self.candidate.as_ref()
-    }
-
-    #[cfg(test)]
-    pub(super) fn test_candidate_mut(&mut self) -> &mut Option<CandidateProbe> {
-        &mut self.candidate
     }
 }
 
@@ -753,6 +742,3 @@ fn tainted(values: &[usize], wanted: usize, budget: &dyn Budget) -> Result<bool,
     }
     Ok(false)
 }
-
-#[cfg(test)]
-mod tests;

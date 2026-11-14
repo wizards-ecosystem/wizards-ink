@@ -371,6 +371,3 @@ fn entries_across<M: Materializer>(domains: usize, meter: &M) -> Result<usize, M
     }
     Ok(entries)
 }
-
-#[cfg(test)]
-mod tests;

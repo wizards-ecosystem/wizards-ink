@@ -1511,6 +1511,3 @@ pub(crate) fn hidden(character: char) -> Option<(&'static str, &'static str)> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

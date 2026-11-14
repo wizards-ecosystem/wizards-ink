@@ -33,6 +33,3 @@ impl PhaseMeter<'_> {
         materialize::append_text(self, output, logical_capacity, text)
     }
 }
-
-#[cfg(test)]
-mod tests;

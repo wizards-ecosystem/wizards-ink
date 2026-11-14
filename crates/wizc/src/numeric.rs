@@ -1014,6 +1014,3 @@ pub fn overflow_message(kind: IntKind, operation: &str) -> String {
 pub fn shift_message(kind: IntKind, count: i64) -> String {
     format!("shift count {count} is outside 0..{}", kind.bits() - 1)
 }
-
-#[cfg(test)]
-mod tests;

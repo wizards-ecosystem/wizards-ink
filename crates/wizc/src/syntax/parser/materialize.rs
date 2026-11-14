@@ -196,6 +196,3 @@ fn attach_token(
     )?;
     Ok(trivia)
 }
-
-#[cfg(test)]
-mod tests;

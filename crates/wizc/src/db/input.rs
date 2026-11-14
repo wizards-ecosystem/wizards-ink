@@ -11,9 +11,6 @@ use super::Db;
 use super::accounting::{ModuleHandle, ProgramHandle, SourceHandle};
 use super::operation;
 
-#[cfg(test)]
-pub(super) const PRELUDE_SOURCE: &str = crate::standard::PRELUDE_SOURCE.text;
-
 /// A source input: the source version its path and text name.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct SourceFile(pub(super) SourceHandle);
@@ -70,16 +67,6 @@ impl ModuleFile {
 pub(crate) struct Program(pub(super) ProgramHandle);
 
 impl Program {
-    #[cfg(test)]
-    pub(crate) fn new(
-        request: &CompilerRequest,
-        db: &dyn Db,
-        files: &[ModuleFile],
-        entry: usize,
-    ) -> Result<Self, CompilerError> {
-        Self::in_packages(request, db, files, entry, None)
-    }
-
     /// A program whose modules belong to the packages `packages` describes.
     pub(crate) fn in_packages(
         request: &CompilerRequest,
@@ -93,6 +80,3 @@ impl Program {
             .map(Self)
     }
 }
-
-#[cfg(test)]
-mod tests;

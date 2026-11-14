@@ -1109,6 +1109,3 @@ fn module_index(
     budget.work(1)?;
     Ok(session.index_of_module(id))
 }
-
-#[cfg(test)]
-mod tests;

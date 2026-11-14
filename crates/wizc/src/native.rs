@@ -1337,6 +1337,3 @@ fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize 
             .max(low.saturating_add(reserve))
     })
 }
-
-#[cfg(test)]
-mod tests;

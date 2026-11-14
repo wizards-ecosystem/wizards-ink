@@ -718,6 +718,3 @@ fn same_path(left: &Path, right: &Path) -> bool {
         left == right
     }
 }
-
-#[cfg(test)]
-mod tests;

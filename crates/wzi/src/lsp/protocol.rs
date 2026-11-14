@@ -397,14 +397,6 @@ pub(super) struct ClientCapabilities {
 }
 
 impl ClientCapabilities {
-    #[cfg(test)]
-    pub(super) fn from_initialize(params: &Value) -> Result<Self, QueryError> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        let capabilities = Self::from_initialize_with_request(&request, params);
-        request.try_publish()?;
-        capabilities
-    }
-
     pub(crate) fn from_initialize_with_request(
         request: &CompilerRequest,
         params: &Value,

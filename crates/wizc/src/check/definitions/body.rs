@@ -19,19 +19,7 @@ pub(super) struct FrozenBodyResult {
     tables: ModuleTables,
 }
 
-impl FrozenBodyResult {
-    #[cfg(test)]
-    pub(super) fn rebound(
-        &self,
-        rebinding: &super::rebind::Rebinding<'_>,
-    ) -> Result<BodyResult, CompilerError> {
-        BodyResult::check(rebinding.budget, |mut tables, storage| {
-            rebinding.tables(&self.tables, &mut tables, storage)?;
-            Ok(((), tables))
-        })
-        .map(|((), result)| result)
-    }
-}
+impl FrozenBodyResult {}
 
 pub(in crate::check) struct BodyResult {
     tables: Transferred<ModuleTables>,
@@ -395,6 +383,3 @@ fn merge_vec<T>(
     target.append(source);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

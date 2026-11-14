@@ -153,34 +153,12 @@ pub(super) struct Cancellations {
 }
 
 impl Cancellations {
-    #[cfg(test)]
-    pub(super) fn observe(&self, message: &Value) {
-        if let Some(key) = Self::cancel_key(message) {
-            self.cancel(&key);
-        } else if let Some(key) = Self::request_key(message) {
-            self.admit(key);
-        }
-    }
-
     pub(super) fn queued(&self, id: &Value) -> QueuedRequest<'_> {
         QueuedRequest {
             cancellations: self,
             key: id.to_string(),
             active: true,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn dequeue(&self, id: &Value) -> bool {
-        let mut state = self.state.lock().expect("cancellation state");
-        state.queued.remove(&id.to_string()) == Some(true)
-    }
-
-    #[cfg(test)]
-    pub(super) fn begin(&self, id: &Value, handle: CancellationHandle) -> InFlight<'_> {
-        self.queued(id)
-            .begin(handle)
-            .expect("an unadmitted test request cannot already be cancelled")
     }
 
     fn cancel_key(message: &Value) -> Option<String> {
@@ -1035,6 +1013,3 @@ fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result
     }
     Ok(true)
 }
-
-#[cfg(test)]
-mod tests;

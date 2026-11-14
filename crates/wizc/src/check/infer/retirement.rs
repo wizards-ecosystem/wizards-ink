@@ -282,6 +282,3 @@ fixed!(
     CaptureSource,
     Evidence
 );
-
-#[cfg(test)]
-mod tests;

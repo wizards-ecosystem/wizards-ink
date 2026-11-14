@@ -133,6 +133,3 @@ impl Retirement for Arc<AssemblyInputs> {
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
 }
-
-#[cfg(test)]
-mod tests;

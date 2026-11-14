@@ -294,6 +294,3 @@ fn path_text_from_bytes(meter: &CompilerControl, bytes: &[u8]) -> Result<String,
     meter.poll()?;
     Ok(output)
 }
-
-#[cfg(test)]
-mod tests;

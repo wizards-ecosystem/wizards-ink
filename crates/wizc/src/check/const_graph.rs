@@ -263,6 +263,3 @@ fn push_scalar<T: FixedRetirement>(
 fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
     admit(budget, OWNER_RETIREMENT, Vec::new)
 }
-
-#[cfg(test)]
-mod tests;

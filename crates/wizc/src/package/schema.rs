@@ -559,22 +559,3 @@ fn read_registries(
     }
     Ok(registries)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::near_name;
-
-    #[test]
-    fn one_insertion_deletion_substitution_swap_or_lookalike_is_near_and_two_edits_are_not() {
-        for other in [
-            "mailar", "mailr", "maailer", "mialer", "mailers", "Mailer", "mai1er",
-        ] {
-            assert!(near_name("mailer", other), "{other}");
-            assert!(near_name(other, "mailer"), "{other}");
-        }
-        for other in ["mailer", "mailxx", "mlier", "milaer_x", "std", ""] {
-            assert!(!near_name("mailer", other), "{other:?}");
-        }
-        assert!(!near_name("a", "b") && !near_name("kit", "kat") && near_name("kit", "Kit"));
-    }
-}

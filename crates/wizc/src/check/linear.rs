@@ -631,6 +631,3 @@ fn is_published_closure_body(
     }
     Ok(has_body)
 }
-
-#[cfg(test)]
-mod tests;

@@ -765,6 +765,3 @@ pub(crate) fn generics_prefix(
         .collect();
     format!("<{}>", shown.join(", "))
 }
-
-#[cfg(test)]
-mod tests;

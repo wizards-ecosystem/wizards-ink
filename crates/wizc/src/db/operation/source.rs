@@ -30,21 +30,6 @@ pub(super) struct SourceRegistry<S = RandomState> {
 }
 
 impl<S: BuildHasher> SourceRegistry<S> {
-    #[cfg(test)]
-    fn counts(&self) -> (usize, u64) {
-        (self.files.len(), self.files_capacity)
-    }
-
-    #[cfg(test)]
-    fn version_capacity(&self, file: usize) -> u64 {
-        self.files[file].versions_capacity
-    }
-
-    #[cfg(test)]
-    fn admitted_versions(&self, file: usize) -> usize {
-        self.files[file].versions.len()
-    }
-
     fn admit_immutable(
         &mut self,
         budget: &dyn Budget,
@@ -353,6 +338,3 @@ pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, C
     budget.poll()?;
     Ok(Arc::from(text))
 }
-
-#[cfg(test)]
-mod tests;

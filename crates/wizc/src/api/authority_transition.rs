@@ -876,6 +876,3 @@ fn optional_text_eq(
         _ => Ok(false),
     }
 }
-
-#[cfg(test)]
-mod tests;

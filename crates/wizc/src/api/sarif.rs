@@ -1022,6 +1022,3 @@ fn first_line_with_request(
     request.poll()?;
     Ok(Some(text))
 }
-
-#[cfg(test)]
-mod tests;

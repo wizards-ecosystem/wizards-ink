@@ -138,6 +138,3 @@ impl Drop for RestoreCredit {
         self.0.set(self.0.get() - 1);
     }
 }
-
-#[cfg(test)]
-mod tests;

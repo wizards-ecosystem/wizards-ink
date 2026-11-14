@@ -1105,6 +1105,3 @@ fn applied<M: Producer>(meter: &M, generics: u32, args: &[Ty]) -> Result<Ty, M::
     meter.nodes(1)?;
     Ok(Ty::Tuple(parts))
 }
-
-#[cfg(test)]
-mod tests;

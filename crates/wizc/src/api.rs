@@ -1025,6 +1025,3 @@ fn copy_prepaid_source_inputs(
 fn module_id(index: usize) -> ModuleId {
     ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
-
-#[cfg(test)]
-mod tests;

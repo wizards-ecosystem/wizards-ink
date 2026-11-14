@@ -164,11 +164,6 @@ impl World {
     }
 }
 
-#[cfg(test)]
-pub(super) fn overlaps(left: &Ty, right: &Ty) -> bool {
-    ordinary(overlaps_with(&Ordinary, left, right))
-}
-
 pub(super) fn overlaps_with<M: Producer>(
     meter: &M,
     left: &Ty,

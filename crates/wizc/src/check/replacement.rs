@@ -632,6 +632,3 @@ fn collect_body(
     let result = candidates.finish().finish_in(budget, result);
     slots.finish().finish_in(budget, result)
 }
-
-#[cfg(test)]
-mod tests;

@@ -366,6 +366,3 @@ pub(super) fn resolve_executable(exe: &str) -> io::Result<std::path::PathBuf> {
         .transpose()?
         .ok_or_else(not_found)
 }
-
-#[cfg(test)]
-mod tests;

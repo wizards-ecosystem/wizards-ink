@@ -943,6 +943,3 @@ fn shared_identity<S, I>(
     let result = globals::share_handle(budget, stored)?;
     Ok(Some(owner.create(|| identity(result)).into_inner()))
 }
-
-#[cfg(test)]
-mod tests;

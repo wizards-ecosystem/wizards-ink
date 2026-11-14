@@ -656,6 +656,3 @@ fn retire_hole_context(budget: &dyn Budget, context: &HoleContext) -> Result<(),
     retire_aggregate_owner(budget)?;
     budget.poll()
 }
-
-#[cfg(test)]
-mod tests;

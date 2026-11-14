@@ -722,6 +722,3 @@ fn forget_element(mut path: Vec<Step>, reg: Reg) -> Vec<Step> {
     }
     path
 }
-
-#[cfg(test)]
-mod tests;

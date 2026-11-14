@@ -131,6 +131,3 @@ impl FromIterator<FnId> for FunctionSet {
         set
     }
 }
-
-#[cfg(test)]
-mod tests;

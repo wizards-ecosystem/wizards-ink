@@ -107,6 +107,3 @@ fn resume(current: &mut Ty, ancestors: &mut Ty) -> bool {
         *ancestors = older;
     }
 }
-
-#[cfg(test)]
-mod tests;

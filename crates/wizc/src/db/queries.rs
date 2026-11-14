@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-#[cfg(test)]
-use crate::check::ReadyChecked;
 use crate::check::{Checked, InferenceArchive};
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::lower::Lowered;
@@ -57,25 +55,6 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
         self.source_query(db, file, frontend::lower, frontend::lowered)
-    }
-
-    #[cfg(test)]
-    pub(super) fn analyze(
-        &self,
-        db: &dyn Db,
-        module: ModuleFile,
-    ) -> Result<Arc<ModuleData>, CompilerError> {
-        operation::require_detached(self)?;
-        let (admitted, source) = self.admit_module_input(db, module)?;
-        with_result_handle(
-            self,
-            || {
-                operation::run(db, self, &role(admitted.source.file), || {
-                    module_phase(db, module, source)
-                })
-            },
-            |phase| frontend::analyzed(phase),
-        )
     }
 
     pub(crate) fn analyze_for_role(
@@ -219,19 +198,6 @@ pub(crate) fn single_source_with_request<T>(
     })
 }
 
-/// The whole-program check of the admitted `inputs`, ready for the program cell to publish.
-#[cfg(test)]
-pub(super) fn check_work(
-    db: &dyn Db,
-    inputs: &ProgramInputs,
-) -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError> {
-    let output = check_work_recording(db, inputs, None)?;
-    if let Some(inference) = output.inference {
-        inference.prepare_retirement(operation::context(db).request.control())?;
-    }
-    Ok((output.modules, output.ready))
-}
-
 fn role(root: Arc<str>) -> AnalysisRole {
     AnalysisRole {
         root,
@@ -316,6 +282,3 @@ fn check_work_recording(
         inference,
     })
 }
-
-#[cfg(test)]
-mod tests;

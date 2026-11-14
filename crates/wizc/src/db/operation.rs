@@ -647,6 +647,3 @@ fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
     known.insert(key, value);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

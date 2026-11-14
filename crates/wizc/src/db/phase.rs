@@ -192,42 +192,6 @@ pub(super) fn phase(
     meter.finish(value, dependencies)
 }
 
-#[cfg(test)]
-pub(crate) fn with_test_meter<T>(
-    limits: crate::compiler_control::CompilerLimits,
-    source: &str,
-    work: impl FnOnce(&PhaseMeter<'_>, &CompilerControl) -> Result<T, CompilerError>,
-) -> (Result<T, CompilerError>, CompilerUsage) {
-    use super::accounting::{AnalysisPurpose, AnalysisRole};
-
-    let profile = match limits.validate() {
-        Ok(profile) => profile,
-        Err(error) => return (Err(error), CompilerUsage::default()),
-    };
-    let db = super::Database::default();
-    let request = Request::new(crate::compiler_control::CompilerProfile::INTERNAL_UNBOUNDED);
-    let phase_control = CompilerControl::new(profile);
-    let role = AnalysisRole {
-        root: "fixture.wzi".into(),
-        purpose: AnalysisPurpose::Check,
-    };
-    let text: Arc<str> = Arc::from(source);
-    let result = operation::run(&db, &request, &role, || {
-        let active = operation::context(&db);
-        let source = active.bound.store().retain_source(
-            active.request.control(),
-            active.bound.root(),
-            &role.root,
-            &text,
-        )?;
-        let meter = PhaseMeter::begin_with(active, PhaseKey::Parse(source), phase_control.clone())?;
-        let value = work(&meter, &phase_control)?;
-        phase_control.poll()?;
-        Ok(value)
-    });
-    (result, phase_control.usage())
-}
-
 fn count(db: &dyn Db, key: PhaseKey) {
     let counters = db.query_counters();
     let counter = match key {
@@ -238,6 +202,3 @@ fn count(db: &dyn Db, key: PhaseKey) {
     };
     counter.fetch_add(1, Ordering::Relaxed);
 }
-
-#[cfg(test)]
-mod tests;

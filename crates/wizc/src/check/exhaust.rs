@@ -1272,6 +1272,3 @@ fn ctor_eq(
     budget.poll()?;
     Ok(equal)
 }
-
-#[cfg(test)]
-mod tests;

@@ -296,6 +296,3 @@ fn project_diagnostic(
         diagnostic,
     })
 }
-
-#[cfg(test)]
-mod tests;

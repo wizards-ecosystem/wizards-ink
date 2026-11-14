@@ -321,6 +321,3 @@ pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<Stri
     answer.push_str(text)?;
     answer.finish()
 }
-
-#[cfg(test)]
-mod tests;

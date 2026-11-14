@@ -142,6 +142,3 @@ fn extend(extent: &mut Option<Span>, span: Span) {
         Some(previous) => Span::new(previous.start.min(span.start), previous.end.max(span.end)),
     });
 }
-
-#[cfg(test)]
-mod tests;

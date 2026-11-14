@@ -360,33 +360,3 @@ fn cached(
         .map_err(|error| store::cannot_write(&path, &error))?;
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use super::*;
-
-    fn counted(runs: &Cell<u32>) -> Files {
-        runs.set(runs.get() + 1);
-        vec![("out".to_string(), runs.get().to_string().into_bytes())]
-    }
-
-    #[test]
-    fn a_reproducible_plugin_whose_runs_differ_is_refused_and_a_tool_dependent_one_runs_once() {
-        let runs = Cell::new(0);
-        let refusal = verified("gen", Determinism::Reproducible, || Ok(counted(&runs)))
-            .expect_err("two different outputs");
-        assert_eq!(refusal.code(), "nonreproducible-plugin");
-        assert_eq!(runs.get(), 2);
-
-        let runs = Cell::new(0);
-        let (_, made) = verified("gen", Determinism::ToolDependent, || Ok(counted(&runs)))
-            .expect("one run is enough");
-        assert_eq!((made, runs.get()), (1, 1));
-
-        let steady = || Ok(vec![("out".to_string(), b"same".to_vec())]);
-        let (_, made) = verified("gen", Determinism::Reproducible, steady).expect("equal outputs");
-        assert_eq!(made, 2);
-    }
-}

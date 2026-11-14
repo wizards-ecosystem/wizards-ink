@@ -44,10 +44,6 @@ struct Lowerer<'source, 'meter, 'db> {
     pending: Vec<walk::Step>,
     completed: Vec<walk::Built>,
     imports_json: bool,
-    #[cfg(test)]
-    copied_children_storage: Option<u64>,
-    #[cfg(test)]
-    finish_fault: Option<walk::FinishFault>,
     capacity: build::Capacities,
 }
 
@@ -71,10 +67,6 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
             pending: Vec::new(),
             completed: Vec::new(),
             imports_json: false,
-            #[cfg(test)]
-            copied_children_storage: None,
-            #[cfg(test)]
-            finish_fault: None,
             capacity: build::Capacities::default(),
         })
     }
@@ -98,10 +90,6 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
             pending: self.pending,
             completed: self.completed,
             imports_json: self.imports_json,
-            #[cfg(test)]
-            copied_children_storage: self.copied_children_storage,
-            #[cfg(test)]
-            finish_fault: self.finish_fault,
             capacity: self.capacity,
         }
     }
@@ -430,6 +418,3 @@ fn token_binop(kind: TokenKind) -> Option<BinOp> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-mod tests;

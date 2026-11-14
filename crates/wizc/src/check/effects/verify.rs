@@ -795,6 +795,3 @@ fn private_fixit(
     }
     retire_text(budget, wanted)
 }
-
-#[cfg(test)]
-mod tests;

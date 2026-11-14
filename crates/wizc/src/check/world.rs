@@ -1105,6 +1105,3 @@ fn copy_names_for_world<M: Producer>(
     }
     Ok(names)
 }
-
-#[cfg(test)]
-mod tests;

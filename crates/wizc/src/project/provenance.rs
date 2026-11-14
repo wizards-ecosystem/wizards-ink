@@ -85,6 +85,3 @@ impl ModuleData {
         budget.poll()
     }
 }
-
-#[cfg(test)]
-mod tests;

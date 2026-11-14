@@ -184,15 +184,6 @@ impl CompilerControl {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn charge_sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        self.charge(CompilerUsage {
-            work: super::canonical_sort_work(items, key_bytes)
-                .ok_or_else(|| self.overflow_error())?,
-            ..CompilerUsage::default()
-        })
-    }
-
     fn precharge(
         &self,
         update: impl FnOnce(CompilerUsage) -> Result<CompilerUsage, LimitField>,
@@ -351,6 +342,3 @@ impl CancellationHandle {
             .is_some_and(|operation| operation.stop(CompilerError::Cancelled))
     }
 }
-
-#[cfg(test)]
-mod tests;

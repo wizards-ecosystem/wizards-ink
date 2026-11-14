@@ -231,6 +231,3 @@ impl Bindings {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

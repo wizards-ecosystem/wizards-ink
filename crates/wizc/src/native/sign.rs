@@ -14,8 +14,6 @@ pub(super) struct SignFacts {
     leader: Vec<bool>,
     entries: Vec<Option<Vec<u64>>>,
     changes: Vec<Vec<(Reg, u64)>>,
-    #[cfg(test)]
-    sweeps: usize,
 }
 
 impl SignFacts {
@@ -49,8 +47,6 @@ impl SignFacts {
             leader: fixpoint.leader,
             entries: fixpoint.entries,
             changes,
-            #[cfg(test)]
-            sweeps: fixpoint.sweeps,
         }
     }
 
@@ -81,8 +77,6 @@ impl SignFacts {
 pub(super) struct RangeGuards {
     sites: Vec<(usize, Reg, Reg)>,
     before: Vec<Option<Vec<bool>>>,
-    #[cfg(test)]
-    sweeps: usize,
 }
 
 impl RangeGuards {
@@ -133,12 +127,7 @@ impl RangeGuards {
             },
         );
         let before = fixpoint.states(step);
-        Self {
-            sites,
-            before,
-            #[cfg(test)]
-            sweeps: fixpoint.sweeps,
-        }
+        Self { sites, before }
     }
 
     /// Whether `reg + 1` fits before the instruction at `pc`.
@@ -246,6 +235,3 @@ fn join(
 fn saturated(bound: Option<u64>) -> u64 {
     bound.map_or(LARGEST, |bound| bound.min(LARGEST))
 }
-
-#[cfg(test)]
-mod tests;

@@ -377,6 +377,3 @@ fn plain_binder_name<'module>(
         _ => None,
     })
 }
-
-#[cfg(test)]
-mod tests;

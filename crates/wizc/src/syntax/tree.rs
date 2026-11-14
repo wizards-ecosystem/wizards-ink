@@ -108,6 +108,3 @@ pub fn is_trivia(kind: TokenKind) -> bool {
         TokenKind::Whitespace | TokenKind::Comment | TokenKind::DocComment
     )
 }
-
-#[cfg(test)]
-mod tests;

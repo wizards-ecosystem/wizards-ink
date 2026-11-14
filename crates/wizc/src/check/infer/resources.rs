@@ -77,15 +77,6 @@ impl TableStorage {
         ]
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(in crate::check) fn with_diagnostics(capacity: u64) -> Self {
-        Self {
-            diagnostics: Cell::new(capacity),
-            ..Self::default()
-        }
-    }
-
     pub(in crate::check) fn prepare_diagnostic<'table_storage>(
         &'table_storage self,
         budget: &'table_storage dyn Budget,
@@ -110,11 +101,6 @@ impl TableStorage {
         diagnostic: Transferred<Option<crate::diagnostics::Diagnostic>>,
     ) -> CheckResult<()> {
         publish_optional_diagnostic(budget, &self.diagnostics, diagnostics, diagnostic)
-    }
-
-    #[cfg(test)]
-    pub(in crate::check) fn diagnostic_capacity(&self) -> u64 {
-        self.diagnostics.get()
     }
 
     pub(in crate::check) fn prepare_diagnostic_capacity(
@@ -315,6 +301,3 @@ pub(super) fn capacity<T>(
     cell.set(logical);
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

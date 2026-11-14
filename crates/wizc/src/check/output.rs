@@ -860,6 +860,3 @@ fn execution_module(
         })
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -58,13 +58,6 @@ impl World {
         self.check_public_signatures_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
-    #[cfg(test)]
-    pub(super) fn private_types_in(&self, module_id: ModuleId, ty: &Ty, names: &mut Vec<String>) {
-        names.extend(ordinary(
-            self.private_types_in_with(&Ordinary, module_id, ty),
-        ));
-    }
-
     fn validate_opaque_copy_contracts_with<M: DeclarationPolicy>(
         &self,
         meter: &M,

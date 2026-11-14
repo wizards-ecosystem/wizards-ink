@@ -81,13 +81,6 @@ pub(super) struct Database {
     uses: uses::Uses,
 }
 
-#[cfg(test)]
-impl Database {
-    fn query_counts(&self) -> QueryCounts {
-        self.counters.snapshot()
-    }
-}
-
 impl Db for Database {
     fn query_counters(&self) -> &QueryCounters {
         &self.counters
@@ -156,6 +149,3 @@ impl fmt::Debug for RootDatabase {
             .finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-mod tests;

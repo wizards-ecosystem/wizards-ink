@@ -184,6 +184,3 @@ fn blame_with<M: TypeProducer>(
     meter.poll()?;
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

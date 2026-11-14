@@ -180,15 +180,6 @@ impl Effects {
         })
     }
 
-    #[cfg(test)]
-    pub(in crate::check) fn storage_state(&self) -> (u64, u64, usize) {
-        (
-            self.infos_capacity,
-            self.paths_capacity,
-            self.path_hash_work,
-        )
-    }
-
     /// The declaration of a standard effect and its namespace ancestors.
     pub fn declare(&mut self, path: &str) -> EffectId {
         ordinary(self.declare_with(&Ordinary, path, None))

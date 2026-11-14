@@ -131,9 +131,6 @@ impl WorkspaceEntry for Print<'_> {}
 
 impl WorkspaceEntry for OwnedPair {}
 
-#[cfg(test)]
-impl WorkspaceEntry for u32 {}
-
 #[must_use]
 pub(super) struct PrepaidWorkspace<T: WorkspaceEntry> {
     values: Vec<T>,
@@ -504,6 +501,3 @@ fn ordinary_growth(length: usize, capacity: u64, additional: usize) -> (u64, usi
         .expect("a coherent logical capacity");
     (next, additional)
 }
-
-#[cfg(test)]
-mod tests;

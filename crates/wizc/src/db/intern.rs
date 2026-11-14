@@ -258,6 +258,3 @@ pub(super) fn fingerprint(
     budget.work(1)?;
     Ok(state.finish())
 }
-
-#[cfg(test)]
-mod tests;

@@ -29,11 +29,6 @@ impl<R> StoredAnalysis<R>
 where
     Arc<R>: Retirement,
 {
-    #[cfg(test)]
-    pub(super) fn fields(&self) -> [&dyn Retirement; 2] {
-        [&self.result as &dyn Retirement, &self.projection]
-    }
-
     pub(super) fn prepare(
         budget: &dyn Budget,
         site: BodySite<'_>,
@@ -79,17 +74,7 @@ where
     }
 }
 
-impl<R> StoredAnalysis<R> {
-    #[cfg(test)]
-    pub(super) fn captured_work(&self) -> u64 {
-        self.retirement_work
-    }
-
-    #[cfg(test)]
-    pub(super) fn result(&self) -> &Arc<R> {
-        &self.result
-    }
-}
+impl<R> StoredAnalysis<R> {}
 
 impl<R> Retirement for StoredAnalysis<R> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
@@ -111,25 +96,6 @@ pub(super) struct StoredEffects {
 }
 
 impl StoredEffects {
-    #[cfg(test)]
-    pub(super) fn fields(&self) -> [&dyn Retirement; 3] {
-        [
-            &self.result as &dyn Retirement,
-            &self.dependencies,
-            &self.projection,
-        ]
-    }
-
-    #[cfg(test)]
-    pub(super) fn captured_work(&self) -> u64 {
-        self.retirement_work
-    }
-
-    #[cfg(test)]
-    pub(super) fn result(&self) -> &Arc<BodyEffects> {
-        &self.result
-    }
-
     pub(super) fn retained_owners(
         &self,
         budget: &dyn Budget,

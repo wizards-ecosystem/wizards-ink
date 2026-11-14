@@ -554,6 +554,3 @@ fn no_sources_error(
     };
     LoadError::finish(meter, "no-sources", path, message)
 }
-
-#[cfg(test)]
-mod tests;

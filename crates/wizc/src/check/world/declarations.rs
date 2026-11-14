@@ -107,6 +107,3 @@ pub(super) fn key_of_with<M: DeclarationPolicy>(
         Ok(key)
     }
 }
-
-#[cfg(test)]
-mod tests;

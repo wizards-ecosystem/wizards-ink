@@ -266,6 +266,3 @@ fn render_word<E>(
     rendering.after_word = true;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

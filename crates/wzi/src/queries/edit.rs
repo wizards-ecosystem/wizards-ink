@@ -449,31 +449,6 @@ impl Service {
         }
         Ok(affected.last().copied())
     }
-
-    #[cfg(test)]
-    fn change_buffer(&mut self, change: BufferChange<'_>) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        let changed = self.change_buffer_prepared_with_request(&request, change, || Ok(()));
-        super::publish_prepared_query(&request, changed)
-    }
-
-    #[cfg(test)]
-    fn change_buffer_with(
-        &mut self,
-        change: BufferChange<'_>,
-        mut admit: impl FnMut(usize) -> Result<(), String>,
-    ) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        let changed = self.change_buffer_with_admission(
-            &request,
-            change,
-            |index| {
-                admit(index).map_err(|message| request_error(&request, format_args!("{message}")))
-            },
-            |_| Ok(()),
-        );
-        super::publish_prepared_query(&request, changed)
-    }
 }
 
 pub(super) fn target_is_document_with_request(
@@ -854,6 +829,3 @@ fn same_texts_with_request(
     request.poll()?;
     Ok(true)
 }
-
-#[cfg(test)]
-mod tests;

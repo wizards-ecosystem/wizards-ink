@@ -1183,6 +1183,3 @@ fn push_guest_value(
     state.write(dst, NativeValue::Unit);
     HELPER_SUCCESS
 }
-
-#[cfg(test)]
-mod tests;

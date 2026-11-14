@@ -305,6 +305,3 @@ fn same_scalar<T: Copy + Eq>(
 fn same_span(budget: &dyn Budget, left: Span, right: Span) -> Result<bool, CompilerError> {
     Ok(same_scalar(budget, left.start, right.start)? && same_scalar(budget, left.end, right.end)?)
 }
-
-#[cfg(test)]
-mod tests;

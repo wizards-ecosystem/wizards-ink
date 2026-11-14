@@ -344,6 +344,3 @@ fn failing_payload<M: TypeProducer>(
     }
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests;

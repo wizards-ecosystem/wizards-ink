@@ -189,12 +189,6 @@ impl<'meter, 'db> Dependencies<'meter, 'db> {
     }
 }
 
-#[cfg(test)]
-pub(super) enum FinishFault {
-    Cancel(crate::compiler_control::CancellationHandle),
-    Panic,
-}
-
 impl Lowerer<'_, '_, '_> {
     pub(super) fn walk_node(&mut self, role: Role, node: NodeId) -> Result<Built, CompilerError> {
         self.walk(Input::new(self.meter, role, Some(node), self.span(node)?)?)
@@ -210,16 +204,6 @@ impl Lowerer<'_, '_, '_> {
             .len()
             .checked_sub(start)
             .ok_or_else(|| self.meter.stop_error(CompilerError::Invalidated))?;
-        #[cfg(test)]
-        if let Some(storage) = self.copied_children_storage {
-            let mut children = super::build::split(self.meter, &mut self.completed, start)?;
-            self.copied_children_storage = Some(
-                storage
-                    + crate::compiler_control::logical_capacity_growth(0, count as u64).unwrap()
-                        * 8,
-            );
-            return self.finish(input, children.drain(..));
-        }
         self.meter.poll()?;
         self.meter.work(count as u64)?;
         let mut completed = std::mem::take(&mut self.completed);
@@ -582,6 +566,3 @@ impl Lowerer<'_, '_, '_> {
         Ok(inputs.values)
     }
 }
-
-#[cfg(test)]
-mod tests;

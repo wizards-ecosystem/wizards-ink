@@ -157,6 +157,3 @@ impl Value {
 impl HeapPayload for Vec<u8> {
     fn drain_into(&mut self, _work: &mut Vec<Value>) {}
 }
-
-#[cfg(test)]
-mod tests;

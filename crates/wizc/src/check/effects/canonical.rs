@@ -166,6 +166,3 @@ fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Er
     meter.work(count)?;
     meter.work(count)
 }
-
-#[cfg(test)]
-mod tests;

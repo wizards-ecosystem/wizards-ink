@@ -507,19 +507,3 @@ fn sort(budget: &dyn Budget, items: usize, key_bytes: usize) -> Result<(), Compi
     let key_bytes = u64::try_from(key_bytes).map_err(|_| budget.overflow_error())?;
     budget.sort(items, key_bytes)
 }
-
-#[cfg(test)]
-fn retire_choice_collection(
-    budget: &dyn Budget,
-    choices: Vec<Choice>,
-) -> Result<(), CompilerError> {
-    let retirement = retire_collection(budget, choices.iter(), true, |budget, choice| {
-        budget.work(CHOICE_RETIREMENT_WORK)?;
-        crate::compiler_control::materialize::retire_text(budget, &choice.text)
-    });
-    drop(choices);
-    retirement
-}
-
-#[cfg(test)]
-mod tests;

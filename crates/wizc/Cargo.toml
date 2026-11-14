@@ -54,7 +54,6 @@ ed25519-compact.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
-line-index.workspace = true
 wat.workspace = true
 wit-component.workspace = true
 wit-parser.workspace = true

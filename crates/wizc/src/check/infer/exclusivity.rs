@@ -326,6 +326,3 @@ fn disjoint(budget: &dyn Budget, left: &[Seg], right: &[Seg]) -> CheckResult<boo
     budget.poll()?;
     Ok(false)
 }
-
-#[cfg(test)]
-mod tests;

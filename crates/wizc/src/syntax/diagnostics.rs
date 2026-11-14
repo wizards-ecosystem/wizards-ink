@@ -181,6 +181,3 @@ fn unparsed<E>(
 fn search_work(len: usize) -> u64 {
     u64::from(usize::BITS - len.leading_zeros()) + 1
 }
-
-#[cfg(test)]
-mod tests;

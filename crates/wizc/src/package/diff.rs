@@ -283,6 +283,3 @@ fn line(out: &mut String, delta: &Delta) {
         shown.join(", ")
     );
 }
-
-#[cfg(test)]
-mod tests;

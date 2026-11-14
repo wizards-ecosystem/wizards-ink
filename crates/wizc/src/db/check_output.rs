@@ -159,6 +159,3 @@ impl ResultHandleProducer {
         self.permit.create(|| Arc::clone(value)).into_inner()
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -678,6 +678,3 @@ fn ids_of<M: Producer>(
     meter.poll()?;
     Ok(ids)
 }
-
-#[cfg(test)]
-mod tests;

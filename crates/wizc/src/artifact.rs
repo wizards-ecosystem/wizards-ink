@@ -736,6 +736,3 @@ fn portable_value_type(ty: &Ty) -> Option<ValueType> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

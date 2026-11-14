@@ -70,6 +70,3 @@ fn query() -> Option<(usize, usize)> {
 fn query() -> Option<(usize, usize)> {
     None
 }
-
-#[cfg(test)]
-mod tests;

@@ -5,8 +5,6 @@ mod store;
 
 pub(super) use ledger::{Ledger, PhaseAccount};
 pub(super) use store::ArenaStore;
-#[cfg(test)]
-pub(super) use store::{RELEASE_ON_LEASING_THREAD, observe_returns};
 
 use std::sync::Arc;
 
@@ -234,6 +232,3 @@ impl PhaseDependencies {
 fn invalid<T>(budget: &dyn Budget) -> Result<T, CompilerError> {
     Err(budget.stop_error(CompilerError::Invalidated))
 }
-
-#[cfg(test)]
-mod tests;

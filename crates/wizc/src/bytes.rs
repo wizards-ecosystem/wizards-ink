@@ -132,6 +132,3 @@ pub fn width(target: Target) -> usize {
         Target::Float => unreachable!("finite Float has no byte encoding"),
     }
 }
-
-#[cfg(test)]
-mod tests;

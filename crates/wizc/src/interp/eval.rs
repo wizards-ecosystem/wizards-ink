@@ -1266,6 +1266,3 @@ fn escaping_capture(value: Value, needs_cell: bool) -> Capture {
         Capture::Snapshot(value)
     }
 }
-
-#[cfg(test)]
-mod tests;

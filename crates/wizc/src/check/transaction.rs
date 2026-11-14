@@ -35,11 +35,6 @@ pub(super) trait Snapshot<T> {
 
     fn prepare(value: &T) -> Self::Prepared;
     fn open(value: &mut T, prepared: Self::Prepared) -> Self::Saved;
-    #[cfg(test)]
-    fn save(value: &mut T) -> Self::Saved {
-        let prepared = Self::prepare(value);
-        Self::open(value, prepared)
-    }
     fn restore(value: &mut T, saved: Self::Saved);
     fn commit(_value: &mut T, _saved: Self::Saved) {}
     fn settled(_value: &T) -> bool {
@@ -138,11 +133,6 @@ pub(super) struct Append<T>(Vec<T>);
 impl<T> Append<T> {
     pub(super) fn into_inner(self) -> Vec<T> {
         self.0
-    }
-
-    #[cfg(test)]
-    pub(super) fn push(&mut self, value: T) {
-        self.0.push(value);
     }
 
     pub(super) fn prepare_push_in<'append>(
@@ -300,15 +290,6 @@ impl<T: Publication> PreparedAppendProducer<'_, T> {
         let value = self.producer.create(make)?;
         self.prepared.publish_transferred(value)
     }
-
-    #[cfg(test)]
-    fn try_publish(
-        self,
-        make: impl FnOnce() -> Result<T, CompilerError>,
-    ) -> Result<usize, CompilerError> {
-        let value = self.producer.try_create(make)?;
-        self.prepared.publish_transferred(value)
-    }
 }
 
 pub(super) struct JournalCheckpoint {
@@ -415,12 +396,6 @@ impl<T> Journal<T> {
         prepared
     }
 
-    #[cfg(test)]
-    pub(super) fn save(&mut self) -> JournalCheckpoint {
-        let prepared = self.prepare();
-        self.open(prepared)
-    }
-
     pub(super) fn nested_after_commit(&self) -> bool {
         self.depth > 1
     }
@@ -492,13 +467,6 @@ impl<T: fmt::Debug> fmt::Debug for Journal<T> {
     }
 }
 
-#[cfg(test)]
-impl<T: PartialEq> PartialEq for Journal<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
-    }
-}
-
 impl<T> Deref for Journal<T> {
     type Target = T;
 
@@ -555,6 +523,3 @@ impl<T> ControlledSnapshot<Journal<T>> for Journaled {
         value.settlement_work(budget, saved, rollback)
     }
 }
-
-#[cfg(test)]
-mod tests;

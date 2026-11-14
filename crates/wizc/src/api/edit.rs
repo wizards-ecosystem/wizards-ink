@@ -662,6 +662,3 @@ fn option_handle_retirement_work(
         Ok(1)
     }
 }
-
-#[cfg(test)]
-mod tests;

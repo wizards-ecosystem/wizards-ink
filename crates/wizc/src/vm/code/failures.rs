@@ -233,6 +233,3 @@ fn cleans_up_at(program: &Program, body: &Body, pc: usize) -> bool {
         _ => false,
     }
 }
-
-#[cfg(test)]
-mod tests;

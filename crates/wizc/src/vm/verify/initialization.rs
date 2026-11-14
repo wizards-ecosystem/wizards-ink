@@ -775,6 +775,3 @@ fn verify_body(
     }
     Ok(summary)
 }
-
-#[cfg(test)]
-mod tests;

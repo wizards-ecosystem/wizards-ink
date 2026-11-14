@@ -51,12 +51,6 @@ pub(super) fn document_version_with_request(
     })
 }
 
-#[cfg(test)]
-pub(super) fn version_key(path: &str) -> String {
-    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-    version_key_with_request(&request, path).expect("an unlimited file key succeeds")
-}
-
 pub(super) fn uri_for_with_request(
     request: &CompilerRequest,
     path: &str,
@@ -78,14 +72,6 @@ pub(super) fn version_key_with_request(
     let key = wizc::project::file_key_with_request(request, path)?;
     charge_owned_text_retirement_walk(request, &key)?;
     Ok(key)
-}
-
-#[cfg(test)]
-pub(super) fn root_path(params: &Value) -> Result<Option<String>, QueryError> {
-    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-    let root = root_path_with_request(&request, params);
-    request.try_publish()?;
-    root
 }
 
 pub(super) fn root_path_with_request(
@@ -134,13 +120,6 @@ pub(super) fn root_path_with_request(
 pub(super) fn to_uri(path: &str) -> String {
     let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
     to_uri_with_request(&request, path).expect("a document path converts to a local URI")
-}
-
-/// `file:///C:/a/b.wzi` is a Windows path; `file:///home/u/b.wzi` is not.
-#[cfg(test)]
-pub(super) fn from_uri(uri: &str) -> Result<String, String> {
-    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-    from_uri_with_request(&request, uri).map_err(|error| error.to_string())
 }
 
 pub(super) fn to_uri_with_request(

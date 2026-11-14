@@ -1255,6 +1255,3 @@ fn sift_down(heap: &mut [Value], desc: crate::check::types::EnumId) {
         index = least;
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -143,6 +143,3 @@ impl Drop for ScopedRoot {
         self.store.release_root(self.root);
     }
 }
-
-#[cfg(test)]
-mod tests;

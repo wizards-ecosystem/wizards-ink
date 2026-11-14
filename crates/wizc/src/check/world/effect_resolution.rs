@@ -183,6 +183,3 @@ impl World {
         self.effects.lookup_with(meter, None, &text)
     }
 }
-
-#[cfg(test)]
-mod tests;

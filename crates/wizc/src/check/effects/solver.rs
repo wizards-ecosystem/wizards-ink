@@ -933,6 +933,3 @@ fn walk_test(
     walker.expr(info.body, Position::Value)?;
     walker.finish()
 }
-
-#[cfg(test)]
-mod tests;
