@@ -355,7 +355,13 @@ impl Vm<'_> {
         true
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one loop over what can run, and the verdict when nothing can"
+    )]
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
+        // No outstanding operation can complete: the machine is stuck, and the root takes the verdict where it waits.
+        let mut stuck = false;
         loop {
             self.take_signal();
             if self.ready.is_empty() && self.host_ops.is_empty() {
@@ -366,7 +372,8 @@ impl Vm<'_> {
                 if self.take_signal() {
                     continue;
                 }
-                return Err(self.deadlock(site));
+                stuck = true;
+                break;
             }
             if self.ready.is_empty() {
                 continue;
@@ -452,6 +459,9 @@ impl Vm<'_> {
             if let TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) = &root.state
                 && saved.unwind.is_none()
             {
+                root.deadlocked = true;
+            }
+            if stuck {
                 root.deadlocked = true;
             }
             let root = root.key;
