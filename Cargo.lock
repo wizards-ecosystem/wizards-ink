@@ -1242,8 +1242,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f5fa0a054ae153606df820eb0a84213e28cda41bbe04ba2628e71b6ba100fcb"
 dependencies = [
  "bitflags 2.13.1",
+ "hashbrown 0.17.1",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]
@@ -1640,7 +1642,7 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-width",
- "wasmparser 0.254.2",
+ "wasmparser 0.263.0",
  "wasmtime",
  "wat",
  "windows-sys 0.61.2",

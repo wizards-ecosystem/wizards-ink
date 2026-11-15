@@ -92,7 +92,7 @@ wasmtime = { version = "48", default-features = false, features = ["component-mo
 wit-component = "0.254"
 wit-parser = "0.254"
 wat = "1.254"
-wasmparser = "0.254"
+wasmparser = "0.263"
 
 # Unoptimized, Cranelift takes most of a debug test run that compiles programs natively.
 [profile.dev.package.cranelift-codegen]
