@@ -25,6 +25,7 @@ For the M2 round the owner named the session overseeing M2, working under the ow
 integrator: it merges the lanes' reviewed work to `main` once the merge tier passes. Since 2026-11-14 it is
 also the release delegate
 [ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2 declarations.
+That delegation ended when M2 was declared held on 2026-11-15 ([declaration](declarations/m2.md)).
 A lane owns only the few tracked paths above, so the paths a task
 writes beyond them are granted by the owner in that task's contract.
 
@@ -59,12 +60,9 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| capability-runtime | crates/wizc/tests/capability_threats.rs | G-070, G-071, G-134 | none | G-070, G-071 and G-134 are held |
-| packages | crates/wzi/src/scaffold.rs | G-073, G-074, G-075, G-076 | none | G-073 to G-076 are held |
-| foreign | crates/wizc/src/native/ | G-077, G-078, G-079, G-081, G-082, G-083, G-098 | none | Those seven rows are held |
-| supervision | evals/backend-artifact-store/ | G-090 | none | G-090 is held |
 
-The capability-model lane retired on 2026-11-09 when G-072 held ([declaration](declarations/m2.md)).
+The capability-runtime, packages, foreign and supervision lanes retired on 2026-11-15 when M2 was declared held
+([declaration](declarations/m2.md)); their paths returned to the owner. The capability-model lane retired on 2026-11-09 when G-072 held ([declaration](declarations/m2.md)).
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](declarations/m1.md)); `fuzz/`, its runner and its
 record returned to the owner. The oracles, spine, runtime-tcb, audit, surface and coverage
@@ -111,6 +109,8 @@ left unaccounted for.
 | G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
 | G-136 | The six-reader study needs six independent experienced readers, whom the owner recruits; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) |
 | G-137 | The agent comparison runs on the rehearsal's hosts and models, which the owner operates, like the agent rehearsal itself |
+| G-111 | The baseline is a gate record the owner declares, not work a lane builds; the M0 reconciliation, the claim audit and the migration rehearsal it waits on have no lane yet |
+| G-139 | The Windows and macOS runs need hosted runners the project does not have yet ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 
 

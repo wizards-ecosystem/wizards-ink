@@ -83,17 +83,20 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 
 ### Authority packages and interop
 
-- [ ] Runtime capabilities are attenuated and checked at operations, and the M2
+Held with M2 on the Linux reference host ([declaration](../declarations/m2.md)); the Windows and macOS runs
+are G-139.
+
+- [x] Runtime capabilities are attenuated and checked at operations, and the M2
   integration witness, stage M2-S5 of the
   [M2 delivery stages](../../ROADMAP.md#m2-delivery-stages), passes in open and
   restricted mode with its permit, deny, cancellation and cleanup cases.
-- [ ] Open, audit, and restricted host modes are implemented and documented.
-- [ ] The resolver and lockfile are deterministic and integrity-bound.
-- [ ] Build plugins are declared, sandboxed, and reproducible.
-- [ ] Package updates expose authority, native, build, and provenance changes.
-- [ ] Native SQLite-class, zstd-class, and callback-heavy integration passes.
-- [ ] An untrusted Wasm component is denied an ungranted operation.
-- [ ] The security model names unchanged-permission compromise as out of scope for
+- [x] Open, audit, and restricted host modes are implemented and documented.
+- [x] The resolver and lockfile are deterministic and integrity-bound.
+- [x] Build plugins are declared, sandboxed, and reproducible.
+- [x] Package updates expose authority, native, build, and provenance changes.
+- [x] Native SQLite-class, zstd-class, and callback-heavy integration passes.
+- [x] An untrusted Wasm component is denied an ungranted operation.
+- [x] The security model names unchanged-permission compromise as out of scope for
   authority diffs and addresses it through integrity and provenance policy.
 
 ### Crucibles
@@ -106,8 +109,8 @@ itself.
 - [ ] The algorithm corpus breadth and quality threshold holds, with a complete
   [WZAUDIT](../../evals/leetcode/README.md) catalog disposition, reviewed solutions,
   resolved findings, and source-bound candidate results.
-- [ ] The package and interop reference application holds.
-- [ ] The backend-shaped system holds under failure injection.
+- [x] The package and interop reference application holds.
+- [x] The backend-shaped system holds under failure injection.
 - [ ] The self-hosting rehearsal compiles and runs on the chosen Foundation subset.
 - [ ] External private reviewers complete install and use tasks without maintainer
   rescue.
