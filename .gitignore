@@ -9,7 +9,6 @@ __pycache__/
 /build/
 .wzi/
 *.wzb
-!/fuzz/corpus/bytecode_validator/*.wzb
 
 # Editors & IDEs
 .vscode/

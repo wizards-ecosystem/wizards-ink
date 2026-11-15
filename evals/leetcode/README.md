@@ -55,7 +55,6 @@ an audit program that disagrees with them is evidence, not a proposal.
 ## How to run
 
 ```sh
-py -3 -m unittest discover -s evals/leetcode/harness -p "test_*.py"
 py -3 evals/leetcode/harness/run_suite.py --build --filter lc0001
 py -3 evals/leetcode/harness/run_suite.py --build
 py -3 evals/leetcode/harness/build_manifest.py --run evals/leetcode/results/RUN.json
@@ -94,7 +93,7 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 | Correctness | Does anything crash, diverge between backends, or compute a wrong answer? | findings tagged `defect` |
 | Ergonomics | How much friction does an idiomatic solution meet, and is it decided or accidental? | findings tagged `limitation` or `gap`, friction counts per problem |
 | Diagnostics | Do errors name the real mistake once, at the right place, with a usable fix? | `probes/diag_*.wzi` and their judged output |
-| Tooling | Do `fmt`, `check --json`, `test --json`, `explain`, `serve`, `mcp` behave as documented under this load? | tooling findings |
+| Tooling | Do `fmt`, `check --format json`, `test --json`, `explain`, `serve`, `mcp` behave as documented under this load? | tooling findings |
 | Performance | How does the VM compare to Python, Node, and Go on LeetCode-shaped work? | `harness/bench.py` results |
 | Differentiation | Where is the Wizzy solution cleaner than Python, Rust, or Go, and why? | rubric scores in the manifest |
 
@@ -123,12 +122,11 @@ Run results, reviews, reconciliations and comparison inputs live at the tag
 That tag holds JSON only, so the report and the findings stay at the earlier tag `evidence-2026-11`.
 The [report](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/REPORT.md) and the
 [findings index](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md) are the entry points. To run the
-comparison tools or the harness tests that read them, restore the JSON from the repository root:
+comparison tools that read them, restore the JSON from the repository root:
 
 ```sh
 python scripts/restore_evidence.py
 ```
 
-The restored paths are ignored, so the tree stays clean. CI and the merge tier run it before the
-harness tests and fail if the tag cannot be fetched. Without the data on a developer's machine, the
-tests that read it skip and name this command.
+The restored paths are ignored, so the tree stays clean. The command fails if the tag cannot be
+fetched.

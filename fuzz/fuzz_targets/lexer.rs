@@ -1,6 +1,6 @@
 fn main() {
     let data = wizards_ink_fuzz::input();
-    let source = wizards_ink_fuzz::source(&data, 0, wizards_ink_fuzz::MAX_SOURCE_BYTES);
+    let source = wizards_ink_fuzz::source(&data);
     let lexed = wizc::syntax::lex(&source).expect("bounded source lexes within profile v1");
     let mut cursor = 0_u32;
     for token in &lexed.tokens {

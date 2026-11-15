@@ -55,8 +55,8 @@ TARGET_SEED_ENCODINGS = {
 SEED_ORIGIN_SCOPES = (
     "examples",
     "crates/wizc/tests/fixtures",
+    "crates/wizc/tests/programs",
     "crates/wizc/tests/support/generated.rs",
-    "fuzz/fixtures",
     "fuzz/fuzz_targets",
 )
 SOURCE_SCOPES = (

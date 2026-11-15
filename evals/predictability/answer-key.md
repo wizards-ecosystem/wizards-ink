@@ -10,17 +10,8 @@ names its evidence in the retained run of its snippet, `expected/<snippet>.txt`:
 | `exit` | The `exit` line: the process exit status |
 | `effects f` | The line for function `f` in the `--- effects` section, projected from `wzi effects --json`: `uses` is the inferred authority, `behavior` the derived facts such as `suspend`, `forwards` the parameters whose effects the function passes on |
 
-Three tests keep these files true. `every_predictability_snippet_runs_as_its_answer_key_says`
-in `crates/wzi/tests/cli.rs` runs each snippet with `wzi run` and `wzi effects --json` from
-the `snippets/` directory and compares the whole file byte for byte.
-`predictability_keys_hold_on_every_backend` in `crates/wizc/tests/determinism.rs`
-compares each key with the snippet's run on the VM, the native tier and the tree walker,
-which must refuse exactly the seven snippets that spawn tasks.
-`predictability_keys_hold_under_every_seeded_schedule` in the same file runs each snippet
-on the VM under eight seeded schedules and requires the same stdout, exit status and first
-failure line, so no answer below depends on the order the current scheduler happens to
-pick. The third test is a soak (`#[ignore]`, run by the nightly soak job) because a seeded schedule can keep
-S15's busy task running for minutes before `main` is scheduled.
+No test compares these files with a run at the moment
+([checking the keys](README.md#checking-the-keys)).
 
 Q0 on every snippet is the whole retained stdout and exit status, plus `err 1` when the
 exit status is 1. A Q0 answer is scored line by line. The **trap** line under each snippet

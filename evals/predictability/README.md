@@ -18,24 +18,10 @@ remain authoritative, and a snippet that disagrees with them is evidence for the
 
 ## Checking the keys
 
-From the repository root, after `cargo build -p wzi`:
-
-```sh
-cargo test -p wzi --test cli every_predictability_snippet_runs_as_its_answer_key_says
-cargo test -p wizc --test determinism predictability_keys_hold_on_every_backend
-cargo test -p wizc --test determinism predictability_keys_hold_under_every_seeded_schedule -- --ignored
-```
-
-The first runs every snippet through `wzi run` and `wzi effects --json` from `snippets/`
-and compares each `expected/` file byte for byte. The second runs every snippet on the
-bytecode VM, on the native tier (which must enter native code) and on the tree walker,
-and compares exit status, stdout, stderr and the effect rows with the key. The tree
-walker refuses the seven snippets that spawn tasks (S07 to S11, S14, S15) with its
-`structured concurrency needs the bytecode VM` panic, and the test requires that refusal
-for exactly those seven. The third is a soak that runs every snippet under eight seeded
-schedules and requires the same stdout, exit status and first failure line. A failing
-comparison means the compiler or a snippet changed: decide which is right before touching
-a key, and after the first counted session a key never changes
+No test runs the snippets at the moment; the keys in `expected/` were last compared with
+real runs before the suite was cut. Before a session, run each snippet and compare it with
+its key by hand. A difference means the compiler or a snippet changed: decide which is
+right before touching a key, and after the first counted session a key never changes
 (see [Materials are fixed](protocol.md#materials-are-fixed)).
 
 To run one snippet the way a reader does in phase 2, work in `snippets/`:

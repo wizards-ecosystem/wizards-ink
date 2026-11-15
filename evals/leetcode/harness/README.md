@@ -10,8 +10,7 @@ content: `.gitignore` keeps every `comparisons/<family>/*.json` and `*.md` out, 
 are tracked. To add or change a family, generate those files in place, add the bundle to a new
 annotated `evidence-*` tag on a commit outside `main`
 ([ADR-0174](../../../docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)),
-and point `TAG` in `scripts/restore_evidence.py` at it in the same change, so CI restores what the
-family's tests read.
+and point `TAG` in `scripts/restore_evidence.py` at it in the same change.
 
 The [eight-array comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/arrays/README.md) and
 [seventeen numeric sequence comparisons](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/comparisons/numeric-sequences/README.md)
@@ -108,7 +107,6 @@ JSON record and Markdown summary. Existing historical records and `latest` files
 preserved. A checkpoint is saved after each case; `complete: false` means interrupted.
 
 ```sh
-py -3 -m unittest discover -s evals/leetcode/harness -p "test_*.py"
 py -3 evals/leetcode/harness/build_manifest.py
 py -3 evals/leetcode/harness/run_suite.py --build --filter lc0001
 py -3 evals/leetcode/harness/run_suite.py --build --resume evals/leetcode/results/RUN.json

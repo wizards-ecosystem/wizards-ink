@@ -11,10 +11,11 @@ and the arenas' logical capacity stop growing.
 
 ## What runs
 
-Nothing in the tree runs this measurement now; [RESULTS.md](RESULTS.md) records its last
-run. The soak generated synthetic
-projects in a scratch directory and drives them through the public `Session` API, the
-same path `wzi`, the language server and the MCP service use. It installs a counting
+Nothing in the tree runs this measurement now: its harness, `crates/wizc/tests/retention.rs`,
+left with the test cut, and [RESULTS.md](RESULTS.md) records its last run. The rest of this
+page describes that harness as it ran. It generated synthetic
+projects in a scratch directory and drove them through the public `Session` API, the
+same path `wzi`, the language server and the MCP service use. It installed a counting
 global allocator, because live allocated bytes is the quantity the plateau is about;
 resident set size answers a different question and answers it with the operating
 system's noise in it.
@@ -51,12 +52,10 @@ floor of that distribution; a warm candidate does not.
 So for each workload, the smallest live-bytes sample over the second half of the window
 may not exceed the smallest over the first half by more than `first / 64 + 64 KiB`.
 Doubling the operations behind a sample is the comparison the plateau claim needs, and
-it requires no absolute ceiling. `the_plateau_rule_rejects_linear_growth` pins that the
-rule can fail.
+it requires no absolute ceiling.
 
 That allowance is also the rule's sensitivity. A floor that rises by exactly the
-allowance passes and one byte more fails
-(`the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it`), so what a
+allowance passes and one byte more fails, so what a
 passing run establishes is that sustained growth over the window stayed under the
 allowance, not that there was none. Per operation, the smallest growth the rule can
 detect is the allowance divided by the operations in the second half: about 100 bytes
@@ -67,8 +66,6 @@ below that rate is invisible to this gate, and a failure message states the rate
 The same rule covers each of the thirty-three owner dimensions the session reports, the arenas'
 logical capacity among them, with no allowance: the smallest value over the second half
 may not exceed the smallest over the first, so one record more on the floor is growth.
-`an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule` pins a count that rises
-from one version to two, which the bounds below allow.
 
 A leak that stops growing before the first sample leaves both floors equal, so the owner
 counts are also checked absolutely against the first sample after the warmup: the
@@ -79,10 +76,7 @@ names, the four phase cells of every version and each program's check cell, one
 fingerprint bucket per live text or program, no roles, and a logical capacity that never
 changes. Those bounds are what caught a reviewer's control in which a freed program kept
 its modules: the leaked versions are keyed by content, so the leak saturated during the
-warmup and every floor stayed flat
-(`a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound`).
-`every_retained_owner_dimension_is_gated` pins that growth in each of the thirty-three
-dimensions fails and names the owner.
+warmup and every floor stayed flat.
 
 The twenty-one semantic dimensions count owned occurrences reachable from the active and
 spare compiler roots: archives, stored inference bodies, frozen body results, stored
@@ -121,29 +115,11 @@ These observations cover the current semantic owners. The October 3 soak records
 older dimensions and remains evidence for that named revision; the expanded ordinary
 gate does not refresh its soak qualification or measure total process residency.
 
-## Running it
+## The counts it ran
 
-The fast gate is the default and runs with every `cargo test`: 2,000 alternating edits,
-500 prepared and discarded, 1,000 budget failures, 300 cancelled edits, 600 file-cycling
-edits, 200 buffer open-and-close cycles and 200 session cycles.
-
-```sh
-cargo test -p wizc --test retention
-```
-
-The soak runs the full counts (100,000 alternating edits, 100,000 prepared and
+The fast gate ran 2,000 alternating edits, 500 prepared and discarded, 1,000 budget
+failures, 300 cancelled edits, 600 file-cycling edits, 200 buffer open-and-close cycles
+and 200 session cycles. The soak ran 100,000 alternating edits, 100,000 prepared and
 discarded, 25,000 budget failures, 25,000 cancelled edits, 50,000 file-cycling edits,
-25,000 buffer open-and-close cycles, 50,000 session cycles) and prints one JSON record:
-
-```sh
-cargo test --release -p wizc --test retention -- --nocapture
-```
-
-with `WIZZY_RETENTION_SOAK=1` in the environment. Retain its JSON outside the tree
-and name the machine, the commit and the SHA-256 in
-[RESULTS.md](RESULTS.md).
-
-The service half of the same question, that a client's buffers and programs return to
-nothing, is `repeated_buffer_cycles_leave_no_program_or_buffer_behind` in
-`crates/wzi/src/queries.rs`, because the shared service's buffer list is internal to the
-`wzi` binary.
+25,000 buffer open-and-close cycles and 50,000 session cycles, and printed the JSON
+record [RESULTS.md](RESULTS.md) names.

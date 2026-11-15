@@ -37,7 +37,6 @@ SOURCE_SCOPES = (
     ".cargo",
     "crates",
     "scripts/compiler_memory_gate.py",
-    "scripts/test_compiler_memory_gate.py",
 )
 
 

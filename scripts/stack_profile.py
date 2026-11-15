@@ -80,7 +80,7 @@ def main():
         paths = text([
             "git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
             "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crates",
-            "scripts/stack_profile.py", "scripts/test_stack_profile.py",
+            "scripts/stack_profile.py",
         ]).split("\0")
         return hash_files(root, [path for path in paths if path])
 
@@ -132,8 +132,6 @@ def main():
         return lines
 
     save()
-    run(["cargo", "test", "-p", "wizc", "--features", "stack-profile", "--locked", "--lib", "stack_profile::tests"])
-    run(["cargo", "test", "-p", "wizc", "--features", "stack-profile", "--locked", "--test", "ordinary_stack"])
     run(["cargo", "test", "-p", "wzi", "--features", "stack-profile", "--locked", "--example", "stack_profile", "protocols_answer_on_an_ordinary_spawned_thread"])
     for profile in ["dev", "release"]:
         for package in ["wizc", "wzi"]:

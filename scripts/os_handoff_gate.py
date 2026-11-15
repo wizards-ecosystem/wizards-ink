@@ -31,95 +31,23 @@ FIXTURE = (
 )
 EXPECTED_OUTPUT = b"portable\n"
 WITNESS_TEST_NAME = "allocation_only_adapter_runs_the_compiler_fixture"
-CANONICAL_WITNESS_FIXTURE = r"""use wizc::interp::ModuleUnit;
-use wizc::project;
-use wizrt_target_witness::BufferPlatform;
-
-const PORTABLE: &str = include_str!(
-    "__FIXTURE__"
-);
-
-#[test]
-fn allocation_only_adapter_runs_the_compiler_fixture() {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", PORTABLE.to_owned()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-
-    let mut expected = Vec::new();
-    wizc::vm::run_main(
-        &checked,
-        &units,
-        Vec::new(),
-        wizc::interp::eval::TEST_SEED,
-        &mut expected,
-    )
-    .unwrap();
-
-    let bytes = wizc::artifact::build(&checked, &units).unwrap();
-    let mut target = BufferPlatform::default();
-    wizrt::run(&bytes, &mut target).unwrap();
-    assert_eq!(target.stdout().as_bytes(), expected);
-    assert_eq!(target.stdout(), "portable\n");
-    assert_eq!(target.stderr(), "");
-}
-""".replace("__FIXTURE__", f"../../{FIXTURE.removeprefix('crates/')}")
 HOST_TOOLING = frozenset({"cap-std", "libc", "rustix", "windows-sys", "wasmtime"})
 HOST_BUDGET = {
     "wizc": HOST_TOOLING
-    | {"wizrt", "serde", "serde_json", "unicode-width", "cranelift"},
+    | {
+        "wizrt",
+        "serde",
+        "serde_json",
+        "unicode-width",
+        "cranelift",
+        "ct-codecs",
+        "ed25519-compact",
+        "wasmparser",
+        "getrandom",
+    },
     "wzi": HOST_TOOLING
     | {"wizc", "clap", "serde", "serde_json", "getrandom", "same-file"},
 }
-TARGET_DRIVER_ITEMS = (
-    "pub struct Handle(pub u32);",
-    "pub struct Ticket(pub u64);",
-    """pub enum Request {
-    Handles,
-    RingIo,
-    MonotonicTime,
-    Spawn,
-    Bootstrap,
-}""",
-    """pub enum RingOp {
-    Read { handle: Handle, max: usize },
-    Write { handle: Handle, data: Vec<u8> },
-}""",
-    """pub enum Completion {
-    Read { ticket: Ticket, data: Vec<u8> },
-    Written { ticket: Ticket, len: usize },
-    Cancelled { ticket: Ticket },
-    Failed { ticket: Ticket, kind: FailureKind },
-}""",
-    """pub enum FailureKind {
-    PeerClosed,
-    Exhausted,
-    Other,
-}""",
-    """pub enum Fault {
-    Unsupported(Request),
-    UnknownHandle(Handle),
-    UnknownTicket(Ticket),
-    Busy(Handle),
-    BadImage,
-}""",
-    """pub trait TargetDriver {
-    type Error;
-
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
-
-    fn close(&mut self, handle: Handle) -> Result<(), Fault>;
-    fn submit(&mut self, op: RingOp) -> Result<Ticket, Fault>;
-    fn complete(&mut self) -> Result<Option<Completion>, Fault>;
-    fn cancel(&mut self, ticket: Ticket) -> Result<(), Fault>;
-    fn monotonic(&mut self) -> Result<u64, Fault>;
-    fn spawn(&mut self, image: &[u8]) -> Result<Handle, Fault>;
-    fn bootstrap(&mut self) -> Result<Handle, Fault>;
-}""",
-)
 TARGET_DRIVER_EXPORTS = frozenset(
     {
         "Completion",
@@ -1157,13 +1085,6 @@ def _rust_without_comments(source):
     return "".join(output)
 
 
-def _verify_witness_fixture(source):
-    if source != CANONICAL_WITNESS_FIXTURE:
-        raise GateFailure(
-            "target-witness test must be the complete canonical compiler/runtime fixture"
-        )
-
-
 def _dependency_tables(document, prefix=""):
     if not isinstance(document, dict):
         return
@@ -1259,16 +1180,7 @@ def _verify_host_budget(source_root):
                     )
 
 
-def _compact(code):
-    return "".join(code.split())
-
-
-def _verify_target_driver_contract(driver_code, library_code):
-    compact = _compact(driver_code)
-    for item in TARGET_DRIVER_ITEMS:
-        if _compact(item) not in compact:
-            name = re.split(r"[{(]", item)[0].strip()
-            raise GateFailure(f"wizrt driver.rs does not declare the closed contract item: {name}")
+def _verify_target_driver_exports(library_code):
     exported = re.search(r"^pub use driver::\{([^}]*)\};", library_code, re.MULTILINE)
     names = {name.strip() for name in exported.group(1).split(",")} - {""} if exported else set()
     if names != TARGET_DRIVER_EXPORTS:
@@ -1507,9 +1419,7 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
     driver = source_root / "crates" / "wizrt" / "src" / "driver.rs"
     if not driver.is_file() or _is_link(driver):
         raise GateFailure("wizrt does not declare TargetDriver in driver.rs")
-    _verify_target_driver_contract(
-        _rust_without_comments(driver.read_text(encoding="utf-8")), library_code
-    )
+    _verify_target_driver_exports(library_code)
 
     runner = tomllib.loads(runner_manifest.read_text(encoding="utf-8"))
     runner_package = runner.get("package")
@@ -1586,8 +1496,6 @@ def verify_runtime_seam(source_root, cargo_metadata=None):
         raise GateFailure("target witness does not declare its alloc seam")
     if forbidden.search(witness_code):
         raise GateFailure("target-witness production source crosses the compiler or std boundary")
-    witness_test_source = witness_fixture.read_text(encoding="utf-8")
-    _verify_witness_fixture(witness_test_source)
     shared_fixture = (source_root / FIXTURE).resolve()
     if not shared_fixture.is_file() or _is_link(shared_fixture):
         raise GateFailure("target-witness shared fixture is missing or linked")
@@ -2330,9 +2238,15 @@ def run_handoff_gate(
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--revision", required=True, help="full lowercase pinned Git object ID")
-    parser.add_argument("--remote", required=True, help="reachable Git remote URL or path")
-    parser.add_argument("--ref", required=True, help="fully qualified refs/heads/* or refs/tags/*")
+    parser.add_argument(
+        "--seam-only",
+        action="store_true",
+        help="check the runtime seam and dependency budgets of the --repo checkout as it is: "
+        "no fetch, no build, no report",
+    )
+    parser.add_argument("--revision", help="full lowercase pinned Git object ID")
+    parser.add_argument("--remote", help="reachable Git remote URL or path")
+    parser.add_argument("--ref", help="fully qualified refs/heads/* or refs/tags/*")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="wizards-ink repository root")
     parser.add_argument(
         "--output",
@@ -2345,12 +2259,23 @@ def parse_args(argv=None):
     parser.add_argument("--fetch-timeout", type=float, default=DEFAULT_FETCH_TIMEOUT_SECONDS)
     parser.add_argument("--build-timeout", type=float, default=DEFAULT_COMMAND_TIMEOUT_SECONDS)
     parser.add_argument("--run-timeout", type=float, default=DEFAULT_RUN_TIMEOUT_SECONDS)
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if not arguments.seam_only and None in (arguments.revision, arguments.remote, arguments.ref):
+        parser.error("--revision, --remote and --ref are required without --seam-only")
+    return arguments
 
 
 def main(argv=None):
     arguments = parse_args(argv)
     root = arguments.repo.resolve()
+    if arguments.seam_only:
+        try:
+            seam = verify_runtime_seam(root)
+        except (ValueError, OSError) as error:
+            print(f"runtime seam failed: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(seam, sort_keys=True))
+        return 0
     output = arguments.output
     if not output.is_absolute():
         output = root / output

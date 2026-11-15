@@ -76,7 +76,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/a_separator_choice_never_moves_a_comment-01.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "comment-placement.wzi",
         "sha256": "ee56fe5e452b780d316f6c917754a8179a434b8ce3ca3eba2d87efc2129e6b01",
@@ -85,7 +85,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-09.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "commented-chain.wzi",
         "sha256": "b97ef8b7bc87a00be7b9307f1c248b5187e5bf03102a93b232464815dd2424f6",
@@ -94,7 +94,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+          "examples/v0.3/interfaces.wzi"
         ],
         "path": "interface-conformance.wzi",
         "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
@@ -103,7 +103,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-16.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "loop-layout.wzi",
         "sha256": "d8471a4e564321d4e7d7340390cfbde957a2026717dc792b78973313d9eab528",
@@ -112,7 +112,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-05.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "nested-match.wzi",
         "sha256": "52576c346a6cf3621746f78a6b3d195d9416c5f1b63d4cb589f366ff7fce5242",
@@ -121,7 +121,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/strings/triple_quoted_blank_lines-01.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "triple-string.wzi",
         "sha256": "c1369bb140a353fbf1ce298f539a0838a4552fbe5fc88fda532c7d0b3606722c",
@@ -130,7 +130,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/output_respects_the_width-01.wzi"
+          "fuzz/fuzz_targets/formatter_idempotence.rs"
         ],
         "path": "wide-call.wzi",
         "sha256": "fa304abaa9f75ca2436ff88c3636ab1ebc25b4232fc8ded8f929a379d554d69c",
@@ -141,7 +141,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/a_separator_choice_never_moves_a_comment-01.wzi"
+          "fuzz/fuzz_targets/lexer.rs"
         ],
         "path": "comment-boundary.wzi",
         "sha256": "ee56fe5e452b780d316f6c917754a8179a434b8ce3ca3eba2d87efc2129e6b01",
@@ -159,7 +159,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+          "examples/v0.3/interfaces.wzi"
         ],
         "path": "interface-conformance.wzi",
         "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
@@ -177,7 +177,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/strings/triple_quoted_blank_lines-01.wzi"
+          "fuzz/fuzz_targets/lexer.rs"
         ],
         "path": "triple-string.wzi",
         "sha256": "c1369bb140a353fbf1ce298f539a0838a4552fbe5fc88fda532c7d0b3606722c",
@@ -186,7 +186,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/programs/queries/a_position_in_utf16_is_not_a_position_in_bytes-01.wzi"
+          "fuzz/fuzz_targets/lexer.rs"
         ],
         "path": "unicode-source.wzi",
         "sha256": "5129724ac2800a00c932a0a5cfddc1fab035d7887373ae9783eb31d52cace41f",
@@ -309,7 +309,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+          "examples/v0.3/interfaces.wzi"
         ],
         "path": "interface-conformance.wzi",
         "sha256": "32561c89a332943c9c8223020f79608af9df4f71f8b5bec8e2b701b6ab21b8d3",
@@ -354,7 +354,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
+          "fuzz/fuzz_targets/parser.rs"
         ],
         "path": "type-forms.wzi",
         "sha256": "a9c38041fb8d1d1c269e832175e8dc7e35be301594858b81644037197d6de5d4",

@@ -101,7 +101,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   # A tag is a new event and does not inherit the checks from a branch push.
-  # Releases request the slow generated differential and self-hosting gate too.
+  # Releases request the nightly tier too.
   verify:
     uses: ./.github/workflows/ci.yml
     with:

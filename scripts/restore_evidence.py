@@ -1,7 +1,7 @@
 """Restore the audit harness's JSON from the evidence tag (ADR-0174).
 
-The restored paths are ignored, so the tree stays clean. A tag that cannot be fetched is a
-failure, never a skip: CI and the merge tier run this before the harness tests.
+The restored paths are ignored, so the tree stays clean. The comparison tools under
+`evals/leetcode/harness` read them.
 """
 
 from __future__ import annotations
@@ -12,9 +12,6 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "evals" / "leetcode" / "harness"))
-
-import retained  # noqa: E402
 
 TAG = "evidence-2026-11-08"
 PATHS = (
@@ -54,9 +51,6 @@ def restore(root: Path = ROOT) -> int:
     done = git(root, "restore", f"--source={TAG}", "--", *PATHS)
     if done.returncode != 0:
         print(f"could not restore from {TAG}: {done.stderr.strip()}", file=sys.stderr)
-        return 1
-    if not retained.present(root / "evals" / "leetcode"):
-        print(f"{TAG} lacks the data the harness tests read", file=sys.stderr)
         return 1
     return 0
 

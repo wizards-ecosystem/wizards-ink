@@ -3,7 +3,7 @@
 `commit` (the default) runs formatting, Clippy with warnings fatal, and the workspace tests.
 `merge` runs once, on the day's combined tree before `main` moves to it (ADR-0150): the
 commit tier, then Clippy with the `stack-profile` feature and for WebAssembly, the release
-`wzi` build, and the site's install and build. The WebAssembly Clippy pass needs the
+`wzi` build, the platform seam's static check, and the site's install and build. The WebAssembly Clippy pass needs the
 `wasm32-unknown-unknown` target installed, which rustup does from `rust-toolchain.toml`.
 
 `--report DIR` writes a manifest a declaration can cite; it binds a revision only when
@@ -42,6 +42,7 @@ MERGE = (
         "--", "-D", "warnings",
     ),
     ("cargo", "build", "--release", "--locked", "-p", "wzi"),
+    (sys.executable, "scripts/os_handoff_gate.py", "--seam-only"),
     ("pnpm", "--dir", "site", "install", "--frozen-lockfile"),
     ("pnpm", "--dir", "site", "build"),
 )
@@ -116,7 +117,6 @@ def execute(
             "status": status,
             "host": platform.platform(),
             "commands": results,
-            "files": {},
         }
         with open(report / "manifest.json", "w", encoding="utf-8", newline="\n") as out:
             out.write(json.dumps(manifest, indent=2) + "\n")

@@ -9,8 +9,8 @@ acceptance and limitations whose judgment cells read FILL.
 `apply` refuses while any FILL remains, then sets each row `held` in ROADMAP.md with a
 link to the milestone's page in `docs/declarations/`, and adds to that page a section that
 identifies the record by its tag link and digest. It changes nothing unless every check
-passes. Only the owner, or the release delegate ADR-0167 names for M1, declares; this
-writes what the declarer decided.
+passes. Only the owner, or the release delegate ADR-0167 names for M1 and ADR-0200 names
+for M2, declares; this writes what the declarer decided.
 """
 
 from __future__ import annotations
@@ -148,43 +148,41 @@ def listed(rows: list[str]) -> str:
     return rows[0] if len(rows) == 1 else f"{', '.join(rows[:-1])} and {rows[-1]}"
 
 
-DECLARERS = {
-    "owner": "The owner",
-    "release-delegate": (
-        "The release delegate named under "
-        "[ADR-0167](../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)"
-    ),
-}
-PAGE_DECLARERS = {
-    "owner": "The owner",
-    "release-delegate": (
-        "The release delegate named under "
-        "[ADR-0167](../decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)"
-    ),
+DELEGATIONS = {
+    "M1": "0167-the-integrator-declares-m1-rows-as-release-delegate.md",
+    "M2": "0200-the-integrator-declares-m2-on-what-a-tier-runs.md",
 }
 ACCEPTANCE = {
     "owner": "",
     "release-delegate": " The delegate accepts responsibility for it, and the owner may reopen it.",
 }
-SCOPE = {"release-delegate": "M1"}
+
+
+def named(declarer: str, milestone: str | None, decisions: str) -> str:
+    if declarer == "owner":
+        return "The owner"
+    record = DELEGATIONS[milestone]
+    return f"The release delegate named under [ADR-{record[:4]}]({decisions}/{record})"
+
+
+def milestone_of(batch: list[str], roadmap: str) -> str | None:
+    for milestone in DELEGATIONS:
+        if set(batch) <= milestone_rows(roadmap, milestone):
+            return milestone
+    return None
 
 
 def scope_defects(batch: list[str], roadmap: str, declarer: str) -> list[str]:
-    milestone = SCOPE.get(declarer)
-    if milestone is None:
+    if declarer == "owner" or milestone_of(batch, roadmap):
         return []
-    within = milestone_rows(roadmap, milestone)
-    return [
-        f"{row} is not an {milestone} row, and the {declarer} declares only {milestone} rows"
-        for row in batch
-        if row not in within
-    ]
+    return [f"the {declarer} declares the rows of one of {listed(sorted(DELEGATIONS))} at a time, and {listed(batch)} is not that"]
 
 
 def declarer_of(text: str) -> str:
-    for declarer, who in DECLARERS.items():
-        if f"{who} declared " in text:
-            return declarer
+    if "The owner declared " in text:
+        return "owner"
+    if "The release delegate named under " in text:
+        return "release-delegate"
     raise DeclareError("the record names no declarer")
 
 
@@ -205,7 +203,6 @@ def draft(
     bundle: Path,
     declarer: str = "owner",
 ) -> Path:
-    who = DECLARERS[declarer]
     if not PAGE.match(page):
         raise DeclareError(f"{page} is not a milestone page such as m2")
     outside = outside_tree_defect(root, bundle)
@@ -216,6 +213,7 @@ def draft(
     defects = readiness_defects(batch, roadmap) + scope_defects(batch, roadmap, declarer)
     if defects:
         raise DeclareError("\n".join(defects))
+    who = named(declarer, milestone_of(batch, roadmap), "../docs/decisions")
     revision = resolve_revision(root, reference)
     short = revision[:7]
     manifests = [(directory, verified_manifest(directory, revision)) for directory in evidence]
@@ -329,7 +327,7 @@ def apply(root: Path, record: Path, tag: str) -> list[str]:
 | --- | --- |
 | Source revision | `{revision}` |
 | Declared | {day.group(1)} |
-| Declarer | {PAGE_DECLARERS[declarer]} |
+| Declarer | {named(declarer, milestone_of(batch, roadmap), "../decisions")} |
 | Record | [{record.name}]({BLOB}/{tag}/evidence/{record.name}), SHA-256 `{digest}` |
 
 Rows: {', '.join(batch)}
@@ -355,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     drafting.add_argument("--page", required=True, help="the milestone's page, e.g. m2")
     drafting.add_argument("--bundle", type=Path, required=True, help="a directory outside the tree for the reports")
     drafting.add_argument("--date", default=Date.today().isoformat())
-    drafting.add_argument("--declarer", choices=sorted(DECLARERS), default="owner")
+    drafting.add_argument("--declarer", choices=sorted(ACCEPTANCE), default="owner")
     applying = commands.add_parser("apply", help="hold the rows the completed record declares")
     applying.add_argument("record", type=Path)
     applying.add_argument("--tag", required=True, help="the evidence-* tag whose tree holds the bundle under evidence/")
@@ -365,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             record = draft(
                 ROOT, args.rows, args.revision, args.evidence, args.date, args.page, args.bundle, args.declarer
             )
-            print(f"drafted {record.relative_to(ROOT).as_posix()}; replace every {FILL}, then apply it")
+            print(f"drafted {record}; replace every {FILL}, then apply it")
         else:
             batch = apply(ROOT, args.record.resolve(), args.tag)
             print(f"held {listed(batch)}. Update STATUS.md if a stated fact moved;")

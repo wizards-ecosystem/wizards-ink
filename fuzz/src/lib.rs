@@ -10,7 +10,7 @@ use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
+const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 
 struct ByteChoices<'bytes> {
@@ -84,7 +84,7 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
 
 /// Parsing a package file is bounded, and what parses emits text that parses to the same thing.
 pub fn check_package_file(data: &[u8]) {
-    let text = source(data, 0, MAX_SOURCE_BYTES);
+    let text = source(data);
     let request = CompilerRequest::new(CompilerProfile::default());
     if let Ok(doc) = package::parse_doc(&request, "wzi.toml", &text) {
         let emitted = package::emit(&doc);
@@ -248,9 +248,8 @@ pub fn check_package_resolution(data: &[u8]) {
     assert_eq!(parsed.emit(), text);
 }
 
-pub fn source(data: &[u8], skip: usize, maximum: usize) -> String {
-    let start = skip.min(data.len());
-    String::from_utf8_lossy(&data[start..data.len().min(start + maximum)]).into_owned()
+pub fn source(data: &[u8]) -> String {
+    String::from_utf8_lossy(&data[..data.len().min(MAX_SOURCE_BYTES)]).into_owned()
 }
 
 fn syntax_clean_modules(source: &str) -> Result<Vec<ModuleData>, String> {

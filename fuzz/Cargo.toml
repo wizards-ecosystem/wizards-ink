@@ -7,8 +7,6 @@ publish = false
 
 [dependencies]
 wizc = { path = "../crates/wizc" }
-wizrt = { path = "../crates/wizrt" }
-wat = "1.254"
 
 [workspace]
 members = ["."]

@@ -7,10 +7,8 @@ is every ready row accounted for, and does any two lanes claim the same path.
 A `Depends on` edge is a start edge, or a hold edge when marked `(hold)`
 (ADR-0149). A row is ready when it is `open` and every start edge names a `held`
 row; it may be declared only when every edge does. Both are one-step questions,
-never a graph search, because `records.rs` refuses a held row with any edge that
-is not held. That test owns the dependency graph; this tool owns the assignment
-over it. If this file ever needs a transitive closure, the two have become one
-mechanism and one must go.
+never a graph search: `declare_rows.py` holds a row only when every edge it has
+is held or declared with it, so a held row never has an edge that is not held.
 
 A pass establishes the assignment only. It grants nothing: a task contract, with
 its exact paths and the digest the owner recorded, is what a review enforces.

@@ -16,7 +16,7 @@ case in a fresh forkserver child.
 ## Tracked seed corpora
 
 The checked corpus contains 38 seeds and 8,283 bytes. The selection considered the
-`.wzi` files under `examples/`, `crates/wizc/tests/fixtures/`, and `fuzz/fixtures/`,
+`.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape.
 
@@ -54,13 +54,8 @@ hosted runner has executed the matrix, which the declaration records as a limita
 
 The source targets accept `&str`, so their raw bytes are deliberately normalized with
 `String::from_utf8_lossy`. Invalid UTF-8 file handling remains at the project reader
-boundary. The unit fixture
-`cancelled_input_is_not_read_and_invalid_utf8_keeps_the_load_error` and the CLI fixture
-`formatting_refuses_source_size_before_reading_invalid_bytes_beyond_the_limit` cover the
-encoding error and its precedence against the source-byte limit. Pulling filesystem input
-loading into a lexer, parser, or formatter target would mix a
-different boundary into that target's invariant. The fixed target matrix therefore
-keeps this exact fixture coverage.
+boundary, which no target covers: pulling filesystem input loading into a lexer, parser,
+or formatter target would mix a different boundary into that target's invariant.
 
 Install the pinned driver and run one target through the evidence-producing wrapper:
 
