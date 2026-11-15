@@ -35,7 +35,7 @@ fn render_function(function: Function) -> List<String> {
         "        symbol \"{function.symbol}\"",
         "        returns {function.returns}",
         "        callbacks {function.callbacks}",
-        "        reentrancy none"
+        "        reentrancy none",
     ]
     match function.row {
         Some(row) => lines.push("        uses {row}")
@@ -80,7 +80,12 @@ fn denied(what: String, error: fs.Error) -> String {
 
 fn descriptions(work: fs.Dir) -> Result<List<String>, String> uses fs.read {
     match work.list_dir("native") {
-        Ok(names) => Ok(names.filter(fn(name: String) -> Bool { name.ends_with(".json") }).sorted())
+        Ok(names) =>
+            Ok(
+                names
+                    .filter(fn(name: String) -> Bool { name.ends_with(".json") })
+                    .sorted(),
+            )
         Err(error) => Err(denied("cannot list native/", error))
     }
 }

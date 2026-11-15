@@ -18,11 +18,16 @@ fn denied(what: String, error: fs.Error) -> String {
 
 fn describe(work: fs.Dir) -> Result<Build, String> uses fs.read {
     let names = match work.list_dir("native") {
-        Ok(names) => names.filter(fn(name: String) -> Bool { name.ends_with(".build.json") }).sorted()
+        Ok(names) =>
+            names
+                .filter(fn(name: String) -> Bool { name.ends_with(".build.json") })
+                .sorted()
         Err(error) => return Err(denied("cannot list native/", error))
     }
     if names.len() != 1 {
-        return Err("native/ holds {names.len()} *.build.json files and a step builds one library")
+        return Err(
+            "native/ holds {names.len()} *.build.json files and a step builds one library",
+        )
     }
     let path = "native/{names[0]}"
     match work.read_text(path) {
@@ -34,12 +39,16 @@ fn describe(work: fs.Dir) -> Result<Build, String> uses fs.read {
     }
 }
 
-fn c_files(work: fs.Dir, directories: List<String>) -> Result<List<String>, String> uses fs.read {
+fn c_files(work: fs.Dir, directories: List<String>) -> Result<List<String>, String>
+    uses fs.read
+{
     var files = []
     for directory in directories {
         match work.list_dir(directory) {
             Ok(names) => {
-                for name in names.filter(fn(name: String) -> Bool { name.ends_with(".c") }).sorted() {
+                for name in names
+                    .filter(fn(name: String) -> Bool { name.ends_with(".c") })
+                    .sorted() {
                     files.push("{directory}/{name}")
                 }
             }
@@ -49,7 +58,14 @@ fn c_files(work: fs.Dir, directories: List<String>) -> Result<List<String>, Stri
     Ok(files)
 }
 
-fn compile(runner: process.Runner, path: String, build: Build, files: List<String>) -> Result<(), String> uses process {
+fn compile(
+    runner: process.Runner,
+    path: String,
+    build: Build,
+    files: List<String>,
+) -> Result<(), String>
+    uses process
+{
     var argv = ["cc", "-shared", "-fPIC", "-w"]
     for flag in build.flags {
         argv.push(flag)
@@ -66,7 +82,7 @@ fn compile(runner: process.Runner, path: String, build: Build, files: List<Strin
         env: [("PATH", path)],
         stdin: process.Stdio.Null,
         stdout: process.Stdio.Null,
-        stderr: process.Stdio.Piped
+        stderr: process.Stdio.Piped,
     )
     var child = match process.spawn(runner, command) {
         Ok(child) => child
@@ -105,7 +121,7 @@ fn compile(runner: process.Runner, path: String, build: Build, files: List<Strin
     }
 }
 
-pub fn main(caps: Caps) -> Result<(), String> uses fs, env, process {
+pub fn main(caps: Caps) -> Result<(), String> uses env, fs, process {
     let work = match fs.read_write(caps, ".") {
         Ok(dir) => dir
         Err(error) => return Err(denied("cannot open the staging directory", error))
@@ -114,7 +130,10 @@ pub fn main(caps: Caps) -> Result<(), String> uses fs, env, process {
     let files = try c_files(work, build.sources)
     let path = match env.vars(caps).get("PATH") {
         Some(path) => path
-        None => return Err("PATH is not set, and cc finds its assembler and linker through it")
+        None =>
+            return Err(
+                "PATH is not set, and cc finds its assembler and linker through it",
+            )
     }
     compile(process.runner(caps), path, build, files)
 }

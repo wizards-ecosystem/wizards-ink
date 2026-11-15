@@ -29,7 +29,12 @@ fn denied(what: String, error: fs.Error) -> String {
 
 fn schemas(work: fs.Dir) -> Result<List<String>, String> uses fs.read {
     match work.list_dir("schema") {
-        Ok(names) => Ok(names.filter(fn(name: String) -> Bool { name.ends_with(".json") }).sorted())
+        Ok(names) =>
+            Ok(
+                names
+                    .filter(fn(name: String) -> Bool { name.ends_with(".json") })
+                    .sorted(),
+            )
         Err(error) => Err(denied("cannot list schema/", error))
     }
 }

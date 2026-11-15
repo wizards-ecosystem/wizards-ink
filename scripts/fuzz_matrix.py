@@ -1460,13 +1460,13 @@ def _target_paths(output, target):
     }
 
 
-def _command_passed(result):
+def _command_passed(result, *, whole_log=True):
     return (
         result["exit_code"] == 0
         and result["spawn_error"] is None
         and result["stream_error"] is None
         and not result["stream_drain_timed_out"]
-        and not result["log_truncated"]
+        and not (whole_log and result["log_truncated"])
         and not result["timed_out"]
         and not result["process_group_cleanup_required"]
         and not result["forced_process_group_cleanup"]
@@ -1816,7 +1816,8 @@ def run_matrix(
                     )
                     target_report["fuzz"] = fuzz
                     fuzz_failure = None
-                    if not _command_passed(fuzz):
+                    # AFL prints a line per queue entry, so a fast target outgrows the retained log; its evidence is the stats and findings.
+                    if not _command_passed(fuzz, whole_log=False):
                         reason = _command_failure_reason(f"fuzz {target}", fuzz)
                         target_report["status"] = "fail"
                         fuzz_failure = fail(target_stage, reason)

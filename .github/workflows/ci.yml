@@ -145,8 +145,8 @@ jobs:
           path: identities
       - name: every host printed the same program identity
         run: |
-          cat identities/*/identity.txt
-          test "$(cat identities/*/identity.txt | sort -u | wc -l)" = 1
+          find identities -type f -exec cat {} + | tee identities.txt
+          test "$(sort -u identities.txt | wc -l)" = 1
 
   # Crates advertise Rust 1.95 as their floor. Keep that a tested contract,
   # independently of the newer pinned toolchain used to build releases.

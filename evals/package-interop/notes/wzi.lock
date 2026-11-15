@@ -29,7 +29,7 @@ provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E="
 name = "wizzy_native_build"
 version = "0.1.0"
 source = "path:../../../examples/v0.3/packages/wizzy_native_build"
-tree = "6d14e2e7f3966a27c70a6c721a403e38f6f1103c46d08a086caee0605ad08bd7"
+tree = "fe5b644e78236745815f79e728626d67154b6d1448ea55a4794fdaa75428bab6"
 dependencies = []
 authority = { declared = ["env", "fs", "process"], inferred = ["env", "fs", "process"] }
 native = []
