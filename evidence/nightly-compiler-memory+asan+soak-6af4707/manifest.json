@@ -1,0 +1,90 @@
+{
+  "files": {
+    "compiler-memory/execution.json": "9bef4eda3450315a230509782061e38370614a0049962dd827165f845e6ff6b4",
+    "compiler-memory/sources-after-build.json": "2e4293f2d9ff0206e687ad7cc58a04a4e3323b68f9661550122e369d1f90aefe",
+    "compiler-memory/sources-after-run.json": "2e4293f2d9ff0206e687ad7cc58a04a4e3323b68f9661550122e369d1f90aefe",
+    "compiler-memory/sources-before-build.json": "2e4293f2d9ff0206e687ad7cc58a04a4e3323b68f9661550122e369d1f90aefe",
+    "logs/asan-0.log": "c6d9dd3da0837d9d35d7c5c4ea2afd5c6da368ad5f518edaa457098bc84aa0cc",
+    "logs/compiler-memory-0.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "logs/soak-0.log": "617db3a246a50bf6d205221f5546c2117944cef7a3efe4e1a83fdee34a402463"
+  },
+  "finished": "2026-11-15T15:59:35+00:00",
+  "host": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "jobs": [
+    {
+      "commands": [
+        {
+          "argv": [
+            "/home/limb06/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14",
+            "scripts/compiler_memory_gate.py"
+          ],
+          "exit": 0,
+          "log": "logs/compiler-memory-0.log",
+          "seconds": 236.8
+        }
+      ],
+      "name": "compiler-memory",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "env",
+            "RUSTFLAGS=-Zsanitizer=address",
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
+            "cargo",
+            "+nightly-2026-09-01",
+            "test",
+            "-Zbuild-std",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+            "-p",
+            "wizc",
+            "--test",
+            "corpus",
+            "--test",
+            "differential",
+            "--locked"
+          ],
+          "exit": 0,
+          "log": "logs/asan-0.log",
+          "seconds": 947.9
+        }
+      ],
+      "name": "asan",
+      "status": "pass"
+    },
+    {
+      "commands": [
+        {
+          "argv": [
+            "cargo",
+            "test",
+            "--release",
+            "--locked",
+            "--",
+            "--ignored",
+            "--nocapture"
+          ],
+          "exit": 0,
+          "log": "logs/soak-0.log",
+          "seconds": 1705.8
+        }
+      ],
+      "name": "soak",
+      "status": "pass"
+    }
+  ],
+  "kind": "nightly",
+  "revision": "6af47074bcd91e2eebf4d5971c19e62807d95b32",
+  "started": "2026-11-15T15:11:24+00:00",
+  "status": "pass",
+  "toolchain": {
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "nightly": "rustc 1.100.0-nightly (0dfb098f3 2026-08-31)",
+    "python": "3.14.8",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+  },
+  "tree": "d8ef2e3a26ae79d9e73bd1768eec56a470187f69"
+}

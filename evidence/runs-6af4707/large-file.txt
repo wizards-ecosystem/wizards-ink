@@ -1,0 +1,3 @@
+     4194304 bytes: peak     23.1 MiB in    7.3 s
+    16777216 bytes: peak     26.6 MiB in   29.3 s
+peak memory is flat

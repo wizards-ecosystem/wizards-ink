@@ -1,0 +1,678 @@
+{
+ "schema": 1,
+ "started_unix": 1794747130.6514313,
+ "finished_unix": 1794747229.114673,
+ "host": {
+  "platform": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "machine": "x86_64",
+  "cpu": "Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz",
+  "logical_cpus": 8,
+  "load_average_at_start": [
+   3.3046875,
+   5.544921875,
+   6.80029296875
+  ],
+  "load_average_at_end": [
+   1.6044921875,
+   4.47314453125,
+   6.3173828125
+  ]
+ },
+ "repository": {
+  "commit": "6af47074bcd91e2eebf4d5971c19e62807d95b32",
+  "clean": true
+ },
+ "toolchain": {
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "cc": "cc (Debian 12.2.0-14+deb12u1) 12.2.0"
+ },
+ "parameters": {
+  "warmups": 2,
+  "samples": 7,
+  "processes": 2,
+  "startup_runs": 15
+ },
+ "noise_floor": 0.08098529293660939,
+ "rows": [
+  {
+   "workload": "json",
+   "load_before": [
+    3.3046875,
+    5.544921875,
+    6.80029296875
+   ],
+   "vm": {
+    "median_ns": 922345521.0,
+    "min_ns": 905876157,
+    "max_ns": 961496531,
+    "process_medians_ns": [
+     907735698,
+     926062467
+    ],
+    "between_process_noise": 0.019987771118747957,
+    "peak_rss": 32649216,
+    "peak_rss_before_samples": 30756864,
+    "checksums": [
+     "1947106"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 76451840,
+     "check": 163363661,
+     "compile": 56565540
+    }
+   },
+   "rust": {
+    "median_ns": 860955.0,
+    "min_ns": 849617,
+    "max_ns": 872279,
+    "process_medians_ns": [
+     865041,
+     856931
+    ],
+    "between_process_noise": 0.009419433068598096,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "1947106"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 1071.3051448681988,
+   "checksums_match": true,
+   "load_after": [
+    2.7939453125,
+    5.32177734375,
+    6.70654296875
+   ]
+  },
+  {
+   "workload": "strings",
+   "load_before": [
+    2.7939453125,
+    5.32177734375,
+    6.70654296875
+   ],
+   "vm": {
+    "median_ns": 162279357.5,
+    "min_ns": 160087531,
+    "max_ns": 191513170,
+    "process_medians_ns": [
+     160432722,
+     167074562
+    ],
+    "between_process_noise": 0.0405599528589416,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "1356479"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 10095358,
+     "check": 29371017,
+     "compile": 4435895
+    }
+   },
+   "rust": {
+    "median_ns": 7110121.0,
+    "min_ns": 7085152,
+    "max_ns": 7157189,
+    "process_medians_ns": [
+     7104338,
+     7115904
+    ],
+    "between_process_noise": 0.0016266952418953207,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "1356479"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 22.823712493781752,
+   "checksums_match": true,
+   "load_after": [
+    2.64990234375,
+    5.25,
+    6.67578125
+   ]
+  },
+  {
+   "workload": "maps",
+   "load_before": [
+    2.64990234375,
+    5.25,
+    6.67578125
+   ],
+   "vm": {
+    "median_ns": 302559417.0,
+    "min_ns": 295230972,
+    "max_ns": 323860219,
+    "process_medians_ns": [
+     305061710,
+     301354232
+    ],
+    "between_process_noise": 0.012227508359270674,
+    "peak_rss": 61771776,
+    "peak_rss_before_samples": 61353984,
+    "checksums": [
+     "6249947786"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 11604736,
+     "check": 35752540,
+     "compile": 5409839
+    }
+   },
+   "rust": {
+    "median_ns": 11358260.5,
+    "min_ns": 11002679,
+    "max_ns": 12120173,
+    "process_medians_ns": [
+     11338028,
+     11933096
+    ],
+    "between_process_noise": 0.05114217946670732,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "6249947786"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 26.637830414261057,
+   "checksums_match": true,
+   "load_after": [
+    2.517578125,
+    5.17919921875,
+    6.64501953125
+   ]
+  },
+  {
+   "workload": "interfaces",
+   "load_before": [
+    2.517578125,
+    5.17919921875,
+    6.64501953125
+   ],
+   "vm": {
+    "median_ns": 734211344.0,
+    "min_ns": 721125905,
+    "max_ns": 772441843,
+    "process_medians_ns": [
+     726458277,
+     739510710
+    ],
+    "between_process_noise": 0.017807243012297094,
+    "peak_rss": 27185152,
+    "peak_rss_before_samples": 26939392,
+    "checksums": [
+     "20064220"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 10521820,
+     "check": 29335342,
+     "compile": 4429958
+    }
+   },
+   "rust": {
+    "median_ns": 535008.5,
+    "min_ns": 529682,
+    "max_ns": 553918,
+    "process_medians_ns": [
+     534055,
+     535962
+    ],
+    "between_process_noise": 0.0035644293501878943,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "20064220"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 1372.3358488696908,
+   "checksums_match": true,
+   "load_after": [
+    2.18115234375,
+    4.9736328125,
+    6.5537109375
+   ]
+  },
+  {
+   "workload": "channels",
+   "load_before": [
+    2.18115234375,
+    4.9736328125,
+    6.5537109375
+   ],
+   "vm": {
+    "median_ns": 115923650.5,
+    "min_ns": 110766173,
+    "max_ns": 135696851,
+    "process_medians_ns": [
+     116604106,
+     114773184
+    ],
+    "between_process_noise": 0.015826289606901352,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "3199960000"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 10597582,
+     "check": 31285881,
+     "compile": 4579768
+    }
+   },
+   "rust": {
+    "median_ns": 3102254.0,
+    "min_ns": 2359666,
+    "max_ns": 3768147,
+    "process_medians_ns": [
+     3367309,
+     2992291
+    ],
+    "between_process_noise": 0.11793760613875086,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "3199960000"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 37.36755613821434,
+   "checksums_match": true,
+   "load_after": [
+    2.18115234375,
+    4.9736328125,
+    6.5537109375
+   ]
+  },
+  {
+   "workload": "graph",
+   "load_before": [
+    2.18115234375,
+    4.9736328125,
+    6.5537109375
+   ],
+   "vm": {
+    "median_ns": 361307645.0,
+    "min_ns": 357457632,
+    "max_ns": 376006642,
+    "process_medians_ns": [
+     362547635,
+     358316903
+    ],
+    "between_process_noise": 0.011737939035641673,
+    "peak_rss": 34865152,
+    "peak_rss_before_samples": 34312192,
+    "checksums": [
+     "432626725"
+    ],
+    "detail": [],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 11376932,
+     "check": 32282585,
+     "compile": 6412632
+    }
+   },
+   "rust": {
+    "median_ns": 8140144.0,
+    "min_ns": 7990419,
+    "max_ns": 8598884,
+    "process_medians_ns": [
+     8189429,
+     8084926
+    ],
+    "between_process_noise": 0.012842659509393768,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "432626725"
+    ],
+    "detail": [],
+    "latency_ms": []
+   },
+   "vm_over_rust": 44.3859033697684,
+   "checksums_match": true,
+   "load_after": [
+    1.9990234375,
+    4.84228515625,
+    6.49365234375
+   ]
+  },
+  {
+   "workload": "http",
+   "load_before": [
+    1.9990234375,
+    4.84228515625,
+    6.49365234375
+   ],
+   "vm": {
+    "median_ns": 187889836.5,
+    "min_ns": 184849413,
+    "max_ns": 190733733,
+    "process_medians_ns": [
+     187854335,
+     188011971
+    ],
+    "between_process_noise": 0.0008387876086982907,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "152378"
+    ],
+    "detail": [],
+    "latency_ms": [
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     },
+     {
+      "min_ms": 0,
+      "median_ms": 1,
+      "p99_ms": 1
+     }
+    ],
+    "setup_ns": {
+     "parse": 43931003,
+     "check": 102521456,
+     "compile": 21298842
+    }
+   },
+   "checksums_match": true,
+   "load_after": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ]
+  },
+  {
+   "workload": "crawl",
+   "load_before": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ],
+   "vm": {
+    "median_ns": 96010850.5,
+    "min_ns": 91377359,
+    "max_ns": 106991592,
+    "process_medians_ns": [
+     93787574,
+     101703526
+    ],
+    "between_process_noise": 0.08098529293660939,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "967733738"
+    ],
+    "detail": [
+     "pages 120"
+    ],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 46533293,
+     "check": 108413473,
+     "compile": 24432508
+    }
+   },
+   "checksums_match": true,
+   "load_after": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ]
+  },
+  {
+   "workload": "zstd_control",
+   "load_before": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ],
+   "vm": {
+    "median_ns": 133120452.0,
+    "min_ns": 129168179,
+    "max_ns": 136167702,
+    "process_medians_ns": [
+     129814354,
+     133464595
+    ],
+    "between_process_noise": 0.027729076053095304,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "2900819024"
+    ],
+    "detail": [
+     "raw 207472"
+    ],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 10003036,
+     "check": 28916074,
+     "compile": 4159426
+    }
+   },
+   "rust": {
+    "median_ns": 1521709.5,
+    "min_ns": 1511105,
+    "max_ns": 1533074,
+    "process_medians_ns": [
+     1523125,
+     1518250
+    ],
+    "between_process_noise": 0.0032057868562738894,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "2900819024"
+    ],
+    "detail": [
+     "raw 207472"
+    ],
+    "latency_ms": []
+   },
+   "vm_over_rust": 87.4808575486977,
+   "checksums_match": true,
+   "load_after": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ]
+  },
+  {
+   "workload": "zstd_pure",
+   "load_before": [
+    1.9189453125,
+    4.7783203125,
+    6.4638671875
+   ],
+   "vm": {
+    "median_ns": 898944937.0,
+    "min_ns": 892703110,
+    "max_ns": 993635397,
+    "process_medians_ns": [
+     920552129,
+     895141844
+    ],
+    "between_process_noise": 0.027989612101884748,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "2900819024"
+    ],
+    "detail": [
+     "compressed 97156 of 207472"
+    ],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 12758028,
+     "check": 34619221,
+     "compile": 6056685
+    }
+   },
+   "rust": {
+    "median_ns": 2341456.5,
+    "min_ns": 2314519,
+    "max_ns": 2418386,
+    "process_medians_ns": [
+     2350320,
+     2329368
+    ],
+    "between_process_noise": 0.008954443116720601,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "2900819024"
+    ],
+    "detail": [
+     "compressed 97156 of 207472"
+    ],
+    "latency_ms": []
+   },
+   "vm_over_rust": 383.9255339571758,
+   "checksums_match": true,
+   "load_after": [
+    1.6572265625,
+    4.5322265625,
+    6.34619140625
+   ]
+  },
+  {
+   "workload": "zstd_binding",
+   "load_before": [
+    1.6572265625,
+    4.5322265625,
+    6.34619140625
+   ],
+   "vm": {
+    "median_ns": 442022541.5,
+    "min_ns": 430025679,
+    "max_ns": 481327022,
+    "process_medians_ns": [
+     436629959,
+     445323167
+    ],
+    "between_process_noise": 0.019713537474326043,
+    "peak_rss": 19103744,
+    "peak_rss_before_samples": 19103744,
+    "checksums": [
+     "2900819024"
+    ],
+    "detail": [
+     "compressed 18618 of 207472"
+    ],
+    "latency_ms": [],
+    "setup_ns": {
+     "parse": 13399584,
+     "check": 35137174,
+     "compile": 5172437
+    }
+   },
+   "checksums_match": true,
+   "load_after": [
+    1.6044921875,
+    4.47314453125,
+    6.3173828125
+   ]
+  }
+ ],
+ "startup": {
+  "program": "examples/v0.1/hello.wzi",
+  "runs": 15,
+  "median_ns": 37400596,
+  "min_ns": 36219373,
+  "max_ns": 38188861
+ },
+ "binaries": {
+  "wzi": {
+   "bytes": 40591368,
+   "sha256": "cbb444b141df2f15251527e39a5d56f35296d2fd74e45c0a731a9c691d407b59"
+  },
+  "runtime_bench": {
+   "bytes": 31687096,
+   "sha256": "7b675013dc1de419cb3ed3a82d8d919891e03510b245371f250212437f8f6ed0"
+  }
+ }
+}

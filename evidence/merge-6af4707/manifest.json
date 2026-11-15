@@ -1,0 +1,117 @@
+{
+  "kind": "merge",
+  "revision": "6af47074bcd91e2eebf4d5971c19e62807d95b32",
+  "tree_state": "0f2a4ef039e9fde09e1824b99a2eab8b6491e9750d604bcc315acb31dc4b60a5",
+  "status": "pass",
+  "host": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "commands": [
+    {
+      "argv": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--check"
+      ],
+      "exit": 0,
+      "seconds": 2.5
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.1
+    },
+    {
+      "argv": [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace",
+        "--no-fail-fast"
+      ],
+      "exit": 0,
+      "seconds": 503.0
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--features",
+        "stack-profile",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.2
+    },
+    {
+      "argv": [
+        "cargo",
+        "clippy",
+        "-p",
+        "wizc",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "seconds": 0.1
+    },
+    {
+      "argv": [
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "-p",
+        "wzi"
+      ],
+      "exit": 0,
+      "seconds": 234.5
+    },
+    {
+      "argv": [
+        "/home/limb06/wzk/actions-runner/_work/_tool/Python/3.13.7/x64/bin/python3",
+        "scripts/os_handoff_gate.py",
+        "--seam-only"
+      ],
+      "exit": 0,
+      "seconds": 0.2
+    },
+    {
+      "argv": [
+        "pnpm",
+        "--dir",
+        "site",
+        "install",
+        "--frozen-lockfile"
+      ],
+      "exit": 0,
+      "seconds": 0.6
+    },
+    {
+      "argv": [
+        "pnpm",
+        "--dir",
+        "site",
+        "build"
+      ],
+      "exit": 0,
+      "seconds": 42.2
+    }
+  ]
+}

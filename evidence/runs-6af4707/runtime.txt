@@ -1,0 +1,13 @@
+json           vm     922.35 ms  noise   2.0%  rust     0.861 ms  vm/rust   1071.3x  rss    31.1 MiB
+strings        vm     162.28 ms  noise   4.1%  rust     7.110 ms  vm/rust     22.8x  rss    18.2 MiB
+maps           vm     302.56 ms  noise   1.2%  rust    11.358 ms  vm/rust     26.6x  rss    58.9 MiB
+interfaces     vm     734.21 ms  noise   1.8%  rust     0.535 ms  vm/rust   1372.3x  rss    25.9 MiB
+channels       vm     115.92 ms  noise   1.6%  rust     3.102 ms  vm/rust     37.4x  rss    18.2 MiB
+graph          vm     361.31 ms  noise   1.2%  rust     8.140 ms  vm/rust     44.4x  rss    33.2 MiB
+http           vm     187.89 ms  noise   0.1%  latency median 1.0 ms p99 1 ms  rss    18.2 MiB
+crawl          vm      96.01 ms  noise   8.1%  rss    18.2 MiB
+zstd_control   vm     133.12 ms  noise   2.8%  rust     1.522 ms  vm/rust     87.5x  rss    18.2 MiB
+zstd_pure      vm     898.94 ms  noise   2.8%  rust     2.341 ms  vm/rust    383.9x  rss    18.2 MiB
+zstd_binding   vm     442.02 ms  noise   2.0%  rss    18.2 MiB
+startup        wzi run hello: median 37.4 ms, min 36.2 ms
+wzi 38.7 MiB; noise floor 8.1%; record /home/limb06/wzk/out/runs-6af4707/runtime.json

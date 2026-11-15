@@ -1,0 +1,11 @@
+matrix linux clock_wall HostReported ok
+matrix linux clock_monotonic Defined ok
+matrix linux file_bytes Defined ok
+matrix linux file_missing Defined ok
+matrix linux dir_listing Defined ok
+matrix linux dir_case HostReported ok
+matrix linux dir_entry_not_utf8 Unsupported ok
+matrix linux child_exit Defined ok
+matrix linux child_terminated HostReported ok
+matrix linux signal_interrupt Defined ok
+matrix linux signal_terminate Defined ok

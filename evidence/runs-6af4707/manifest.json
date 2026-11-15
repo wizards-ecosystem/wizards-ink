@@ -1,0 +1,63 @@
+{
+  "commands": [
+    {
+      "argv": [
+        "python3",
+        "evals/large-file/run.py",
+        "--wzi",
+        "target/release/wzi"
+      ]
+    },
+    {
+      "argv": [
+        "the",
+        "standalone",
+        "package",
+        "script",
+        "of",
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "argv": [
+        "cargo",
+        "check",
+        "-p",
+        "wizrt",
+        "--target",
+        "x86_64-unknown-none",
+        "--locked"
+      ]
+    },
+    {
+      "argv": [
+        "python3",
+        "benchmarks/runtime/run.py",
+        "--out",
+        "runtime.json"
+      ]
+    },
+    {
+      "argv": [
+        "grep",
+        "^matrix",
+        "the",
+        "merge",
+        "tier",
+        "log"
+      ]
+    }
+  ],
+  "files": {
+    "host-matrix.txt": "355962d4258d9ecf75cbe9130e5b93826afc1f1d0d7c483557b7485b00026ab8",
+    "large-file.txt": "4151de881ce444f382af3d253cf4cb5d6b0c24bf8f924012c4f9c1322eafb8cf",
+    "runtime.json": "669d7588e21e85e5f24745f76720b7ca4e488f9caf6eccc57e201669747b779c",
+    "runtime.txt": "3308a69c4e30d1b29a9fe152477be9a016d7ee16e8b86d4bf683285f2df670a6",
+    "standalone.txt": "858899bcc528bffceca9c09b9fb9d9d4cb70bbb1ba24f04a64684a609d9478ec",
+    "wizrt-none.txt": "02db5a66fa0c60ca8618bd08aac556eac4f3ec863e8630a0d353dba6a0f6e126"
+  },
+  "host": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "kind": "runs",
+  "revision": "6af47074bcd91e2eebf4d5971c19e62807d95b32",
+  "status": "pass"
+}

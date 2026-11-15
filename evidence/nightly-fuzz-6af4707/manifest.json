@@ -1,0 +1,41 @@
+{
+  "files": {
+    "fuzz/execution.json": "e69460a7b1844727a0f96a91edeb7bc44f2a224160bf5b446a94966aa0de1fdf",
+    "fuzz/targets/backend_differential/afl-output/default/fuzzer_stats": "a41f71c7a06205badb12cf6ae454293d455530f709ca5bb1e4ce6bcef32b64ab",
+    "fuzz/targets/formatter_idempotence/afl-output/default/fuzzer_stats": "a044f67b61af106157a81f8a56f1ad8ef8a08bfc59aefb32723898c033de7a08",
+    "fuzz/targets/lexer/afl-output/default/fuzzer_stats": "2d36e84cb796fa9e654f28222d83d934b0df161ab757a63ec20034f02983e292",
+    "fuzz/targets/package_file_parser/afl-output/default/fuzzer_stats": "0513a06945f4781071f36a47f93acac771451507affb37cbab6bd929719355ac",
+    "fuzz/targets/package_resolver/afl-output/default/fuzzer_stats": "fb5aae8749f247064b0a4eec215199af6bbdd62de83eb605628d9df9da652580",
+    "fuzz/targets/parser/afl-output/default/fuzzer_stats": "1073c1cd92fb0df200c4ca5e3c910aceffb66f8e0b65ff5c5fe098e6e171f1ea",
+    "logs/fuzz-0.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "finished": "2026-11-15T15:11:24+00:00",
+  "host": "Linux-6.1.0-52-amd64-x86_64-with-glibc2.36",
+  "jobs": [
+    {
+      "commands": [
+        {
+          "argv": [
+            "/home/limb06/.local/share/uv/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14",
+            "scripts/fuzz_matrix.py"
+          ],
+          "exit": 0,
+          "log": "logs/fuzz-0.log",
+          "seconds": 2482.4
+        }
+      ],
+      "name": "fuzz",
+      "status": "pass"
+    }
+  ],
+  "kind": "nightly",
+  "revision": "6af47074bcd91e2eebf4d5971c19e62807d95b32",
+  "started": "2026-11-15T14:30:02+00:00",
+  "status": "pass",
+  "toolchain": {
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "python": "3.14.8",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+  },
+  "tree": "d8ef2e3a26ae79d9e73bd1768eec56a470187f69"
+}
