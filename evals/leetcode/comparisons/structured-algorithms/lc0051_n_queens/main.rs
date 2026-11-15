@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn place(
     size: usize,
     columns: &mut [bool],
@@ -55,13 +51,9 @@ fn solve_n_queens(size: usize) -> Vec<Vec<String>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -74,32 +66,7 @@ fn main() {
         let _ = parameter;
         let numbers = &parsed[1..];
         assert!(numbers.is_empty());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(solve_n_queens(usize::try_from(parameter).unwrap()));
-                let (answer, counts) = allocation_observer::measure(|| {
-                    solve_n_queens(usize::try_from(parameter).unwrap())
-                });
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            solve_n_queens(usize::try_from(parameter).unwrap())
-        };
-        let _ = index;
+        let answer = solve_n_queens(usize::try_from(parameter).unwrap());
         let mut flat = vec![answer.len() as i64];
         for board in &answer {
             flat.push(board.len() as i64);

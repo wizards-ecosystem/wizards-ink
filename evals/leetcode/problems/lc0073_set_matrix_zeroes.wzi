@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 73 "Set Matrix Zeroes" (Medium, Math & Geometry)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: an m x n matrix with 1 <= m, n <= 200 and signed 32-bit cells; wherever a
 // cell is 0, set its entire row and column to 0, in place.

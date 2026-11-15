@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 84 "Largest Rectangle in Histogram" (Hard, Stack)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: heights is a List<Int> of unit-width bar heights, 1 <= len <= 100000 and
 // 0 <= h <= 10000; answer the area of the largest rectangle that fits under the histogram

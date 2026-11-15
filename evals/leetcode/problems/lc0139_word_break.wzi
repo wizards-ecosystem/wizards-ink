@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 139 "Word Break" (Medium, 1-D DP)
 // Source: https://leetcode.com/problems/word-break/description/
 // Contract: 1..300 lowercase letters; 1..1000 unique words of length 1..20; reuse allowed.
 // Candidate: prefix DP and hashed words; O(D*L + n*L*L) expected time with string hashing.

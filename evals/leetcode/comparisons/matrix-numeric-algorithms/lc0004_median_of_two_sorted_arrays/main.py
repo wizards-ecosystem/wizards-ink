@@ -1,8 +1,4 @@
-# WZAUDIT: original numeric/matrix solver with strict integer transport.
-
-import json
 import sys
-import tracemalloc
 
 
 def find_median_sorted_arrays(first, second):
@@ -28,11 +24,10 @@ def find_median_sorted_arrays(first, second):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert all(str(value) == token for value, token in zip(parsed, tokens))
@@ -44,17 +39,7 @@ def main():
         assert cursor < len(numbers) and numbers[cursor] >= 0 and numbers[cursor] == len(numbers) - cursor - 1
         second = numbers[cursor + 1:]
         assert parameter == 0
-        if observe:
-            find_median_sorted_arrays(values, second)
-            tracemalloc.start()
-            answer = find_median_sorted_arrays(values, second)
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = find_median_sorted_arrays(values, second)
+        answer = find_median_sorted_arrays(values, second)
         flat = [int(answer * 2.0)]
         print("R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

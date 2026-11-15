@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 55 "Jump Game" (Medium, Greedy)
 // Source: https://leetcode.com/problems/jump-game/description/
 // Contract: 1..10000 entries, each 0..100000; answer last-index reachability.
 // Candidate: O(n) time, O(1) auxiliary space; explicit graph search is the oracle.

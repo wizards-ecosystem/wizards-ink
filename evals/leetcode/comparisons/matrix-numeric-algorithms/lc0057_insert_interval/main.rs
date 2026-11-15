@@ -1,9 +1,3 @@
-// WZAUDIT: numeric/matrix solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn insert_interval(intervals: &[[i64; 2]], added: [i64; 2]) -> Vec<[i64; 2]> {
     let [mut left, mut right] = added;
     let mut index = 0;
@@ -24,13 +18,9 @@ fn insert_interval(intervals: &[[i64; 2]], added: [i64; 2]) -> Vec<[i64; 2]> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -54,32 +44,7 @@ fn main() {
             .map(|j| [numbers[3 + j], numbers[3 + count + j]])
             .collect();
         assert_eq!(parameter, 0, "unused parameter");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(insert_interval(&pairs, [numbers[0], numbers[1]]));
-                let (answer, counts) = allocation_observer::measure(|| {
-                    insert_interval(&pairs, [numbers[0], numbers[1]])
-                });
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            insert_interval(&pairs, [numbers[0], numbers[1]])
-        };
-        let _ = index;
+        let answer = insert_interval(&pairs, [numbers[0], numbers[1]]);
         let mut flat = vec![answer.len() as i64];
         for pair in &answer {
             flat.extend_from_slice(pair);

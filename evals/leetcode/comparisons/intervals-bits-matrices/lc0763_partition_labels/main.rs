@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn partition_labels(s: &str) -> Vec<i64> {
     let bytes = s.as_bytes();
     let mut last = [0; 26];
@@ -31,13 +27,9 @@ fn read_vector<'a>(values: &'a [i64], cursor: &mut usize) -> &'a [i64] {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -55,30 +47,7 @@ fn main() {
             .iter()
             .map(|&code| char::from_u32(u32::try_from(code).expect("code point")).expect("scalar"))
             .collect();
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(partition_labels(&s));
-                let (answer, counts) = allocation_observer::measure(|| partition_labels(&s));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            partition_labels(&s)
-        };
-        let _ = index;
+        let answer = partition_labels(&s);
         let parts: Vec<String> = answer.iter().map(ToString::to_string).collect();
         println!("R {}", parts.join(" "));
     }

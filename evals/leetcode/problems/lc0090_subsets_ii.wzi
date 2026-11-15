@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 90 "Subsets II" (Medium, Backtracking)
 // Source: https://leetcode.com/problems/subsets-ii/description/
 // Contract: 1..10 values in -10..10; return every submultiset once, in any order.
 // Candidate: sorted duplicate-aware extension, O(n log n + n * U) time and O(n * U) output.

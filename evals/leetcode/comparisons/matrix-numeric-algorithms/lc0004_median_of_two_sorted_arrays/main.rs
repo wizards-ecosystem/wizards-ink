@@ -1,9 +1,3 @@
-// WZAUDIT: numeric/matrix solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn median(first: &[i64], second: &[i64]) -> f64 {
     let (first, second) = if first.len() > second.len() {
         (second, first)
@@ -54,13 +48,9 @@ fn median(first: &[i64], second: &[i64]) -> f64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -86,30 +76,7 @@ fn main() {
         );
         let second = &numbers[cursor + 1..];
         assert_eq!(parameter, 0, "unused parameter");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(median(values, second));
-                let (answer, counts) = allocation_observer::measure(|| median(values, second));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            median(values, second)
-        };
-        let _ = index;
+        let answer = median(values, second);
         let flat = vec![(answer * 2.0) as i64];
         let parts: Vec<String> = flat.iter().map(ToString::to_string).collect();
         println!(

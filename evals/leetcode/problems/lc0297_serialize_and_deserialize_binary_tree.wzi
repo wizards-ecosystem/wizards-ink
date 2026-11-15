@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 297 "Serialize and Deserialize Binary Tree" (Hard, Trees)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: design a codec for binary trees of 0 to 10^4 nodes with values in
 // -1000..=1000: serialize a tree to a string and deserialize that string back to the

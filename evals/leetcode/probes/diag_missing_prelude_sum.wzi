@@ -1,9 +1,0 @@
-// WZAUDIT: diagnostics quality. xs.sum() does not exist in the prelude; expects one unknown-method at `sum`.
-
-fn total(xs: List<Int>) -> Int {
-    xs.sum()
-}
-
-test "total" {
-    assert total([1, 2, 3]) == 6
-}

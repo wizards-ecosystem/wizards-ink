@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -52,13 +48,9 @@ fn build_all(rows: &[&[i64]]) -> Vec<Option<Box<ListNode>>> {
 
 fn run() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -77,31 +69,7 @@ fn run() {
             .collect();
         assert_eq!(cursor, numbers.len());
         let lists = build_all(&rows);
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(merge_k_lists(build_all(&rows)));
-                let (answer, counts) = allocation_observer::measure(|| merge_k_lists(lists));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                drop(lists);
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            merge_k_lists(lists)
-        };
-        let _ = index;
+        let answer = merge_k_lists(lists);
         let mut parts = Vec::new();
         let mut node = answer.as_deref();
         while let Some(current) = node {

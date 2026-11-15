@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 778 "Swim in Rising Water" (Hard, Advanced Graphs)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: given an n x n grid (1 <= n <= 50) whose elevations are a permutation of
 // 0..n * n, where at time t one may swim between 4-directionally adjacent cells whose

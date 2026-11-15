@@ -106,9 +106,9 @@ permanent ones, which judge every feature and keep judging after this gate: the
 algorithm corpus, a package and interop application, a backend artifact store, and the compiler
 itself.
 
-- [ ] The algorithm corpus breadth and quality threshold holds, with a complete
-  [WZAUDIT](../../evals/leetcode/README.md) catalog disposition, reviewed solutions,
-  resolved findings, and source-bound candidate results.
+- [ ] The algorithm corpus holds at the candidate SHA: the corpus checks the 130 problems and
+  runs each Wizzy driver against its pin, and the
+  [comparison suite](../../evals/leetcode/README.md) gives equal output in Python, Go and Rust.
 - [x] The package and interop reference application holds.
 - [x] The backend-shaped system holds under failure injection.
 - [ ] The self-hosting rehearsal compiles and runs on the chosen Foundation subset.

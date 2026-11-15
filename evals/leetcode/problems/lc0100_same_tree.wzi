@@ -1,5 +1,3 @@
-// WZAUDIT: LeetCode 100 Same Tree; ordered finite values, no node identity.
-
 struct Tree {
     value: Int
     left: Tree?

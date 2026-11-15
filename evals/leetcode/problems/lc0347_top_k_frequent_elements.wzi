@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 347 "Top K Frequent Elements" (Medium, Arrays & Hashing)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: nums is a List<Int> with 1 <= n <= 10^5 and -10^4 <= nums[i] <= 10^4; k is in
 // 1..=(number of distinct values) and the answer is guaranteed unique; return the k most

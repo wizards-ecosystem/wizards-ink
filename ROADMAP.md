@@ -154,9 +154,10 @@ with their M1 stages qualified, and their later stages are the
 [later-stages table's](#later-stages-of-m1-obligations). The owner may reopen any delegated
 declaration.
 
-The [WZAUDIT suite](evals/leetcode/README.md) is the ongoing algorithm and tooling evaluation
-for G-056 and G-110. A current pass requires a new source-bound result and cannot be inferred
-from an author's status.
+The [LeetCode comparison suite](evals/leetcode/README.md) is the algorithm crucible of G-110:
+the corpus checks its 130 problems and runs each Wizzy driver against a pinned output, and
+`compare.py` runs the same problems in Python, Go and Rust. The M1 qualification behind G-056
+is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/evals/leetcode/README.md).
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |

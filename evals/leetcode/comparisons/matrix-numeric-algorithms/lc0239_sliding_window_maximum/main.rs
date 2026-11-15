@@ -1,9 +1,3 @@
-// WZAUDIT: numeric/matrix solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn sliding_maximum(numbers: &[i64], width: i64) -> Vec<i64> {
     let width = width as usize;
     let mut queue = std::collections::VecDeque::<usize>::new();
@@ -25,13 +19,9 @@ fn sliding_maximum(numbers: &[i64], width: i64) -> Vec<i64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -50,31 +40,7 @@ fn main() {
         let values = &numbers[1..1 + count];
         assert_eq!(numbers.len(), 1 + count, "trailing vector values");
         assert!(parameter > 0 && parameter <= count as i64, "window width");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(sliding_maximum(values, parameter));
-                let (answer, counts) =
-                    allocation_observer::measure(|| sliding_maximum(values, parameter));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            sliding_maximum(values, parameter)
-        };
-        let _ = index;
+        let answer = sliding_maximum(values, parameter);
         let flat = answer;
         let parts: Vec<String> = flat.iter().map(ToString::to_string).collect();
         println!(

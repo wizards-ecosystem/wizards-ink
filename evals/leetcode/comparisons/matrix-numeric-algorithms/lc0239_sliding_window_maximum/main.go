@@ -1,5 +1,3 @@
-// WZAUDIT: original numeric/matrix solver and explicit allocation interval.
-
 package main
 
 import (
@@ -34,10 +32,9 @@ func slidingMaximum(numbers []int64, width int64) []int64 {
 }
 
 func main() {
-	if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "--observe") {
-		panic("usage: driver CASES [--observe]")
+	if len(os.Args) != 2 {
+		panic("usage: driver CASES")
 	}
-	observe := len(os.Args) == 3
 	file, err := os.Open(os.Args[1])
 	if err != nil {
 		panic(err)
@@ -66,23 +63,7 @@ func main() {
 		if len(numbers) != 1+count {
 			panic("trailing values")
 		}
-		if observe {
-			runtime.KeepAlive(slidingMaximum(values, parameter))
-			runtime.GC()
-		}
-		var before, after runtime.MemStats
-		if observe {
-			runtime.ReadMemStats(&before)
-		}
 		answer := slidingMaximum(values, parameter)
-		if observe {
-			runtime.ReadMemStats(&after)
-			runtime.KeepAlive(parsed)
-			runtime.KeepAlive(values)
-			if _, err := fmt.Fprintf(os.Stderr, "{\"case\":%d,\"mallocs\":%d,\"frees\":%d,\"total_alloc_bytes\":%d,\"heap_alloc_before\":%d,\"heap_alloc_after\":%d,\"boundary\":\"solver after input construction; one unmeasured warmup and GC; decoded input retained through counter read; runtime counters, not live-object sizes\"}\n", index, after.Mallocs-before.Mallocs, after.Frees-before.Frees, after.TotalAlloc-before.TotalAlloc, before.HeapAlloc, after.HeapAlloc); err != nil {
-				panic(err)
-			}
-		}
 		flat := answer
 		fmt.Fprint(output, "R")
 		for _, value := range flat {

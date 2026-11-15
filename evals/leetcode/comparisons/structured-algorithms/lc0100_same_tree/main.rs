@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn is_same_tree(first: &Option<Box<Tree>>, second: &Option<Box<Tree>>) -> bool {
     match (first, second) {
         (None, None) => true,
@@ -65,13 +61,9 @@ fn read_tree(values: &[i64], cursor: &mut usize) -> Option<Box<Tree>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -87,31 +79,7 @@ fn main() {
         let first = read_tree(numbers, &mut cursor);
         let second = read_tree(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(is_same_tree(&first, &second));
-                let (answer, counts) =
-                    allocation_observer::measure(|| is_same_tree(&first, &second));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            is_same_tree(&first, &second)
-        };
-        let _ = index;
+        let answer = is_same_tree(&first, &second);
         let flat = vec![i64::from(answer)];
         let parts: Vec<String> = flat.iter().map(ToString::to_string).collect();
         println!(

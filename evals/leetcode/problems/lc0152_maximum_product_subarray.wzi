@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 152 "Maximum Product Subarray" (Medium, 1-D DP)
 // Source: https://leetcode.com/problems/maximum-product-subarray/description/
 // Contract: 1..20000 values in -10..10; every subarray product fits signed 32 bits.
 // Candidate: minimum/maximum suffix products, O(n) time and O(1) additional storage.

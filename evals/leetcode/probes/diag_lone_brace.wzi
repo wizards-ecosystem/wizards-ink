@@ -1,5 +1,0 @@
-// WZAUDIT: probe for WZA-005. A lone brace in a string literal; spec/08 promises one diagnostic.
-
-test "brace literal" {
-    assert "{" == "{"
-}

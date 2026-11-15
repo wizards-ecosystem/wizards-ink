@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 97 "Interleaving String" (Medium, 2-D DP)
 // Source: https://leetcode.com/problems/interleaving-string/description/
 // Contract: source lengths 0..100, target length 0..200; lowercase English letters.
 // Candidate: O((m+1)*(n+1)) time, O(n+1) additional storage including the one-row follow-up.

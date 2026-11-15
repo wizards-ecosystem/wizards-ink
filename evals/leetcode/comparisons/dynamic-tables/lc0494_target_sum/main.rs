@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn find_target_sum_ways(nums: &[i64], target: i64) -> i64 {
     let total: i64 = nums.iter().sum();
     if target.abs() > total {
@@ -34,13 +30,9 @@ fn read_vector<'a>(values: &'a [i64], cursor: &mut usize) -> &'a [i64] {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -53,30 +45,7 @@ fn main() {
         let mut cursor = 0;
         let nums = read_vector(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(find_target_sum_ways(nums, target));
-                let (answer, counts) = allocation_observer::measure(|| find_target_sum_ways(nums, target));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            find_target_sum_ways(nums, target)
-        };
-        let _ = index;
+        let answer = find_target_sum_ways(nums, target);
         println!("R {answer}");
     }
 }

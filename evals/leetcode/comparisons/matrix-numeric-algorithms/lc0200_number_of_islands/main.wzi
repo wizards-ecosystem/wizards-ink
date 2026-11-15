@@ -1,5 +1,3 @@
-// WZAUDIT: preserved original numeric/matrix solvers with counted integer transport.
-
 import std.env
 import std.fs
 

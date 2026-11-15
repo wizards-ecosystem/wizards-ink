@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn pacific_atlantic(heights: &[Vec<i64>]) -> Vec<(usize, usize)> {
     let (rows, cols) = (heights.len(), heights[0].len());
     let pacific: Vec<(usize, usize)> = (0..rows)
@@ -63,13 +59,9 @@ fn read_grid(numbers: &[i64]) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -80,30 +72,7 @@ fn main() {
             .collect();
         assert_eq!(parsed[0], 0, "unused parameter must be zero");
         let grid = read_grid(&parsed[1..]);
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(pacific_atlantic(&grid));
-                let (answer, counts) = allocation_observer::measure(|| pacific_atlantic(&grid));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            pacific_atlantic(&grid)
-        };
-        let _ = index;
+        let answer = pacific_atlantic(&grid);
         let mut parts = vec!["R".to_string(), answer.len().to_string()];
         for (r, c) in answer {
             parts.push(r.to_string());

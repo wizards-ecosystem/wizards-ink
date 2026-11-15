@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 #[derive(Default)]
 struct Trie {
     children: [Option<Box<Trie>>; 26],
@@ -55,13 +51,9 @@ fn run_trie(commands: &[(i64, String)]) -> Vec<Option<bool>> {
 
 fn run() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -92,30 +84,7 @@ fn run() {
             commands.push((opcode, word));
         }
         assert_eq!(cursor, numbers.len());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(run_trie(&commands));
-                let (answer, counts) = allocation_observer::measure(|| run_trie(&commands));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            run_trie(&commands)
-        };
-        let _ = index;
+        let answer = run_trie(&commands);
         let mut flat = vec![answer.len() as i64];
         for value in &answer {
             match value {

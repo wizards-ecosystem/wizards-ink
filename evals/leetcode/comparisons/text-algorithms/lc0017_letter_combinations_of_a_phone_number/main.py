@@ -1,10 +1,6 @@
-"""WZAUDIT: text solver and counted-scalar/observer scaffolding."""
-
-import json
 from pathlib import Path
 import re
 import sys
-import tracemalloc
 
 def letter_combinations(digits):
     phone = {str(i + 2): letters for i, letters in enumerate(
@@ -41,10 +37,9 @@ def flatten_strings(texts):
 
 
 def main():
-    if len(sys.argv) not in (2, 3) or len(sys.argv) == 3 and sys.argv[2] != "--observe":
-        raise ValueError("usage: main.py CASES [--observe]")
-    observe = len(sys.argv) == 3
-    for index, line in enumerate(Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()):
+    if len(sys.argv) != 2:
+        raise ValueError("usage: main.py CASES")
+    for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         fields = line.split(" ")
         if any(not re.fullmatch(r"(0|-?[1-9][0-9]*)", field) for field in fields):
             raise ValueError("noncanonical integer input")
@@ -54,19 +49,7 @@ def main():
             raise ValueError("unused parameter must be zero")
         if len(texts) != 1:
             raise ValueError("wrong string count")
-        if observe:
-            letter_combinations(texts[0])
-            tracemalloc.start()
-        try:
-            answer = letter_combinations(texts[0])
-            metrics = tracemalloc.get_traced_memory() if observe else None
-        finally:
-            if observe:
-                tracemalloc.stop()
-        if observe:
-            print(json.dumps({"case": index, "current_tracked_bytes": metrics[0],
-                              "peak_tracked_bytes": metrics[1],
-                              "boundary": "solver after input construction (counted scalars); one unmeasured warmup"}), file=sys.stderr)
+        answer = letter_combinations(texts[0])
         flat = flatten_strings(answer)
         print("R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 struct TreeNode {
     val: i64,
     left: Option<Box<TreeNode>>,
@@ -68,13 +64,9 @@ fn read_tree(values: &[i64], cursor: &mut usize) -> Option<Box<TreeNode>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -88,30 +80,7 @@ fn main() {
         let mut cursor = 0;
         let root = read_tree(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(right_side_view(&root));
-                let (answer, counts) = allocation_observer::measure(|| right_side_view(&root));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            right_side_view(&root)
-        };
-        let _ = index;
+        let answer = right_side_view(&root);
         let parts: Vec<String> = answer.iter().map(ToString::to_string).collect();
         println!(
             "R{}",

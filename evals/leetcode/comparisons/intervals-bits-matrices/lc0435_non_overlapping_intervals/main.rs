@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn erase_overlap_intervals(mut intervals: Vec<Vec<i64>>) -> i64 {
     intervals.sort_unstable_by_key(|interval| interval[1]);
     let (mut kept_end, mut removed) = (intervals[0][1], 0);
@@ -31,13 +27,9 @@ fn build(flat: &[i64]) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -52,32 +44,7 @@ fn main() {
         let flat = read_pairs(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
         let intervals = build(flat);
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(erase_overlap_intervals(build(flat)));
-                let (answer, counts) =
-                    allocation_observer::measure(|| erase_overlap_intervals(intervals));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                drop(intervals);
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            erase_overlap_intervals(intervals)
-        };
-        let _ = index;
+        let answer = erase_overlap_intervals(intervals);
         println!("R {answer}");
     }
 }

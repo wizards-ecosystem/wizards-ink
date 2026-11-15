@@ -1,9 +1,3 @@
-// WZAUDIT: text solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn generate_parenthesis(n: i64) -> Vec<String> {
     fn place(prefix: String, opened: i64, closed: i64, n: i64, answers: &mut Vec<String>) {
         if closed == n {
@@ -63,13 +57,9 @@ fn flatten_strings(texts: &[String]) -> Vec<i64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let values: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -81,31 +71,7 @@ fn main() {
         let parameter = *values.first().expect("parameter");
         let texts = read_strings(&values[1..]);
         assert_eq!(texts.len(), 0, "wrong string count");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(generate_parenthesis(parameter));
-                let (answer, counts) =
-                    allocation_observer::measure(|| generate_parenthesis(parameter));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction (counted scalars); one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            generate_parenthesis(parameter)
-        };
-        let _ = index;
+        let answer = generate_parenthesis(parameter);
         let flat = flatten_strings(&answer);
         let parts: Vec<String> = flat.iter().map(ToString::to_string).collect();
         println!(

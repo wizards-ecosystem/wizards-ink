@@ -1,11 +1,8 @@
-// WZAUDIT: text solver and counted-scalar/observer scaffolding.
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -71,15 +68,14 @@ func flattenStrings(texts []string) []int64 {
 }
 
 func main() {
-	if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "--observe") {
-		panic("usage: driver CASES [--observe]")
+	if len(os.Args) != 2 {
+		panic("usage: driver CASES")
 	}
-	observe := len(os.Args) == 3
 	raw, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		panic(err)
 	}
-	for index, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
 		fields := strings.Split(line, " ")
 		values := make([]int64, len(fields))
 		for i, token := range fields {
@@ -100,26 +96,7 @@ func main() {
 		if len(texts) != 1 {
 			panic("wrong string count")
 		}
-		var before, after runtime.MemStats
-		if observe {
-			warm := isValid(texts[0])
-			runtime.KeepAlive(warm)
-			runtime.ReadMemStats(&before)
-		}
 		answer := isValid(texts[0])
-		if observe {
-			runtime.ReadMemStats(&after)
-			encoded, err := json.Marshal(map[string]any{"case": index, "mallocs": after.Mallocs - before.Mallocs,
-				"frees": after.Frees - before.Frees, "total_alloc_bytes": after.TotalAlloc - before.TotalAlloc,
-				"heap_alloc_before": before.HeapAlloc, "heap_alloc_after": after.HeapAlloc,
-				"boundary": "solver after input construction (counted scalars); one unmeasured warmup; runtime counters include GC"})
-			if err != nil {
-				panic(err)
-			}
-			if _, err := fmt.Fprintln(os.Stderr, string(encoded)); err != nil {
-				panic(err)
-			}
-		}
 		flat := []int64{0}
 		if answer {
 			flat[0] = 1

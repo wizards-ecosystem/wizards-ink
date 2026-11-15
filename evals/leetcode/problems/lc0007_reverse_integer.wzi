@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 7 "Reverse Integer" (Medium, Bit Manipulation)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: a signed 32-bit integer -2^31 <= x <= 2^31 - 1; answer x with its decimal
 // digits reversed, keeping the sign, or 0 when the reversal leaves the signed 32-bit range.

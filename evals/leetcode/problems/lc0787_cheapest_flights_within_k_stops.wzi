@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 787 "Cheapest Flights Within K Stops" (Medium, Advanced Graphs)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: n cities (1 <= n <= 100) and up to n * (n - 1) / 2 directed flights
 // (from, to, price) with from != to, 1 <= price <= 10^4 and at most one flight between two

@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 746 "Min Cost Climbing Stairs" (Easy, Dynamic Programming)
 // Source: https://leetcode.com/problems/min-cost-climbing-stairs/description/
 // Contract: 2..1000 costs, each 0..999; start at index 0 or 1 for free.
 // Pay the departure cost to move one or two steps; the top is index cost.len().

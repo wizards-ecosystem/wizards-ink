@@ -40,7 +40,7 @@ native form, and the lowering itself is not what is slow.
 ## Program
 
 [`benchmarks/memory/`](../../benchmarks/memory/README.md) holds the seven workloads, and
-[`evals/leetcode/qualification.json`](../../evals/leetcode/qualification.json) holds the 130 programs.
+[`evals/leetcode/qualification.json`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/evals/leetcode/qualification.json) holds the 130 programs.
 ROADMAP.md's self-hosting line, `wzi build compiler.wzi`, is the program that needs an executable:
 a compiler that builds itself has to be something a machine can run without `wzi`.
 

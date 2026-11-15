@@ -1,6 +1,4 @@
-import json
 import sys
-import tracemalloc
 
 sys.setrecursionlimit(30000)
 
@@ -82,11 +80,10 @@ def write_tree(root):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert parsed and all(str(value) == token and -(1 << 63) <= value < (1 << 63) for value, token in zip(parsed, tokens))
@@ -94,17 +91,7 @@ def main():
         assert parameter == 0
         root, cursor = read_tree(numbers, 0)
         assert cursor == len(numbers)
-        if observe:
-            Codec().deserialize(Codec().serialize(root))
-            tracemalloc.start()
-            answer = Codec().deserialize(Codec().serialize(root))
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = Codec().deserialize(Codec().serialize(root))
+        answer = Codec().deserialize(Codec().serialize(root))
         print("R " + " ".join(map(str, write_tree(answer))))
 
 

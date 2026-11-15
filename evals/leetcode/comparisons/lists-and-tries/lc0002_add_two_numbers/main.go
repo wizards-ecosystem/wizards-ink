@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -56,10 +55,9 @@ func build(values []int64) *ListNode {
 }
 
 func main() {
-	if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "--observe") {
-		panic("usage: driver CASES [--observe]")
+	if len(os.Args) != 2 {
+		panic("usage: driver CASES")
 	}
-	observe := len(os.Args) == 3
 	file, err := os.Open(os.Args[1])
 	if err != nil {
 		panic(err)
@@ -88,23 +86,7 @@ func main() {
 			panic("trailing vector payload")
 		}
 		l1, l2 := build(first), build(second)
-		if observe {
-			runtime.KeepAlive(addTwoNumbers(l1, l2))
-			runtime.GC()
-		}
-		var before, after runtime.MemStats
-		if observe {
-			runtime.ReadMemStats(&before)
-		}
 		answer := addTwoNumbers(l1, l2)
-		if observe {
-			runtime.ReadMemStats(&after)
-			runtime.KeepAlive(l1)
-			runtime.KeepAlive(l2)
-			if _, err := fmt.Fprintf(os.Stderr, "{\"case\":%d,\"mallocs\":%d,\"frees\":%d,\"total_alloc_bytes\":%d,\"heap_alloc_before\":%d,\"heap_alloc_after\":%d,\"boundary\":\"solver after input construction; one unmeasured warmup and GC; decoded input retained through counter read; runtime counters, not live-object sizes\"}\n", index, after.Mallocs-before.Mallocs, after.Frees-before.Frees, after.TotalAlloc-before.TotalAlloc, before.HeapAlloc, after.HeapAlloc); err != nil {
-				panic(err)
-			}
-		}
 		fmt.Fprint(output, "R")
 		for node := answer; node != nil; node = node.Next {
 			fmt.Fprintf(output, " %d", node.Val)

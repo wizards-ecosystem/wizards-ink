@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 136 "Single Number" (Easy, Bit Manipulation)
 // Source: https://leetcode.com/problems/single-number/description/
 // Contract: 1..30000 entries in -30000..30000; one occurs once, every other twice.
 // Candidate: O(n) time and O(1) extra space, as required; paired bit patterns cancel.

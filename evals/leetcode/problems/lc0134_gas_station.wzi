@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 134 "Gas Station" (Medium, Greedy)
 // Source: https://leetcode.com/problems/gas-station/description/
 // Contract: equal-length arrays of 1..100000 stations, gas/cost in 0..10000.
 // Start with an empty unlimited tank; return the unique feasible start or -1.

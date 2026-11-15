@@ -1,8 +1,4 @@
-# WZAUDIT: original numeric/matrix solver with strict integer transport.
-
-import json
 import sys
-import tracemalloc
 
 
 def search(numbers, target):
@@ -19,11 +15,10 @@ def search(numbers, target):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert all(str(value) == token for value, token in zip(parsed, tokens))
@@ -32,17 +27,7 @@ def main():
         count = numbers[0]
         values = numbers[1:1 + count]
         assert len(numbers) == 1 + count
-        if observe:
-            search(values, parameter)
-            tracemalloc.start()
-            answer = search(values, parameter)
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = search(values, parameter)
+        answer = search(values, parameter)
         flat = [answer]
         print("R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

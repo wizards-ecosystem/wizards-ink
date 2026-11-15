@@ -1,9 +1,0 @@
-// WZAUDIT: diagnostics quality. s[0] on a String; expects one diagnostic at the index suggesting `s.chars()[0]`.
-
-fn first_char(s: String) -> String {
-    s[0]
-}
-
-test "first char" {
-    assert first_char("abc") == "a"
-}

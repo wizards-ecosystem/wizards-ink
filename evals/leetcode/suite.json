@@ -1,0 +1,1642 @@
+[
+ {
+  "id": 1,
+  "title": "Two Sum",
+  "family": "arrays",
+  "name": "lc0001_two_sum",
+  "solver": "two_sum",
+  "input": "9 2 7 11 15",
+  "output": "R 0 1"
+ },
+ {
+  "id": 2,
+  "title": "Add Two Numbers",
+  "family": "lists-and-tries",
+  "name": "lc0002_add_two_numbers",
+  "solver": "add_two_numbers",
+  "seeds": {
+   "py": [
+    "add_two_numbers",
+    "ListNode"
+   ],
+   "go": [
+    "addTwoNumbers",
+    "ListNode"
+   ],
+   "rs": [
+    "add_two_numbers",
+    "ListNode"
+   ]
+  },
+  "input": "0 3 2 4 3 3 5 6 4",
+  "output": "R 7 0 8"
+ },
+ {
+  "id": 3,
+  "title": "Longest Substring Without Repeating Characters",
+  "family": "text-algorithms",
+  "name": "lc0003_longest_substring_without_repeating_characters",
+  "solver": "length_of_longest_substring",
+  "input": "0 1 8 97 98 99 97 98 99 98 98",
+  "output": "R 3"
+ },
+ {
+  "id": 4,
+  "title": "Median of Two Sorted Arrays",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0004_median_of_two_sorted_arrays",
+  "solver": "find_median_sorted_arrays",
+  "seeds": {
+   "go": [
+    "median"
+   ],
+   "rs": [
+    "median"
+   ]
+  },
+  "input": "0 2 1 3 1 2",
+  "output": "R 4"
+ },
+ {
+  "id": 5,
+  "title": "Longest Palindromic Substring",
+  "family": "text-algorithms",
+  "name": "lc0005_longest_palindromic_substring",
+  "solver": "longest_palindrome",
+  "input": "0 1 5 98 97 98 97 100",
+  "output": "R 3 98 97 98"
+ },
+ {
+  "id": 7,
+  "title": "Reverse Integer",
+  "family": "intervals-bits-matrices",
+  "name": "lc0007_reverse_integer",
+  "solver": "reverse",
+  "input": "0 123",
+  "output": "R 321"
+ },
+ {
+  "id": 10,
+  "title": "Regular Expression Matching",
+  "family": "dynamic-tables",
+  "name": "lc0010_regular_expression_matching",
+  "solver": "is_match",
+  "input": "0 2 97 97 2 97 42",
+  "output": "R 1"
+ },
+ {
+  "id": 11,
+  "title": "Container With Most Water",
+  "family": "arrays",
+  "name": "lc0011_container_with_most_water",
+  "solver": "max_area",
+  "input": "0 1 8 6 2 5 4 8 3 7",
+  "output": "R 49"
+ },
+ {
+  "id": 15,
+  "title": "3Sum",
+  "family": "arrays",
+  "name": "lc0015_three_sum",
+  "solver": "three_sum",
+  "input": "0 -1 0 1 2 -1 -4",
+  "output": "R -1 -1 2 -1 0 1"
+ },
+ {
+  "id": 17,
+  "title": "Letter Combinations of a Phone Number",
+  "family": "text-algorithms",
+  "name": "lc0017_letter_combinations_of_a_phone_number",
+  "solver": "letter_combinations",
+  "input": "0 1 2 50 51",
+  "output": "R 9 2 97 100 2 97 101 2 97 102 2 98 100 2 98 101 2 98 102 2 99 100 2 99 101 2 99 102"
+ },
+ {
+  "id": 19,
+  "title": "Remove Nth Node From End of List",
+  "family": "lists-and-tries",
+  "name": "lc0019_remove_nth_node_from_end_of_list",
+  "solver": "remove_nth_from_end",
+  "seeds": {
+   "py": [
+    "remove_nth_from_end",
+    "ListNode"
+   ],
+   "go": [
+    "removeNthFromEnd",
+    "ListNode"
+   ],
+   "rs": [
+    "remove_nth_from_end",
+    "ListNode"
+   ]
+  },
+  "input": "2 5 1 2 3 4 5",
+  "output": "R 1 2 3 5"
+ },
+ {
+  "id": 20,
+  "title": "Valid Parentheses",
+  "family": "text-algorithms",
+  "name": "lc0020_valid_parentheses",
+  "solver": "is_valid",
+  "input": "0 1 6 40 41 91 93 123 125",
+  "output": "R 1"
+ },
+ {
+  "id": 21,
+  "title": "Merge Two Sorted Lists",
+  "family": "lists-and-tries",
+  "name": "lc0021_merge_two_sorted_lists",
+  "solver": "merge_two_lists",
+  "seeds": {
+   "py": [
+    "merge_two_lists",
+    "ListNode"
+   ],
+   "go": [
+    "mergeTwoLists",
+    "ListNode"
+   ],
+   "rs": [
+    "merge_two_lists",
+    "ListNode"
+   ]
+  },
+  "input": "0 3 1 2 4 3 1 3 4",
+  "output": "R 1 1 2 3 4 4"
+ },
+ {
+  "id": 22,
+  "title": "Generate Parentheses",
+  "family": "text-algorithms",
+  "name": "lc0022_generate_parentheses",
+  "solver": "generate_parenthesis",
+  "input": "3 0",
+  "output": "R 5 6 40 40 40 41 41 41 6 40 40 41 40 41 41 6 40 40 41 41 40 41 6 40 41 40 40 41 41 6 40 41 40 41 40 41"
+ },
+ {
+  "id": 23,
+  "title": "Merge k Sorted Lists",
+  "family": "lists-and-tries",
+  "name": "lc0023_merge_k_sorted_lists",
+  "solver": "merge_k_lists",
+  "seeds": {
+   "py": [
+    "merge_k_lists",
+    "ListNode"
+   ],
+   "go": [
+    "mergeKLists",
+    "ListNode"
+   ],
+   "rs": [
+    "merge_k_lists",
+    "ListNode"
+   ]
+  },
+  "input": "0 3 3 1 4 5 3 1 3 4 2 2 6",
+  "output": "R 1 1 2 3 4 4 5 6"
+ },
+ {
+  "id": 25,
+  "title": "Reverse Nodes in k-Group",
+  "family": "lists-and-tries",
+  "name": "lc0025_reverse_nodes_in_k_group",
+  "solver": "reverse_k_group",
+  "seeds": {
+   "py": [
+    "reverse_k_group",
+    "ListNode"
+   ],
+   "go": [
+    "reverseKGroup",
+    "ListNode"
+   ],
+   "rs": [
+    "reverse_k_group",
+    "ListNode"
+   ]
+  },
+  "input": "2 5 1 2 3 4 5",
+  "output": "R 2 1 4 3 5"
+ },
+ {
+  "id": 33,
+  "title": "Search in Rotated Sorted Array",
+  "family": "numeric-sequences",
+  "name": "lc0033_search_in_rotated_sorted_array",
+  "solver": "search",
+  "input": "0 4 5 6 7 0 1 2",
+  "output": "R 4"
+ },
+ {
+  "id": 36,
+  "title": "Valid Sudoku",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0036_valid_sudoku",
+  "solver": "is_valid_sudoku",
+  "seeds": {
+   "go": [
+    "validSudoku"
+   ],
+   "rs": [
+    "valid_sudoku"
+   ]
+  },
+  "input": "0 9 9 53 51 46 46 55 46 46 46 46 54 46 46 49 57 53 46 46 46 46 57 56 46 46 46 46 54 46 56 46 46 46 54 46 46 46 51 52 46 46 56 46 51 46 46 49 55 46 46 46 50 46 46 46 54 46 54 46 46 46 46 50 56 46 46 46 46 52 49 57 46 46 53 46 46 46 46 56 46 46 55 57",
+  "output": "R 1"
+ },
+ {
+  "id": 39,
+  "title": "Combination Sum",
+  "family": "structured-algorithms",
+  "name": "lc0039_combination_sum",
+  "solver": "combination_sum",
+  "input": "7 4 2 3 6 7",
+  "output": "R 2 3 2 2 3 1 7"
+ },
+ {
+  "id": 40,
+  "title": "Combination Sum II",
+  "family": "structured-algorithms",
+  "name": "lc0040_combination_sum_ii",
+  "solver": "combination_sum_once",
+  "input": "8 7 10 1 2 7 6 1 5",
+  "output": "R 4 3 1 1 6 3 1 2 5 2 1 7 2 2 6"
+ },
+ {
+  "id": 42,
+  "title": "Trapping Rain Water",
+  "family": "numeric-sequences",
+  "name": "lc0042_trapping_rain_water",
+  "solver": "trap",
+  "input": "0 0 1 0 2 1 0 1 3 2 1 2 1",
+  "output": "R 6"
+ },
+ {
+  "id": 43,
+  "title": "Multiply Strings",
+  "family": "text-algorithms",
+  "name": "lc0043_multiply_strings",
+  "solver": "multiply_strings",
+  "input": "0 2 3 49 50 51 3 52 53 54",
+  "output": "R 5 53 54 48 56 56"
+ },
+ {
+  "id": 45,
+  "title": "Jump Game II",
+  "family": "numeric-sequences",
+  "name": "lc0045_jump_game_ii",
+  "solver": "min_jumps",
+  "input": "0 2 3 1 1 4",
+  "output": "R 2"
+ },
+ {
+  "id": 46,
+  "title": "Permutations",
+  "family": "structured-algorithms",
+  "name": "lc0046_permutations",
+  "unordered": true,
+  "solver": "permutations",
+  "input": "0 3 1 2 3",
+  "output": "R 6 3 1 2 3 3 1 3 2 3 2 1 3 3 2 3 1 3 3 2 1 3 3 1 2"
+ },
+ {
+  "id": 48,
+  "title": "Rotate Image",
+  "family": "intervals-bits-matrices",
+  "name": "lc0048_rotate_image",
+  "solver": "rotate",
+  "input": "0 3 3 1 2 3 4 5 6 7 8 9",
+  "output": "R 3 3 7 4 1 3 8 5 2 3 9 6 3"
+ },
+ {
+  "id": 49,
+  "title": "Group Anagrams",
+  "family": "text-algorithms",
+  "name": "lc0049_group_anagrams",
+  "solver": "group_anagrams",
+  "input": "0 6 3 101 97 116 3 116 101 97 3 116 97 110 3 97 116 101 3 110 97 116 3 98 97 116",
+  "output": "R 3 3 3 101 97 116 3 116 101 97 3 97 116 101 2 3 116 97 110 3 110 97 116 1 3 98 97 116"
+ },
+ {
+  "id": 51,
+  "title": "N-Queens",
+  "family": "structured-algorithms",
+  "name": "lc0051_n_queens",
+  "solver": "solve_n_queens",
+  "input": "4",
+  "output": "R 2 4 4 46 81 46 46 4 46 46 46 81 4 81 46 46 46 4 46 46 81 46 4 4 46 46 81 46 4 81 46 46 46 4 46 46 46 81 4 46 81 46 46"
+ },
+ {
+  "id": 53,
+  "title": "Maximum Subarray",
+  "family": "numeric-sequences",
+  "name": "lc0053_maximum_subarray",
+  "solver": "max_subarray",
+  "input": "0 -2 1 -3 4 -1 2 1 -5 4",
+  "output": "R 6"
+ },
+ {
+  "id": 54,
+  "title": "Spiral Matrix",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0054_spiral_matrix",
+  "solver": "spiral_order",
+  "input": "0 3 3 1 2 3 4 5 6 7 8 9",
+  "output": "R 1 2 3 6 9 8 7 4 5"
+ },
+ {
+  "id": 55,
+  "title": "Jump Game",
+  "family": "numeric-sequences",
+  "name": "lc0055_jump_game",
+  "solver": "can_jump",
+  "input": "0 3 2 1 0 4",
+  "output": "R 0"
+ },
+ {
+  "id": 56,
+  "title": "Merge Intervals",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0056_merge_intervals",
+  "solver": "merge_intervals",
+  "input": "0 4 1 2 8 15 3 6 10 18",
+  "output": "R 3 1 6 8 10 15 18"
+ },
+ {
+  "id": 57,
+  "title": "Insert Interval",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0057_insert_interval",
+  "solver": "insert_interval",
+  "input": "0 2 5 2 1 6 3 9",
+  "output": "R 2 1 5 6 9"
+ },
+ {
+  "id": 62,
+  "title": "Unique Paths",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0062_unique_paths",
+  "solver": "unique_paths",
+  "input": "3 7",
+  "output": "R 28"
+ },
+ {
+  "id": 66,
+  "title": "Plus One",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0066_plus_one",
+  "solver": "plus_one",
+  "input": "0 2 9 9",
+  "output": "R 1 0 0"
+ },
+ {
+  "id": 70,
+  "title": "Climbing Stairs",
+  "family": "numeric-sequences",
+  "name": "lc0070_climbing_stairs",
+  "solver": "climb_stairs",
+  "input": "10",
+  "output": "R 89"
+ },
+ {
+  "id": 72,
+  "title": "Edit Distance",
+  "family": "text-algorithms",
+  "name": "lc0072_edit_distance",
+  "solver": "edit_distance",
+  "input": "0 2 5 104 111 114 115 101 3 114 111 115",
+  "output": "R 3"
+ },
+ {
+  "id": 73,
+  "title": "Set Matrix Zeroes",
+  "family": "intervals-bits-matrices",
+  "name": "lc0073_set_matrix_zeroes",
+  "solver": "set_matrix_zeroes",
+  "seeds": {
+   "py": [
+    "set_zeroes"
+   ],
+   "go": [
+    "setZeroes"
+   ],
+   "rs": [
+    "set_zeroes"
+   ]
+  },
+  "input": "0 3 3 1 1 1 1 0 1 1 1 1",
+  "output": "R 3 3 1 0 1 3 0 0 0 3 1 0 1"
+ },
+ {
+  "id": 74,
+  "title": "Search a 2D Matrix",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0074_search_a_two_d_matrix",
+  "solver": "search_matrix",
+  "input": "3 3 4 1 3 5 7 10 11 16 20 23 30 34 60",
+  "output": "R 1"
+ },
+ {
+  "id": 76,
+  "title": "Minimum Window Substring",
+  "family": "text-algorithms",
+  "name": "lc0076_minimum_window_substring",
+  "solver": "min_window",
+  "input": "0 2 13 65 68 79 66 69 67 79 68 69 66 65 78 67 3 65 66 67",
+  "output": "R 4 66 65 78 67"
+ },
+ {
+  "id": 78,
+  "title": "Subsets",
+  "family": "structured-algorithms",
+  "name": "lc0078_subsets",
+  "unordered": true,
+  "solver": "subsets",
+  "input": "0 3 1 2 3",
+  "output": "R 8 0 1 1 2 1 2 3 1 2 3 2 1 3 1 2 2 2 3 1 3"
+ },
+ {
+  "id": 84,
+  "title": "Largest Rectangle in Histogram",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0084_largest_rectangle_in_histogram",
+  "solver": "largest_rectangle_area",
+  "seeds": {
+   "go": [
+    "largestRectangle"
+   ],
+   "rs": [
+    "largest_rectangle"
+   ]
+  },
+  "input": "0 6 2 1 5 6 2 3",
+  "output": "R 10"
+ },
+ {
+  "id": 90,
+  "title": "Subsets II",
+  "family": "structured-algorithms",
+  "name": "lc0090_subsets_ii",
+  "solver": "subsets_with_duplicates",
+  "input": "0 3 1 2 2",
+  "output": "R 6 0 1 1 1 2 2 1 2 2 2 2 3 1 2 2"
+ },
+ {
+  "id": 91,
+  "title": "Decode Ways",
+  "family": "text-algorithms",
+  "name": "lc0091_decode_ways",
+  "solver": "decode_ways",
+  "input": "0 1 3 50 50 54",
+  "output": "R 3"
+ },
+ {
+  "id": 97,
+  "title": "Interleaving String",
+  "family": "text-algorithms",
+  "name": "lc0097_interleaving_string",
+  "solver": "is_interleaving",
+  "input": "0 3 5 97 97 98 99 99 5 100 98 98 99 97 10 97 97 100 98 98 99 98 99 97 99",
+  "output": "R 1"
+ },
+ {
+  "id": 98,
+  "title": "Validate Binary Search Tree",
+  "family": "structured-algorithms",
+  "name": "lc0098_validate_binary_search_tree",
+  "solver": "is_valid_bst",
+  "seeds": {
+   "py": [
+    "is_valid_bst",
+    "Tree"
+   ],
+   "go": [
+    "isValidBst",
+    "Tree"
+   ],
+   "rs": [
+    "is_valid_bst",
+    "Tree"
+   ]
+  },
+  "input": "0 3 1 2 1 1 1 3",
+  "output": "R 1"
+ },
+ {
+  "id": 100,
+  "title": "Same Tree",
+  "family": "structured-algorithms",
+  "name": "lc0100_same_tree",
+  "solver": "is_same_tree",
+  "seeds": {
+   "py": [
+    "is_same_tree",
+    "Tree"
+   ],
+   "go": [
+    "isSameTree",
+    "Tree"
+   ],
+   "rs": [
+    "is_same_tree",
+    "Tree"
+   ]
+  },
+  "input": "0 3 1 1 1 2 1 3 3 1 1 1 2 1 3",
+  "output": "R 1"
+ },
+ {
+  "id": 102,
+  "title": "Binary Tree Level Order Traversal",
+  "family": "structured-algorithms",
+  "name": "lc0102_binary_tree_level_order_traversal",
+  "solver": "level_order",
+  "seeds": {
+   "py": [
+    "level_order",
+    "Tree"
+   ],
+   "go": [
+    "levelOrder",
+    "Tree"
+   ],
+   "rs": [
+    "level_order",
+    "Tree"
+   ]
+  },
+  "input": "0 7 1 3 1 9 1 20 0 0 1 15 1 7",
+  "output": "R 3 1 3 2 9 20 2 15 7"
+ },
+ {
+  "id": 104,
+  "title": "Maximum Depth of Binary Tree",
+  "family": "structured-algorithms",
+  "name": "lc0104_maximum_depth_of_binary_tree",
+  "solver": "max_depth",
+  "seeds": {
+   "py": [
+    "max_depth",
+    "Tree"
+   ],
+   "go": [
+    "maxDepth",
+    "Tree"
+   ],
+   "rs": [
+    "max_depth",
+    "Tree"
+   ]
+  },
+  "input": "0 7 1 3 1 9 1 20 0 0 1 15 1 7",
+  "output": "R 3"
+ },
+ {
+  "id": 105,
+  "title": "Construct Binary Tree from Preorder and Inorder Traversal",
+  "family": "trees",
+  "name": "lc0105_construct_binary_tree_from_preorder_and_inorder_traversal",
+  "solver": "build_tree",
+  "seeds": {
+   "py": [
+    "build_tree",
+    "TreeNode"
+   ],
+   "go": [
+    "buildTree",
+    "TreeNode"
+   ],
+   "rs": [
+    "build_tree",
+    "TreeNode"
+   ]
+  },
+  "input": "0 5 3 9 20 15 7 5 9 3 15 20 7",
+  "output": "R 7 1 3 1 9 1 20 0 0 1 15 1 7"
+ },
+ {
+  "id": 110,
+  "title": "Balanced Binary Tree",
+  "family": "trees",
+  "name": "lc0110_balanced_binary_tree",
+  "solver": "is_balanced",
+  "seeds": {
+   "py": [
+    "is_balanced",
+    "TreeNode"
+   ],
+   "go": [
+    "isBalanced",
+    "TreeNode"
+   ],
+   "rs": [
+    "is_balanced",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 3 1 9 1 20 0 0 1 15 1 7",
+  "output": "R 1"
+ },
+ {
+  "id": 115,
+  "title": "Distinct Subsequences",
+  "family": "dynamic-tables",
+  "name": "lc0115_distinct_subsequences",
+  "solver": "num_distinct",
+  "input": "0 7 98 97 98 103 98 97 103 3 98 97 103",
+  "output": "R 5"
+ },
+ {
+  "id": 121,
+  "title": "Best Time to Buy and Sell Stock",
+  "family": "numeric-sequences",
+  "name": "lc0121_best_time_to_buy_and_sell_stock",
+  "solver": "max_profit",
+  "input": "0 7 1 5 3 6 4",
+  "output": "R 5"
+ },
+ {
+  "id": 124,
+  "title": "Binary Tree Maximum Path Sum",
+  "family": "trees",
+  "name": "lc0124_binary_tree_maximum_path_sum",
+  "solver": "max_path_sum",
+  "seeds": {
+   "py": [
+    "max_path_sum",
+    "TreeNode"
+   ],
+   "go": [
+    "maxPathSum",
+    "TreeNode"
+   ],
+   "rs": [
+    "max_path_sum",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 -10 1 9 1 20 0 0 1 15 1 7",
+  "output": "R 42"
+ },
+ {
+  "id": 125,
+  "title": "Valid Palindrome",
+  "family": "text-algorithms",
+  "name": "lc0125_valid_palindrome",
+  "solver": "is_palindrome",
+  "input": "0 1 30 65 32 109 97 110 44 32 97 32 112 108 97 110 44 32 97 32 99 97 110 97 108 58 32 80 97 110 97 109 97",
+  "output": "R 1"
+ },
+ {
+  "id": 127,
+  "title": "Word Ladder",
+  "family": "graphs",
+  "name": "lc0127_word_ladder",
+  "solver": "ladder_length",
+  "input": "0 3 104 105 116 3 99 111 103 6 3 104 111 116 3 100 111 116 3 100 111 103 3 108 111 116 3 108 111 103 3 99 111 103",
+  "output": "R 5"
+ },
+ {
+  "id": 128,
+  "title": "Longest Consecutive Sequence",
+  "family": "arrays",
+  "name": "lc0128_longest_consecutive_sequence",
+  "solver": "longest_consecutive",
+  "input": "0 100 4 200 1 3 2",
+  "output": "R 4"
+ },
+ {
+  "id": 130,
+  "title": "Surrounded Regions",
+  "family": "graphs",
+  "name": "lc0130_surrounded_regions",
+  "solver": "solve",
+  "input": "0 3 3 88 88 88 88 79 88 88 79 79",
+  "output": "R 3 3 88 88 88 88 79 88 88 79 79"
+ },
+ {
+  "id": 134,
+  "title": "Gas Station",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0134_gas_station",
+  "solver": "gas_station",
+  "input": "0 5 1 2 3 4 5 3 4 5 1 2",
+  "output": "R 3"
+ },
+ {
+  "id": 136,
+  "title": "Single Number",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0136_single_number",
+  "solver": "single_number",
+  "input": "0 5 4 1 2 1 2",
+  "output": "R 4"
+ },
+ {
+  "id": 139,
+  "title": "Word Break",
+  "family": "text-algorithms",
+  "name": "lc0139_word_break",
+  "solver": "word_break",
+  "input": "0 3 8 108 101 101 116 99 111 100 101 4 108 101 101 116 4 99 111 100 101",
+  "output": "R 1"
+ },
+ {
+  "id": 143,
+  "title": "Reorder List",
+  "family": "lists-and-tries",
+  "name": "lc0143_reorder_list",
+  "solver": "reorder_list",
+  "seeds": {
+   "py": [
+    "reorder_list",
+    "ListNode"
+   ],
+   "go": [
+    "reorderList",
+    "ListNode"
+   ],
+   "rs": [
+    "reorder_list",
+    "ListNode"
+   ]
+  },
+  "input": "0 5 1 2 3 4 5",
+  "output": "R 1 5 2 4 3"
+ },
+ {
+  "id": 146,
+  "title": "LRU Cache",
+  "family": "structured-algorithms",
+  "name": "lc0146_lru_cache",
+  "solver": "lru_cache",
+  "seeds": {
+   "wzi": [
+    "lru_cache",
+    "get",
+    "put"
+   ],
+   "py": [
+    "LruCache"
+   ],
+   "go": [
+    "LruCache",
+    "newCache"
+   ],
+   "rs": [
+    "LruCache"
+   ]
+  },
+  "input": "2 9 0 1 1 0 2 2 1 1 0 3 3 1 2 0 4 4 1 1 1 3 1 4",
+  "output": "R 9 0 0 1 1 0 1 -1 0 1 -1 1 3 1 4"
+ },
+ {
+  "id": 150,
+  "title": "Evaluate Reverse Polish Notation",
+  "family": "text-algorithms",
+  "name": "lc0150_evaluate_reverse_polish_notation",
+  "solver": "eval_rpn",
+  "input": "0 5 1 50 1 49 1 43 1 51 1 42",
+  "output": "R 9"
+ },
+ {
+  "id": 152,
+  "title": "Maximum Product Subarray",
+  "family": "numeric-sequences",
+  "name": "lc0152_maximum_product_subarray",
+  "solver": "maximum_product",
+  "input": "0 -2 3 -4",
+  "output": "R 24"
+ },
+ {
+  "id": 153,
+  "title": "Find Minimum in Rotated Sorted Array",
+  "family": "numeric-sequences",
+  "name": "lc0153_find_minimum_in_rotated_sorted_array",
+  "solver": "find_min",
+  "input": "0 3 4 5 1 2",
+  "output": "R 1"
+ },
+ {
+  "id": 155,
+  "title": "Min Stack",
+  "family": "lists-and-tries",
+  "name": "lc0155_min_stack",
+  "solver": "min_stack",
+  "seeds": {
+   "wzi": [
+    "min_stack",
+    "push",
+    "pop",
+    "top",
+    "get_min"
+   ],
+   "py": [
+    "MinStack"
+   ],
+   "go": [
+    "MinStack",
+    "Constructor"
+   ],
+   "rs": [
+    "MinStack"
+   ]
+  },
+  "input": "0 7 0 -2 0 0 0 -3 3 1 2 3",
+  "output": "R 7 0 0 0 1 -3 0 1 0 1 -2"
+ },
+ {
+  "id": 167,
+  "title": "Two Sum II - Input Array Is Sorted",
+  "family": "arrays",
+  "name": "lc0167_two_sum_ii_input_array_is_sorted",
+  "solver": "two_sum_sorted",
+  "input": "9 2 7 11 15",
+  "output": "R 1 2"
+ },
+ {
+  "id": 190,
+  "title": "Reverse Bits",
+  "family": "intervals-bits-matrices",
+  "name": "lc0190_reverse_bits",
+  "solver": "reverse_bits",
+  "input": "0 43261596",
+  "output": "R 964176192"
+ },
+ {
+  "id": 191,
+  "title": "Number of 1 Bits",
+  "family": "intervals-bits-matrices",
+  "name": "lc0191_number_of_one_bits",
+  "solver": "hamming_weight",
+  "input": "0 11",
+  "output": "R 3"
+ },
+ {
+  "id": 198,
+  "title": "House Robber",
+  "family": "numeric-sequences",
+  "name": "lc0198_house_robber",
+  "solver": "rob",
+  "input": "0 2 7 9 3 1",
+  "output": "R 12"
+ },
+ {
+  "id": 199,
+  "title": "Binary Tree Right Side View",
+  "family": "trees",
+  "name": "lc0199_binary_tree_right_side_view",
+  "solver": "right_side_view",
+  "seeds": {
+   "py": [
+    "right_side_view",
+    "TreeNode"
+   ],
+   "go": [
+    "rightSideView",
+    "TreeNode"
+   ],
+   "rs": [
+    "right_side_view",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 1 1 2 1 3 0 1 5 0 1 4",
+  "output": "R 1 3 4"
+ },
+ {
+  "id": 200,
+  "title": "Number of Islands",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0200_number_of_islands",
+  "solver": "num_islands",
+  "input": "0 4 5 1 1 0 0 0 1 1 0 0 0 0 0 1 0 0 0 0 0 1 1",
+  "output": "R 3"
+ },
+ {
+  "id": 202,
+  "title": "Happy Number",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0202_happy_number",
+  "solver": "is_happy",
+  "seeds": {
+   "go": [
+    "happy"
+   ],
+   "rs": [
+    "happy"
+   ]
+  },
+  "input": "19",
+  "output": "R 1"
+ },
+ {
+  "id": 206,
+  "title": "Reverse Linked List",
+  "family": "lists-and-tries",
+  "name": "lc0206_reverse_linked_list",
+  "solver": "reverse",
+  "seeds": {
+   "py": [
+    "reverse_list",
+    "ListNode"
+   ],
+   "go": [
+    "reverseList",
+    "ListNode"
+   ],
+   "rs": [
+    "reverse_list",
+    "ListNode"
+   ]
+  },
+  "input": "0 5 1 2 3 4 5",
+  "output": "R 5 4 3 2 1"
+ },
+ {
+  "id": 207,
+  "title": "Course Schedule",
+  "family": "structured-algorithms",
+  "name": "lc0207_course_schedule",
+  "solver": "can_finish",
+  "input": "2 1 1 0",
+  "output": "R 1"
+ },
+ {
+  "id": 208,
+  "title": "Implement Trie (Prefix Tree)",
+  "family": "lists-and-tries",
+  "name": "lc0208_implement_trie_prefix_tree",
+  "solver": "new_trie",
+  "seeds": {
+   "wzi": [
+    "new_trie",
+    "insert",
+    "search",
+    "starts_with"
+   ],
+   "py": [
+    "Trie"
+   ],
+   "go": [
+    "Trie",
+    "Constructor"
+   ],
+   "rs": [
+    "Trie"
+   ]
+  },
+  "input": "0 6 0 5 97 112 112 108 101 1 5 97 112 112 108 101 1 3 97 112 112 2 3 97 112 112 0 3 97 112 112 1 3 97 112 112",
+  "output": "R 6 0 1 1 1 0 1 1 0 1 1"
+ },
+ {
+  "id": 210,
+  "title": "Course Schedule II",
+  "family": "graphs",
+  "name": "lc0210_course_schedule_ii",
+  "solver": "find_order",
+  "input": "4 4 1 0 2 0 3 1 3 2",
+  "output": "R 0 1 2 3"
+ },
+ {
+  "id": 211,
+  "title": "Design Add and Search Words Data Structure",
+  "family": "lists-and-tries",
+  "name": "lc0211_design_add_and_search_words_data_structure",
+  "solver": "word_dictionary",
+  "seeds": {
+   "wzi": [
+    "word_dictionary",
+    "add_word",
+    "search"
+   ],
+   "py": [
+    "WordDictionary"
+   ],
+   "go": [
+    "WordDictionary",
+    "Constructor"
+   ],
+   "rs": [
+    "WordDictionary"
+   ]
+  },
+  "input": "0 7 0 3 98 97 100 0 3 100 97 100 0 3 109 97 100 1 3 112 97 100 1 3 98 97 100 1 3 46 97 100 1 3 98 46 46",
+  "output": "R 7 0 0 0 1 0 1 1 1 1 1 1"
+ },
+ {
+  "id": 212,
+  "title": "Word Search II",
+  "family": "lists-and-tries",
+  "name": "lc0212_word_search_ii",
+  "solver": "find_words",
+  "input": "0 2 2 97 98 99 100 1 4 97 98 99 98",
+  "output": "R 0"
+ },
+ {
+  "id": 213,
+  "title": "House Robber II",
+  "family": "numeric-sequences",
+  "name": "lc0213_house_robber_ii",
+  "solver": "rob_circle",
+  "input": "0 2 3 2",
+  "output": "R 3"
+ },
+ {
+  "id": 215,
+  "title": "Kth Largest Element in an Array",
+  "family": "intervals-bits-matrices",
+  "name": "lc0215_kth_largest_element_in_an_array",
+  "solver": "find_kth_largest",
+  "input": "2 6 3 2 1 5 6 4",
+  "output": "R 5"
+ },
+ {
+  "id": 217,
+  "title": "Contains Duplicate",
+  "family": "arrays",
+  "name": "lc0217_contains_duplicate",
+  "solver": "contains_duplicate",
+  "input": "0 1 2 3 1",
+  "output": "R 1"
+ },
+ {
+  "id": 226,
+  "title": "Invert Binary Tree",
+  "family": "trees",
+  "name": "lc0226_invert_binary_tree",
+  "solver": "invert_tree",
+  "seeds": {
+   "py": [
+    "invert_tree",
+    "TreeNode"
+   ],
+   "go": [
+    "invertTree",
+    "TreeNode"
+   ],
+   "rs": [
+    "invert_tree",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 4 1 2 1 7 1 1 1 3 1 6 1 9",
+  "output": "R 7 1 4 1 7 1 2 1 9 1 6 1 3 1 1"
+ },
+ {
+  "id": 230,
+  "title": "Kth Smallest Element in a BST",
+  "family": "trees",
+  "name": "lc0230_kth_smallest_element_in_a_bst",
+  "solver": "kth_smallest",
+  "seeds": {
+   "py": [
+    "kth_smallest",
+    "TreeNode"
+   ],
+   "go": [
+    "kthSmallest",
+    "TreeNode"
+   ],
+   "rs": [
+    "kth_smallest",
+    "TreeNode"
+   ]
+  },
+  "input": "1 5 1 3 1 1 1 4 0 1 2",
+  "output": "R 1"
+ },
+ {
+  "id": 235,
+  "title": "Lowest Common Ancestor of a Binary Search Tree",
+  "family": "trees",
+  "name": "lc0235_lowest_common_ancestor_of_a_binary_search_tree",
+  "solver": "lowest_common_ancestor",
+  "seeds": {
+   "py": [
+    "lowest_common_ancestor",
+    "TreeNode"
+   ],
+   "go": [
+    "lowestCommonAncestor",
+    "TreeNode"
+   ],
+   "rs": [
+    "lowest_common_ancestor",
+    "TreeNode"
+   ]
+  },
+  "input": "0 11 1 6 1 2 1 8 1 0 1 4 1 7 1 9 0 0 1 3 1 5 2 8",
+  "output": "R 6"
+ },
+ {
+  "id": 238,
+  "title": "Product of Array Except Self",
+  "family": "arrays",
+  "name": "lc0238_product_of_array_except_self",
+  "solver": "product_except_self",
+  "input": "0 1 2 3 4",
+  "output": "R 24 12 8 6"
+ },
+ {
+  "id": 239,
+  "title": "Sliding Window Maximum",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0239_sliding_window_maximum",
+  "solver": "max_sliding_window",
+  "seeds": {
+   "go": [
+    "slidingMaximum"
+   ],
+   "rs": [
+    "sliding_maximum"
+   ]
+  },
+  "input": "3 8 1 3 -1 -3 5 3 6 7",
+  "output": "R 3 3 5 5 6 7"
+ },
+ {
+  "id": 242,
+  "title": "Valid Anagram",
+  "family": "structured-algorithms",
+  "name": "lc0242_valid_anagram",
+  "solver": "is_anagram",
+  "input": "0 7 97 110 97 103 114 97 109 7 110 97 103 97 114 97 109",
+  "output": "R 1"
+ },
+ {
+  "id": 268,
+  "title": "Missing Number",
+  "family": "numeric-sequences",
+  "name": "lc0268_missing_number",
+  "solver": "missing_number",
+  "input": "0 3 0 1",
+  "output": "R 2"
+ },
+ {
+  "id": 287,
+  "title": "Find the Duplicate Number",
+  "family": "lists-and-tries",
+  "name": "lc0287_find_the_duplicate_number",
+  "solver": "find_duplicate",
+  "input": "0 5 1 3 4 2 2",
+  "output": "R 2"
+ },
+ {
+  "id": 295,
+  "title": "Find Median from Data Stream",
+  "family": "structured-algorithms",
+  "name": "lc0295_find_median_from_data_stream",
+  "solver": "median_finder",
+  "seeds": {
+   "wzi": [
+    "median_finder",
+    "add_num",
+    "find_median"
+   ],
+   "py": [
+    "MedianFinder"
+   ],
+   "go": [
+    "MedianFinder",
+    "addNum",
+    "findMedian"
+   ],
+   "rs": [
+    "MedianFinder"
+   ]
+  },
+  "input": "0 5 0 1 0 2 1 0 3 1",
+  "output": "R 5 0 0 1 3 0 1 4"
+ },
+ {
+  "id": 297,
+  "title": "Serialize and Deserialize Binary Tree",
+  "family": "trees",
+  "name": "lc0297_serialize_and_deserialize_binary_tree",
+  "solver": "deserialize",
+  "seeds": {
+   "wzi": [
+    "serialize",
+    "deserialize"
+   ],
+   "py": [
+    "Codec",
+    "TreeNode"
+   ],
+   "go": [
+    "deserialize",
+    "TreeNode"
+   ],
+   "rs": [
+    "Codec",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 1 1 2 1 3 0 0 1 4 1 5",
+  "output": "R 7 1 1 1 2 1 3 0 0 1 4 1 5"
+ },
+ {
+  "id": 300,
+  "title": "Longest Increasing Subsequence",
+  "family": "numeric-sequences",
+  "name": "lc0300_longest_increasing_subsequence",
+  "solver": "lis_length",
+  "input": "0 10 9 2 5 3 7 101 18",
+  "output": "R 4"
+ },
+ {
+  "id": 309,
+  "title": "Best Time to Buy and Sell Stock with Cooldown",
+  "family": "dynamic-tables",
+  "name": "lc0309_best_time_to_buy_and_sell_stock_with_cooldown",
+  "solver": "max_profit",
+  "input": "0 5 1 2 3 0 2",
+  "output": "R 3"
+ },
+ {
+  "id": 312,
+  "title": "Burst Balloons",
+  "family": "dynamic-tables",
+  "name": "lc0312_burst_balloons",
+  "solver": "max_coins",
+  "input": "0 4 3 1 5 8",
+  "output": "R 167"
+ },
+ {
+  "id": 322,
+  "title": "Coin Change",
+  "family": "numeric-sequences",
+  "name": "lc0322_coin_change",
+  "solver": "coin_change",
+  "input": "6 1 3 4",
+  "output": "R 2"
+ },
+ {
+  "id": 329,
+  "title": "Longest Increasing Path in a Matrix",
+  "family": "dynamic-tables",
+  "name": "lc0329_longest_increasing_path_in_a_matrix",
+  "solver": "longest_increasing_path",
+  "input": "0 3 3 9 9 4 6 6 8 2 1 1",
+  "output": "R 4"
+ },
+ {
+  "id": 332,
+  "title": "Reconstruct Itinerary",
+  "family": "graphs",
+  "name": "lc0332_reconstruct_itinerary",
+  "solver": "find_itinerary",
+  "input": "0 4 77 85 67 76 72 82 74 70 75 77 85 67 83 70 79 83 74 67 76 72 82 83 70 79",
+  "output": "R 5 74 70 75 77 85 67 76 72 82 83 70 79 83 74 67"
+ },
+ {
+  "id": 338,
+  "title": "Counting Bits",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0338_counting_bits",
+  "solver": "count_bits",
+  "input": "5",
+  "output": "R 0 1 1 2 1 2"
+ },
+ {
+  "id": 347,
+  "title": "Top K Frequent Elements",
+  "family": "arrays",
+  "name": "lc0347_top_k_frequent_elements",
+  "solver": "top_k_frequent",
+  "input": "2 1 1 1 2 2 3",
+  "output": "R 1 2"
+ },
+ {
+  "id": 371,
+  "title": "Sum of Two Integers",
+  "family": "intervals-bits-matrices",
+  "name": "lc0371_sum_of_two_integers",
+  "solver": "get_sum",
+  "input": "0 1 2",
+  "output": "R 3"
+ },
+ {
+  "id": 416,
+  "title": "Partition Equal Subset Sum",
+  "family": "dynamic-tables",
+  "name": "lc0416_partition_equal_subset_sum",
+  "solver": "can_partition",
+  "input": "0 4 1 5 11 5",
+  "output": "R 1"
+ },
+ {
+  "id": 417,
+  "title": "Pacific Atlantic Water Flow",
+  "family": "graphs",
+  "name": "lc0417_pacific_atlantic_water_flow",
+  "solver": "pacific_atlantic",
+  "input": "0 2 2 1 2 4 3",
+  "output": "R 3 0 1 1 0 1 1"
+ },
+ {
+  "id": 424,
+  "title": "Longest Repeating Character Replacement",
+  "family": "text-algorithms",
+  "name": "lc0424_longest_repeating_character_replacement",
+  "solver": "character_replacement",
+  "input": "1 1 7 65 65 66 65 66 66 65",
+  "output": "R 4"
+ },
+ {
+  "id": 435,
+  "title": "Non-overlapping Intervals",
+  "family": "intervals-bits-matrices",
+  "name": "lc0435_non_overlapping_intervals",
+  "solver": "erase_overlap_intervals",
+  "input": "0 4 1 2 2 3 3 4 1 3",
+  "output": "R 1"
+ },
+ {
+  "id": 494,
+  "title": "Target Sum",
+  "family": "dynamic-tables",
+  "name": "lc0494_target_sum",
+  "solver": "find_target_sum_ways",
+  "input": "3 5 1 1 1 1 1",
+  "output": "R 5"
+ },
+ {
+  "id": 518,
+  "title": "Coin Change II",
+  "family": "dynamic-tables",
+  "name": "lc0518_coin_change_ii",
+  "solver": "change",
+  "input": "5 3 1 2 5",
+  "output": "R 4"
+ },
+ {
+  "id": 543,
+  "title": "Diameter of Binary Tree",
+  "family": "trees",
+  "name": "lc0543_diameter_of_binary_tree",
+  "solver": "diameter_of_binary_tree",
+  "seeds": {
+   "py": [
+    "diameter_of_binary_tree",
+    "TreeNode"
+   ],
+   "go": [
+    "diameterOfBinaryTree",
+    "TreeNode"
+   ],
+   "rs": [
+    "diameter_of_binary_tree",
+    "TreeNode"
+   ]
+  },
+  "input": "0 5 1 1 1 2 1 3 1 4 1 5",
+  "output": "R 3"
+ },
+ {
+  "id": 567,
+  "title": "Permutation in String",
+  "family": "text-algorithms",
+  "name": "lc0567_permutation_in_string",
+  "solver": "check_inclusion",
+  "input": "0 2 2 97 98 8 101 105 100 98 97 111 111 111",
+  "output": "R 1"
+ },
+ {
+  "id": 572,
+  "title": "Subtree of Another Tree",
+  "family": "trees",
+  "name": "lc0572_subtree_of_another_tree",
+  "solver": "is_subtree",
+  "seeds": {
+   "py": [
+    "is_subtree",
+    "TreeNode"
+   ],
+   "go": [
+    "isSubtree",
+    "TreeNode"
+   ],
+   "rs": [
+    "is_subtree",
+    "TreeNode"
+   ]
+  },
+  "input": "0 5 1 3 1 4 1 5 1 1 1 2 3 1 4 1 1 1 2",
+  "output": "R 1"
+ },
+ {
+  "id": 647,
+  "title": "Palindromic Substrings",
+  "family": "dynamic-tables",
+  "name": "lc0647_palindromic_substrings",
+  "solver": "count_substrings",
+  "input": "0 3 97 97 97",
+  "output": "R 6"
+ },
+ {
+  "id": 678,
+  "title": "Valid Parenthesis String",
+  "family": "intervals-bits-matrices",
+  "name": "lc0678_valid_parenthesis_string",
+  "solver": "check_valid_string",
+  "input": "0 4 40 42 41 41",
+  "output": "R 1"
+ },
+ {
+  "id": 684,
+  "title": "Redundant Connection",
+  "family": "graphs",
+  "name": "lc0684_redundant_connection",
+  "solver": "find_redundant_connection",
+  "input": "0 3 1 2 1 3 2 3",
+  "output": "R 2 3"
+ },
+ {
+  "id": 695,
+  "title": "Max Area of Island",
+  "family": "graphs",
+  "name": "lc0695_max_area_of_island",
+  "solver": "max_area_of_island",
+  "input": "0 2 3 1 1 0 0 1 1",
+  "output": "R 4"
+ },
+ {
+  "id": 704,
+  "title": "Binary Search",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0704_binary_search",
+  "solver": "search",
+  "seeds": {
+   "go": [
+    "binarySearch"
+   ],
+   "rs": [
+    "binary_search"
+   ]
+  },
+  "input": "9 6 -1 0 3 5 9 12",
+  "output": "R 4"
+ },
+ {
+  "id": 739,
+  "title": "Daily Temperatures",
+  "family": "numeric-sequences",
+  "name": "lc0739_daily_temperatures",
+  "solver": "daily_temperatures",
+  "input": "0 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61",
+  "output": "R 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 0"
+ },
+ {
+  "id": 743,
+  "title": "Network Delay Time",
+  "family": "structured-algorithms",
+  "name": "lc0743_network_delay_time",
+  "solver": "network_delay_time",
+  "input": "2 4 3 2 1 1 2 3 1 3 4 1",
+  "output": "R 2"
+ },
+ {
+  "id": 746,
+  "title": "Min Cost Climbing Stairs",
+  "family": "numeric-sequences",
+  "name": "lc0746_min_cost_climbing_stairs",
+  "solver": "min_cost",
+  "input": "0 10 15 20",
+  "output": "R 15"
+ },
+ {
+  "id": 763,
+  "title": "Partition Labels",
+  "family": "intervals-bits-matrices",
+  "name": "lc0763_partition_labels",
+  "solver": "partition_labels",
+  "input": "0 24 97 98 97 98 99 98 97 99 97 100 101 102 101 103 100 101 104 105 106 104 107 108 105 106",
+  "output": "R 9 7 8"
+ },
+ {
+  "id": 778,
+  "title": "Swim in Rising Water",
+  "family": "graphs",
+  "name": "lc0778_swim_in_rising_water",
+  "solver": "swim_in_water",
+  "input": "0 2 2 0 2 1 3",
+  "output": "R 3"
+ },
+ {
+  "id": 787,
+  "title": "Cheapest Flights Within K Stops",
+  "family": "graphs",
+  "name": "lc0787_cheapest_flights_within_k_stops",
+  "solver": "find_cheapest_price",
+  "input": "1 3 0 2 3 0 1 100 1 2 100 0 2 500",
+  "output": "R 200"
+ },
+ {
+  "id": 853,
+  "title": "Car Fleet",
+  "family": "structured-algorithms",
+  "name": "lc0853_car_fleet",
+  "solver": "car_fleet",
+  "input": "12 5 10 8 0 5 3 2 4 1 1 3",
+  "output": "R 3"
+ },
+ {
+  "id": 875,
+  "title": "Koko Eating Bananas",
+  "family": "numeric-sequences",
+  "name": "lc0875_koko_eating_bananas",
+  "solver": "min_eating_speed",
+  "input": "8 3 6 7 11",
+  "output": "R 4"
+ },
+ {
+  "id": 973,
+  "title": "K Closest Points to Origin",
+  "family": "matrix-numeric-algorithms",
+  "name": "lc0973_k_closest_points_to_origin",
+  "solver": "k_closest",
+  "seeds": {
+   "go": [
+    "closest"
+   ],
+   "rs": [
+    "closest"
+   ]
+  },
+  "input": "1 2 1 -2 3 2",
+  "output": "R 1 -2 2"
+ },
+ {
+  "id": 994,
+  "title": "Rotting Oranges",
+  "family": "graphs",
+  "name": "lc0994_rotting_oranges",
+  "solver": "oranges_rotting",
+  "input": "0 3 3 2 1 1 1 1 0 0 1 1",
+  "output": "R 4"
+ },
+ {
+  "id": 1046,
+  "title": "Last Stone Weight",
+  "family": "structured-algorithms",
+  "name": "lc1046_last_stone_weight",
+  "solver": "last_stone_weight",
+  "input": "0 6 2 7 4 1 8 1",
+  "output": "R 1"
+ },
+ {
+  "id": 1143,
+  "title": "Longest Common Subsequence",
+  "family": "text-algorithms",
+  "name": "lc1143_longest_common_subsequence",
+  "solver": "longest_common_subsequence",
+  "input": "0 2 5 97 98 99 100 101 3 97 99 101",
+  "output": "R 3"
+ },
+ {
+  "id": 1448,
+  "title": "Count Good Nodes in Binary Tree",
+  "family": "trees",
+  "name": "lc1448_count_good_nodes_in_binary_tree",
+  "solver": "good_nodes",
+  "seeds": {
+   "py": [
+    "good_nodes",
+    "TreeNode"
+   ],
+   "go": [
+    "goodNodes",
+    "TreeNode"
+   ],
+   "rs": [
+    "good_nodes",
+    "TreeNode"
+   ]
+  },
+  "input": "0 7 1 3 1 1 1 4 1 3 0 1 1 1 5",
+  "output": "R 4"
+ },
+ {
+  "id": 1584,
+  "title": "Min Cost to Connect All Points",
+  "family": "graphs",
+  "name": "lc1584_min_cost_to_connect_all_points",
+  "solver": "min_cost_connect_points",
+  "input": "0 5 0 0 2 2 3 10 5 2 7 0",
+  "output": "R 20"
+ },
+ {
+  "id": 1851,
+  "title": "Minimum Interval to Include Each Query",
+  "family": "intervals-bits-matrices",
+  "name": "lc1851_minimum_interval_to_include_each_query",
+  "solver": "min_interval",
+  "input": "0 4 1 4 2 4 3 6 4 4 4 2 3 4 5",
+  "output": "R 3 3 1 4"
+ }
+]

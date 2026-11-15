@@ -1,9 +1,3 @@
-// WZAUDIT: text solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn group_anagrams(words: &[String]) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     let mut slots = std::collections::HashMap::new();
@@ -67,13 +61,9 @@ fn flatten_strings(texts: &[String]) -> Vec<i64> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let values: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -85,30 +75,7 @@ fn main() {
         let parameter = *values.first().expect("parameter");
         let texts = read_strings(&values[1..]);
         assert_eq!(parameter, 0, "unused parameter");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(group_anagrams(&texts));
-                let (answer, counts) = allocation_observer::measure(|| group_anagrams(&texts));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction (counted scalars); one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            group_anagrams(&texts)
-        };
-        let _ = index;
+        let answer = group_anagrams(&texts);
         let mut flat = vec![answer.len() as i64];
         for group in &answer {
             flat.extend(flatten_strings(group));

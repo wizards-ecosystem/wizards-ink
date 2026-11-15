@@ -1,6 +1,4 @@
-import json
 import sys
-import tracemalloc
 
 
 def ladder_length(begin_word, end_word, word_list):
@@ -39,11 +37,10 @@ def read_strings(numbers, cursor, count):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert parsed and all(str(value) == token and -(1 << 63) <= value < (1 << 63) for value, token in zip(parsed, tokens))
@@ -53,17 +50,7 @@ def main():
         assert cursor < len(numbers) and numbers[cursor] >= 0
         word_list, cursor = read_strings(numbers, cursor + 1, numbers[cursor])
         assert cursor == len(numbers)
-        if observe:
-            ladder_length(begin_word, end_word, word_list)
-            tracemalloc.start()
-            answer = ladder_length(begin_word, end_word, word_list)
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = ladder_length(begin_word, end_word, word_list)
+        answer = ladder_length(begin_word, end_word, word_list)
         print(f"R {answer}")
 
 

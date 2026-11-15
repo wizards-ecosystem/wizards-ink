@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,10 +47,9 @@ func readTickets(numbers []int64) [][]string {
 }
 
 func main() {
-	if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "--observe") {
-		panic("usage: driver CASES [--observe]")
+	if len(os.Args) != 2 {
+		panic("usage: driver CASES")
 	}
-	observe := len(os.Args) == 3
 	file, err := os.Open(os.Args[1])
 	if err != nil {
 		panic(err)
@@ -74,22 +72,7 @@ func main() {
 			panic("unused parameter must be zero")
 		}
 		tickets := readTickets(parsed[1:])
-		if observe {
-			runtime.KeepAlive(findItinerary(tickets))
-			runtime.GC()
-		}
-		var before, after runtime.MemStats
-		if observe {
-			runtime.ReadMemStats(&before)
-		}
 		answer := findItinerary(tickets)
-		if observe {
-			runtime.ReadMemStats(&after)
-			runtime.KeepAlive(tickets)
-			if _, err := fmt.Fprintf(os.Stderr, "{\"case\":%d,\"mallocs\":%d,\"frees\":%d,\"total_alloc_bytes\":%d,\"heap_alloc_before\":%d,\"heap_alloc_after\":%d,\"boundary\":\"solver after input construction; one unmeasured warmup and GC; decoded input retained through counter read; runtime counters, not live-object sizes\"}\n", index, after.Mallocs-before.Mallocs, after.Frees-before.Frees, after.TotalAlloc-before.TotalAlloc, before.HeapAlloc, after.HeapAlloc); err != nil {
-				panic(err)
-			}
-		}
 		fmt.Fprintf(output, "R %d", len(answer))
 		for _, name := range answer {
 			for _, letter := range name {

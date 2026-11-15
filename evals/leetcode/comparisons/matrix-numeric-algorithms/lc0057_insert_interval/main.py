@@ -1,8 +1,4 @@
-# WZAUDIT: original numeric/matrix solver with strict integer transport.
-
-import json
 import sys
-import tracemalloc
 
 
 def insert_interval(intervals, added):
@@ -21,11 +17,10 @@ def insert_interval(intervals, added):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert all(str(value) == token for value, token in zip(parsed, tokens))
@@ -36,17 +31,7 @@ def main():
         pairs = list(zip(numbers[3:3 + count], numbers[3 + count:]))
         added = tuple(numbers[:2])
         assert parameter == 0
-        if observe:
-            insert_interval(pairs, added)
-            tracemalloc.start()
-            answer = insert_interval(pairs, added)
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = insert_interval(pairs, added)
+        answer = insert_interval(pairs, added)
         flat = [len(answer), *[v for pair in answer for v in pair]]
         print("R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

@@ -1,9 +1,0 @@
-// WZAUDIT: diagnostics quality. p.0 on a tuple; expects one diagnostic at `.0` saying tuples destructure only, with `let (a, b) = p` as help.
-
-fn first(p: (Int, Int)) -> Int {
-    p.0
-}
-
-test "first" {
-    assert first((1, 2)) == 1
-}

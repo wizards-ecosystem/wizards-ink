@@ -1,9 +1,5 @@
-"""WZAUDIT: concrete array solver; observer and protocol are separate scaffolding."""
-
-import json
 from pathlib import Path
 import sys
-import tracemalloc
 
 def top_k_frequent(numbers, k):
     counts = {}
@@ -22,27 +18,14 @@ def top_k_frequent(numbers, k):
 
 
 def main():
-    if len(sys.argv) not in (2, 3) or len(sys.argv) == 3 and sys.argv[2] != "--observe":
-        raise ValueError("usage: main.py CASES [--observe]")
-    observe = len(sys.argv) == 3
+    if len(sys.argv) != 2:
+        raise ValueError("usage: main.py CASES")
     rows = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-    for index, line in enumerate(rows):
+    for line in rows:
         parameter, *numbers = map(int, line.split())
         if parameter < 0:
             raise ValueError("negative k outside extension")
-        if observe:
-            top_k_frequent(numbers, parameter)
-            tracemalloc.start()
-        try:
-            answer = top_k_frequent(numbers, parameter)
-            metrics = tracemalloc.get_traced_memory() if observe else None
-        finally:
-            if observe:
-                tracemalloc.stop()
-        if observe:
-            print(json.dumps({"case": index, "current_tracked_bytes": metrics[0],
-                              "peak_tracked_bytes": metrics[1],
-                              "boundary": "solver after input construction; one unmeasured warmup"}), file=sys.stderr)
+        answer = top_k_frequent(numbers, parameter)
         flat = answer
         print("R none" if flat is None else "R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn rotate(matrix: &mut [Vec<i64>]) {
     let n = matrix.len();
     for i in 0..n {
@@ -39,13 +35,9 @@ fn read_matrix(values: &[i64], cursor: &mut usize) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -59,31 +51,7 @@ fn main() {
         let mut cursor = 0;
         let mut matrix = read_matrix(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
-        if observe {
-            #[cfg(allocation_observer)]
-            {
-                let mut warm = matrix.clone();
-                rotate(&mut warm);
-                std::hint::black_box(warm);
-                let ((), counts) = allocation_observer::measure(|| rotate(&mut matrix));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            rotate(&mut matrix);
-        }
-        let _ = index;
+        rotate(&mut matrix);
         let mut parts = vec![matrix.len().to_string()];
         for row in &matrix {
             parts.push(row.len().to_string());

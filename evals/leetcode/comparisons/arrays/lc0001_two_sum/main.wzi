@@ -1,5 +1,3 @@
-// WZAUDIT: original solver with comparison input/output protocol.
-
 import std.env
 import std.fs
 

@@ -1,9 +1,0 @@
-// WZAUDIT: diagnostics quality. A labeled argument with the wrong label; expects one unknown-label at `widht` with a did-you-mean `width` fix-it (spec/05).
-
-fn area(width: Int, height: Int) -> Int {
-    width * height
-}
-
-test "area" {
-    assert area(widht: 3, height: 4) == 12
-}

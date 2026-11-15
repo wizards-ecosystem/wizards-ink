@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 202 "Happy Number" (Easy, Math & Geometry)
 // Source: https://leetcode.com/problems/happy-number/description/
 // Contract: 1..2147483647; repeated squared-decimal-digit sums must reach one.
 // Candidate: Floyd cycle detection, O(1) extra state; each transition scans decimal digits.

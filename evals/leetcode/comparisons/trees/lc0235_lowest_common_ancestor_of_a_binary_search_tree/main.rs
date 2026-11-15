@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 struct TreeNode {
     val: i64,
     left: Option<Box<TreeNode>>,
@@ -68,13 +64,9 @@ fn read_tree(values: &[i64], cursor: &mut usize) -> Option<Box<TreeNode>> {
 
 fn run() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -91,31 +83,7 @@ fn run() {
         let (p, q) = (numbers[cursor], numbers[cursor + 1]);
         cursor += 2;
         assert_eq!(cursor, numbers.len());
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(lowest_common_ancestor(&root, p, q));
-                let (answer, counts) =
-                    allocation_observer::measure(|| lowest_common_ancestor(&root, p, q));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            lowest_common_ancestor(&root, p, q)
-        };
-        let _ = index;
+        let answer = lowest_common_ancestor(&root, p, q);
         println!("R {}", answer.expect("p and q occur in the tree").val);
     }
 }

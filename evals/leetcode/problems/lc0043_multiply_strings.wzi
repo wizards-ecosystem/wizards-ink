@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 43 "Multiply Strings" (Medium, Math & Geometry)
 // Source: https://leetcode.com/problems/multiply-strings/description/
 // Contract: 1..200 decimal digits each; no leading zero except zero itself.
 // Candidate: digit-array schoolbook multiplication; no whole-input Int or BigInteger.

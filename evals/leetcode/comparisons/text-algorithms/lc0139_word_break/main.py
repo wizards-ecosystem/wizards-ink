@@ -1,10 +1,6 @@
-"""WZAUDIT: text solver and counted-scalar/observer scaffolding."""
-
-import json
 from pathlib import Path
 import re
 import sys
-import tracemalloc
 
 def word_break(text, words):
     dictionary = set(words)
@@ -43,10 +39,9 @@ def flatten_strings(texts):
 
 
 def main():
-    if len(sys.argv) not in (2, 3) or len(sys.argv) == 3 and sys.argv[2] != "--observe":
-        raise ValueError("usage: main.py CASES [--observe]")
-    observe = len(sys.argv) == 3
-    for index, line in enumerate(Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()):
+    if len(sys.argv) != 2:
+        raise ValueError("usage: main.py CASES")
+    for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
         fields = line.split(" ")
         if any(not re.fullmatch(r"(0|-?[1-9][0-9]*)", field) for field in fields):
             raise ValueError("noncanonical integer input")
@@ -55,19 +50,7 @@ def main():
         if parameter != 0:
             raise ValueError("unused parameter must be zero")
         words = texts[1:]
-        if observe:
-            word_break(texts[0], words)
-            tracemalloc.start()
-        try:
-            answer = word_break(texts[0], words)
-            metrics = tracemalloc.get_traced_memory() if observe else None
-        finally:
-            if observe:
-                tracemalloc.stop()
-        if observe:
-            print(json.dumps({"case": index, "current_tracked_bytes": metrics[0],
-                              "peak_tracked_bytes": metrics[1],
-                              "boundary": "solver after input construction (counted scalars); one unmeasured warmup"}), file=sys.stderr)
+        answer = word_break(texts[0], words)
         flat = [int(answer)]
         print("R" + (" " + " ".join(map(str, flat)) if flat else ""))
 

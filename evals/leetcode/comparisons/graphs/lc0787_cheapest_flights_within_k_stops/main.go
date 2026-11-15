@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -32,10 +31,9 @@ func findCheapestPrice(n int64, flights [][]int64, src, dst, k int64) int64 {
 }
 
 func main() {
-	if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "--observe") {
-		panic("usage: driver CASES [--observe]")
+	if len(os.Args) != 2 {
+		panic("usage: driver CASES")
 	}
-	observe := len(os.Args) == 3
 	file, err := os.Open(os.Args[1])
 	if err != nil {
 		panic(err)
@@ -63,22 +61,7 @@ func main() {
 		for i := range flights {
 			flights[i] = numbers[4+3*i : 7+3*i]
 		}
-		if observe {
-			runtime.KeepAlive(findCheapestPrice(n, flights, src, dst, k))
-			runtime.GC()
-		}
-		var before, after runtime.MemStats
-		if observe {
-			runtime.ReadMemStats(&before)
-		}
 		answer := findCheapestPrice(n, flights, src, dst, k)
-		if observe {
-			runtime.ReadMemStats(&after)
-			runtime.KeepAlive(flights)
-			if _, err := fmt.Fprintf(os.Stderr, "{\"case\":%d,\"mallocs\":%d,\"frees\":%d,\"total_alloc_bytes\":%d,\"heap_alloc_before\":%d,\"heap_alloc_after\":%d,\"boundary\":\"solver after input construction; one unmeasured warmup and GC; decoded input retained through counter read; runtime counters, not live-object sizes\"}\n", index, after.Mallocs-before.Mallocs, after.Frees-before.Frees, after.TotalAlloc-before.TotalAlloc, before.HeapAlloc, after.HeapAlloc); err != nil {
-				panic(err)
-			}
-		}
 		fmt.Fprintf(output, "R %d\n", answer)
 		index++
 	}

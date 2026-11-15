@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 70 "Climbing Stairs" (Easy, 1-D DP)
 // Source: https://leetcode.com/problems/climbing-stairs/description/
 // Contract: 1..45 stairs; count ordered sequences of one-step and two-step moves.
 // Candidate: O(n) time and O(1) auxiliary space; every original result fits Int.

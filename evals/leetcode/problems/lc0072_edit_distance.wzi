@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 72 "Edit Distance" (Medium, 2-D DP)
 // Source: https://leetcode.com/problems/edit-distance/description/
 // Contract: lowercase English strings, each of length 0..500; insert, delete or replace.
 // Candidate: O(m * n + m + n) time; a rolling row plus both chars() lists use O(m + n) space.

@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn set_zeroes(matrix: &mut [Vec<i64>]) {
     let (rows, cols) = (matrix.len(), matrix[0].len());
     let first_row_zero = matrix[0].contains(&0);
@@ -54,13 +50,9 @@ fn read_matrix(values: &[i64], cursor: &mut usize) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -74,31 +66,7 @@ fn main() {
         let mut cursor = 0;
         let mut matrix = read_matrix(numbers, &mut cursor);
         assert_eq!(cursor, numbers.len());
-        if observe {
-            #[cfg(allocation_observer)]
-            {
-                let mut warm = matrix.clone();
-                set_zeroes(&mut warm);
-                std::hint::black_box(warm);
-                let ((), counts) = allocation_observer::measure(|| set_zeroes(&mut matrix));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            set_zeroes(&mut matrix);
-        }
-        let _ = index;
+        set_zeroes(&mut matrix);
         let mut parts = vec![matrix.len().to_string()];
         for row in &matrix {
             parts.push(row.len().to_string());

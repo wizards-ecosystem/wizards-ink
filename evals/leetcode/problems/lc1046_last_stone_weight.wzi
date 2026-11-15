@@ -1,5 +1,3 @@
-// WZAUDIT: LeetCode 1046 Last Stone Weight; the original bounded multiset.
-
 fn last_stone_weight(stones: List<Int>) -> Int {
     var heap = Heap<Desc<Int>>()
     for stone in stones {

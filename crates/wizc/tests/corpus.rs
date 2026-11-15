@@ -193,31 +193,33 @@ fn cases() -> Vec<Case> {
             Vec::new(),
         ));
     }
-    let record = read(&repo().join("evals/leetcode/qualification.json"));
-    let record: Value = serde_json::from_str(&record).expect("qualification record is JSON");
-    for entry in record["selectedEntries"]
-        .as_array()
-        .expect("selected entries")
-    {
-        let problem = repo().join(text(&entry["source"], "path"));
+    let leetcode = repo().join("evals/leetcode");
+    let suite = read(&leetcode.join("suite.json"));
+    let suite: Value = serde_json::from_str(&suite).expect("suite is JSON");
+    for entry in suite.as_array().expect("suite entries") {
+        let name = text(entry, "name");
+        let problem = leetcode.join("problems").join(format!("{name}.wzi"));
         cases.push(program_case(
             &problem,
             Some(Mode::Check),
             Golden::Beside(problem.with_extension("")),
             Vec::new(),
         ));
-        let driver = repo().join(text(&entry["drivers"]["wzi"], "path"));
-        let pin = &entry["pin"];
+        let driver = leetcode
+            .join("comparisons")
+            .join(text(entry, "family"))
+            .join(&name)
+            .join("main.wzi");
         let mut case = program_case(
             &driver,
             Some(Mode::Run),
-            Golden::Recorded(format!("{}\n", text(pin, "output"))),
+            Golden::Recorded(format!("{}\n", text(entry, "output"))),
             vec![label_of(&driver), "input.txt".to_string()],
         );
         case.name = "main".to_string();
         case.files.insert(
             "input.txt".to_string(),
-            format!("{}\n", text(pin, "input")).into_bytes(),
+            format!("{}\n", text(entry, "input")).into_bytes(),
         );
         cases.push(case);
     }

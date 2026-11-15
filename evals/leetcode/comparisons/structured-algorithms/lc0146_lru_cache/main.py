@@ -1,6 +1,4 @@
-import json
 import sys
-import tracemalloc
 
 
 class CacheNode:
@@ -62,11 +60,10 @@ def run_cache(commands, capacity):
 
 
 def main():
-    assert len(sys.argv) == 2 or len(sys.argv) == 3 and sys.argv[2] == "--observe"
-    observe = len(sys.argv) == 3
+    assert len(sys.argv) == 2
     with open(sys.argv[1], encoding="utf-8") as stream:
         lines = stream.read().splitlines()
-    for index, line in enumerate(lines):
+    for line in lines:
         tokens = line.split(" ")
         parsed = [int(token) for token in tokens]
         assert parsed and all(str(value) == token and -(1 << 63) <= value < (1 << 63) for value, token in zip(parsed, tokens))
@@ -83,17 +80,7 @@ def main():
             commands.append((opcode, *numbers[cursor:cursor + width]))
             cursor += width
         assert cursor == len(numbers)
-        if observe:
-            run_cache(commands, parameter)
-            tracemalloc.start()
-            answer = run_cache(commands, parameter)
-            after, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
-            print(json.dumps({"case": index, "current_tracked_bytes": after,
-                  "peak_tracked_bytes": peak,
-                  "boundary": "solver after input construction; one unmeasured warmup; tracemalloc traced bytes, not process RSS"}), file=sys.stderr)
-        else:
-            answer = run_cache(commands, parameter)
+        answer = run_cache(commands, parameter)
         flat = [len(answer)]
         for value in answer:
             flat.extend((0,) if value is None else (1, value))

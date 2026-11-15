@@ -39,15 +39,9 @@ desktop.ini
 /site/src/generated/
 /site/public/canonical-assets/
 
-# Evidence kept at the tag scripts/restore_evidence.py names (ADR-0174), so a restored copy leaves a clean tree
+# Evidence kept at its tag (ADR-0174), so a restored copy leaves a clean tree
 /docs/research/
 /evals/leetcode/results/
-/evals/leetcode/findings/
-/evals/leetcode/REPORT.md
-/evals/leetcode/FINDINGS.md
-/evals/leetcode/RESEARCH.md
-/evals/leetcode/comparisons/*/*.json
-/evals/leetcode/comparisons/*/*.md
 /benchmarks/*/gate-20[0-9][0-9]-*.json
 /benchmarks/*/soak-20[0-9][0-9]-*.json
 /generated/runs/

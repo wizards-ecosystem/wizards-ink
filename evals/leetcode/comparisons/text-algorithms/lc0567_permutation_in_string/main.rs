@@ -1,9 +1,3 @@
-// WZAUDIT: text solver; allocator instrumentation is a separate build.
-
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn check_inclusion(pattern: &str, text: &str) -> bool {
     let (pattern, text) = (pattern.as_bytes(), text.as_bytes());
     let width = pattern.len();
@@ -64,13 +58,9 @@ fn read_strings(values: &[i64]) -> Vec<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let values: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -83,31 +73,7 @@ fn main() {
         let texts = read_strings(&values[1..]);
         assert_eq!(parameter, 0, "unused parameter");
         assert_eq!(texts.len(), 2, "wrong string count");
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(check_inclusion(&texts[0], &texts[1]));
-                let (answer, counts) =
-                    allocation_observer::measure(|| check_inclusion(&texts[0], &texts[1]));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction (counted scalars); one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile the separate instrumented driver");
-            }
-        } else {
-            check_inclusion(&texts[0], &texts[1])
-        };
-        let _ = index;
+        let answer = check_inclusion(&texts[0], &texts[1]);
         let flat = vec![i64::from(answer)];
         let parts: Vec<String> = flat.iter().map(ToString::to_string).collect();
         println!(

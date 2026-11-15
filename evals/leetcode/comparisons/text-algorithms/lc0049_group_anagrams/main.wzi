@@ -1,5 +1,3 @@
-// WZAUDIT: preserved original text solvers with counted scalar transport.
-
 import std.env
 import std.fs
 

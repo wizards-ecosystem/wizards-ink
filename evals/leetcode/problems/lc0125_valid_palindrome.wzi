@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 125 "Valid Palindrome" (Easy, Two Pointers)
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: s is printable ASCII with 1 <= s.len() <= 2 * 10^5; answer true when s reads
 // the same forward and backward once every non-alphanumeric character is dropped and case

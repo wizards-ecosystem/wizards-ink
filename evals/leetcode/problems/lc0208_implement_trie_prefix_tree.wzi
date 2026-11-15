@@ -1,4 +1,3 @@
-// WZAUDIT: LeetCode 208 "Implement Trie (Prefix Tree)" (Medium, Tries (Design))
 // Audit-suite program, not an accepted example. See evals/leetcode/README.md.
 // Contract: insert(word), search(word) -> Bool, starts_with(prefix) -> Bool over words of
 // lowercase letters, 1 <= len <= 2000, at most 30000 calls.

@@ -1,9 +1,0 @@
-// WZAUDIT: tooling. A typed hole: expects `check` to pass with one `hole` warning and `check --deny-warnings` to fail.
-
-fn answer() -> Int {
-    ???
-}
-
-fn main() uses io {
-    print("{answer()}")
-}

@@ -47,7 +47,7 @@ and a row or milestone is held when its acceptance has been declared met.
 | Compiler queries | Typed holes, `expectedType`, `allowedEffects`, `contextFor` with authority, ownership, cleanup and suspension facts, and `prefixTypability` with witnesses, through `serve`, MCP and the LSP | A diagnostic-free published program can supply a one-check prefix witness; fallback search may use up to three checks. Paired 10K and 100K latency qualified at `80cf76c` on one machine, the laptop reference machine [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md) names ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)) |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
 | Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary. The language server cancels withdrawn requests and bounds queued frames and bytes without blocking cancellation. Shared services admit aggregate program, module, text and buffer state before publication; LSP file authorities are local-only. The [historical soak](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/editor-retention/RESULTS.md) covers twelve input, trait and arena dimensions at its named revision. The current ordinary gate covers twenty-one semantic and thirty-three ordinary owner dimensions, including one retirement-bill scalar per owned inference, linearity and effect result, with flat byte and owner floors across seven workloads; the [retention soak](benchmarks/editor-retention/RESULTS.md#soak-at-80cf76c) and the nightly compiler-memory job qualify them at `80cf76c`, within one release run on one machine, the laptop runner |
-| Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar procedure](docs/os-userland.md#scalar-compiler-handoff) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
+| Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/os-userland.md#scalar-compiler-handoff) names the evidence its qualification needs, and the runner for it is not built | The pinned two-clean-build qualification and its runner, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
@@ -67,9 +67,10 @@ M1 and every M1 row except the four that continue past it are held at `80cf76c`
 ([declaration](docs/declarations/m1.md)); each entry below states where
 its behavior stops. WZA numbers name findings of the
 [audit suite](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/evals/leetcode/FINDINGS.md), which runs a catalogue of algorithm tasks through the
-compiler. The [audit qualification](evals/leetcode/qualification.json) was rebuilt at `80cf76c`:
+compiler. The [audit qualification](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/evals/leetcode/qualification.json) was rebuilt at `80cf76c`:
 all ten comparison families and the full catalogue ran, and 130 of 150 tasks are qualified.
-Catalogue task LC271 is a premium LeetCode problem; it passes and stays unqualified.
+Those 130 stay in the tree as the [comparison suite](evals/leetcode/README.md), which the corpus
+runs in Wizzy and `compare.py` runs against Python, Go and Rust.
 A function's plain `<T>` is copyable, so a shared list passes to it and slices there without a
 copy (WZA-011); slicing a list whose elements may be linear is refused, so spec/03's O(1) slice law
 holds wherever a slice is allowed
@@ -287,8 +288,7 @@ point; every Gate 2 blocker passes at one immutable candidate SHA before public 
 ## Keeping this page true
 
 This is the one place that states current status; the roadmap states sequence and gates.
-The status block between the `status:start` and `status:end` markers is copied byte for
-byte into [README.md](README.md) and staged into the site, so the block, its copy, and the
-site change in one commit. Any change that marks a milestone or gate held updates this page, the matching
+The status block between the `status:start` and `status:end` markers is staged into the
+site, and [README.md](README.md) summarizes it in one paragraph. Any change that marks a milestone or gate held updates this page, the matching
 claims-matrix rows, and the readiness boxes in the same change. A human claim review is
 required at every candidate SHA.

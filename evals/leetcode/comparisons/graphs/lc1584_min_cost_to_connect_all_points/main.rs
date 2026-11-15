@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn min_cost_connect_points(points: &[Vec<i64>]) -> i64 {
     let n = points.len();
     let mut joined = vec![false; n];
@@ -45,13 +41,9 @@ fn read_tuples(numbers: &[i64], width: usize) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -62,31 +54,7 @@ fn main() {
             .collect();
         assert_eq!(parsed[0], 0, "unused parameter must be zero");
         let points = read_tuples(&parsed[1..], 2);
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(min_cost_connect_points(&points));
-                let (answer, counts) =
-                    allocation_observer::measure(|| min_cost_connect_points(&points));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            min_cost_connect_points(&points)
-        };
-        let _ = index;
+        let answer = min_cost_connect_points(&points);
         println!("R {answer}");
     }
 }

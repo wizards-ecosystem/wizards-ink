@@ -7,11 +7,8 @@
 
 # Retained evidence keeps the exact bytes addressed by its recorded hashes.
 evals/agents/retained/** -text
-evals/leetcode/problems/catalog.json -text
-evals/leetcode/problems/manifest.json -text
 
 # These fixtures deliberately preserve trailing whitespace and inter-item blank lines.
 crates/wizc/tests/fixtures/embedded/templates/properties/item-01.wzi whitespace=-blank-at-eof
 crates/wizc/tests/fixtures/embedded/templates/properties/item-02.wzi whitespace=-blank-at-eof
 crates/wizc/tests/fixtures/embedded/templates/properties/item-03.wzi whitespace=-blank-at-eof
-evals/leetcode/probes/diag_unterminated_block.wzi whitespace=-blank-at-eol

@@ -1,7 +1,3 @@
-#[cfg(allocation_observer)]
-#[path = "../../../harness/rust_allocation.rs"]
-mod allocation_observer;
-
 fn max_area_of_island(grid: &[Vec<i64>]) -> i64 {
     let (rows, cols) = (grid.len(), grid[0].len());
     let mut land = grid.to_vec();
@@ -48,13 +44,9 @@ fn read_grid(numbers: &[i64]) -> Vec<Vec<i64>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    assert!(
-        args.len() == 2 || args.len() == 3 && args[2] == "--observe",
-        "usage: driver CASES [--observe]"
-    );
-    let observe = args.len() == 3;
+    assert!(args.len() == 2, "usage: driver CASES");
     let text = std::fs::read_to_string(&args[1]).expect("read cases");
-    for (index, line) in text.lines().enumerate() {
+    for line in text.lines() {
         let parsed: Vec<i64> = line
             .split(' ')
             .map(|token| {
@@ -65,30 +57,7 @@ fn main() {
             .collect();
         assert_eq!(parsed[0], 0, "unused parameter must be zero");
         let grid = read_grid(&parsed[1..]);
-        let answer = if observe {
-            #[cfg(allocation_observer)]
-            {
-                std::hint::black_box(max_area_of_island(&grid));
-                let (answer, counts) = allocation_observer::measure(|| max_area_of_island(&grid));
-                eprintln!(
-                    "{{\"case\":{},\"allocations\":{},\"deallocations\":{},\"reallocations\":{},\"requested_bytes\":{},\"freed_bytes\":{},\"boundary\":\"solver after input construction; one unmeasured warmup; allocator events, not live bytes\"}}",
-                    index,
-                    counts.allocations,
-                    counts.deallocations,
-                    counts.reallocations,
-                    counts.requested_bytes,
-                    counts.freed_bytes
-                );
-                answer
-            }
-            #[cfg(not(allocation_observer))]
-            {
-                panic!("observer not built; compile separate instrumented driver");
-            }
-        } else {
-            max_area_of_island(&grid)
-        };
-        let _ = index;
+        let answer = max_area_of_island(&grid);
         println!("R {answer}");
     }
 }
