@@ -356,32 +356,25 @@ fn main(caps: Caps) uses io, net.listen {
         let copy = payload
         payload = payload.concat(copy)
     }
-    var at = 0
-    var calls = 0
+    var at = net.write(&socket, payload).unwrap()
+    print("first={at}")
     while at < payload.len() {
         at += net.write(&socket, payload[at..payload.len()]).unwrap()
-        calls += 1
     }
-    print("wrote {at} in {calls}")
     close(socket)
     close(listener)
 }
 "#;
     let running = start(source, &[]);
     let mut peer = connect(&running.out.after("port="));
+    let first: usize = running.out.after("first=").parse().unwrap();
+    assert!(first < 1024 << 14, "one write took it all with no reader");
     let mut received = Vec::new();
     peer.read_to_end(&mut received).unwrap();
     assert_eq!(received.len(), 1024 << 14);
     assert!(received.iter().all(|byte| *byte == b'A'));
     let run = running.finish();
     assert_eq!(run.failure, None);
-    let line = run
-        .stdout
-        .lines()
-        .find(|line| line.starts_with("wrote "))
-        .unwrap();
-    let calls: usize = line.rsplit(' ').next().unwrap().parse().unwrap();
-    assert!(calls > 1, "{line}: one write took it all");
     assert_eq!(run.leaked, 0);
 }
 
