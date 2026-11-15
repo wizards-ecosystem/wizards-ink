@@ -211,6 +211,9 @@ decision instead.
 | [0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) | `EvidenceClass` is a set on every callable summary, joined by union, rendered on every surface, with the five-column table |
 | [0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) | `supervise [policy] { body }` runs its body as a child task and returns `Result<T, Fault>`; `restart(limit: n)`; strategies by composition; a resource limit is supervisable |
 | [0199](0199-two-drivers-two-budgets-one-deferred-output.md) | `RuntimeDriver` and `TargetDriver` have separate dependency budgets; the core Wasm module is decided in text and deferred in delivery; G-082's acceptance splits |
+| [0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md) | The integrator is release delegate for M2; a clause is met by a corpus program, a test or a retained run at the declared revision; host clauses the project cannot run move to G-139, the actor benchmark to G-094, and Miri leaves the nightly jobs |
+| [0201](0201-std-date-is-civil-utc-arithmetic.md) | G-081's dates clause is met by `std.date`, a pure UTC civil-date module with RFC 3339 text and a typed parse error; time zones, locales and durations wait for a program that needs them |
+| [0202](0202-four-records-follow-the-m2-audit.md) | The scheduler polls the driver only while a host operation is outstanding; `terminate` on an unverifiable identity is an error; the near-name rule starts at four letters; a component store has fixed memory, table and instance limits |
 
 ## Researched and not taken
 

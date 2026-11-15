@@ -55,8 +55,8 @@ paths one contributor may write ([docs/lanes.md](docs/lanes.md)).
 failure, and `--report DIR` writes a manifest a declaration can cite. On Linux,
 `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and writes a manifest
 with the digest of every retained report. That script is the authority for the nightly
-tier: it runs unattended on the laptop Linux runner, outside Actions. The Miri and
-sanitizer jobs use the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
+tier: it runs unattended on the laptop Linux runner, outside Actions. The
+sanitizer job uses the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
 `scripts/nightly.py`; moving it is a change of its own, and the next nightly run is its
 evidence.
 
@@ -64,8 +64,8 @@ evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
 | Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, and the site's install and build | Minutes |
-| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, which runs the scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak | Overnight |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py --seam-only`), and the site's install and build | Minutes |
+| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
 each program, rewritten with `WIZZY_BLESS=1`, and the same runner checks that the VM and the native tier agree on each.
@@ -193,8 +193,7 @@ correctness; only the owner accepts.
 
 The expected digest comes from the retained request. A candidate that writes both the
 contract and its digest has authorized nothing. The report's `validatorSha256` identifies
-the checker used. The checker's first version and its own tests are bootstrap
-self-verification, not an independent gate. CI runs those tests, but does not evaluate
+the checker used. The checker is not an independent gate: CI does not evaluate
 task contracts or attach branch-protection or approval rules. When hosted CI is
 unavailable, run the same commands locally and report their outcomes.
 

@@ -4,7 +4,8 @@
 - Date: 2026-11-09
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the evidence class recorded in the lock),
   [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)
-- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
+  [ADR-0202](0202-four-records-follow-the-m2-audit.md)
 
 ## Problem
 

@@ -72,7 +72,9 @@ reviewed pull requests after the merge tier passes on the combined tree
 conflicts and returns a failing branch to its author, and decides nothing the owner decides,
 except the M1 declarations
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
-delegates to it as release delegate.
+and the M2 declarations
+[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+delegate to it as release delegate.
 
 ## Releases and publication
 
@@ -81,9 +83,11 @@ level, publishes an artifact, changes repository visibility, or makes a release 
 The declaration binds one source revision to the required tests, retained evidence,
 limitations, compatibility promise, artifacts, and public wording. Planned behavior is
 never published as shipped behavior. The owner declares roadmap rows at a weekly sitting,
-and for M1 the integrator also declared them as the release delegate
+and the integrator also declares them as the release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
-names: one record may declare every row whose acceptance holds at the declared revision, each row
+names for M1 and
+[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+names for M2: one record may declare every row whose acceptance holds at the declared revision, each row
 with its own evidence, and that evidence may be the merge and nightly runs already retained
 at the revision rather than runs made for the declaration
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).

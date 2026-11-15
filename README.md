@@ -16,11 +16,11 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held at `57a1d77` ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
-| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
-| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal whose test suite passes on the VM and the test-only reference interpreter in the nightly soak job, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
-| Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
-| WebAssembly and native | Neither foreign boundary exists; CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held at `57a1d77` ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; M2's entry gate G-072 is held at `4d1e997` ([declaration](docs/declarations/m2.md)), and the rest of M2 is built and not yet declared | [ROADMAP.md](ROADMAP.md#program-map) |
+| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root, and `std.fs`, `std.env`, `std.time`, `std.random`, `std.io`, `std.process`, `std.net` and `std.secrets` narrow it into capability values that their operations take; the ambient forms of those operations remain, so a program that takes no `Caps` is still ambient, and only a dependency's public functions are refused ambient authority | [ADR-0184](docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md) |
+| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that no test runs at present, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
+| Packages | Built on Linux and not yet declared: `wzi.toml`, minimal-version resolution, `wzi.lock`, a directory registry with signed provenance, the install diff with `allow`, `warn` and `deny` policy, and build plugins that run in a declared sandbox; the registry is a local directory, nothing fetches over a network, and no Windows or macOS run exists | [chapter 14](docs/spec/14-packages.md) |
+| WebAssembly and native | A Wizzy program instantiates Wasm components and calls native C-ABI libraries through declared bindings, on the VM and on Linux only, not yet declared; nothing emits Wasm from Wizzy (CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code), a native aggregate by value is refused, and opaque native code is full-authority-equivalent | [chapter 15](docs/spec/15-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
@@ -138,9 +138,9 @@ on the VM.
 **Launch authority.** `wzi capabilities` reports inferred effects, and
 `wzi run --allow` refuses a program that exceeds its grant before `main` runs. A permitted
 launch hands `fn main(caps: Caps)` the root capability, a value no program can construct
-that stands for the authority the entry was checked to need. It cannot yet be narrowed below
-the entry and no standard-library operation takes it, so authority below the entry is still
-ambient; this whole-program check is not a sandbox. `tested` at that scope.
+that stands for the authority the entry was checked to need. Standard-library modules narrow it
+into capability values their operations take; the ambient forms remain, a child process runs with
+host authority, and none of this is an OS sandbox. `tested` on Linux.
 
 **Compiler queries.** Diagnostics, expected types, typed holes, ranked fits, and rename
 share one compiler model through the CLI, `wzi serve`, `wzi lsp`, and `wzi mcp`. A typed hole

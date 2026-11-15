@@ -55,12 +55,12 @@ contributor, human or AI. Design docs are law:
 - The job is shipping the roadmap. Write substantial code between expensive checks, never
   long stretches without the cheap ones: the writing and commit tiers are feedback, the
   merge and nightly tiers are evidence.
-- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, Miri, ASan, soak)
+- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, ASan, soak)
   inside a task. They run unattended; read their retained results.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.
-- Rows are declared held at the owner's weekly sitting, or for M1 by the release delegate
-  ADR-0167 names, many per record, from retained runs.
+- Rows are declared held at the owner's weekly sitting, or by the release delegate ADR-0167
+  names for M1 and ADR-0200 names for M2, many per record, from retained runs.
   Do not prepare a declaration per row.
 
 ## Task boundaries

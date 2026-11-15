@@ -24,7 +24,7 @@ This is new evidence against the earlier combination of numeric equality and IEE
 finding are recorded in the
 [foundation audit](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/audit-2026-08-26-foundations.md#r04-floats-ord-and-eq-disagree);
 the corresponding scalar, aggregate, stable-sort, and backend regression is
-[`one_order_for_the_whole_language-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi).
+[`one_order_for_the_whole_language-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/vm/one_order_for_the_whole_language-01.wzi).
 
 ## Decision
 

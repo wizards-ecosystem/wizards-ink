@@ -15,7 +15,7 @@ the call would conceal its cleanup obligation if dispatch fails.
 
 ## Program
 
-The accepted [interface dispatch fixture](../../crates/wizc/tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi)
+The accepted [interface dispatch fixture](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi)
 defines `Double` for both `Int` and `String`, then calls it through:
 
 ```wzi

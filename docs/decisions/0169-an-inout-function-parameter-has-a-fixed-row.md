@@ -25,21 +25,21 @@ behind.
 
 ## Program
 
-[`an_inout_function_slot_keeps_its_row-02.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-02.wzi)
+[`an_inout_function_slot_keeps_its_row-02.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-02.wzi)
 writes `shout` into a bare `inout fn(String)` slot, by `&` on a local and on a struct field,
 and calls the result where no clause names `io`; the write of `shout` into the slot is
 refused with `escaping-effectful-fn`.
-[`-01`](../../crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-01.wzi)
+[`-01`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-01.wzi)
 writes and calls through the slot in one body.
-[`-03`](../../crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-03.wzi)
+[`-03`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/an_inout_function_slot_keeps_its_row-03.wzi)
 declares the slot `inout fn(String) uses io`, lends it by `&` and as a receiver, and prints
 the same lines on the tree walker, the VM and the native tier.
 
-[`a_constant_or_default_holds_its_values_to_their_rows-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-01.wzi)
+[`a_constant_or_default_holds_its_values_to_their_rows-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-01.wzi)
 stores `shout` in bare function positions of a constant and of a default argument,
 directly and through a struct, and each of the four writes is refused with
-`escaping-effectful-fn`; [`-02`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-02.wzi) reaches the same refusal through another
-module's constant. [`-03`](../../crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-03.wzi) writes the row on the field and prints through
+`escaping-effectful-fn`; [`-02`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-02.wzi) reaches the same refusal through another
+module's constant. [`-03`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/effects/a_constant_or_default_holds_its_values_to_their_rows-03.wzi) writes the row on the field and prints through
 the constant and the default on the tree walker, the VM and the native tier.
 
 ## Decision

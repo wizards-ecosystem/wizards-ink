@@ -45,34 +45,34 @@ its last return before any checkpoint takes the cancellation.
 
 ## Program
 
-[`a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi)
-through [`-11`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-11.wzi)
+[`a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-01.wzi)
+through [`-11`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-11.wzi)
 each hand a `close`'s argument back to itself: through `let _`, a binding, `Some`, a list, a
 tuple, a binding arm, a branch that takes it apart on one path only, a helper call, a
 wildcard parameter, and `close(v)` itself. Each is refused with `resource-close-escape`.
-[`-12`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi)
+[`-12`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-12.wzi)
 takes arguments apart in a `let`, a `match` with a literal field and in the parameter
-itself, and [`-13`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-13.wzi)
+itself, and [`-13`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_close_takes_its_argument_apart_only_with_its_constructor-13.wzi)
 with an or-pattern; both print the same lines on the tree walker, the VM and the native
 tier.
 
-[`a_failing_close_never_closes_its_own_argument_again-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-01.wzi)
+[`a_failing_close_never_closes_its_own_argument_again-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-01.wzi)
 fails a `close` before it takes its argument apart, at normal scope end; `-02`, `-03` and
 `-04` do the same under a panic, `exit` and the call-depth limit, `-05` inside a
-cancelled child, and `-06` where the failing `close` traps. [`-07`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi)
-and [`-08`](../../crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-08.wzi)
+cancelled child, and `-06` where the failing `close` traps. [`-07`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-07.wzi)
+and [`-08`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/a_failing_close_never_closes_its_own_argument_again-08.wzi)
 fail a `close` whose argument holds another resource, directly and through a type
 parameter, and show that field closed once.
 
-[`a_scope_retires_its_children_before_older_owners-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi)
-through [`-14`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi)
+[`a_scope_retires_its_children_before_older_owners-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-01.wzi)
+through [`-14`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-14.wzi)
 leave a scope by panic, `exit`, `return`, `break`, `continue`, a failing `try`, the
 call-depth limit, a child's failure, a child failure inside a `close`, a deadlock met
 during the unwind, a cancelled child's late result, cancellation of the task that owns
 the scope, and a task whose stuck children pass to the scope that started it, each with
 an owner older than the scope and one its body made.
-[`-15`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi)
-through [`-27`](../../crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-27.wzi)
+[`-15`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-15.wzi)
+through [`-27`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/concurrency/a_scope_retires_its_children_before_older_owners-27.wzi)
 pin the hand-over and the deadlock: a failing task's stuck child passes to the root's
 scope, where the root closes its last frame's owners before it waits for the child again
 (`-15`); a root held for a child's failure takes the deadlock at its next step (`-16`); a

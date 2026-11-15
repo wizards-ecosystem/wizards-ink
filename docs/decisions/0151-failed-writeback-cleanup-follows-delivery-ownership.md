@@ -22,7 +22,7 @@ can expose which earlier destinations were restored, so the order must be one co
 
 ## Program
 
-The accepted [return-delivery fixture](../../crates/wizc/tests/fixtures/embedded/programs/guest_depth_vm/a_failed_writeback_retains_callee_depth_through_owned_return_cleanup-01.wzi)
+The accepted [return-delivery fixture](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/guest_depth_vm/a_failed_writeback_retains_callee_depth_through_owned_return_cleanup-01.wzi)
 exercises a failed `inout` writeback, and [resources.wzi](../../examples/v0.2/resources.wzi)
 requires structural cleanup on every exit. The change preserves their ownership law.
 

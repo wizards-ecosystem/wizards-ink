@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0202](0202-four-records-follow-the-m2-audit.md)
 - Amends: [ADR-0083](0083-one-runtime-driver.md) (the driver gains `submit` and `complete`, and the
   scheduler a `Host` wait)
 - Extends: [ADR-0005](0005-colorless-concurrency.md) (a parked task stays the same function), and

@@ -33,7 +33,7 @@ self-hosted sources and the 7 benchmarks have none.
 
 [examples/v0.2/traits.wzi](../../examples/v0.2/traits.wzi): `largest<T: Ord>` and
 `tally<K: Hash>` duplicate their values and no longer spell `Copy`.
-[The resource fixtures](../../crates/wizc/tests/fixtures/embedded/programs/resources/resource_generics_move_once_and_plain_generics_copy-03.wzi)
+[The resource fixtures](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/resources/resource_generics_move_once_and_plain_generics_copy-03.wzi)
 pass a resource to `<resource T>`.
 
 ## Decision

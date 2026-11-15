@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-10-24
-- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
+  [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) (releases and publication),
   [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) (who declares a
   batch), [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) (who declares a

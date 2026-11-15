@@ -30,13 +30,13 @@ the bound a statement about execution rather than about the runtime.
 > alternatives under another heading. The sections marked with this date complete it; they
 > change nothing this record decides.
 >
-> - [`teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/memory/teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi)
+> - [`teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/memory/teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi)
 >   builds 2,000-deep chains in a spawned task and shares their list copy-on-write while a
 >   sibling runs: the deep and copy-on-write shape the Acceptance names as the stress case.
-> - [`teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/memory/teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi)
+> - [`teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/memory/teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi)
 >   holds a 1,200-element module-level list, a value the machine itself still owns when the
 >   scheduler is gone.
-> - [`a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/memory/a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi)
+> - [`a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/memory/a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi)
 >   panics with a 2,000-deep local and the same module-level list alive, the abnormal exit of
 >   the same path.
 >

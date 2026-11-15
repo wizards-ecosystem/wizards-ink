@@ -9,11 +9,11 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held at `57a1d77` ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
-| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
-| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal whose test suite passes on the VM and the test-only reference interpreter in the nightly soak job, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
-| Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
-| WebAssembly and native | Neither foreign boundary exists; CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and the roadmap) held at `57a1d77` ([declaration](docs/declarations/m0.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/declarations/m1.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; M2's entry gate G-072 is held at `4d1e997` ([declaration](docs/declarations/m2.md)), and the rest of M2 is built and not yet declared | [ROADMAP.md](ROADMAP.md#program-map) |
+| Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root, and `std.fs`, `std.env`, `std.time`, `std.random`, `std.io`, `std.process`, `std.net` and `std.secrets` narrow it into capability values that their operations take; the ambient forms of those operations remain, so a program that takes no `Caps` is still ambient, and only a dependency's public functions are refused ambient authority | [ADR-0184](docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md) |
+| Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that no test runs at present, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
+| Packages | Built on Linux and not yet declared: `wzi.toml`, minimal-version resolution, `wzi.lock`, a directory registry with signed provenance, the install diff with `allow`, `warn` and `deny` policy, and build plugins that run in a declared sandbox; the registry is a local directory, nothing fetches over a network, and no Windows or macOS run exists | [chapter 14](docs/spec/14-packages.md) |
+| WebAssembly and native | A Wizzy program instantiates Wasm components and calls native C-ABI libraries through declared bindings, on the VM and on Linux only, not yet declared; nothing emits Wasm from Wizzy (CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code), a native aggregate by value is refused, and opaque native code is full-authority-equivalent | [chapter 15](docs/spec/15-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
@@ -33,14 +33,14 @@ and a row or milestone is held when its acceptance has been declared met.
 | Area | What holds | Where it stops |
 | --- | --- | --- |
 | Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision and an accepted program |
-| Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the VM, the native tier and the test-only tree walker | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
+| Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the VM, the native tier and the test-only tree walker | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains |
 | Bytecode VM | The engine behind `wzi run`, `wzi test` and the REPL | Where structured concurrency lives; a program runs at VM speed, since no command reaches native code ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)) |
 | Tree walker | A test-only reference, in-process; no command reaches it | Shared non-concurrent subset only; it refuses concurrency explicitly, and it goes once the independent Core references cover what it checks |
 | Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `80cf76c`, on which G-023 is held ([declaration](docs/declarations/m1.md)) |
 | Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface acceptance programs run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/declarations/m1.md)). Every one of the eight enters native code with VM fallback; none runs wholly native |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways; stored and returned function types carry effect rows ordered by inclusion, and a value is held to the row it flows into | By-value and `read` parameter callbacks stay capture-polymorphic; an `inout` function slot has a fixed row; `wzi fix` does not write rows |
-| Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
-| Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | No standard-library resource handles; some data positions stay forbidden |
+| Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Capability values narrow the root for the filesystem, environment, clocks, randomness, the console, processes, the network and secrets; scoped `--allow effect:target` grants are enforced and `--audit` writes a run report. A child process runs with host authority, there is no OS sandbox, and the M2 rows that carry this are not yet declared |
+| Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | `fs.File`, `process.Child`, `process.Pipe`, `net.Listener` and `net.Socket` are the standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation; `Transfer` is derived structurally, a resource moves between tasks with one owner and one close at every handoff, crossings are counted as move, copy or promote, a scope closes its children's leftover results in its own task at exit, children still blocked when their owner finishes unwinding under a deadlock pass with their results to the scope above, and no task handle outlives its scope | One host thread; no shared mutable state; VM only; a copy at a crossing is copy-on-write sharing in this runtime |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation; deque drains, `insert_if_absent`, the `Iterator` interface and the aggregate helpers the graded catalogue needed | Maps never reach the native tier by design; `for` does not consume an iterator |
 | Serialization | Derived JSON over an ordinary `std.json` loaded from the embedded standard-source registry: one encoding per type, exact integers, byte arrays, labeled variants, external names and path-aware errors | A type has an encoding only when its module imports `std.json`; map values and reused generic values need `Copy` |
@@ -56,7 +56,9 @@ runners and start only on a public repository, and the nightly jobs run on reque
 [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
 Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
 which `scripts/nightly.py` runs unattended outside Actions; those manifests, not the hosted
-scheduled jobs, are the nightly evidence. No Actions run is bound to `80cf76c`. macOS has never been exercised, no hosted runner has
+scheduled jobs, are the nightly evidence. The coverage and Miri jobs have since been retired
+([ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)); the nightly
+jobs are now compiler-memory, fuzz, AddressSanitizer and soak. No Actions run is bound to `80cf76c`. macOS has never been exercised, no hosted runner has
 executed a job, and hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
@@ -146,8 +148,8 @@ predictability result is claimed until it holds.
   [spine record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-owned-spine-2026-10-02.md)). The source-bound
   Linux memory qualification is `pass` under a 1,073,741,824-byte `RLIMIT_AS` ceiling, most
   recently on the laptop runner at `80cf76c`, and
-  the compiler-budget fuzz target belongs to the seven-target matrix on which G-025 is
-  held ([fuzzing record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/fuzzing-matrix-2026-09-10.md),
+  the compiler-budget fuzz target belonged to the seven-target matrix on which G-025 is
+  held; the matrix has six targets since the test cut and that target is gone ([fuzzing record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/fuzzing-matrix-2026-09-10.md),
   [declaration](docs/declarations/m1.md)); no hosted runner has
   executed it. The retained-state plateau G-024 requires is `tested`, within one release
   run on one machine, by the
@@ -165,25 +167,24 @@ predictability result is claimed until it holds.
 
 ## Specified but not implemented
 
-Capability attenuation below the root, package resolution and install-time approval, OS
-sandboxing, and the standard library's outer ring are specified and unbuilt; each sits in
-its milestone in the [program map](ROADMAP.md#program-map). Actors and `Shared<T>` are accepted but
+OS sandboxing of a program or of a child process, a network package registry, Wasm output from Wizzy and
+ahead-of-time native are specified and unbuilt; each sits in its milestone in the
+[program map](ROADMAP.md#program-map). Actors and `Shared<T>` are accepted but
 have no spec chapter yet, and they land at M6, after the first public preview
 ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)); see
 [Accepted and not yet specified](#accepted-and-not-yet-specified).
 Tagged strings are deferred from active scope. The theory track's T1 through T7 are
 `specified`; none is `argued` or `mechanized`.
 
-**Neither foreign boundary is implemented.** CI type-checks `wizc` for
+**Wizzy does not compile to Wasm.** CI type-checks `wizc` for
 `wasm32-unknown-unknown` with `cargo clippy` and warnings denied, which keeps target-specific
-dead code from accumulating and generates no code. A type-check is not a backend: nothing emits or executes Wasm, and nothing generates or checks a
-native C-ABI binding
+dead code from accumulating and generates no code. A type-check is not a backend: nothing emits Wasm.
+Hosting a component and calling a native library are built and are listed above
 ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
 
 **Self-hosting does not exist.** `generated/selfhost/` is a compiler-shaped rehearsal
-written in Wizzy whose test suite passes on the VM and the test-only reference interpreter
-in the nightly soak job. It is preparation, not a compiler that builds
-the compiler. The gate it waits on is Gate 1, the Foundation and Bootstrap Baseline
+written in Wizzy. No test runs it since the test cut of 2026-11-14. It is preparation, not a
+compiler that builds the compiler. The gate it waits on is Gate 1, the Foundation and Bootstrap Baseline
 ([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md),
 [ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md),
 [readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)), and that
@@ -192,21 +193,14 @@ creates it by the passage of time.
 
 ## Accepted and not yet specified
 
-[ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) through
 [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) and
 [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)
 accept the following with no spec chapter and no code. Each record names the milestone
 that specifies and builds it; until then the reserved spellings are landing sites, not
-syntax. The remaining M0 records, `Transfer`, systems numerics and bytes, and the six
-ergonomic forms, are implemented and listed above.
+syntax. The other records of that group are implemented and listed above: `Transfer`, systems
+numerics and bytes, the six ergonomic forms, the two foreign boundaries, host modes with build
+plugins, and `supervise`.
 
-- Two foreign boundaries: isolated Wasm components and generated, contract-checked native
-  C-ABI bindings ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
-- Host modes and sealed builds: open, audit, and restricted execution on a conventional
-  host, and declared build plugins in a sealed sandbox
-  ([ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)).
-- Supervised fault domains: a bug kills its domain and an explicit supervisor reports it
-  ([ADR-0130](docs/decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)).
 - Graph domains: owned arenas with typed generational handles for identity-rich structure
   ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
 - Actors and expert shared memory: actors as the ordinary shared service, direct shared
@@ -242,7 +236,7 @@ ergonomic forms, are implemented and listed above.
 - The closed scalar v1 contract's [qualification procedure](docs/os-userland.md#scalar-compiler-handoff)
   requires a source-bound two-clean-build comparison, which remains pending. A passing
   measurement would not establish reproducible compiler binaries, package builds, other
-  artifacts, or the whole language. Reproducible packages remain M2 work and the
+  artifacts, or the whole language. Package builds are locked and rebuild offline to the same program identity on Linux, undeclared, and the
   reproducible self-hosting fixed point remains M4 work in the
   [program map](ROADMAP.md#program-map). Runtime behavior varies through declared host
   effects and through concurrency.

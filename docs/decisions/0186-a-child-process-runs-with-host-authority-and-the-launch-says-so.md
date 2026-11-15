@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0202](0202-four-records-follow-the-m2-audit.md)
 - Amends: [ADR-0083](0083-one-runtime-driver.md) (`proc.spawn` becomes the top-level effect
   `process`), and [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) (a restricted
   launch that grants `process` warns before `main`)

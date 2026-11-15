@@ -22,8 +22,10 @@ owner, or the contributor the owner names here for a round. Naming a contributor
 delegates that role.
 
 For the M2 round the owner named the session overseeing M2, working under the owner's account,
-integrator: it merges the lanes' reviewed work to `main` once the merge tier passes. It is not a release
-delegate; the owner declares M2 rows. A lane owns only the few tracked paths above, so the paths a task
+integrator: it merges the lanes' reviewed work to `main` once the merge tier passes. Since 2026-11-14 it is
+also the release delegate
+[ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2 declarations.
+A lane owns only the few tracked paths above, so the paths a task
 writes beyond them are granted by the owner in that task's contract.
 
 For the M1 completion round the owner named one contributor integrator, working under the
@@ -33,8 +35,7 @@ M1 declarations. That delegation ended when M1 was declared held on 2026-10-29
 ([declaration](declarations/m1.md)).
 
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
-and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
-CI also runs. Run `python scripts/lanes.py --lane <name>` for the tracked files already
+and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate. Run `python scripts/lanes.py --lane <name>` for the tracked files already
 inside a lane, and `python scripts/lanes.py --covers <lane> <path>` to ask about one path,
 including a file the task will create.
 

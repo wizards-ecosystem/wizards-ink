@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the contract fields get written
   clauses and a runtime), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (byte views
   are call-bounded), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-call
@@ -137,7 +138,7 @@ and the tree walker refuses it, which is what "every backend" means for these ro
 - **libffi, or any library that calls a pointer of a run-time signature.** The signature becomes data,
   so a wrong contract is memory corruption of any shape rather than a refusal from a closed set. Its
   hand-written assembly trampolines are unreachable under Miri, which this repository uses as the
-  evidence for every `unsafe` file ([scripts/miri_scope.py](../../scripts/miri_scope.py)), and it adds a
+  evidence for every `unsafe` file ([scripts/miri_scope.py](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/scripts/miri_scope.py)), and it adds a
   C build to a workspace that has none.
 - **Per-signature Cranelift stubs.** [ADR-0180](0180-two-engines-with-separate-jobs.md) item 3 keeps
   generated machine code out of `wzi run`, and a stub is code a Rust callee cannot stand in for under

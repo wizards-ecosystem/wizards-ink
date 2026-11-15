@@ -8,7 +8,8 @@
 - Amends: [ADR-0026](0026-interop-components.md) ("The manifest stays proved": a component's authority is
   reported `component-enforced`), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
   lines 114-116 (components receive canonical values and linear handles, not "copied resources")
-- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
+  [ADR-0202](0202-four-records-follow-the-m2-audit.md)
 
 ## Problem
 

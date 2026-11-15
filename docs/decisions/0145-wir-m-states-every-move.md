@@ -101,9 +101,9 @@ not, and no amount of validator work makes them so: the information is absent.
 
 Three accepted programs show the forks.
 
-1. [`generic_functions_run_type_erased-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/run/generic_functions_run_type_erased-01.wzi)
+1. [`generic_functions_run_type_erased-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/run/generic_functions_run_type_erased-01.wzi)
    and its checked twin
-   [`generics_infer-01.wzi`](../../crates/wizc/tests/fixtures/embedded/programs/check/generics_infer-01.wzi)
+   [`generics_infer-01.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/check/generics_infer-01.wzi)
    define:
 
    ```wzi

@@ -36,9 +36,9 @@ implied order. Lexicographic pop-sequence order and a multiset order are both de
 and different; selecting either would spend a public trait on behavior with no evidence.
 
 This is the contract already enforced by
-[`a_heap_is_not_iterable_sorted_or_a_key`](../../crates/wizc/tests/fixtures/embedded/programs/check/a_heap_is_not_iterable_sorted_or_a_key-03.wzi)
+[`a_heap_is_not_iterable_sorted_or_a_key`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/check/a_heap_is_not_iterable_sorted_or_a_key-03.wzi)
 and
-[`a_heap_answers_in_pop_order`](../../crates/wizc/tests/fixtures/embedded/programs/vm/a_heap_answers_in_pop_order-01.wzi).
+[`a_heap_answers_in_pop_order`](https://github.com/wizards-ecosystem/wizards-ink/blob/1ccfc9136/crates/wizc/tests/fixtures/embedded/programs/vm/a_heap_answers_in_pop_order-01.wzi).
 The new record is necessary because the decision process does not let newer spec prose or
 an implementation silently override an accepted ADR.
 
