@@ -24,7 +24,7 @@ fn number(text: String) -> Int {
     }
 }
 
-fn main(caps: Caps) uses io, net.connect, net.listen, proc, time {
+fn main(caps: Caps) uses io, net, proc, time {
     let requests = 300
     let host = net.host(caps, "127.0.0.1").unwrap()
     let listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()

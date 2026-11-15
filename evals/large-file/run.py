@@ -20,9 +20,11 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PROGRAM = Path(__file__).resolve().parent / "main.wzi"
 
 
-def input_bytes(size: int) -> bytes:
+def write_input(path: Path, size: int) -> None:
     block = bytes((index * 7 + 3) % 256 for index in range(4099))
-    return (block * (size // len(block) + 1))[:size]
+    with path.open("wb") as file:
+        for start in range(0, size, len(block)):
+            file.write(block[: size - start])
 
 
 def expected(data: bytes) -> tuple[bytes, int]:
@@ -74,8 +76,8 @@ def peak_bytes(process: subprocess.Popen) -> int:
 def run(wzi: Path, size: int) -> tuple[int, float]:
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
-        data = input_bytes(size)
-        (folder / "input.bin").write_bytes(data)
+        # A child's peak on Linux is at least its parent's size when it starts, so the input is not held here.
+        write_input(folder / "input.bin", size)
         started = time.monotonic()
         process = subprocess.Popen(
             [
@@ -89,7 +91,7 @@ def run(wzi: Path, size: int) -> tuple[int, float]:
         out, err = process.communicate()
         if process.returncode != 0:
             raise SystemExit(f"{size} bytes: the program failed\n{err.decode()}")
-        shifted, hash_ = expected(data)
+        shifted, hash_ = expected((folder / "input.bin").read_bytes())
         if (folder / "output.bin").read_bytes() != shifted:
             raise SystemExit(f"{size} bytes: output.bin is not the shifted input")
         want = f"{size} bytes, fnv1a {hash_}"
