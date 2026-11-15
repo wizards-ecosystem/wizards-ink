@@ -6,17 +6,24 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
 
+  # One grouped pull request a month for each: every pull request runs CI on the one self-hosted runner.
   - package-ecosystem: cargo
     directory: /fuzz
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
+      interval: monthly
+    groups:
+      fuzz:
+        patterns: ["*"]
+    open-pull-requests-limit: 1
 
   - package-ecosystem: npm
     directory: /site
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
+      interval: monthly
+    groups:
+      site:
+        patterns: ["*"]
+    open-pull-requests-limit: 1
 
   - package-ecosystem: github-actions
     directory: /
