@@ -77,6 +77,15 @@ impl Walk<'_> {
                 continue;
             }
             let span: Span = self.expr_span(expr)?;
+            if matches!(self.tables.expr_tys.get(&expr), Some(Ty::Param(_))) {
+                self.report_fixit(
+                    "missing-bound",
+                    span,
+                    "a value of a type parameter crosses into a spawned task only when the parameter has a `Transfer` bound: it may be a capability",
+                    "write `: Transfer` on the type parameter",
+                )?;
+                continue;
+            }
             self.report_fixit(
                 "capability-crossing",
                 span,

@@ -238,8 +238,10 @@ and a resource it carries moves through it. A capability crosses only inside `De
 So is a function value that may hold one. A spawned task may capture a function value only when
 its type has an empty effect row, or when it is bound once with `let` to a closure literal that
 captures no capability and no such function value. A parameter, a `var`, a field, or a closure
-that captures one of those has unknown provenance and is refused. A channel cannot carry a
-function value at all, so a send needs no separate rule.
+that captures one of those has unknown provenance and is refused. A value whose type is a
+type parameter may be a capability, so a spawned task captures one only when the parameter is
+bounded `Transfer`, which no capability satisfies; without the bound it is `missing-bound`.
+A channel cannot carry a function value at all, so a send needs no separate rule.
 A `supervise` body follows the same rule for a capability it names, which crosses only inside
 `Delegated<C>`; it may hold a function value of any provenance, because it runs inside its
 owner's extent.

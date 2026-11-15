@@ -1,0 +1,11 @@
+// check-fail
+fn peek<T>(held: T) -> Int {
+    1
+}
+
+fn launch<T>(held: T) -> Int {
+    scope {
+        let task = spawn peek(held) //~ ERROR missing-bound
+        task.join()
+    }
+}

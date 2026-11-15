@@ -1,6 +1,7 @@
 //! The `large-send` lint ([ADR-0132]) on channel sends that may copy an unbounded value.
 
 use crate::ast::{ExprId, ExprKind};
+use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{Row, Ty, with_display_in};
@@ -226,6 +227,13 @@ impl<'budget> Walk<'budget> {
         Ok(false)
     }
 
+    /// Whether the walked function bounds its type parameter `Transfer`, which no capability satisfies.
+    pub(super) fn crosses_by_bound(&self, index: u32) -> bool {
+        self.bounds
+            .get(index as usize)
+            .is_some_and(|bounds| bounds.contains(&Trait::Transfer))
+    }
+
     /// Whether a value of `ty` is what `question` asks of it, looking through every collection, tuple and nominal field.
     pub(super) fn scan_type(&self, ty: &'budget Ty, question: Question) -> Result<bool> {
         let mut frames: Vec<ScanFrame<'budget>> = owned_vec(self.budget)?;
@@ -294,6 +302,8 @@ impl<'budget> Walk<'budget> {
                     let ScanFrame { args, parent, .. } = scan.frames[frame];
                     if let Some(arg) = args.get(*index as usize) {
                         scan.queue(arg, parent)?;
+                    } else if capability && !self.crosses_by_bound(*index) {
+                        return Ok(true);
                     }
                 }
                 Ty::Struct(id, args) => {
