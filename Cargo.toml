@@ -89,7 +89,7 @@ windows-sys = { version = "0.61.2", features = [
 unicode-width = "0.2"
 cranelift = { version = "0.135.1", features = ["jit", "module", "native"] }
 wasmtime = { version = "48", default-features = false, features = ["component-model", "cranelift", "runtime"] }
-wit-component = "0.254"
+wit-component = "0.263"
 wit-parser = "0.254"
 wat = "1.254"
 wasmparser = "0.254"
