@@ -48,22 +48,23 @@ const structuredData = {
           Values copy instead of aliasing, tasks live inside the scope that
           started them, and the compiler reports what a program is allowed to
           do. You write no lifetime annotations and no <code>async</code>, and
-          <code>wzi fix</code> writes the <code>uses</code> clauses, so that reasoning
-          lives in the compiler rather than in the source.
+          <code>wzi fix</code> writes the <code>uses</code> clauses, so that
+          reasoning lives in the compiler rather than in the source.
         </p>
         <p class="status-line">
           Experimental · pre-0.1 · source-only · not for production · repository
           not public yet
         </p>
         <div class="actions">
-          <a class="button primary" href={sitePath("learn/tour/")}
-            >Read the 10-minute tour</a
-          >
+          <a class="button primary" href={sitePath("learn/tour/")}>
+            Read the 10-minute tour
+          </a>
           <a
             class="button secondary"
             href="https://github.com/wizards-ecosystem/wizards-ink"
-            >View on GitHub</a
           >
+            View on GitHub
+          </a>
         </div>
       </div>
       <WizzyExample name="intro" />
@@ -76,9 +77,9 @@ const structuredData = {
       <h2 id="pillars-title">What the compiler checks for you</h2>
       <p class="section-intro">
         Wizzy is early. The three groups below are <code>implemented</code> and
-        <code>tested</code> in the current source build, and neither word means proved.
-        The <a href={sitePath("project/status/")}>status page</a> says where each
-        one stops.
+        <code>tested</code> in the current source build, and neither word means
+        proved. The <a href={sitePath("project/status/")}>status page</a> says
+        where each one stops.
       </p>
       <div class="pillars">
         <article class="pillar">
@@ -89,15 +90,13 @@ const structuredData = {
             the parameter <code>inout</code> while the caller writes{" "}
             <code>&amp;place</code>. There is no lifetime syntax; the compiler
             decides where a value is copied, moved, or reused in place. Bindings
-            are immutable unless declared <code>var</code>. Failures use <code
-              >Result</code
-            > and prefix <code>try</code>, and a{" "}
-            <code>match</code> must cover every case. On the current VM, green tasks
-            use <code>spawn</code> inside <code>scope</code>, without <code
-              >async</code
-            >/<code>await</code>
-            {" "}coloring, and a child panic propagates cancellation to its
-            siblings. One formatter owns the canonical style.
+            are immutable unless declared <code>var</code>. Failures use{" "}
+            <code>Result</code> and prefix <code>try</code>, and a{" "}
+            <code>match</code> must cover every case. On the current VM, green
+            tasks use <code>spawn</code> inside <code>scope</code>, without{" "}
+            <code>async</code>/<code>await</code> coloring, and a child panic
+            propagates cancellation to its siblings. One formatter owns the
+            canonical style.
           </p>
         </article>
         <article class="pillar">
@@ -105,14 +104,13 @@ const structuredData = {
           <p>
             Authority means what code is permitted to access or cause: the
             filesystem, the network, the clock. The compiler infers it across
-            calls, <code>wzi fix</code> maintains the <code>uses</code> clauses that
-            declare it, <code>wzi capabilities</code> reports a program's reach, and{
-              " "
-            }
-            <code>wzi run --allow</code> refuses a program that needs more than the
-            launch grants, before <code>main</code> starts. A permitted launch then
-            hands <code>fn main(caps: Caps)</code> a root capability no program can
-            construct, holding exactly the effects the entry was checked to need.
+            calls, <code>wzi fix</code> maintains the <code>uses</code> clauses
+            that declare it, <code>wzi capabilities</code> reports a program's
+            reach, and <code>wzi run --allow</code> refuses a program that needs
+            more than the launch grants, before <code>main</code> starts. A
+            permitted launch then hands <code>fn main(caps: Caps)</code> a root
+            capability no program can construct, holding exactly the effects the
+            entry was checked to need.
           </p>
           <span class="road-ahead">Road ahead</span>
           <p>
@@ -141,13 +139,13 @@ const structuredData = {
           <h3>The compiler names the type a hole needs.</h3>
           <p>
             The checked source leaves an intentional <code>???</code>. The
-            compiler reports the expected <code>Int</code> as a warning, keeps checking
-            the rest of the program, and points tools to the{" "}
+            compiler reports the expected <code>Int</code> as a warning, keeps
+            checking the rest of the program, and points tools to the{" "}
             <code>fits</code> query that ranks expressions which could fill it.
           </p>
-          <a href={sitePath("concepts/compiler-as-service/")}
-            >How compiler queries fit together</a
-          >
+          <a href={sitePath("concepts/compiler-as-service/")}>
+            How compiler queries fit together
+          </a>
         </div>
         <div class="code-card">
           <Code code={typedHoleCommand} lang="sh" title="query" />
@@ -171,8 +169,8 @@ const structuredData = {
       <p class="section-intro">
         This checked program asks the filesystem whether a cache file exists and
         prints the answer. The authority it needs is derived from its call
-        graph, not from a manifest anyone wrote. Granting only <code>io</code>
-        {" "}refuses the missing <code>fs.read</code> authority before the program
+        graph, not from a manifest anyone wrote. Granting only <code>io</code>{" "}
+        refuses the missing <code>fs.read</code> authority before the program
         runs.
       </p>
       <div class="demo-grid">
@@ -203,15 +201,16 @@ const structuredData = {
           <h3>Checked corpus</h3>
           <p>
             CI defines the test suite for Linux, macOS, and Windows, plus a
-            Linux job that runs every accepted example through <code>wzi</code> for
-            formatting and warnings; the platforms that have actually run them are
-            recorded on the status page. Site examples add output and backend checks.
-            <a href={sitePath("learn/examples/")}>Inspect the examples</a>{
-              " "
-            }and the <a
-              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml"
-              >cross-platform workflow</a
-            >.
+            Linux job that runs every accepted example through <code>wzi</code>{" "}
+            for formatting and warnings; the platforms that have actually run
+            them are recorded on the status page. Site examples add output and
+            backend checks.
+            <a href={sitePath("learn/examples/")}>Inspect the examples</a> and
+            the{" "}
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml">
+              cross-platform workflow
+            </a>
+            .
           </p>
         </article>
         <article class="proof">
@@ -222,17 +221,18 @@ const structuredData = {
             support the program. Concurrency runs on the VM only. Formatter
             idempotence, generated programs, deep stacks, and nightly soak cases
             are retained in the{" "}
-            <a
-              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs"
-              >differential harness</a
-            >,{" "}
-            <a
-              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/src/fmt/tests.rs"
-              >formatter tests</a
-            >, and the <a
-              href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L419"
-              >scheduled soak gate</a
-            >.
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs">
+              differential harness
+            </a>
+            ,{" "}
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/src/fmt/tests.rs">
+              formatter tests
+            </a>
+            , and the{" "}
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L419">
+              scheduled soak gate
+            </a>
+            .
           </p>
         </article>
         <article class="proof">
@@ -252,10 +252,11 @@ const structuredData = {
             mutation and the 100k green-task fan-out above 1.5x in both, and the
             other five rows below it. These native-tier results are not a
             general speed claim, and they do not describe
-            <code>wzi run</code>, which executes on the bytecode VM.
-            {" "}<a href={sitePath("design/evidence/memory-results/")}
-              >Read every row</a
-            >.
+            <code>wzi run</code>, which executes on the bytecode VM.{" "}
+            <a href={sitePath("design/evidence/memory-results/")}>
+              Read every row
+            </a>
+            .
           </p>
         </article>
         <article class="proof">
@@ -263,10 +264,11 @@ const structuredData = {
           <p>
             A checked-in compiler-shaped program written in Wizzy runs on both
             non-concurrent backends in the soak gate. It is preparation for
-            self-hosting, not a self-hosted compiler. <a
-              href={sitePath("design/architecture/#stage-0-and-self-hosting")}
-              >Read the bootstrap contract</a
-            >.
+            self-hosting, not a self-hosted compiler.{" "}
+            <a href={sitePath("design/architecture/#stage-0-and-self-hosting")}>
+              Read the bootstrap contract
+            </a>
+            .
           </p>
         </article>
         <article class="proof">
@@ -275,9 +277,10 @@ const structuredData = {
             Versioned bytecode has a verified, budgeted scalar-v1 contract and a
             detached runner. Its closed subset excludes aggregates, resources,
             concurrency, and other unsupported forms.{" "}
-            <a href={sitePath("reference/portable-bytecode/")}
-              >See the boundary</a
-            >.
+            <a href={sitePath("reference/portable-bytecode/")}>
+              See the boundary
+            </a>
+            .
           </p>
         </article>
         <article class="proof">
@@ -285,9 +288,8 @@ const structuredData = {
           <p>
             Language law lives in accepted decision records and the spec. The
             site stages those files without changing their canonical source, and
-            every generated page links back to edit the original. <a
-              href={sitePath("design/decisions/")}>Read the decisions</a
-            >.
+            every generated page links back to edit the original.{" "}
+            <a href={sitePath("design/decisions/")}>Read the decisions</a>.
           </p>
         </article>
       </div>
@@ -301,17 +303,17 @@ const structuredData = {
       <p class="section-intro">
         Wizzy programs run today from a source build. There are no public
         release artifacts, no package ecosystem, and no self-hosted compiler,
-        and it is not ready for production. The
-        {" "}<a href={sitePath("project/status/")}>status page</a> states what holds,
+        and it is not ready for production. The{" "}
+        <a href={sitePath("project/status/")}>status page</a> states what holds,
         where it stops, and its evidence.
       </p>
       <div class="actions">
-        <a class="button primary" href={sitePath("project/status/")}
-          >Read the full status</a
-        >
-        <a class="button secondary" href={sitePath("project/roadmap/")}
-          >View the roadmap</a
-        >
+        <a class="button primary" href={sitePath("project/status/")}>
+          Read the full status
+        </a>
+        <a class="button secondary" href={sitePath("project/roadmap/")}>
+          View the roadmap
+        </a>
       </div>
     </div>
   </section>
@@ -329,16 +331,16 @@ const structuredData = {
         </p>
       </div>
       <nav class="invitation-links" aria-label="Contribute to Wizzy">
-        <a href={sitePath("design/decisions/")}
-          >Read the architecture decisions</a
-        >
+        <a href={sitePath("design/decisions/")}>
+          Read the architecture decisions
+        </a>
         <a href={sitePath("reference/spec/")}>Read the specification</a>
-        <a href={sitePath("project/contributing/")}
-          >Follow the contribution guide</a
-        >
-        <a href="https://github.com/wizards-ecosystem/wizards-ink/issues"
-          >Report an issue on GitHub</a
-        >
+        <a href={sitePath("project/contributing/")}>
+          Follow the contribution guide
+        </a>
+        <a href="https://github.com/wizards-ecosystem/wizards-ink/issues">
+          Report an issue on GitHub
+        </a>
         <a href={sitePath("community/")}>Find the current community routes</a>
       </nav>
     </div>

@@ -159,7 +159,7 @@ fn snooping_formatter(world: &World) -> Vec<u8> {
     let package = resolve.push_str("formatter.wit", &wit).unwrap();
     let selected = resolve.select_world(&[package], Some("formatter")).unwrap();
     let mut module = wat::parse_str(&wat).unwrap();
-    embed_component_metadata(&mut module, &resolve, selected, StringEncoding::UTF8).unwrap();
+    embed_component_metadata(&mut module, &resolve, selected, StringEncoding::UTF8, false).unwrap();
     ComponentEncoder::default()
         .module(&module)
         .unwrap()

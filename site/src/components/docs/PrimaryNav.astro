@@ -9,7 +9,9 @@ import { sitePath } from "../../lib/urls";
   <a href={sitePath("project/status/")}>Status</a>
   <a href={sitePath("community/")}>Community</a>
 </nav>
-<Default {...Astro.props}><slot /></Default>
+<Default {...Astro.props}>
+  <slot />
+</Default>
 
 <style>
   .wiz-doc-nav {

@@ -28,24 +28,24 @@
     ]
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "0.4.0",
-    "@astrojs/mdx": "8.0.0",
-    "@astrojs/starlight": "0.41.10",
-    "astro": "7.2.10"
+    "@astrojs/markdown-satteri": "0.4.10",
+    "@astrojs/mdx": "8.1.6",
+    "@astrojs/starlight": "0.43.1",
+    "astro": "7.4.12"
   },
   "devDependencies": {
-    "@astrojs/check": "0.9.10",
+    "@astrojs/check": "0.9.12",
     "github-slugger": "2.0.0",
-    "parse5": "8.0.1",
-    "prettier": "3.9.6",
-    "prettier-plugin-astro": "0.14.1",
+    "parse5": "8.1.1",
+    "prettier": "3.10.1",
+    "prettier-plugin-astro": "1.1.2",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
     "remark-stringify": "11.0.0",
-    "shiki": "4.4.3",
-    "skills": "1.5.23",
+    "shiki": "4.6.0",
+    "skills": "1.8.1",
     "typescript": "6.0.3",
     "unified": "11.0.5",
-    "unist-util-visit": "5.1.0"
+    "unist-util-visit": "5.2.0"
   }
 }
