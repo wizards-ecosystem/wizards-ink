@@ -1341,7 +1341,7 @@ dependencies = [
  "syn 2.0.119",
  "wasmtime-internal-component-util",
  "wasmtime-internal-wit-bindgen",
- "wit-parser",
+ "wit-parser 0.254.2",
 ]
 
 [[package]]
@@ -1456,7 +1456,7 @@ dependencies = [
  "heck",
  "indexmap",
  "wit-component",
- "wit-parser",
+ "wit-parser 0.254.2",
 ]
 
 [[package]]
@@ -1604,7 +1604,7 @@ dependencies = [
  "wasm-encoder 0.254.2",
  "wasm-metadata",
  "wasmparser 0.254.2",
- "wit-parser",
+ "wit-parser 0.254.2",
 ]
 
 [[package]]
@@ -1627,6 +1627,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "wit-parser"
+version = "0.263.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "874d6ce9db4261cb66980ab14f3da066b24292497b6f46f988c0d1b9b27913f3"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.17.1",
+ "id-arena",
+ "indexmap",
+ "log",
+ "semver",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "unicode-ident",
+ "wasmparser 0.263.0",
+]
+
+[[package]]
 name = "wizc"
 version = "0.0.1"
 dependencies = [
@@ -1645,7 +1664,7 @@ dependencies = [
  "wat",
  "windows-sys 0.61.2",
  "wit-component",
- "wit-parser",
+ "wit-parser 0.263.0",
  "wizrt",
 ]
 
