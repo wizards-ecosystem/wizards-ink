@@ -31,7 +31,7 @@ on `Map`, `is_some` and `is_none` on `Option`, and `is_ok` and `is_err` on `Resu
 ([chapter 5 of the specification](../spec/05-functions/#read-parameters)).
 
 `supervise` returns the compiler's own `Fault`, with its built-in accessors `kind`, `message`,
-`summary`, `report`, `site`, `incarnation`, `restarts`, `suppressed` and `propagate`, and
+`summary`, `report`, `site`, `restarts`, `suppressed` and `propagate`, and
 takes the `Restart` policy that `restart(limit: n)` builds.
 
 The host modules are imported with `import std.<module>`, which binds `<module>`, or
@@ -103,8 +103,9 @@ outside 0 to 9999. There are no time zones, locales or durations;
 [ADR-0201](../../design/decisions/0201-std-date-is-civil-utc-arithmetic/) records why.
 
 `std.net` opens TCP connections and listeners. `net.host(caps, "example.com")` names a host and never resolves it,
-`net.connect(host, port)` carries `net.connect`, and `net.listen(caps, net.Bind(host: host, port: 8080))`
-and `net.accept(&listener)` carry `net.listen`. `net.read(&socket, max)` returns at most `max` bytes, an
+`net.connect(host, port)` carries `net.connect`, and `net.listen(host, 8080)`
+and `net.accept(&listener)` carry `net.listen`; both take a `net.Host` that holds the right for that port, and
+a socket or listener from a revoked host refuses every later call. `net.read(&socket, max)` returns at most `max` bytes, an
 empty read is the end of the stream, and `net.write(&socket, data)` returns the count the host took, so a
 loop finishes a large write. A `Socket` or `Listener` is a resource: `close` it, or leave the scope that owns
 it. Each parking call suspends its task and no other. A name never reaches a loopback, private or link-local
@@ -114,9 +115,10 @@ address; write the address as the host to reach one. `--allow net.connect:api.ex
 `std.http` is written in Wizzy over `std.net`. `http.serve(listener, handler)` answers each connection in its
 own task with a `Response` the handler built from a `Request`; a handler that panics answers 500 for its
 connection. `http.get(endpoint, "/v1/report")` and `http.post_text(endpoint, target, body)` return the body of
-a 2xx answer as `Result<String, http.Error>`, where an `http.Endpoint` holds a scheme (`"http"`), a
-`net.Host`, a port and a path prefix, and a redirect is followed only to the same host, port-checked and
-under the same prefix. The error is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`, `Invalid` or
+a 2xx answer as `Result<String, http.Error>`, where an `http.Endpoint` is made by
+`http.endpoint(scheme, host, port, path_prefix)`, which keeps the host narrowed to that port and
+does not let a holder read it back, and a redirect is followed only to the same host and port
+and under the same prefix. The error is `RateLimited(retry_after_ms)`, `Timeout`, `Decode`, `Invalid` or
 `Denied`. `examples/v0.3/http_service.wzi` serves `/greet` and `/health`, and mints one session token with `std.secrets` inside
 `supervise` at start so `/preview` can verify the `x-preview-token` header against it.
 

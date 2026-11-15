@@ -226,7 +226,6 @@ impl Vm<'_> {
             symbol: resource.cleanup.clone(),
             params: vec![Cross::Handle],
             returns: Returns::Status,
-            cleanup: None,
         })
     }
 

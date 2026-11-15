@@ -25,7 +25,7 @@ pub use builtins::{
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
 pub use capabilities::{
-    BIND, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, Capability, DELEGATED, DENIAL, DIR,
+    CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, Capability, DELEGATED, DENIAL, DIR,
     ENFORCER, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
     REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed, VARS,
     capability, holds_authority,
@@ -217,7 +217,7 @@ impl World {
                 && !param.read
                 && self
                     .resource_of(&param.ty)
-                    .is_some_and(|owner| self.struct_info(owner).close == Some(id))
+                    .is_some_and(|owner| self.struct_info(owner).close == Some(Close::Fn(id)))
         })
     }
 
@@ -315,7 +315,7 @@ impl World {
     /// The compiler-owned structs a type name means in every module.
     pub fn prelude_struct(&self, name: &str) -> Option<StructId> {
         match capabilities::standard_nominal(name) {
-            Some((TypeDef::Struct(id), _)) => Some(id),
+            Some(TypeDef::Struct(id)) => Some(id),
             _ => None,
         }
     }
@@ -693,8 +693,15 @@ pub struct StructInfo {
     pub task_bound: bool,
     pub sealed: Sealed,
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
-    pub close: Option<FnId>,
+    pub close: Option<Close>,
     pub span: Span,
+}
+
+/// A resource's `close`: a function a program declares, or the release builtin the bootstrap registers for a built-in resource.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Close {
+    Fn(FnId),
+    Builtin(BuiltinId),
 }
 
 impl StructInfo {

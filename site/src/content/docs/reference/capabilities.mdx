@@ -10,7 +10,8 @@ import WizzyExample from "../../../components/WizzyExample.astro";
 Authority is what code is permitted to access or cause. Today the compiler computes a
 conservative report of a whole program's authority from its effect analysis, a launch is
 refused when the command line does not grant everything the report needs, and a permitted
-launch hands `main` a root capability. Nothing narrows that root yet.
+launch hands `main` a root capability, which the standard-library modules narrow into the
+capability values their operations take.
 
 <WizzyExample name="authority" />
 
@@ -71,6 +72,18 @@ still occur without parking.
   never what is permitted.
 - A root capability, so `fn main(caps: Caps)` is an accepted entry signature beside
   `fn main()`.
+- Capability values narrowed from the root: `fs.read_only(caps, path)` and
+  `fs.read_write(caps, path)`, `env.vars(caps)`, `time.clock(caps)`, `random.source(caps)`,
+  `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)` and
+  `secrets.source(caps)`. A capability enters a spawned task only inside `delegate(...)`,
+  and `revocable` gives a directory or a host a revoker that stops it and the files or
+  sockets opened from it.
+- Scoped grants, which bound what the root may narrow to: `--allow fs.read:<path>`,
+  `fs.write:<path>`, `env:<NAME>`, `net.connect:<host>[:<port>]`,
+  `net.listen:<host>:<port>` and `process:<executable>`.
+- Package authority: the lock records each dependency's declared and inferred authority,
+  and an install or update shows what changed under an `allow`, `warn` or `deny` policy
+  (see the [packages guide](../../guides/packages/)).
 - One runtime driver for host effects, simulation, and replay.
 
 ## What the root holds
@@ -83,16 +96,11 @@ check decides what the root stands for. The record is
 
 ## What does not exist
 
-- Attenuation of `net` and `process`: neither is a declared effect yet. `fs`, `env`,
-  `time`, `random` and `io` narrow through `fs.read_only(caps, path)`, `env.vars(caps)`,
-  `time.clock(caps)`, `random.source(caps)` and `io.console(caps)`.
-- Narrowing by host or resource instance. A scoped grant such as `--allow net:api.example.com`
-  is refused as an unknown effect; `--allow fs.read:/data` and `--allow env:HOME` bound what
-  the root may narrow to.
-- Installed-package manifests, dependency approval state, or authority diffs.
+- An operating-system sandbox. A child process, a declared build tool and opaque native
+  code run with host authority, and the launch says so.
+- A network package registry: packages resolve from a directory registry.
 - A portable capability ABI: portable bytecode v1 refuses a `main(caps: Caps)` entry
   rather than encoding it.
-- An operating-system sandbox.
 
 Holding the root is not an enforcement mechanism on its own: the ambient forms
 (`fs.read_text(path)`) still reach the host, so a program that ignores its `caps` parameter
@@ -101,6 +109,6 @@ with `--allow fs.read:./data` refuses a program that also reads through `fs.read
 because the bound limits a capability and an ambient form carries none. A collaborator handed only a narrowed value,
 such as an `fs.Dir`, holds exactly that and no root to widen it with.
 
-Those missing pieces are the v0.3 package and authority exit gate. Before making a
+All of this has run on one Linux host. Before making a
 security claim, read the [authority design](../../concepts/authority/), ADR-0123, and
 [launch readiness](../../project/launch/readiness/).

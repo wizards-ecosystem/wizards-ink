@@ -60,6 +60,8 @@ pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Channel",
     "Range",
     "Caps",
+    "Fault",
+    "Secret",
     "Denial",
     "Delegated",
     "Revoker",
@@ -257,7 +259,6 @@ pub enum Builtin {
     FaultSummary,
     FaultReport,
     FaultSite,
-    FaultIncarnation,
     FaultRestarts,
     FaultSuppressed,
     FaultPropagate,
@@ -365,7 +366,6 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::FaultSummary
         | B::FaultReport
         | B::FaultSite
-        | B::FaultIncarnation
         | B::FaultRestarts
         | B::FaultSuppressed
         | B::FaultPropagate
@@ -564,7 +564,6 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         | B::RandomInt
         | B::RandomFloat
         | B::Exit
-        | B::FaultIncarnation
         | B::FaultRestarts
         | B::FaultPropagate
         | B::ChanClose => false,
@@ -838,7 +837,6 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         | B::FaultSummary
         | B::FaultReport
         | B::FaultSite
-        | B::FaultIncarnation
         | B::FaultRestarts
         | B::FaultSuppressed
         | B::FaultPropagate

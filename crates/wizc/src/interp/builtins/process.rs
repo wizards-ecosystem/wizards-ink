@@ -114,7 +114,7 @@ impl dyn Host + '_ {
         match op {
             C::ProcRunner => {
                 self.narrowed_from_root("process.Runner", "process", None, "process.runner");
-                plain(Self::runner(args))
+                plain(self.runner(args))
             }
             C::ProcSpawn => plain(self.spawn(args)),
             C::ProcTakeStdin | C::ProcTakeStdout | C::ProcTakeStderr => {
@@ -139,14 +139,18 @@ impl dyn Host + '_ {
             C::ProcIdentity => {
                 let child = int(field(&args[0], 0)) as u64;
                 match self.driver().process(ProcRequest::Identity { child }) {
-                    Ok(ProcReply::Identity(id)) => plain(structure(
-                        IDENTITY,
-                        vec![
-                            Value::Int(id.pid),
-                            Value::Int(id.start),
-                            Value::str(id.token),
-                        ],
-                    )),
+                    Ok(ProcReply::Identity(id)) => {
+                        self.capability_state()
+                            .named(child, id.pid, id.start, id.token.clone());
+                        plain(structure(
+                            IDENTITY,
+                            vec![
+                                Value::Int(id.pid),
+                                Value::Int(id.start),
+                                Value::str(id.token),
+                            ],
+                        ))
+                    }
                     Ok(_) => unreachable!("an identity request answers an identity"),
                     Err(error) => Err(self.panic_at(
                         module,
@@ -155,43 +159,11 @@ impl dyn Host + '_ {
                     )),
                 }
             }
-            C::ProcLiveness | C::ProcTerminate => {
-                let id = Identity {
-                    pid: int(field(&args[1], 0)),
-                    start: int(field(&args[1], 1)),
-                    token: text(field(&args[1], 2)).to_string(),
-                };
-                if matches!(op, C::ProcLiveness) {
-                    let liveness = match self.driver().process(ProcRequest::Liveness { id }) {
-                        Ok(ProcReply::Liveness(found)) => found,
-                        Ok(_) => unreachable!("a liveness request answers a liveness"),
-                        Err(error) => {
-                            return Err(self.panic_at(
-                                module,
-                                span,
-                                format!("process liveness failed: {error}"),
-                            ));
-                        }
-                    };
-                    plain(Value::Enum {
-                        id: LIVENESS,
-                        variant: match liveness {
-                            Liveness::Live => 0,
-                            Liveness::Gone => 1,
-                            Liveness::Mismatched => 2,
-                            Liveness::Unavailable => 3,
-                        },
-                        payload: Heap::new(Vec::new()),
-                    })
-                } else {
-                    plain(match self.driver().process(ProcRequest::Terminate { id }) {
-                        Ok(_) => self.ok_value(Value::unit()),
-                        Err(error) => self.process_error(&error, "terminate"),
-                    })
-                }
-            }
+            C::ProcLiveness | C::ProcTerminate => self.named_process(op, args, module, span),
             C::PipeRelease => {
-                self.close_handle(int(field(&args[0], 0)));
+                let handle = int(field(&args[0], 0));
+                args.swap_remove(0);
+                self.close_handle(handle);
                 plain(Value::unit())
             }
             C::ChildRelease => {
@@ -199,6 +171,8 @@ impl dyn Host + '_ {
                     unreachable!("a checked process.Child")
                 };
                 let handles: Vec<i64> = fields.iter().map(int).collect();
+                args.swap_remove(0);
+                self.capability_state().forget_child(handles[0] as u64);
                 for handle in handles {
                     self.close_handle(handle);
                 }
@@ -208,13 +182,82 @@ impl dyn Host + '_ {
         }
     }
 
-    fn runner(args: &BuiltinArgs) -> Value {
+    /// `liveness` and `terminate` act only on the identity of a live child this runner started.
+    fn named_process(
+        &mut self,
+        op: CapOp,
+        args: &BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        let runner = int(field(&args[0], 2));
+        let id = Identity {
+            pid: int(field(&args[1], 0)),
+            start: int(field(&args[1], 1)),
+            token: text(field(&args[1], 2)).to_string(),
+        };
+        let operation = if matches!(op, CapOp::ProcLiveness) {
+            "process.liveness"
+        } else {
+            "process.terminate"
+        };
+        if !self
+            .capability_state()
+            .started_by(runner, id.pid, id.start, &id.token)
+        {
+            let denial = Denial {
+                capability: "process.Runner",
+                operation: format!("{operation} pid {}", id.pid),
+                required: "process".to_string(),
+                granted: "only the processes this runner started".to_string(),
+                enforcer: Enforcer::HostEnforcement,
+            };
+            return Ok((self.denial_value(PROCESS_ERROR, DENIED, denial), None));
+        }
+        if matches!(op, CapOp::ProcLiveness) {
+            let liveness = match self.driver().process(ProcRequest::Liveness { id }) {
+                Ok(ProcReply::Liveness(found)) => found,
+                Ok(_) => unreachable!("a liveness request answers a liveness"),
+                Err(error) => {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!("process liveness failed: {error}"),
+                    ));
+                }
+            };
+            let found = Value::Enum {
+                id: LIVENESS,
+                variant: match liveness {
+                    Liveness::Live => 0,
+                    Liveness::Gone => 1,
+                    Liveness::Mismatched => 2,
+                    Liveness::Unavailable => 3,
+                },
+                payload: Heap::new(Vec::new()),
+            };
+            Ok((self.ok_value(found), None))
+        } else {
+            let outcome = match self.driver().process(ProcRequest::Terminate { id }) {
+                Ok(_) => self.ok_value(Value::unit()),
+                Err(error) => self.process_error(&error, "terminate"),
+            };
+            Ok((outcome, None))
+        }
+    }
+
+    fn runner(&mut self, args: &BuiltinArgs) -> Value {
         let granted = root_grants(&args[0]).any(|effect| effect == "process");
         let exes: Vec<Value> = root_bounds(&args[0], "process").map(Value::str).collect();
         let restricted = !granted || !exes.is_empty();
+        let identity = self.capability_state().mint_runner();
         structure(
             RUNNER,
-            vec![Value::List(WzList::new(exes)), Value::Bool(restricted)],
+            vec![
+                Value::List(WzList::new(exes)),
+                Value::Bool(restricted),
+                Value::Int(identity),
+            ],
         )
     }
 
@@ -272,6 +315,8 @@ impl dyn Host + '_ {
         };
         match self.driver().process(ProcRequest::Spawn(spec)) {
             Ok(ProcReply::Spawned(spawned)) => {
+                self.capability_state()
+                    .spawned(spawned.child, int(field(runner, 2)));
                 let handle =
                     |found: Option<u64>| Value::Int(found.map_or(0, |handle| handle as i64));
                 self.ok_value(structure(

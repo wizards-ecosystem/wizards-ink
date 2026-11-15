@@ -68,7 +68,6 @@ const RETURNS: &[&str] = &[
     "handle",
     "nullable-handle",
 ];
-const BLOCKING: &[&str] = &["none", "bounded", "unbounded"];
 const REENTRANCY: &[&str] = &["none"];
 const HEADER: &[&str] = &["abi", "trust", "affinity", "twin", "error", "resource"];
 const FUNCTION: &[&str] = &crate::syntax::parser::FN_CLAUSES;
@@ -273,21 +272,8 @@ fn native_fn(
         }
     }
     let returns = clause("returns").and_then(|returns| closed(returns, "returns", RETURNS, found));
-    for (key, vocabulary) in [("blocking", BLOCKING), ("reentrancy", REENTRANCY)] {
-        if let Some(clause) = clause(key) {
-            closed(clause, key, vocabulary, found);
-        }
-    }
-    if let Some(cleanup) = clause("cleanup") {
-        match cleanup.words.as_slice() {
-            [word] if word.string => check_symbol(word, found),
-            [word] if word.text == "none" => {}
-            _ => found.push(Finding::new(
-                "foreign-clause-shape",
-                cleanup.span,
-                "`cleanup` takes `none` or the C symbol as one string".to_string(),
-            )),
-        }
+    if let Some(reentrancy) = clause("reentrancy") {
+        closed(reentrancy, "reentrancy", REENTRANCY, found);
     }
     let callback = clause("callbacks").and_then(callback_param);
     let signature = native_params(member, module, resources, callback, found);

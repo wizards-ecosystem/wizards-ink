@@ -316,7 +316,6 @@ and `Transfer` and has no `Show`, `Eq`, `Ord` or `Hash`. Its methods are built i
 | `summary()` | one line: `panic: ...` or the resource-limit text |
 | `report()` | the multi-line text the root prints for the same failure: location, stack, suppressed causes |
 | `site()` | `path:line:column` of the failure |
-| `incarnation()` | the number of the run that failed, from 0; the last run's number is the restart count, so it equals `restarts()` |
 | `restarts()` | how many times the body was started again |
 | `suppressed()` | the cleanup failures suppressed on it, as `List<Fault>` |
 | `propagate()` | `Never`: raises the retained failure again, with the `supervise` site added to its stack |

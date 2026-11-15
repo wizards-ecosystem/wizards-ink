@@ -142,13 +142,6 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
         .iter()
         .map(|resource| symbol(&resource.cleanup))
         .collect::<Result<_, _>>()?;
-    let own = binding
-        .functions
-        .iter()
-        .filter_map(|function| function.cleanup.as_deref());
-    for cleanup in own {
-        symbol(cleanup)?;
-    }
     Ok(Linked {
         library,
         functions,

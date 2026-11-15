@@ -217,18 +217,14 @@ binding cbt from \"cbx\" {
     fn add(a: Int, b: Int) -> Int
         symbol \"cb_add\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn half(n: Int) -> Result<Int, CbError>
         symbol \"cb_half\"
         returns size-or-error
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 }
 
 binding cb from \"cbx\" {
@@ -242,98 +238,74 @@ binding cb from \"cbx\" {
     fn each(n: Int, visit: fn(Int, Int) -> Int uses io) -> Result<Int, CbError>
         symbol \"cb_each\"
         returns size-or-error
-        blocking bounded
         callbacks visit via 2 abort 1
         reentrancy none
-        cleanup none
 
     fn len(text: read String) -> Int
         symbol \"cb_len\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn fill(dst: inout Bytes, byte: Uint8, count: Uint64) -> Result<Int, CbError>
         symbol \"cb_fill\"
         returns size-or-error
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn lie(dst: inout Bytes) -> Result<Int, CbError>
         symbol \"cb_lie\"
         returns size-or-error
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn status(code: Int32) -> Result<(), CbError>
         symbol \"cb_status\"
         returns status
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn wide(a: Uint32, b: Int8) -> Int32
         symbol \"cb_wide\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn scale(x: Float, f: Float32) -> Float
         symbol \"cb_scale\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn open(n: Int) -> Option<Cell>
         symbol \"cb_open\"
         returns nullable-handle
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn value(cell: read Cell) -> Int
         symbol \"cb_value\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn live() -> Int
         symbol \"cb_live\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn retain(visit: fn(Int, Int) -> Int)
         symbol \"cb_retain\"
         returns value
-        blocking none
         callbacks visit via 1 abort 1
         reentrancy none
-        cleanup none
 
     fn fire(n: Int) -> Int
         symbol \"cb_fire\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 }
 ";
 
@@ -450,34 +422,26 @@ binding sqlite from \"libwzk_sqlite\" {
     fn version() -> Int32
         symbol \"sqlite3_libversion_number\"
         returns value
-        blocking none
         callbacks none
         reentrancy none
-        cleanup none
 
     fn open(path: read String) -> Option<Db>
         symbol \"wzk_open\"
         returns nullable-handle
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
 
     fn run(db: read Db, sql: read String) -> Result<(), SqliteError>
         symbol \"wzk_exec\"
         returns status
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
 
     fn rows(db: read Db, sql: read String, on_row: fn(Int) -> Int uses io) -> Result<(), SqliteError>
         symbol \"wzk_query_int\"
         returns status
-        blocking bounded
         callbacks on_row via 3 abort 1
         reentrancy none
-        cleanup none
 }
 ";
 

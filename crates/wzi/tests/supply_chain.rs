@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
-use wizc::package::{Keys, Signer};
+use wizc::package::{Keys, Signer, Version};
 
 const SAY: &str = "pub fn say(text: String) uses io {\n    print(text)\n}\n";
 const SAY_TWICE: &str = "pub fn say(text: String) uses io {\n    print(text)\n    print(text)\n}\n";
@@ -390,6 +390,82 @@ fn a_namespace_transfer_is_a_provenance_change_that_needs_an_acknowledgment() {
     );
 }
 
+fn dependent_dir(
+    world: &World,
+    name: &str,
+    version: &str,
+    source: &str,
+    dependencies: &str,
+) -> PathBuf {
+    let dir = package_dir(world, name, version, source);
+    let file = dir.join("wzi.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str(dependencies);
+    std::fs::write(file, text).unwrap();
+    dir
+}
+
+#[test]
+fn a_mirror_that_edits_a_superseded_versions_requirements_is_refused_under_a_pinned_key() {
+    let (world, seeds) = signed_world("superseded", "");
+    let (publisher, operator) = (Some(&seeds.publisher), Some(&seeds.operator));
+    published(&world, "base", "1.0.0", SAY, publisher, operator);
+    published(&world, "base", "1.1.0", SAY, publisher, None);
+    let uses_base = "\n[dependencies]\nbase = { version = \"1.1.0\" }\n";
+    let mid = dependent_dir(
+        &world,
+        "mid",
+        "1.0.0",
+        "import base.api\n\npub fn shout(text: String) uses io {\n    api.say(text)\n}\n",
+        uses_base,
+    );
+    let mid = publish_to(&world.registry, &mid, publisher, operator);
+    assert!(mid.status.success(), "{}", text(&mid));
+
+    let manifest = world.app.join("wzi.toml");
+    let mut app = std::fs::read_to_string(&manifest).unwrap();
+    app.push_str("\n[dependencies]\nbase = { version = \"1.0.0\" }\n");
+    app.push_str("mid = { version = \"1.0.0\" }\n");
+    std::fs::write(&manifest, app).unwrap();
+    let resolved = wzi(&world.app, &["update"]);
+    assert!(resolved.status.success(), "{}", text(&resolved));
+    let lock = lock_text(&world).unwrap();
+    assert!(
+        lock.contains("name = \"base\"\nversion = \"1.1.0\""),
+        "{lock}"
+    );
+    assert!(
+        !lock.contains("name = \"base\"\nversion = \"1.0.0\""),
+        "{lock}"
+    );
+
+    std::fs::remove_file(world.app.join("wzi.lock")).unwrap();
+    std::fs::remove_dir_all(world.app.join(".wzi")).unwrap();
+    let mirror = world.parent.join("mirror");
+    copy_dir(&world.registry, &mirror);
+    let index = std::fs::read_to_string(mirror.join("index/base/versions.toml")).unwrap();
+    let superseded = index
+        .lines()
+        .find_map(|line| line.strip_prefix("tree = \""))
+        .unwrap()
+        .trim_end_matches('"');
+    let edited = mirror.join(format!("artifacts/{superseded}/wzi.toml"));
+    let original = std::fs::read_to_string(&edited).unwrap();
+    std::fs::write(
+        &edited,
+        format!("{original}\n[dependencies]\nmid = {{ version = \"1.0.0\" }}\n"),
+    )
+    .unwrap();
+    registry_path(&world, "../mirror");
+    refused_with(&wzi(&world.app, &["update"]), "manifest-mismatch");
+    assert_eq!(lock_text(&world), None, "a refusal wrote no lock");
+
+    std::fs::write(&edited, original).unwrap();
+    let restored = wzi(&world.app, &["update"]);
+    assert!(restored.status.success(), "{}", text(&restored));
+    assert_eq!(lock_text(&world).unwrap(), lock);
+}
+
 #[test]
 fn a_name_one_edit_from_a_held_one_is_refused_at_publish() {
     let world = world("typosquat", None, "");
@@ -510,4 +586,104 @@ fn a_policy_that_builds_from_source_refuses_a_prebuilt_artifact() {
     );
     assert!(wzi(&world.app, &["add", "kit"]).status.success());
     refused_with(&wzi(&world.app, &["add", "bin"]), "prebuilt-artifact");
+}
+
+struct Release {
+    name: String,
+    version: String,
+    yanked: bool,
+    signed: bool,
+    source: PathBuf,
+}
+
+fn releases(
+    registry: &Path,
+    sources: Option<&Path>,
+    scratch: &Path,
+    publisher: &str,
+) -> Vec<Release> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(registry.join("index")).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let rows = std::fs::read_to_string(entry.path().join("versions.toml")).unwrap();
+        for block in rows.split("[[version]]").skip(1) {
+            let field = |key: &str| {
+                block
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&format!("{key} = \"")))
+                    .map(|rest| rest.trim_end_matches('"').to_string())
+            };
+            let version = field("version").unwrap();
+            let signer = field("publisher");
+            assert!(
+                signer.as_deref().is_none_or(|signer| signer == publisher),
+                "{name} {version} is signed by a key this test does not hold"
+            );
+            let packaged = sources
+                .map(|root| root.join(&name))
+                .filter(|dir| dir.is_dir());
+            let from =
+                packaged.unwrap_or_else(|| registry.join("artifacts").join(field("tree").unwrap()));
+            let source = scratch.join(format!("{name}-{version}"));
+            copy_dir(&from, &source);
+            found.push(Release {
+                name: name.clone(),
+                version,
+                yanked: block.contains("yanked = true"),
+                signed: signer.is_some(),
+                source,
+            });
+        }
+    }
+    found.sort_by_key(|release| (release.name.clone(), Version::parse(&release.version)));
+    found
+}
+
+fn republish(registry: &Path, sources: Option<&Path>, keys: &Keys<'_>, label: &str) {
+    let scratch =
+        std::env::temp_dir().join(format!("wizzy-republish-{}-{label}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let held = releases(registry, sources, &scratch, &keys.publisher.public());
+    std::fs::remove_dir_all(registry.join("index")).unwrap();
+    std::fs::remove_dir_all(registry.join("artifacts")).unwrap();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    for release in &held {
+        let signing = release.signed.then_some(keys);
+        wizc::package::publish(&request, &release.source, registry, signing)
+            .unwrap_or_else(|error| panic!("{} {}: {error:?}", release.name, release.version));
+        if release.yanked {
+            let version = Version::parse(&release.version).expect("a version");
+            wizc::package::yank(&request, registry, &release.name, version, false).expect("yanked");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+#[ignore = "rewrites the committed registries in place; run with WIZZY_BLESS=1 and --ignored"]
+fn republish_the_committed_registries() {
+    // The soak job runs every ignored test, so without the variable this does nothing.
+    if std::env::var("WIZZY_BLESS").as_deref() != Ok("1") {
+        return;
+    }
+    let publisher = Signer::parse(PUBLISHER).expect("a seed");
+    let operator = Signer::parse(REGISTRY).expect("a seed");
+    let keys = Keys {
+        publisher: &publisher,
+        registry: Some(&operator),
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let interop = root.join("../../evals/package-interop");
+    republish(
+        &interop.join("registry"),
+        Some(&interop.join("packages")),
+        &keys,
+        "interop",
+    );
+    republish(
+        &root.join("../wizc/tests/fixtures/packages/registry"),
+        None,
+        &keys,
+        "packages",
+    );
 }

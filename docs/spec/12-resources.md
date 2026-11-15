@@ -277,4 +277,6 @@ The standard library's resources are `fs.File`, opened through a directory capab
 file, `close(socket)` ends a connection, and `close(revoker)` revokes the view it was made with.
 A handle is also an authority ([design/authority.md](../design/authority.md)), so a live
 `File` closes exactly once on a normal return, a failing `try`, a panic, cancellation,
-a resource limit and termination.
+a resource limit and termination. Their `close` is not Wizzy source: each is the primitive
+the compiler registers for the type, which `close(file)`, `file.close()` and structural
+cleanup all run, and nothing in the prelude declares it.

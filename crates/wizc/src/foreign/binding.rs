@@ -92,8 +92,6 @@ pub struct Function {
     pub symbol: String,
     pub params: Vec<Cross>,
     pub returns: Returns,
-    /// The symbol of the function's own `cleanup` clause, which launch resolves.
-    pub cleanup: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -195,16 +193,11 @@ fn function(
             None => None,
         }),
     };
-    let cleanup = clause("cleanup")
-        .and_then(|clause| clause.words.first())
-        .filter(|word| word.string)
-        .map(|word| word.text.clone());
     Some(Function {
         name: member.name.text.clone(),
         symbol,
         params,
         returns,
-        cleanup,
     })
 }
 

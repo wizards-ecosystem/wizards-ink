@@ -12,16 +12,12 @@ pub binding zstd from "libzstd" {
     fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError>
         symbol "ZSTD_compress"
         returns size-or-error
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
 
     fn decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError>
         symbol "ZSTD_decompress"
         returns size-or-error
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
 }

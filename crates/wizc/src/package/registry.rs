@@ -17,8 +17,8 @@ use super::schema::{
 };
 use super::sign::{self, Owner, Signer};
 use super::store::{
-    Files, Project, cannot_write, digest_of, place_tree, read_manifest, read_tree, unreadable,
-    write_atomic,
+    Files, Project, cannot_write, digest_of, manifest_digest, place_tree, read_manifest, read_tree,
+    unreadable, write_atomic,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
 
@@ -82,8 +82,28 @@ pub(super) struct Signed {
 pub(super) struct Row {
     pub(super) version: Version,
     pub(super) tree: String,
+    /// The SHA-256 of the release's `wzi.toml`, which a read of that file alone is checked against.
+    manifest: Option<String>,
     pub(super) yanked: bool,
     signed: Option<Signed>,
+}
+
+impl Row {
+    /// A package file read without its tree must hash to the digest the index lists for it.
+    pub(super) fn check_manifest(&self, files: &Files, label: &str) -> Result<(), CompilerError> {
+        match &self.manifest {
+            Some(expected) if *expected != manifest_digest(files) => Err(refuse(
+                "manifest-mismatch",
+                label,
+                None,
+                format_args!(
+                    "the `wzi.toml` of {} does not hash to {expected}",
+                    self.version
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 struct OwnerRow {
@@ -330,49 +350,25 @@ impl Registry {
                 "[[version]]",
                 section.pos,
                 &section.entries,
-                &["version", "tree", "yanked", "publisher", "signature"],
+                &[
+                    "version",
+                    "tree",
+                    "manifest",
+                    "yanked",
+                    "publisher",
+                    "signature",
+                ],
             )?;
-            let (version, at) = row.require_string("version")?;
-            let version = Version::parse(version)
-                .ok_or_else(|| row.invalid(at, format_args!("`{version}` is not a version")))?;
-            let (tree, at) = row.require_string("tree")?;
-            if !is_digest(tree) {
-                return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
-            }
-            let yanked = row.bool("yanked")?.unwrap_or(false);
-            let signed = match (row.string("publisher")?, row.string("signature")?) {
-                (Some((publisher, at)), Some((signature, _))) => {
-                    if !sign::is_key(publisher) {
-                        return Err(row.invalid(at, format_args!("`{publisher}` is not a key")));
-                    }
-                    if !sign::is_signature(signature) {
-                        return Err(row.invalid(at, format_args!("`signature` is not a signature")));
-                    }
-                    Some(Signed {
-                        publisher: publisher.to_string(),
-                        signature: signature.to_string(),
-                    })
-                }
-                (None, None) => None,
-                _ => {
-                    return Err(row.invalid(
-                        section.pos,
-                        format_args!("`publisher` and `signature` are set together"),
-                    ));
-                }
-            };
-            if !listed.insert(version) {
-                return Err(row.invalid(
-                    section.pos,
-                    format_args!("version {version} is listed twice"),
+            let row = read_row(&row, section.pos)?;
+            if !listed.insert(row.version) {
+                return Err(refuse(
+                    REGISTRY_CODES.invalid,
+                    &path,
+                    Some(section.pos),
+                    format_args!("version {} is listed twice", row.version),
                 ));
             }
-            rows.push(Row {
-                version,
-                tree: tree.to_string(),
-                yanked,
-                signed,
-            });
+            rows.push(row);
         }
         rows.sort_by_key(|row| row.version);
         if let Some(key) = &self.key {
@@ -440,13 +436,26 @@ impl Registry {
                     ),
                 ));
             }
-            let message = sign::release_message(package, &row.version.to_string(), &row.tree);
+            let Some(manifest) = &row.manifest else {
+                return Err(refuse(
+                    "manifest-digest-missing",
+                    &path,
+                    None,
+                    format_args!(
+                        "{release} lists no digest of its `wzi.toml` and the registry pins a key"
+                    ),
+                ));
+            };
+            let message =
+                sign::release_message(package, &row.version.to_string(), &row.tree, manifest);
             if !sign::verify(&signed.publisher, &message, &signed.signature) {
                 return Err(refuse(
                     "signature-invalid",
                     &path,
                     None,
-                    format_args!("the signature of {release} does not verify for its tree"),
+                    format_args!(
+                        "the signature of {release} does not verify for its tree and `wzi.toml`"
+                    ),
                 ));
             }
         }
@@ -541,8 +550,11 @@ impl Registry {
                     let mut entries = vec![
                         Entry::new("version", Value::Str(row.version.to_string())),
                         Entry::new("tree", Value::Str(row.tree.clone())),
-                        Entry::new("yanked", Value::Bool(row.yanked)),
                     ];
+                    if let Some(manifest) = &row.manifest {
+                        entries.push(Entry::new("manifest", Value::Str(manifest.clone())));
+                    }
+                    entries.push(Entry::new("yanked", Value::Bool(row.yanked)));
                     if let Some(signed) = &row.signed {
                         entries.push(Entry::new(
                             "publisher",
@@ -613,7 +625,7 @@ impl Registry {
         written.map_err(|error| cannot_write(&self.label, &error))
     }
 
-    /// Only the package file of artifact `tree`, unverified: enough to read the requirements of a version the build will not hold.
+    /// Only the package file of artifact `tree`, for the caller to check against its row: enough to read the requirements of a version the build will not hold.
     pub(super) fn manifest(&self, tree: &str) -> Result<Files, CompilerError> {
         let path = format!("{}/artifacts/{tree}", self.label);
         let dir = self
@@ -705,6 +717,7 @@ fn sign_release(
     package: &str,
     version: Version,
     tree: &str,
+    manifest: &str,
 ) -> Result<Signing, CompilerError> {
     let path = format!("{}/index/{package}", registry.label);
     let publisher = keys.publisher.public();
@@ -760,7 +773,7 @@ fn sign_release(
         owners.signature = operator.sign(&owners.message(package));
         Some(owners)
     };
-    let message = sign::release_message(package, &version.to_string(), tree);
+    let message = sign::release_message(package, &version.to_string(), tree, manifest);
     Ok(Signing {
         signed: Signed {
             publisher,
@@ -768,6 +781,74 @@ fn sign_release(
         },
         owners,
     })
+}
+
+/// One `[[version]]` row of an index.
+fn read_row(row: &Fields<'_>, pos: Pos) -> Result<Row, CompilerError> {
+    let (version, at) = row.require_string("version")?;
+    let version = Version::parse(version)
+        .ok_or_else(|| row.invalid(at, format_args!("`{version}` is not a version")))?;
+    let (tree, at) = row.require_string("tree")?;
+    if !is_digest(tree) {
+        return Err(row.invalid(at, format_args!("`{tree}` is not a tree digest")));
+    }
+    let manifest = match row.string("manifest")? {
+        Some((manifest, at)) if !is_digest(manifest) => {
+            return Err(row.invalid(at, format_args!("`{manifest}` is not a manifest digest")));
+        }
+        found => found.map(|(manifest, _)| manifest.to_string()),
+    };
+    let yanked = row.bool("yanked")?.unwrap_or(false);
+    let signed = match (row.string("publisher")?, row.string("signature")?) {
+        (Some((publisher, at)), Some((signature, _))) => {
+            if !sign::is_key(publisher) {
+                return Err(row.invalid(at, format_args!("`{publisher}` is not a key")));
+            }
+            if !sign::is_signature(signature) {
+                return Err(row.invalid(at, format_args!("`signature` is not a signature")));
+            }
+            Some(Signed {
+                publisher: publisher.to_string(),
+                signature: signature.to_string(),
+            })
+        }
+        (None, None) => None,
+        _ => {
+            return Err(row.invalid(
+                pos,
+                format_args!("`publisher` and `signature` are set together"),
+            ));
+        }
+    };
+    Ok(Row {
+        version,
+        tree: tree.to_string(),
+        manifest,
+        yanked,
+        signed,
+    })
+}
+
+/// Refuses a name that reads like, or is one edit from, one the registry already holds.
+fn refuse_confusable(
+    request: &CompilerRequest,
+    registry: &Registry,
+    name: &str,
+    label: &str,
+) -> Result<(), CompilerError> {
+    for other in registry.names(request)? {
+        if near_name(name, &other) {
+            return Err(refuse(
+                "confusable-name",
+                label,
+                None,
+                format_args!(
+                    "`{name}` reads like or is one edit from `{other}`, which this registry already holds"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every refusal comes before the first write; the artifact is placed, then any owner list, and the index names the version last.
@@ -786,20 +867,10 @@ pub(super) fn publish(
     let file = parse_package_file(request, &label, &text, false)?;
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
     let tree = digest_of(&files);
+    let manifest = manifest_digest(&files);
     let name = &file.name;
     let mut held = registry.lock(request)?;
-    for other in registry.names(request)? {
-        if near_name(name, &other) {
-            return Err(refuse(
-                "confusable-name",
-                &label,
-                None,
-                format_args!(
-                    "`{name}` reads like or is one edit from `{other}`, which this registry already holds"
-                ),
-            ));
-        }
-    }
+    refuse_confusable(request, registry, name, &label)?;
     let mut rows = registry.rows(request, name)?;
     if let Some(row) = rows.iter().find(|row| row.version == file.version) {
         if row.tree == tree {
@@ -831,7 +902,17 @@ pub(super) fn publish(
         ));
     }
     let signing = keys
-        .map(|keys| sign_release(request, registry, keys, name, file.version, &tree))
+        .map(|keys| {
+            sign_release(
+                request,
+                registry,
+                keys,
+                name,
+                file.version,
+                &tree,
+                &manifest,
+            )
+        })
         .transpose()?;
     registry
         .dir
@@ -859,6 +940,7 @@ pub(super) fn publish(
     rows.push(Row {
         version: file.version,
         tree: tree.clone(),
+        manifest: Some(manifest),
         yanked: false,
         signed,
     });

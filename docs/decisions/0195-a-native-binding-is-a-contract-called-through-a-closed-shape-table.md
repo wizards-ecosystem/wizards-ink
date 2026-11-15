@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-11-09
-- Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+- Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the contract fields get written
   clauses and a runtime), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (byte views
   are call-bounded), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-call

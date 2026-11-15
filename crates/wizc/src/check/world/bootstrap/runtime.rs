@@ -449,14 +449,6 @@ fn faults<M: WorldProducer>(
         )?,
         signature(
             meter,
-            "incarnation",
-            0,
-            sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],
-            leaf(meter, || Ty::Int)?,
-            B::FaultIncarnation
-        )?,
-        signature(
-            meter,
             "restarts",
             0,
             sequence![meter; nominal(meter, FAULT, sequence![meter; ], Ty::Struct)?],

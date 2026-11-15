@@ -154,7 +154,7 @@ const ZSTD_CONTRACT: &str = r#"{
   "trust": "trusted-native", "affinity": "any", "twin": "none", "error": "ZstdError",
   "functions": [
     {"signature": "decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError>",
-     "symbol": "ZSTD_decompress", "returns": "size-or-error", "blocking": "bounded", "callbacks": "none", "cleanup": "none"}
+     "symbol": "ZSTD_decompress", "returns": "size-or-error", "callbacks": "none"}
   ]
 }"#;
 

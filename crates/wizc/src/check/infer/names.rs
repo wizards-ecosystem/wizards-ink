@@ -238,15 +238,6 @@ impl Checker<'_> {
                 _ => Resolved::BareVariants(variants),
             });
         }
-        if world.is_prelude(self.module_id) {
-            // Internal builtins are named with a `%` no source can spell; the prelude reaches them by their plain name.
-            self.budget.lookup(name.len() as u64)?;
-            if let Some(def @ ValueDef::Builtins(_)) =
-                world.prelude_values.get(format!("%{name}").as_str())
-            {
-                return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
-            }
-        }
         self.budget.lookup(name.len() as u64)?;
         if let Some(def) = world.prelude_values.get(name) {
             self.budget.lookup(name.len() as u64)?;

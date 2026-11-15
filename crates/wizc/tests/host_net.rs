@@ -179,7 +179,7 @@ fn shout(connection: net.Socket) uses io {
 
 fn main(caps: Caps) uses io, net.listen {
     let host = net.host(caps, "127.0.0.1").unwrap()
-    var listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    var listener = net.listen(host, 0).unwrap()
     print("port={net.local_port(listener)}")
     scope {
         for _ in 0..2 {
@@ -274,6 +274,39 @@ fn cancellation_during_a_parked_read_abandons_it_and_closes_the_socket() {
     assert!(peer.join().unwrap(), "the peer saw the connection end");
 }
 
+const REVOKED: &str = r#"
+import std.net
+
+fn main(caps: Caps) uses io, net.connect {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let (view, revoker) = revocable(host)
+    var socket = net.connect(view, PORT).unwrap()
+    close(revoker)
+    match net.write(&socket, "x".encode_utf8()) {
+        Err(net.Error.Denied(denial)) => print("write {denial.granted}")
+        _ => print("write admitted")
+    }
+    match net.read(&socket, 1) {
+        Err(net.Error.Denied(denial)) => print("read {denial.granted}")
+        _ => print("read admitted")
+    }
+    close(socket)
+}
+"#;
+
+#[test]
+fn a_socket_from_a_revoked_host_refuses_every_later_operation() {
+    let (port, peer) = silent_peer();
+    let run = host(&REVOKED.replace("PORT", &port), &[]);
+    assert_eq!(run.failure, None);
+    assert_eq!(
+        run.stdout,
+        "write nothing: it was revoked\nread nothing: it was revoked\n"
+    );
+    assert_eq!(run.leaked, 0);
+    assert!(peer.join().unwrap(), "the peer saw the connection end");
+}
+
 fn simulate(source: &str) -> (SimulationDriver, wizc::interp::RunOutcome) {
     let (modules, checked) = checked(source);
     let units = units(&modules);
@@ -312,7 +345,7 @@ import std.net
 
 fn main(caps: Caps) uses io, net.listen {
     let host = net.host(caps, "127.0.0.1").unwrap()
-    var listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    var listener = net.listen(host, 0).unwrap()
     print("port={net.local_port(listener)}")
     var socket = net.accept(&listener).unwrap()
     var payload = Bytes()
@@ -444,7 +477,7 @@ fn exchange(port: &str, request: &str) -> String {
 
 #[test]
 fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
-    let source = SERVICE.replace("port: 8080", "port: 0");
+    let source = SERVICE.replace("net.listen(host, 8080)", "net.listen(host, 0)");
     let flags = ["io", "secrets", "net.listen"].map(str::to_string);
     let running = start(&source, &flags);
     let port = running.out.after("listening on :");

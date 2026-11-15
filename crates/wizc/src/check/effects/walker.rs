@@ -668,9 +668,18 @@ impl<'budget> Walk<'budget> {
         let calls = self.world.cleanup_fns_in(self.budget, ty)?;
         for &close in &calls {
             self.budget.work(1)?;
-            self.calls.insert_in(self.budget, close)?;
-            self.budget.work(1)?;
-            self.absorb_direct(&self.analysis.fns[close.0 as usize])?;
+            match close {
+                world::Close::Fn(close) => {
+                    self.calls.insert_in(self.budget, close)?;
+                    self.budget.work(1)?;
+                    self.absorb_direct(&self.analysis.fns[close.0 as usize])?;
+                }
+                world::Close::Builtin(close) => {
+                    let found = self.primitive_summary(self.world.builtin(close).kind)?;
+                    self.absorb_direct(&found)?;
+                    retire_effects(self.budget, found)?;
+                }
+            }
         }
         self.retire_sequence(calls.len())?;
         Ok(())

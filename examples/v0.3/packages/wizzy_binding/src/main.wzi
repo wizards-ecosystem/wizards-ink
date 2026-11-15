@@ -13,9 +13,7 @@ struct Function {
     signature: String
     symbol: String
     returns: String
-    blocking: String
     callbacks: String
-    cleanup: String
     row: String? as "uses"
 }
 
@@ -31,19 +29,13 @@ struct Description {
     functions: List<Function>
 }
 
-fn cleanup_clause(name: String) -> String {
-    if name == "none" { name } else { "\"{name}\"" }
-}
-
 fn render_function(function: Function) -> List<String> {
     var lines = [
         "    fn {function.signature}",
         "        symbol \"{function.symbol}\"",
         "        returns {function.returns}",
-        "        blocking {function.blocking}",
         "        callbacks {function.callbacks}",
-        "        reentrancy none",
-        "        cleanup {cleanup_clause(function.cleanup)}"
+        "        reentrancy none"
     ]
     match function.row {
         Some(row) => lines.push("        uses {row}")

@@ -1208,8 +1208,8 @@ See docs/spec/15-foreign-boundaries.md.",
 
 Each clause takes a fixed set of words: `abi c`, `trust` `trusted-native` or `opaque-native`,
 `affinity` `any` or `loader`, `returns` one of `value`, `status`, `size-or-error`, `handle` or
-`nullable-handle`, `blocking` `none`, `bounded` or `unbounded`, and `reentrancy none`. Nothing is
-read from a C header, so a word the set lacks is not guessed at.
+`nullable-handle`, and `reentrancy none`. Nothing is read from a C header, so a word the set
+lacks is not guessed at.
 
 See docs/spec/15-foreign-boundaries.md.",
     ),
@@ -1217,7 +1217,7 @@ See docs/spec/15-foreign-boundaries.md.",
         "foreign-unknown-clause",
         "A `binding` or `component` declaration has a clause its kind does not take.
 
-A binding header takes `abi`, `trust`, `affinity`, `twin`, `error` and `resource`; a binding function takes `symbol`, `returns`, `blocking`, `callbacks`, `reentrancy`, `cleanup` and `uses`; a component takes `world`. Any other word is refused by name, so a typo is never a silent default.
+A binding header takes `abi`, `trust`, `affinity`, `twin`, `error` and `resource`; a binding function takes `symbol`, `returns`, `callbacks`, `reentrancy` and `uses`; a component takes `world`. Any other word is refused by name, so a typo is never a silent default.
 
 See docs/spec/15-foreign-boundaries.md.",
     ),
@@ -2560,8 +2560,8 @@ A declaration or a type import used a built-in type's name.
 `Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
 `Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
 `Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `FaultKind`,
-`Task`, `Channel`, `Range`, `Caps`, `Denial`, `Delegated`, `Revoker`, `Enforcer`, and
-`Never` are the language's own. Shadowing one would make a signature mean different things in
+`Task`, `Channel`, `Range`, `Caps`, `Fault`, `Secret`, `Denial`, `Delegated`, `Revoker`,
+`Enforcer`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do. Give the
 import its own name with `as`.
 

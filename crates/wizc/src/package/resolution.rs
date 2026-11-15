@@ -350,19 +350,19 @@ impl<'run> Online<'run> {
         let Some(row) = self.row(request, identity, version)? else {
             return Ok(None);
         };
+        let label = Project::cache_path(&row.tree);
         let files = if store::is_cached(self.project, &row.tree) {
-            let path = Project::cache_path(&row.tree);
             let dir = self
                 .project
                 .dir
-                .open_dir(&path)
-                .map_err(|error| store::unreadable(Path::new(&path), &error))?;
-            store::read_manifest(&dir, &path)?
+                .open_dir(&label)
+                .map_err(|error| store::unreadable(Path::new(&label), &error))?;
+            store::read_manifest(&dir, &label)?
         } else {
             let index = self.registry(request, &identity.registry)?;
             self.registries[index].1.manifest(&row.tree)?
         };
-        let label = Project::cache_path(&row.tree);
+        row.check_manifest(&files, &label)?;
         read_member(request, &files, &label, &identity.name, Some(version)).map(Some)
     }
 
@@ -540,8 +540,8 @@ pub(super) fn from_lock(
                 )
             }
             LockSource::Registry(registry) => {
-                check_provenance(root, registry, row)?;
                 let (_, files) = store::cached(request, project, &row.tree)?;
+                check_provenance(root, registry, row, &store::manifest_digest(&files))?;
                 let label = Project::cache_path(&row.tree);
                 let file = read_member(request, &files, &label, &row.name, Some(row.version))?;
                 (
@@ -614,6 +614,7 @@ fn check_provenance(
     root: &PackageFile,
     registry: &str,
     row: &LockedPackage,
+    manifest: &str,
 ) -> Result<(), CompilerError> {
     let pinned = root
         .registries
@@ -628,7 +629,8 @@ fn check_provenance(
         )));
     }
     if let Some(recorded) = recorded {
-        let message = sign::release_message(&row.name, &row.version.to_string(), &row.tree);
+        let message =
+            sign::release_message(&row.name, &row.version.to_string(), &row.tree, manifest);
         if !sign::verify(&recorded.publisher, &message, &recorded.signature) {
             return Err(refuse(
                 "signature-invalid",

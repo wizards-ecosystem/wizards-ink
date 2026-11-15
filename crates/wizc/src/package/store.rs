@@ -7,6 +7,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::sha256::sha256_hex;
 
 use super::digest::{portable, tree_digest};
 use super::{PACKAGE_FILE, refuse};
@@ -309,6 +310,14 @@ fn io_at(label: &str, error: &io::Error) -> CompilerError {
 
 pub(super) fn digest_of(files: &Files) -> String {
     tree_digest(files)
+}
+
+pub(super) fn manifest_digest(files: &Files) -> String {
+    let manifest = files
+        .iter()
+        .find(|(path, _)| path == PACKAGE_FILE)
+        .map_or(&[][..], |(_, content)| content.as_slice());
+    sha256_hex(manifest)
 }
 
 pub(super) fn write_files(

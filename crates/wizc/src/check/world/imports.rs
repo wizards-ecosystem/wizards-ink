@@ -136,27 +136,6 @@ impl World {
         )
     }
 
-    /// The prelude names `fs.File`, the process resources and the network resources without an import edge, since the standard source's own references are not the program's.
-    pub(in crate::check) fn bind_prelude_std_in(
-        &mut self,
-        budget: &dyn Budget,
-        prelude: ModuleId,
-    ) -> Result<(), CompilerError> {
-        let meter = &Controlled(budget);
-        for name in ["fs", "process", "net"] {
-            let Some(module) = self.std_module_id_with(meter, name)? else {
-                continue;
-            };
-            let info = &mut self.modules[prelude.0 as usize];
-            info.storage
-                .imports
-                .insert(meter, &mut info.imports, name, || {
-                    record(meter, || Ok(module))
-                })?;
-        }
-        Ok(())
-    }
-
     pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
         ordinary(self.std_module_id_with(&Ordinary, name))
     }

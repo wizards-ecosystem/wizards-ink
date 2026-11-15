@@ -351,6 +351,40 @@ fn assert_ended_once(run: &Run) {
     );
 }
 
+fn a_runner_probes_and_terminates_only_children_it_started() {
+    let run = host(
+        &program(
+            "stall",
+            "Piped",
+            "io, process",
+            r#"
+    let id = process.identity(child)
+    let forged = process.Identity(pid: id.pid, start: id.start, token: "forged")
+    print("liveness denied {process.liveness(runner, forged).is_err()}")
+    print("terminate denied {process.terminate(runner, forged).is_err()}")
+    let other = process.runner(caps)
+    print("other liveness denied {process.liveness(other, id).is_err()}")
+    print("other terminate denied {process.terminate(other, id).is_err()}")
+    print("known {process.liveness(runner, id).unwrap()}")"#,
+        ),
+        ExecutionProfile::default(),
+    );
+    assert_eq!(run.failure, None);
+    assert_eq!(
+        run.stdout.lines().collect::<Vec<_>>(),
+        [
+            "liveness denied true",
+            "terminate denied true",
+            "other liveness denied true",
+            "other terminate denied true",
+            "known Live"
+        ]
+    );
+    assert_eq!(run.count("process.liveness:"), 1);
+    assert_eq!(run.count("process.terminate:"), 0);
+    assert_eq!(run.leaked, 0);
+}
+
 fn a_panic_ends_the_child_and_its_descendants() {
     let run = read_first_report("tree", "io, process", "    panic(\"boom\")");
     assert!(run.failure.as_deref().is_some_and(|f| f.contains("boom")));
@@ -519,6 +553,10 @@ fn main() -> ExitCode {
         (
             "the_child_gets_the_exact_arguments_directory_and_environment",
             the_child_gets_the_exact_arguments_directory_and_environment,
+        ),
+        (
+            "a_runner_probes_and_terminates_only_children_it_started",
+            a_runner_probes_and_terminates_only_children_it_started,
         ),
         (
             "a_panic_ends_the_child_and_its_descendants",

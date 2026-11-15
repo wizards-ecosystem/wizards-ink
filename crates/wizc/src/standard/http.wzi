@@ -1,7 +1,7 @@
 // std.http: HTTP/1.1 over std.net, written in Wizzy. A connection carries one exchange and
 // then closes, heads and bodies are bounded, and there is no TLS: an `https` endpoint is
-// `Invalid`. A client reaches the network only through the `net.Host` its endpoint holds, so
-// every request and every redirect passes `net.host` and `net.connect` again.
+// `Invalid`. A client reaches the network only through the `net.Host` its endpoint holds,
+// already narrowed to the endpoint's port, so a request and a redirect can reach nothing else.
 import std.net
 
 let max_head: Int = 8192
@@ -43,11 +43,26 @@ pub enum Error {
 }
 
 /// Where a client may go: one scheme, one host, one port and the paths under one prefix.
-pub struct Endpoint {
+pub opaque struct Endpoint {
     scheme: String
     host: net.Host
     port: Int
     path_prefix: String
+}
+
+/// An endpoint on `host` at `port`, holding the host narrowed to that port. Fails when `host`
+/// does not admit the port.
+pub fn endpoint(
+    scheme: String,
+    host: net.Host,
+    port: Int,
+    path_prefix: String,
+) -> Result<Endpoint, Error> {
+    let narrowed = match net.host(host, port) {
+        Ok(held) => held
+        Err(error) => return Err(from_net(error))
+    }
+    Ok(Endpoint(scheme: scheme, host: narrowed, port: port, path_prefix: path_prefix))
 }
 
 /// The message of an error.
@@ -510,10 +525,17 @@ fn is_redirect(status: Int) -> Bool {
     status == 301 || status == 302 || status == 303 || status == 307 || status == 308
 }
 
-/// The port and path a `Location` names on the endpoint's own host.
-fn follow(endpoint: Endpoint, location: String) -> Result<(Int, String), Error> {
+fn same_port(endpoint: Endpoint, port: Int, target: String) -> Result<String, Error> {
+    if port != endpoint.port {
+        return Err(Invalid("a redirect to port {port}, which is not {endpoint.port}"))
+    }
+    Ok(target)
+}
+
+/// The path a `Location` names on the endpoint's own host and port.
+fn follow(endpoint: Endpoint, location: String) -> Result<String, Error> {
     if location.starts_with("/") {
-        return Ok((endpoint.port, location))
+        return Ok(location)
     }
     if location.starts_with("https://") {
         return Err(Invalid("a redirect to https, and std.http has no TLS"))
@@ -535,27 +557,24 @@ fn follow(endpoint: Endpoint, location: String) -> Result<(Int, String), Error> 
         )
     }
     if named.len() == 1 {
-        return Ok((80, target))
+        return same_port(endpoint, 80, target)
     }
     match named[1].parse_int() {
-        Ok(port) => Ok((port, target))
+        Ok(port) => same_port(endpoint, port, target)
         Err(_) => Err(Invalid("a redirect to a port that is not a number"))
     }
 }
 
 fn single(
     endpoint: Endpoint,
-    port: Int,
     method: String,
     target: String,
     body: Bytes,
 ) -> Result<Response, Error>
     uses net.connect
 {
-    let host = match net.host(endpoint.host, port) {
-        Ok(narrowed) => narrowed
-        Err(error) => return Err(from_net(error))
-    }
+    let host = endpoint.host
+    let port = endpoint.port
     var socket = match net.connect(host, port) {
         Ok(opened) => opened
         Err(error) => return Err(from_net(error))
@@ -595,7 +614,6 @@ fn call(
         return Err(Invalid("a method that is not one word"))
     }
     var target = first
-    var port = endpoint.port
     var verb = method
     var payload = body
     var redirects = 0
@@ -606,7 +624,7 @@ fn call(
         if !inside(endpoint.path_prefix, target) {
             return Err(Invalid("{target} is outside {endpoint.path_prefix}"))
         }
-        let response = try single(endpoint, port, verb, target, payload)
+        let response = try single(endpoint, verb, target, payload)
         if !is_redirect(response.status) {
             return Ok(response)
         }
@@ -617,9 +635,7 @@ fn call(
         }
         match response_header(response, "location") {
             Some(location) => {
-                let (next, path) = try follow(endpoint, location)
-                port = next
-                target = path
+                target = try follow(endpoint, location)
             }
             None => {
                 return Err(Decode("a redirect without a location"))

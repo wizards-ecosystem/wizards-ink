@@ -28,12 +28,7 @@ fn serve_page(request: http.Request) -> http.Response {
 fn fetch(handed: Delegated<net.Host>, port: Int, path: String) -> String
     uses net.connect
 {
-    let endpoint = http.Endpoint(
-        scheme: "http",
-        host: receive(handed),
-        port: port,
-        path_prefix: "",
-    )
+    let endpoint = http.endpoint("http", receive(handed), port, "").unwrap()
     match http.get(endpoint, path) {
         Ok(body) => body
         Err(error) => panic("GET {path}: {http.message(error)}")
@@ -49,7 +44,7 @@ fn page_number(path: String) -> Int {
 
 fn main(caps: Caps) uses io, net, proc {
     let host = net.host(caps, "127.0.0.1").unwrap()
-    let listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    let listener = net.listen(host, 0).unwrap()
     let port = net.local_port(listener)
     scope {
         let _ = spawn http.serve(listener, serve_page)

@@ -7,6 +7,7 @@ use std::fmt;
 use crate::ast::{self, BinOp, ExprId, PatId};
 use crate::authority::Launch;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
+use crate::check::world::Close;
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
 use crate::execution::{
     CallAdmission, CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause,
@@ -129,9 +130,12 @@ impl<'checked> Interp<'checked> {
             .first()
             .and_then(|ty| self.world().resource_of(ty))
             .and_then(|owner| self.world().struct_info(owner).close)
-            .is_some_and(|close| {
-                let close = self.world().fn_info(close);
-                close.module == module && close.body == body
+            .is_some_and(|close| match close {
+                Close::Fn(close) => {
+                    let close = self.world().fn_info(close);
+                    close.module == module && close.body == body
+                }
+                Close::Builtin(_) => false,
             });
         Frame {
             module,
@@ -219,7 +223,7 @@ impl<'checked> Interp<'checked> {
         frame: &mut Frame,
         pat: PatId,
         value: &Value,
-    ) -> VecDeque<(FnId, Value)> {
+    ) -> VecDeque<(Close, Value)> {
         let module = frame.module;
         let mut leaves = VecDeque::new();
         let mut pending = vec![(pat, value.clone())];

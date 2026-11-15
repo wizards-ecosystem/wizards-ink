@@ -11,6 +11,7 @@ use std::collections::{HashSet, VecDeque};
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
 use crate::check::types::{FnId, ModuleId};
+use crate::check::world::Close;
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes};
 use crate::execution::{CallAdmission, CallOwnership};
 use crate::interp::Panic;
@@ -23,7 +24,7 @@ use crate::numeric::NumOp;
 use crate::span::Span;
 
 /// What one pattern binding discards: fields a terminal `..` omits and, through its drop plan, its `_` parts.
-type Bound = (VecDeque<(FnId, Value)>, Span);
+type Bound = (VecDeque<(Close, Value)>, Span);
 
 enum Action {
     Eval(ExprId),
@@ -246,8 +247,8 @@ enum LoopState {
 struct Cleanup {
     drops: Vec<OwnedDrop>,
     next: usize,
-    leaves: VecDeque<(FnId, Value)>,
-    tail: VecDeque<(FnId, Value)>,
+    leaves: VecDeque<(Close, Value)>,
+    tail: VecDeque<(Close, Value)>,
     module: ModuleId,
     span: Span,
     after: AfterCleanup,
@@ -277,7 +278,7 @@ enum AfterCleanup {
 
 /// The steps that follow a binding, run in order.
 enum Resume {
-    Leaves(VecDeque<(FnId, Value)>, Span),
+    Leaves(VecDeque<(Close, Value)>, Span),
     Cleanup(Span),
     Scoped(ExprId),
     Unit,
@@ -1324,7 +1325,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         Action::Eval(operand)
     }
 
-    fn resume_leaves(&mut self, leaves: VecDeque<(FnId, Value)>, span: Span) -> Action {
+    fn resume_leaves(&mut self, leaves: VecDeque<(Close, Value)>, span: Span) -> Action {
         if leaves.is_empty() {
             return Action::Value(Value::unit());
         }

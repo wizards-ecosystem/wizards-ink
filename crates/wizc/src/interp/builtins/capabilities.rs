@@ -18,6 +18,8 @@ use super::{BuiltinArgs, Host, RawOutcome};
 const READ: i64 = 1;
 const WRITE: i64 = 2;
 
+type ChildIdentity = (i64, i64, String);
+
 #[derive(Default, Debug)]
 pub struct CapabilityState {
     next: i64,
@@ -25,6 +27,8 @@ pub struct CapabilityState {
     revoked: BTreeSet<i64>,
     released: Rc<RefCell<Vec<u64>>>,
     texts: VecDeque<ZeroedBytes>,
+    runners: i64,
+    children: BTreeMap<u64, (i64, Option<ChildIdentity>)>,
 }
 
 /// The shortest text a report redacts: `<redacted>` itself is ten bytes, so nothing shorter is told from its own mark.
@@ -81,6 +85,36 @@ impl CapabilityState {
         chain.iter().any(|id| match id {
             Value::Int(id) => self.revoked.contains(id),
             _ => false,
+        })
+    }
+
+    pub(super) fn mint_runner(&mut self) -> i64 {
+        self.runners += 1;
+        self.runners
+    }
+
+    pub(super) fn spawned(&mut self, child: u64, runner: i64) {
+        self.children.insert(child, (runner, None));
+    }
+
+    /// A closed child is forgotten with its identity, so what a runner holds stays bounded by its live children.
+    pub(super) fn forget_child(&mut self, child: u64) {
+        self.children.remove(&child);
+    }
+
+    /// Remembers the identity of a live child, the only kind its runner may probe or terminate.
+    pub(super) fn named(&mut self, child: u64, pid: i64, start: i64, token: String) {
+        if let Some((_, identity)) = self.children.get_mut(&child) {
+            *identity = Some((pid, start, token));
+        }
+    }
+
+    pub(super) fn started_by(&self, runner: i64, pid: i64, start: i64, token: &str) -> bool {
+        self.children.values().any(|(owner, identity)| {
+            *owner == runner
+                && identity
+                    .as_ref()
+                    .is_some_and(|(p, s, t)| *p == pid && *s == start && t == token)
         })
     }
 }
@@ -294,6 +328,7 @@ impl dyn Host + '_ {
             }
             C::FileRelease => {
                 let handle = int(field(&args[0], 0)) as u64;
+                args.swap_remove(0);
                 let _ = self.driver().fs(FsRequest::Close { handle });
                 plain(Value::unit())
             }
@@ -478,6 +513,7 @@ impl dyn Host + '_ {
             C::TestRoot => plain(self.root()),
             C::Revoke => {
                 let id = int(field(&args[0], 0));
+                args.swap_remove(0);
                 if let Some(effect) = self.capability_state().revoke(id) {
                     self.audit(CapabilityEvent {
                         kind: EventKind::Revoked,

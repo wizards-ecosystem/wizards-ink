@@ -44,10 +44,8 @@ binding zstd from "libzstd" {
     fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError>
         symbol "ZSTD_compress"
         returns size-or-error
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
 }
 ```
 
@@ -66,10 +64,8 @@ clause is `foreign-missing-clause`.
 | `resource R cleanup "symbol"` | header, any number | optionally ending `transfer yes` |
 | `symbol` | function | the C symbol, one string of letters, digits and underscores |
 | `returns` | function | `value`, `status`, `size-or-error`, `handle`, `nullable-handle` |
-| `blocking` | function | `none`, `bounded`, `unbounded` |
 | `callbacks` | function | `none`, or `<parameter> via <n> abort <integer>` |
 | `reentrancy` | function | `none` |
-| `cleanup` | function | `none`, or a C symbol as a string, which launch resolves in the library |
 | `uses` | function, optional | an effect row of declared effects; a name no module declares is `unknown-effect` |
 
 A function's clauses follow its signature, one per line. `read T` is borrowed for the call
@@ -159,7 +155,7 @@ descriptor it hashed, on Windows `LoadLibraryExW` with the handle still held ope
 delete sharing, searching only the library's own directory and System32. On Windows nothing can
 rewrite the file between the hash and the load; on Unix the descriptor pins the file but not its
 contents, so a process that can write the library in place can still change what is mapped. The
-launcher then looks up every `symbol`, every resource's `cleanup` and every function's own `cleanup`
+launcher then looks up every `symbol`, every resource's `cleanup`
 (`error[native-symbol-missing]`). A library is never unloaded, one load serves every launch of the
 same digest, and its file stays open. A binding with no lock entry is `error[native-unlocked]`. The
 lock pins the named library only: a library it links against is resolved by the operating system's

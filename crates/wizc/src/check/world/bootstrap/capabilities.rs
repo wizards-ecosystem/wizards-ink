@@ -5,7 +5,7 @@ use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, record, signature, text, text_record, tuple, unary,
 };
 use crate::check::world::{
-    BIND, BuiltinSig, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR,
+    BuiltinSig, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR,
     ENFORCER, EnumInfo, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE,
     PROCESS_ERROR, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed,
     StructInfo, VARS,
@@ -297,7 +297,8 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             sequence![
                 meter;
                 field(meter, "exes", list_of(meter, str_ty(meter)?)?)?,
-                field(meter, "restricted", boolean(meter)?)?
+                field(meter, "restricted", boolean(meter)?)?,
+                field(meter, "id", int(meter)?)?
             ]
         )?,
         nominal_struct(
@@ -412,7 +413,8 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             sequence![
                 meter;
                 field(meter, "handle", int(meter)?)?,
-                field(meter, "port", int(meter)?)?
+                field(meter, "port", int(meter)?)?,
+                field(meter, "chain", list_of(meter, int(meter)?)?)?
             ]
         )?,
         nominal_struct(
@@ -421,18 +423,10 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             "Socket",
             "One connection, closed exactly once.",
             MOVED,
-            sequence![meter; field(meter, "handle", int(meter)?)?]
-        )?,
-        nominal_struct(
-            meter,
-            NET,
-            "Bind",
-            "Where to listen: a host and a port, where 0 lets the host choose.",
-            RECORD,
             sequence![
                 meter;
-                field(meter, "host", strukt(meter, HOST)?)?,
-                field(meter, "port", int(meter)?)?
+                field(meter, "handle", int(meter)?)?,
+                field(meter, "chain", list_of(meter, int(meter)?)?)?
             ]
         )?
     ])
@@ -629,7 +623,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "write", sequence![meter; strukt(meter, FILE)?, bytes(meter)?], fs_result(meter, int(meter)?)?, C::FileWrite)?,
         sig(meter, "sync", sequence![meter; strukt(meter, FILE)?], fs_result(meter, unit(meter)?)?, C::FileSync)?,
         sig(meter, "try_lock_exclusive", sequence![meter; strukt(meter, FILE)?], fs_result(meter, boolean(meter)?)?, C::TryLock)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, FILE)?], unit(meter)?, C::FileRelease)?,
+        sig(meter, "close", sequence![meter; strukt(meter, FILE)?], unit(meter)?, C::FileRelease)?,
         sig(meter, "vars", sequence![meter; caps(meter)?], strukt(meter, VARS)?, C::EnvVars)?,
         sig(meter, "only", sequence![meter; strukt(meter, VARS)?, list_of(meter, str_ty(meter)?)?], strukt(meter, VARS)?, C::EnvOnly)?,
         sig(meter, "get", sequence![meter; strukt(meter, VARS)?, str_ty(meter)?], nominal(meter, OPTION, sequence![meter; str_ty(meter)?], Ty::Enum)?, C::EnvGet)?,
@@ -660,7 +654,7 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "%test_root", sequence![meter; ], caps(meter)?, C::TestRoot)?,
         sig(meter, "revocable", sequence![meter; strukt(meter, DIR)?], tuple(meter, sequence![meter; strukt(meter, DIR)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
         sig(meter, "revocable", sequence![meter; strukt(meter, HOST)?], tuple(meter, sequence![meter; strukt(meter, HOST)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
-        sig(meter, "%revoke", sequence![meter; strukt(meter, REVOKER)?], unit(meter)?, C::Revoke)?,
+        sig(meter, "close", sequence![meter; strukt(meter, REVOKER)?], unit(meter)?, C::Revoke)?,
         sig(meter, "runner", sequence![meter; caps(meter)?], strukt(meter, RUNNER)?, C::ProcRunner)?,
         sig(meter, "spawn", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, COMMAND)?], process_result(meter, strukt(meter, CHILD)?)?, C::ProcSpawn)?,
         sig(meter, "take_stdin", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdin)?,
@@ -670,22 +664,22 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "write", sequence![meter; strukt(meter, PIPE)?, bytes(meter)?], process_result(meter, int(meter)?)?, C::ProcWrite)?,
         sig(meter, "wait", sequence![meter; strukt(meter, CHILD)?], process_result(meter, process_type(meter, STATUS)?)?, C::ProcWait)?,
         sig(meter, "identity", sequence![meter; strukt(meter, CHILD)?], strukt(meter, IDENTITY)?, C::ProcIdentity)?,
-        sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_type(meter, LIVENESS)?, C::ProcLiveness)?,
+        sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, process_type(meter, LIVENESS)?)?, C::ProcLiveness)?,
         sig(meter, "terminate", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, unit(meter)?)?, C::ProcTerminate)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?,
+        sig(meter, "close", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
+        sig(meter, "close", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?,
         sig(meter, "host", sequence![meter; caps(meter)?, str_ty(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
         sig(meter, "host", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
         sig(meter, "name", sequence![meter; strukt(meter, HOST)?], str_ty(meter)?, C::NetName)?,
         sig(meter, "connect", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetConnect)?,
-        sig(meter, "listen", sequence![meter; caps(meter)?, strukt(meter, BIND)?], net_result(meter, strukt(meter, LISTENER)?)?, C::NetListen)?,
+        sig(meter, "listen", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, LISTENER)?)?, C::NetListen)?,
         sig(meter, "accept", sequence![meter; strukt(meter, LISTENER)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetAccept)?,
         sig(meter, "local_port", sequence![meter; strukt(meter, LISTENER)?], int(meter)?, C::NetLocalPort)?,
         sig(meter, "read", sequence![meter; strukt(meter, SOCKET)?, int(meter)?], net_result(meter, bytes(meter)?)?, C::NetRead)?,
         sig(meter, "write", sequence![meter; strukt(meter, SOCKET)?, bytes(meter)?], net_result(meter, int(meter)?)?, C::NetWrite)?,
         sig(meter, "shutdown_write", sequence![meter; strukt(meter, SOCKET)?], net_result(meter, unit(meter)?)?, C::NetShutdown)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, LISTENER)?], unit(meter)?, C::ListenerRelease)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?
+        sig(meter, "close", sequence![meter; strukt(meter, LISTENER)?], unit(meter)?, C::ListenerRelease)?,
+        sig(meter, "close", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?
     ];
     for capability in CAPABILITIES.map(|held| held.id) {
         append_sequence![

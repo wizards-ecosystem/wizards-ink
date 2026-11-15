@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use crate::check::types::materialize::{
     Controlled, Materializer, Ordinary, Producer, finish_owner, ordinary,
 };
-use crate::check::types::{EnumId, FnId, StructId, Ty};
-use crate::check::world::World;
+use crate::check::types::{EnumId, StructId, Ty};
+use crate::check::world::{Close, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
@@ -91,7 +91,7 @@ struct PendingTy(Ty);
 
 impl World {
     /// Every nominal resource leaf a value of this type may contain.
-    pub fn cleanup_fns(&self, ty: &Ty) -> Vec<FnId> {
+    pub fn cleanup_fns(&self, ty: &Ty) -> Vec<Close> {
         ordinary(self.cleanup_fns_with(&Ordinary, ty))
     }
 
@@ -99,11 +99,11 @@ impl World {
         &self,
         budget: &dyn Budget,
         ty: &Ty,
-    ) -> Result<Vec<FnId>, CompilerError> {
+    ) -> Result<Vec<Close>, CompilerError> {
         self.cleanup_fns_with(&Controlled(budget), ty)
     }
 
-    fn cleanup_fns_with<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<FnId>, M::Error> {
+    fn cleanup_fns_with<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<Close>, M::Error> {
         meter.work(1)?;
         meter.nodes(4)?;
         let mut found = PrepaidSequence::new_with(meter)?;
@@ -170,7 +170,7 @@ impl World {
     fn scan_struct<M: Producer>(
         &self,
         meter: &M,
-        found: &mut PrepaidSequence<FnId>,
+        found: &mut PrepaidSequence<Close>,
         seen: &mut PrepaidSet,
         pending: &mut PrepaidSequence<PendingTy>,
         id: StructId,
@@ -299,8 +299,8 @@ fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
 
 fn insert_found<M: Producer>(
     meter: &M,
-    found: &mut PrepaidSequence<FnId>,
-    id: FnId,
+    found: &mut PrepaidSequence<Close>,
+    id: Close,
 ) -> Result<(), M::Error> {
     let (mut low, mut high) = (0, found.len());
     while low < high {

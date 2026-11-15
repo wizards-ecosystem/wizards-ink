@@ -4,7 +4,8 @@
 - Date: 2026-11-09
 - Extends: [ADR-0009](0009-layered-authority.md), [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md),
   [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md)
-- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 
 ## Problem
 

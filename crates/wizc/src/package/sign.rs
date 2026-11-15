@@ -72,10 +72,10 @@ pub(super) fn verify(key: &str, message: &[u8], signature: &str) -> bool {
         .is_ok()
 }
 
-/// What a publisher signs: the release's name, version and tree digest.
+/// What a publisher signs: the release's name, version, tree digest and `wzi.toml` digest.
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn release_message(name: &str, version: &str, tree: &str) -> Vec<u8> {
-    format!("{name}\0{version}\0{tree}").into_bytes()
+pub(super) fn release_message(name: &str, version: &str, tree: &str, manifest: &str) -> Vec<u8> {
+    format!("{name}\0{version}\0{tree}\0{manifest}").into_bytes()
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -144,14 +144,19 @@ mod tests {
         let signer = Signer::parse(SEED_TEXT).expect("a seed");
         let other = Signer::parse("ed25519-seed:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=")
             .expect("a seed");
-        let message = release_message("kit", "1.0.0", &"ab".repeat(32));
+        let message = release_message("kit", "1.0.0", &"ab".repeat(32), &"cd".repeat(32));
         let signature = signer.sign(&message);
         assert!(is_key(&signer.public()) && is_signature(&signature));
         assert!(verify(&signer.public(), &message, &signature));
         assert!(!verify(&other.public(), &message, &signature));
         assert!(!verify(
             &signer.public(),
-            &release_message("kit", "1.0.1", &"ab".repeat(32)),
+            &release_message("kit", "1.0.1", &"ab".repeat(32), &"cd".repeat(32)),
+            &signature
+        ));
+        assert!(!verify(
+            &signer.public(),
+            &release_message("kit", "1.0.0", &"ab".repeat(32), &"ef".repeat(32)),
             &signature
         ));
         assert!(!verify(&signer.public(), &message, "ed25519:AAAA"));

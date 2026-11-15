@@ -7,12 +7,6 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |
-| `prelude` | `%release` | `fn %release(read Child) -> ()` | primitive | none | state |
-| `prelude` | `%release` | `fn %release(read File) -> ()` | primitive | none | state |
-| `prelude` | `%release` | `fn %release(read Listener) -> ()` | primitive | none | state |
-| `prelude` | `%release` | `fn %release(read Pipe) -> ()` | primitive | none | state |
-| `prelude` | `%release` | `fn %release(read Socket) -> ()` | primitive | none | state |
-| `prelude` | `%revoke` | `fn %revoke(read Revoker) -> ()` | primitive | none | state |
 | `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
 | `prelude` | `Byte` | `type Byte = Uint8` | type | none | none |
@@ -388,12 +382,12 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint16) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint32) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `checked_uint8` | `fn checked_uint8(Uint64) -> Option<Uint8>` | primitive | none | none |
-| `prelude` | `close` | `fn close(Child) -> ()` | Wizzy | none | state |
-| `prelude` | `close` | `fn close(File) -> ()` | Wizzy | none | state |
-| `prelude` | `close` | `fn close(Listener) -> ()` | Wizzy | none | state |
-| `prelude` | `close` | `fn close(Pipe) -> ()` | Wizzy | none | state |
-| `prelude` | `close` | `fn close(Revoker) -> ()` | Wizzy | none | state |
-| `prelude` | `close` | `fn close(Socket) -> ()` | Wizzy | none | state |
+| `prelude` | `close` | `fn close(Child) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close(File) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close(Listener) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close(Pipe) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close(Revoker) -> ()` | primitive | none | state |
+| `prelude` | `close` | `fn close(Socket) -> ()` | primitive | none | state |
 | `prelude` | `close` | `fn close<resource T>(Channel<T>) -> ()` | primitive | none | state |
 | `prelude` | `code_point` | `fn code_point(String) -> Int` | primitive | none | none |
 | `prelude` | `component_call` | `fn component_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
@@ -436,7 +430,6 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `front` | `fn front<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none |
 | `prelude` | `get` | `fn get<T>(List<T>, Int) -> Option<T>` | primitive | none | none |
-| `prelude` | `incarnation` | `fn incarnation(Fault) -> Int` | primitive | none | none |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none |
 | `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
@@ -670,7 +663,6 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
-| `std.net` | `Bind` | `type Bind` | type | none | none |
 | `std.net` | `Error` | `type Error` | type | none | none |
 | `std.net` | `Host` | `pub opaque type Host` | type | none | none |
 | `std.net` | `Listener` | `pub opaque resource type Listener` | type | none | none |
@@ -679,7 +671,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.net` | `connect` | `fn connect(Host, Int) -> Result<Socket, Error>` | primitive | net.connect | state, suspend |
 | `std.net` | `host` | `fn host(Caps, String) -> Result<Host, Error>` | primitive | none | state, nonportable |
 | `std.net` | `host` | `fn host(Host, Int) -> Result<Host, Error>` | primitive | none | state, nonportable |
-| `std.net` | `listen` | `fn listen(Caps, Bind) -> Result<Listener, Error>` | primitive | net.listen | state, suspend |
+| `std.net` | `listen` | `fn listen(Host, Int) -> Result<Listener, Error>` | primitive | net.listen | state, suspend |
 | `std.net` | `local_port` | `fn local_port(read Listener) -> Int` | primitive | none | state, nonportable |
 | `std.net` | `name` | `fn name(Host) -> String` | primitive | none | none |
 | `std.net` | `read` | `fn read(inout Socket, Int) -> Result<Bytes, Error>` | primitive | none | state, suspend |
@@ -793,7 +785,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.process` | `Status` | `type Status` | type | none | none |
 | `std.process` | `Stdio` | `type Stdio` | type | none | none |
 | `std.process` | `identity` | `fn identity(read Child) -> Identity` | primitive | none | none |
-| `std.process` | `liveness` | `fn liveness(Runner, Identity) -> Liveness` | primitive | process | state, nonportable |
+| `std.process` | `liveness` | `fn liveness(Runner, Identity) -> Result<Liveness, Error>` | primitive | process | state, nonportable |
 | `std.process` | `read` | `fn read(inout Pipe, Int) -> Result<Bytes, Error>` | primitive | process | state, suspend |
 | `std.process` | `runner` | `fn runner(Caps) -> Runner` | primitive | none | none |
 | `std.process` | `spawn` | `fn spawn(Runner, Command) -> Result<Child, Error>` | primitive | process | state, nonportable |

@@ -74,7 +74,7 @@ code 1. The body captures like a spawned task, and its value must be one that ca
 between tasks. `supervise restart(limit: n) { ... }` runs the body again, up to `n` more
 times, before it returns the last fault; a restarted body cannot capture a resource,
 because a moved resource does not survive the first run. A `Fault` answers `kind()`,
-`message()`, `summary()`, `report()`, `site()`, `incarnation()`, `restarts()` and
+`message()`, `summary()`, `report()`, `site()`, `restarts()` and
 `suppressed()`, and `propagate()` raises it again. Cancellation, `exit` and a deadlock are
 not faults and pass through. The specification is in
 [chapter 7](../../reference/spec/07-errors/#supervised-domains).

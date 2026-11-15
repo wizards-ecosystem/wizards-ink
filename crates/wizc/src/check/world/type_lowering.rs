@@ -693,7 +693,7 @@ impl World {
             prepare_ty_vector_drop(&args, meter)?;
             return materialize::leaf(meter, || ty);
         }
-        if let Some((def, true)) = standard_nominal(name) {
+        if let Some(def) = standard_nominal(name) {
             return self.lower_standard_nominal(meter, def, name, args, span, output);
         }
         match name {
@@ -1034,9 +1034,6 @@ impl World {
                 TypeApplication { def, args, span },
                 output,
             );
-        }
-        if !interface && let Some((def, false)) = standard_nominal(name) {
-            return self.lower_standard_nominal(meter, def, name, args, span, output);
         }
         if interface {
             report_error(

@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
-use crate::check::world::Head;
+use crate::check::world::{Close, Head};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -225,9 +225,13 @@ impl Outline {
             outline.ty(budget, world, ty, keys)?;
         }
         match info.close {
-            Some(id) => {
+            Some(Close::Fn(id)) => {
                 outline.scalar(budget, 1)?;
                 outline.definition(budget, &keys.functions[id.0 as usize])?;
+            }
+            Some(Close::Builtin(id)) => {
+                outline.scalar(budget, 2)?;
+                outline.scalar(budget, u64::from(id.0))?;
             }
             None => outline.scalar(budget, 0)?,
         }

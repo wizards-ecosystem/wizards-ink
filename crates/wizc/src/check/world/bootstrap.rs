@@ -49,12 +49,11 @@ use super::functions::FunctionSet;
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
+use super::{BuiltinSig, Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 use super::{
-    BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS,
-    METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
-    STDIO, VARS,
+    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
+    NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
-use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
 pub(super) const RANGE: StructId = StructId(0);
 pub(super) const CAPS: StructId = StructId(1);
@@ -72,8 +71,6 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "delegate",
     "receive",
     "revocable",
-    "%revoke",
-    "%release",
     "print",
     "List",
     "Map",
@@ -199,7 +196,6 @@ const PRELUDE_BUILTINS: &[&str] = &[
     "summary",
     "report",
     "site",
-    "incarnation",
     "restarts",
     "suppressed",
     "propagate",
@@ -371,8 +367,9 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
     let mut storage = record(meter, || Ok(WorldStorage::default()))?;
-    let (structs, enums) = nominals::nominals(meter, &mut storage)?;
+    let (mut structs, enums) = nominals::nominals(meter, &mut storage)?;
     let builtins = builtins::builtins(meter, &mut storage.builtins)?;
+    register_closes(meter, &builtins, &mut structs)?;
     let prelude_values = prelude_values(meter, &builtins, &mut storage)?;
     let modules = modules(meter, &builtins, &mut storage.modules)?;
     debug_assert_eq!(modules.len(), STD_MODULES);
@@ -423,6 +420,27 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     world.refresh_shapes_and_trait_tables_with(meter)?;
     meter.poll()?;
     Ok(world)
+}
+
+fn register_closes<M: Producer>(
+    meter: &M,
+    builtins: &[BuiltinSig],
+    structs: &mut [StructInfo],
+) -> Result<(), M::Error> {
+    for (index, builtin) in builtins.iter().enumerate() {
+        meter.work(1)?;
+        if builtin.name != "close" {
+            continue;
+        }
+        let [Ty::Struct(id, _)] = builtin.params.as_slice() else {
+            continue;
+        };
+        let info = &mut structs[id.0 as usize];
+        if info.resource {
+            info.close = Some(Close::Builtin(BuiltinId(meter.index(index)?)));
+        }
+    }
+    meter.poll()
 }
 
 fn ids_of_kind<M: Producer>(
@@ -677,7 +695,6 @@ fn modules<M: Producer>(
                 ("Host", TypeDef::Struct(HOST)),
                 ("Listener", TypeDef::Struct(LISTENER)),
                 ("Socket", TypeDef::Struct(SOCKET)),
-                ("Bind", TypeDef::Struct(BIND)),
                 ("Error", TypeDef::Enum(NET_ERROR)),
             ],
         )?

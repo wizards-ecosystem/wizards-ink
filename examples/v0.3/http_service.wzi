@@ -71,7 +71,7 @@ fn main(caps: Caps) uses io, net.listen, secrets {
         Err(fault) => panic("minting the session failed: {fault.summary()}")
     }
     let host = net.host(caps, "127.0.0.1").unwrap()
-    let listener = net.listen(caps, net.Bind(host: host, port: 8080)).unwrap()
+    let listener = net.listen(host, 8080).unwrap()
     print("listening on :{net.local_port(listener)}")
     print("preview token {secrets.expose(session.token).unwrap()}")
     http.serve(listener, fn(req) { route(req, session) })

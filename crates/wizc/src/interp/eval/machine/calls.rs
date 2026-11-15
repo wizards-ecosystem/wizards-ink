@@ -550,7 +550,7 @@ impl Machine<'_, '_> {
         })
     }
 
-    fn enter_value(
+    pub(super) fn enter_value(
         &mut self,
         callee: Value,
         args: Vec<Value>,

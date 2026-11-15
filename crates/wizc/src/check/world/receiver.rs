@@ -782,14 +782,6 @@ impl World {
             Some(ValueDef::Builtins(set)) => set.clone(),
             _ => Vec::new(),
         };
-        if self.is_prelude(query.module) {
-            budget.lookup(query.name.len() as u64)?;
-            if let Some(ValueDef::Builtins(internal)) =
-                self.prelude_values.get(format!("%{}", query.name).as_str())
-            {
-                set.extend(internal.iter().copied());
-            }
-        }
         if query.scope == ReceiverCandidateScope::Dot
             && let Some(home) = self.receiver_home_module(query.receiver)
         {

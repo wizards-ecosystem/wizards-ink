@@ -315,10 +315,7 @@ impl Checker<'_> {
 
     pub(super) fn struct_is_sealed(&self, id: StructId) -> bool {
         let info = self.world.struct_info(id);
-        info.public
-            && info.opaque
-            && info.module != self.module_id
-            && self.world.prelude_module != Some(self.module_id)
+        info.public && info.opaque && info.module != self.module_id
     }
 
     pub(super) fn sealed_struct(&mut self, id: StructId, span: Span) -> CheckResult<bool> {

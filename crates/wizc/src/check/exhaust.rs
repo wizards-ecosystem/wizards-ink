@@ -301,8 +301,7 @@ impl<'world> Context<'world> {
             Ty::Fixed(kind) => Domain::Int(*kind),
             Ty::Struct(id, _)
                 if self.world.struct_info(*id).opaque
-                    && self.world.struct_info(*id).module != self.module
-                    && self.world.prelude_module != Some(self.module) =>
+                    && self.world.struct_info(*id).module != self.module =>
             {
                 Domain::Opaque
             }

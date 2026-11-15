@@ -11,7 +11,7 @@ fn main() uses io {
     } {
         Ok(value) => print("{value}")
         Err(fault) => {
-            print("restarts {fault.restarts()}, incarnation {fault.incarnation()}")
+            print("restarts {fault.restarts()}")
             print(fault.summary())
         }
     }

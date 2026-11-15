@@ -1,20 +1,19 @@
 use std::collections::VecDeque;
 
-use crate::check::types::FnId;
-use crate::check::world::World;
+use crate::check::world::{Close, World};
 
 use super::{Capture, Value};
 
 /// The plan of a `close`'s own argument still whole when that `close` fails: its fields', never
 /// the same `close` again.
-pub(crate) fn argument_plan(value: Value, world: &World) -> VecDeque<(FnId, Value)> {
+pub(crate) fn argument_plan(value: Value, world: &World) -> VecDeque<(Close, Value)> {
     let Value::Struct { fields, .. } = value else {
         unreachable!("a close argument is its resource's constructor")
     };
     cleanup_values(fields.to_vec(), world)
 }
 
-pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(FnId, Value)> {
+pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(Close, Value)> {
     let mut leaves = VecDeque::new();
     for value in values.into_iter().rev() {
         leaves.extend(cleanup_plan(value, world, &[]));
@@ -27,7 +26,7 @@ pub(crate) fn cleanup_plan(
     value: Value,
     world: &World,
     moved: &[Vec<u32>],
-) -> VecDeque<(FnId, Value)> {
+) -> VecDeque<(Close, Value)> {
     if moved.iter().any(Vec::is_empty) {
         return VecDeque::new();
     }

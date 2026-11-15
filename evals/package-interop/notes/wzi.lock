@@ -12,18 +12,18 @@ authority = { declared = ["io"], inferred = ["io"] }
 native = ["component-enforced component formatter formatter.wasm"]
 plugins = []
 components = ["formatter.wasm:dbcfadc8932b85a08ef993f08136163083d4311f0b7e384f0c659af2f96dc4d7"]
-provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:V8xoLkrX6HvXqmW7htRRVCTTpSfAiQhhqagSfVMQM0mt8Ef/H8ameX2T5N/ClZqDUEpl4rJUMxoLRUfagOG1Bg==" }
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:6UFVrPTgnXcYDZwK1o9b9aoyjZK2mVcBtdx54IEBu9TEvfPT2WX47Bmgiv/WDR8t87l4sxCL5lrUfMKAfRGJDg==" }
 
 [[package]]
 name = "sqlite_sys"
 version = "1.0.0"
 source = "registry:main"
-tree = "4e382d7615b93ff648e3a557ac5ad7520242159eb9e606884162ac7ef32809b7"
+tree = "ced7ca2a4ba9d35b5123474c806992cb4732086ef8447facc128151b02c6afdd"
 dependencies = []
 authority = { declared = ["ambient", "fs", "fs.read"], inferred = ["ambient", "fs", "fs.read", "fs.write"] }
 native = ["opaque-native binding sqlite libwzk_notes"]
 plugins = []
-provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:ogz3SXG11Zf26QwyCGHoKepW5a+LVCDR+j1hPqtJL/ybDLz0l7y6dO5gf7kH6J/2IFDIIOjCiRCFLjPU7b7qBA==" }
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:I5JBPsAzg96B/bnT2rHXutKhbgIObDyPJRde6gdcH04KlHuQEpxAcDqG3Zg0moPYKFCuiJTvhzn3S3SFbTyTDg==" }
 
 [[package]]
 name = "wizzy_native_build"
@@ -39,12 +39,12 @@ plugins = ["determinism:tool_dependent", "entry:main", "env:PATH", "native_compi
 name = "zstd_sys"
 version = "1.0.0"
 source = "registry:main"
-tree = "1a86fe590b80af2eb2f5129d302d5cc05ac0dd8182b793969cbba3e7e6266d3b"
+tree = "b390d35ddca283ff9b2a160591964db54a68fcb18f38dfd7708a2afee092d602"
 dependencies = []
 authority = { declared = [], inferred = [] }
 native = ["trusted-native binding zstd libzstd"]
 plugins = []
-provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:PmuqTx/hyCs1+/EsQ5bo3obALUbR9jpmlio4NqLV/openBSdrsCadPn0MveuONC3Jo/3P5U8LUbHbELg2OmtAw==" }
+provenance = { registry = "ed25519:7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=", publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=", signature = "ed25519:gmGHd1d4Zvk2HlH3P+Rs/JTCtcvunSLUpFR/0DQvlU2W3ybKEtCPMXsvXsc/iWl6lUJs6Xoc8jue3FQZc1boAQ==" }
 
 [[acknowledgment]]
 package = "formatter_plugin"

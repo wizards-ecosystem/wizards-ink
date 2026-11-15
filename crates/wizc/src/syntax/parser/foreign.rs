@@ -15,14 +15,7 @@ pub(super) enum Boundary {
 }
 
 /// The clauses of a binding function, which the contract requires one each of.
-pub(crate) const FN_CLAUSES: [&str; 6] = [
-    "symbol",
-    "returns",
-    "blocking",
-    "callbacks",
-    "reentrancy",
-    "cleanup",
-];
+pub(crate) const FN_CLAUSES: [&str; 4] = ["symbol", "returns", "callbacks", "reentrancy"];
 
 impl Parser<'_, '_, '_> {
     /// `binding name from "..."` or `component name from "..."`, the only places either word is spent.

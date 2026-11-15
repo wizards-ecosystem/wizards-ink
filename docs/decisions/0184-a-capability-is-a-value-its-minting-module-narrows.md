@@ -9,7 +9,8 @@
   [ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md) (names the delegation primitive)
 - Extends: [ADR-0037](0037-surface-forks.md) (first-parameter overloading carries every attenuator),
   [ADR-0081](0081-opaque-types-seal-construction.md) (capability types are ordinary `pub opaque` types)
-- Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 
 ## Problem
 

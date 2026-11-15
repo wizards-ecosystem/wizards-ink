@@ -273,7 +273,12 @@ changed signature, rows included, as `breaking`, and the authority-transition qu
 `process.read`, `process.write` and `process.wait`, carry it, and so do `liveness` and
 `terminate`. `terminate` acts only on a process whose identity the host confirms: it answers success
 for one that is gone, does nothing to one whose identity does not match, and is an error on a host that cannot
-read a start time at all. `proc` stays termination only and is carried by `exit`; `--allow process` does not grant
+read a start time at all. A runner bounds both `terminate` and `liveness` as it bounds `spawn`: an
+`Identity` is a plain record anyone can write, so each acts only on the identity of a live child
+this runner started and `process.identity` named, and answers any other with `Denied`, as `spawn` does, without
+asking the host. Every `process.runner(caps)` call mints its own runner: a copy of a runner is the
+same runner, and a second one never acts on the first one's children. Closing a child forgets its
+identity, so `terminate` or `liveness` on a closed child's identity is `Denied` too. `liveness` returns `Result<Liveness, process.Error>` for that reason. `proc` stays termination only and is carried by `exit`; `--allow process` does not grant
 `proc` or the reverse. `process` is full-authority equivalent in a manifest, `exit` is not. The
 scoped grant `--allow process:<executable>` bounds the executable `process.runner` lets
 `process.spawn` start, compared as written; any other executable is `Denied`. A child runs with
@@ -313,7 +318,7 @@ through a private callee is covered ([ADR-0194](../decisions/0194-ambient-is-che
 
 `net` is a namespace of two effects, as `fs` is: `net.connect` for a program that calls out and
 `net.listen` for one that accepts connections, so a manifest says which. `uses net` covers both.
-`net.connect(host, port)` carries `net.connect`, and `net.listen` and `net.accept` carry `net.listen` and park, and
+`net.connect(host, port)` carries `net.connect`, `net.listen(host, port)` and `net.accept` carry `net.listen` and park, and
 `net.host`, `net.name`, `net.local_port`, `net.read`, `net.write` and `net.shutdown_write` carry none:
 possession of the `net.Host`, `net.Listener` or `net.Socket` a call began with is the authority. `net.Host`
 names a host and never resolves it; `net.Listener` and `net.Socket` are resources, `Transfer`, closed
@@ -322,14 +327,19 @@ exactly once, so a connection moves into its own task.
 The scoped grant is `--allow net:<host>[:<port>]`, `net.connect:<host>[:<port>]` or
 `net.listen:<host>:<port>`, where `<host>` is a name, an address, or `[address]` in brackets. `net.host`
 returns `Denied` for a name no grant spells, and the `Host` it returns holds only the rights and ports
-its grants name. A connection is admitted at the address it reaches, not the name it was asked for: the
+its grants name. A `net:<host>` grant with no port admits connecting to any port of that host and no
+listening, because a listen grant names its port. A connection is admitted at the address it reaches, not the name it was asked for: the
 driver resolves the host, admits every candidate address before it connects to one, and admits the peer
 it reached. A host spelled as a name never reaches a loopback, link-local, private, unspecified,
 shared carrier-grade, multicast or reserved address; a host spelled as an address reaches that address
 and no other. The refusal is `Denied`, names the address, and happens on every resolution, so a name
 that answers differently the second time is checked the second time
 ([ADR-0188](../decisions/0188-net-is-a-namespace-admitted-at-the-resolved-endpoint.md)).
-`revocable` covers `net.Host`, whose operations return a `Result`.
+`revocable` covers `net.Host`, whose operations return a `Result`; a `net.Socket` or `net.Listener` obtained
+from it carries the same revocation, so once the revoker fires every later `read`, `write`, `shutdown_write`
+and `accept` on it returns `Denied`, and `close` still works. `net.listen` takes the `net.Host` that holds the
+listen right for the port, as `net.connect` takes one that holds the connect right, so a package handed only
+a narrowed host can listen on exactly what it was given.
 
 `net.accept`, `net.read`, `net.write`, `net.connect` and the resolution inside it park only their task.
 A read returns at most `max` bytes and an empty read is the end of the stream; a write returns the count

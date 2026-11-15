@@ -25,7 +25,6 @@ pub const SECRET: StructId = StructId(20);
 pub const HOST: StructId = StructId(21);
 pub const LISTENER: StructId = StructId(22);
 pub const SOCKET: StructId = StructId(23);
-pub const BIND: StructId = StructId(24);
 pub const ENFORCER: EnumId = EnumId(6);
 pub const STDIO: EnumId = EnumId(7);
 pub const STATUS: EnumId = EnumId(8);
@@ -120,29 +119,29 @@ impl Sealed {
     };
 }
 
-/// The compiler-owned nominal types a bare name means in every module, and whether a declaration may not reuse the name.
-const STANDARD_NOMINALS: [(&str, TypeDef, bool); 14] = [
-    ("Range", TypeDef::Struct(RANGE), true),
-    ("Caps", TypeDef::Struct(CAPS), true),
-    ("Utf8Error", TypeDef::Struct(UTF8_ERROR), true),
-    ("Fault", TypeDef::Struct(FAULT), false),
-    ("Denial", TypeDef::Struct(DENIAL), true),
-    ("Delegated", TypeDef::Struct(DELEGATED), true),
-    ("Revoker", TypeDef::Struct(REVOKER), true),
-    ("Secret", TypeDef::Struct(SECRET), false),
-    ("Option", TypeDef::Enum(OPTION), true),
-    ("Result", TypeDef::Enum(RESULT), true),
-    ("ParseError", TypeDef::Enum(PARSE_ERROR), true),
-    ("Desc", TypeDef::Enum(DESC), true),
-    ("FaultKind", TypeDef::Enum(FAULT_KIND), true),
-    ("Enforcer", TypeDef::Enum(ENFORCER), true),
+/// The compiler-owned nominal types a bare name means in every module.
+const STANDARD_NOMINALS: [(&str, TypeDef); 14] = [
+    ("Range", TypeDef::Struct(RANGE)),
+    ("Caps", TypeDef::Struct(CAPS)),
+    ("Utf8Error", TypeDef::Struct(UTF8_ERROR)),
+    ("Fault", TypeDef::Struct(FAULT)),
+    ("Denial", TypeDef::Struct(DENIAL)),
+    ("Delegated", TypeDef::Struct(DELEGATED)),
+    ("Revoker", TypeDef::Struct(REVOKER)),
+    ("Secret", TypeDef::Struct(SECRET)),
+    ("Option", TypeDef::Enum(OPTION)),
+    ("Result", TypeDef::Enum(RESULT)),
+    ("ParseError", TypeDef::Enum(PARSE_ERROR)),
+    ("Desc", TypeDef::Enum(DESC)),
+    ("FaultKind", TypeDef::Enum(FAULT_KIND)),
+    ("Enforcer", TypeDef::Enum(ENFORCER)),
 ];
 
-pub(super) fn standard_nominal(name: &str) -> Option<(TypeDef, bool)> {
+pub(super) fn standard_nominal(name: &str) -> Option<TypeDef> {
     STANDARD_NOMINALS
         .iter()
-        .find(|(known, ..)| *known == name)
-        .map(|&(_, def, reserved)| (def, reserved))
+        .find(|(known, _)| *known == name)
+        .map(|&(_, def)| def)
 }
 
 /// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
@@ -406,17 +405,7 @@ impl CapOp {
     }
 
     pub(super) fn first_read(self) -> bool {
-        matches!(
-            self,
-            Self::FileRelease
-                | Self::Revoke
-                | Self::PipeRelease
-                | Self::ChildRelease
-                | Self::ListenerRelease
-                | Self::SocketRelease
-                | Self::ProcIdentity
-                | Self::NetLocalPort
-        )
+        matches!(self, Self::ProcIdentity | Self::NetLocalPort)
     }
 
     pub(super) fn first_inout(self) -> bool {

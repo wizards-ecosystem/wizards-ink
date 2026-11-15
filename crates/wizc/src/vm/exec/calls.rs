@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
 use crate::execution::{CallAdmission, CallOwnership};
 use crate::interp::builtins::{Host, RetainMask, WaitKind, wait_kind};
@@ -341,6 +342,15 @@ impl Vm<'_> {
         }
         let host: &mut dyn Host = self;
         host.builtin(kind, args, retain, site.module, site.span)
+    }
+
+    /// Runs a built-in resource's release outside any frame: it neither parks nor starts a call.
+    pub(super) fn run_release(&mut self, id: BuiltinId, value: Value, site: Site) -> Trap<()> {
+        let kind = self.checked.world.builtin(id).kind;
+        match self.run_builtin(kind, vec![value], &[], site) {
+            Ok(_) => Ok(()),
+            Err(failure) => Err(failure.panic),
+        }
     }
 
     fn retained_call_args(

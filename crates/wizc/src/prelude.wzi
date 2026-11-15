@@ -3,48 +3,6 @@
 // are inferred like any other, and a callback it takes runs on the Wizzy stack,
 // so a callback that blocks parks like anything else.
 
-pub fn close(file: fs.File) {
-    release(file)
-    match file {
-        fs.File(..) => {}
-    }
-}
-
-pub fn close(pipe: process.Pipe) {
-    release(pipe)
-    match pipe {
-        process.Pipe(..) => {}
-    }
-}
-
-pub fn close(child: process.Child) {
-    release(child)
-    match child {
-        process.Child(..) => {}
-    }
-}
-
-pub fn close(listener: net.Listener) {
-    release(listener)
-    match listener {
-        net.Listener(..) => {}
-    }
-}
-
-pub fn close(socket: net.Socket) {
-    release(socket)
-    match socket {
-        net.Socket(..) => {}
-    }
-}
-
-pub fn close(revoker: Revoker) {
-    revoke(revoker)
-    match revoker {
-        Revoker(..) => {}
-    }
-}
-
 pub fn to_list(window: Range) -> List<Int> {
     var out = List<Int>()
     for i in window {

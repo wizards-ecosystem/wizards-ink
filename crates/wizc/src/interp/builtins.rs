@@ -850,9 +850,7 @@ impl dyn Host + '_ {
             B::FaultSummary => plain(Value::str(args.fault(0).summary.clone())),
             B::FaultReport => plain(Value::str(args.fault(0).report.clone())),
             B::FaultSite => plain(Value::str(args.fault(0).site.clone())),
-            B::FaultIncarnation | B::FaultRestarts => {
-                plain(Value::Int(i64::from(args.fault(0).restarts)))
-            }
+            B::FaultRestarts => plain(Value::Int(i64::from(args.fault(0).restarts))),
             B::FaultSuppressed => plain(Value::List(WzList::new(args.fault(0).suppressed.clone()))),
             B::FaultPropagate => {
                 let fault = args.fault(0);

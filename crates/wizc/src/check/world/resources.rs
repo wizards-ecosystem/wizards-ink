@@ -14,7 +14,7 @@ use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{FnInfo, STD_MODULES, StructInfo, ValueDef, World};
+use super::{Close, FnInfo, STD_MODULES, StructInfo, ValueDef, World};
 use formula::Formula;
 
 #[derive(Default, Debug)]
@@ -394,9 +394,7 @@ impl World {
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                let bootstrap =
-                    self.prelude_module == Some(module_id) && info.module.0 < STD_MODULES as u32;
-                if !info.resource || (info.module != module_id && !bootstrap) {
+                if !info.resource || info.module != module_id {
                     continue;
                 }
                 let id = StructId(index as u32);
@@ -408,7 +406,7 @@ impl World {
                     .map(ValueDef::fns)
                     .unwrap_or_default();
                 let named = self.named_close(meter, candidates, id)?;
-                let assignment = materialize::record(meter, || Ok((index, named)))?;
+                let assignment = materialize::record(meter, || Ok((index, named.map(Close::Fn))))?;
                 meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
                 assignments.push(assignment);
                 if let Some(close) = named {

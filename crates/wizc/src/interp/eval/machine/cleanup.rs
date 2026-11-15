@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
-use crate::check::types::{FnId, ModuleId};
+use crate::check::types::ModuleId;
+use crate::check::world::Close;
 use crate::execution::CallAdmission;
 use crate::interp::eval::Signal;
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
@@ -127,18 +128,23 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn close_value(&mut self, state: Cleanup, close: FnId, value: Value) -> Action {
+    fn close_value(&mut self, state: Cleanup, close: Close, value: Value) -> Action {
         let caller_module = state.module;
         let span = state.span;
         self.conts.push(Cont::Cleanup(state));
-        self.enter_named(NamedCall {
-            id: close,
-            args: vec![value],
-            writebacks: Vec::new(),
-            expr: None,
-            caller_module,
-            span,
-            admission: CallAdmission::Cleanup,
-        })
+        match close {
+            Close::Fn(id) => self.enter_named(NamedCall {
+                id,
+                args: vec![value],
+                writebacks: Vec::new(),
+                expr: None,
+                caller_module,
+                span,
+                admission: CallAdmission::Cleanup,
+            }),
+            Close::Builtin(id) => {
+                self.enter_value(Value::Builtin(id), vec![value], caller_module, span)
+            }
+        }
     }
 }

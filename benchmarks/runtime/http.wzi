@@ -27,13 +27,8 @@ fn number(text: String) -> Int {
 fn main(caps: Caps) uses io, net, proc, time {
     let requests = 300
     let host = net.host(caps, "127.0.0.1").unwrap()
-    let listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
-    let endpoint = http.Endpoint(
-        scheme: "http",
-        host: host,
-        port: net.local_port(listener),
-        path_prefix: "",
-    )
+    let listener = net.listen(host, 0).unwrap()
+    let endpoint = http.endpoint("http", host, net.local_port(listener), "").unwrap()
     scope {
         let _ = spawn http.serve(listener, item)
         var total = 0

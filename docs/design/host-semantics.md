@@ -113,3 +113,7 @@ On Unix `process.terminate` sends SIGTERM and the child ends as `Signaled(15)`; 
 calls `TerminateProcess` with exit code 1 and the child ends as `Exited(1)`. A program that
 needs to tell a requested stop from a failure compares against the identity it terminated, not
 against the status.
+
+`terminate` and `liveness` take only the identity of a live child the runner started and
+`process.identity` returned; any other identity, written by hand, taken from another runner or
+from a child already closed, is `Denied` before the driver is asked, so a replay sees no request for it.

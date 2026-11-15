@@ -1,6 +1,7 @@
 [[version]]
 version = "1.0.0"
-tree = "4e382d7615b93ff648e3a557ac5ad7520242159eb9e606884162ac7ef32809b7"
+tree = "ced7ca2a4ba9d35b5123474c806992cb4732086ef8447facc128151b02c6afdd"
+manifest = "3dbcb34c29f510c174fd65f09f57828419124bba0c19a1431995ec6121d35e4c"
 yanked = false
 publisher = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w="
-signature = "ed25519:ogz3SXG11Zf26QwyCGHoKepW5a+LVCDR+j1hPqtJL/ybDLz0l7y6dO5gf7kH6J/2IFDIIOjCiRCFLjPU7b7qBA=="
+signature = "ed25519:I5JBPsAzg96B/bnT2rHXutKhbgIObDyPJRde6gdcH04KlHuQEpxAcDqG3Zg0moPYKFCuiJTvhzn3S3SFbTyTDg=="

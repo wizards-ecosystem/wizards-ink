@@ -1,5 +1,6 @@
 # ADR-0128: There are two foreign boundaries
-- Amended by: [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) (the `borrow` of the sketch reads `read`; the contract's clauses and call mechanism), [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) (the component runtime) and [ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) (the four classes form a set joined through calls)
+- Amended by: [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) (the `borrow` of the sketch reads `read`; the contract's clauses and call mechanism), [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) (the component runtime) and [ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) (the four classes form a set joined through calls),
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 
 - Status: accepted
 - Date: 2026-09-04

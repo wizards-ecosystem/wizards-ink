@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::check::types::FnId;
+use crate::check::world::Close;
 use crate::execution::{CallAdmission, CallOwnership, FailureCause};
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred};
 use crate::interp::{Panic, heap};
@@ -14,7 +15,7 @@ use super::{DEFERRED_DROP_BUDGET, Invocation, Site, Slot, Trap, Vm, parameter_dr
 
 pub(super) struct Cleanup {
     pub(super) pc: usize,
-    pub(super) leaves: VecDeque<(FnId, Value)>,
+    pub(super) leaves: VecDeque<(Close, Value)>,
     pub(super) observations: VecDeque<Option<u64>>,
     pub(super) pending_call: Option<crate::vm::coverage::CodeAnchor>,
     pub(super) pending_signal: Option<crate::vm::coverage::CodeAnchor>,
@@ -81,7 +82,7 @@ struct FrameUnwind {
     drops: Vec<CleanupDrop>,
     next: usize,
     retiring: Option<Reg>,
-    leaves: VecDeque<(FnId, Value)>,
+    leaves: VecDeque<(Close, Value)>,
     observations: VecDeque<Option<u64>>,
     arg: Reg,
 }
@@ -156,7 +157,7 @@ impl Vm<'_> {
         &mut self,
         anchor: Option<crate::vm::coverage::CodeAnchor>,
         mode: crate::vm::coverage::CleanupMode,
-        leaves: &VecDeque<(FnId, Value)>,
+        leaves: &VecDeque<(Close, Value)>,
     ) -> VecDeque<Option<u64>> {
         if self.coverage.is_none() {
             return VecDeque::new();
@@ -164,7 +165,9 @@ impl Vm<'_> {
         leaves
             .iter()
             .map(|(close, _)| {
-                if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+                if let (Close::Fn(close), Some(collector), Some(anchor)) =
+                    (*close, &mut self.coverage, anchor)
+                {
                     Some(collector.cleanup_queued(anchor, mode, self.program.fns[close.0 as usize]))
                 } else {
                     None
@@ -228,41 +231,62 @@ impl Vm<'_> {
     }
 
     pub(super) fn drive_frame_cleanup(&mut self, index: usize) -> Trap<Option<Value>> {
-        let (leaf, observation, site, arg, rewind) = {
+        loop {
+            let (leaf, observation, site, arg, rewind) = {
+                let cleanup = self.frames[index]
+                    .cleanup
+                    .as_mut()
+                    .expect("active frame cleanup");
+                (
+                    cleanup.leaves.pop_front(),
+                    cleanup.observations.pop_front().flatten(),
+                    cleanup.site,
+                    cleanup.arg,
+                    matches!(&cleanup.after, CleanupAfter::Instruction),
+                )
+            };
+            if let Some((close, value)) = leaf {
+                match close {
+                    Close::Fn(close) => {
+                        if rewind {
+                            let pc = self.frames[index]
+                                .cleanup
+                                .as_ref()
+                                .expect("active frame cleanup")
+                                .pc;
+                            self.frames[index].pc = pc;
+                        }
+                        let base = self.frames[index].base;
+                        self.set_reg(base, arg, value);
+                        return self.call_cleanup(
+                            index,
+                            base,
+                            close_call(close, arg),
+                            site,
+                            observation,
+                        );
+                    }
+                    Close::Builtin(release) => {
+                        if let Err(failure) = self.run_release(release, value, site) {
+                            match &mut self.frames[index].deferred {
+                                Some(primary) => attach_failure(primary, *failure),
+                                deferred => *deferred = Some(failure),
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            if self.frames[index].deferred.is_some() && self.queue_undelivered_value(index) {
+                continue;
+            }
             let cleanup = self.frames[index]
                 .cleanup
-                .as_mut()
+                .take()
                 .expect("active frame cleanup");
-            (
-                cleanup.leaves.pop_front(),
-                cleanup.observations.pop_front().flatten(),
-                cleanup.site,
-                cleanup.arg,
-                matches!(&cleanup.after, CleanupAfter::Instruction),
-            )
-        };
-        if let Some((close, value)) = leaf {
-            if rewind {
-                let pc = self.frames[index]
-                    .cleanup
-                    .as_ref()
-                    .expect("active frame cleanup")
-                    .pc;
-                self.frames[index].pc = pc;
-            }
-            let base = self.frames[index].base;
-            self.set_reg(base, arg, value);
-            return self.call_cleanup(index, base, close_call(close, arg), site, observation);
+            self.observe_cleanup_end(index, &cleanup);
+            return self.finish_frame_cleanup(index, cleanup.after);
         }
-        if self.frames[index].deferred.is_some() && self.queue_undelivered_value(index) {
-            return self.drive_frame_cleanup(index);
-        }
-        let cleanup = self.frames[index]
-            .cleanup
-            .take()
-            .expect("active frame cleanup");
-        self.observe_cleanup_end(index, &cleanup);
-        self.finish_frame_cleanup(index, cleanup.after)
     }
 
     pub(super) fn begin_frame_cleanup(
@@ -419,11 +443,21 @@ impl Vm<'_> {
         &mut unwind.contexts.last_mut().expect("unwind context").cursor
     }
 
-    /// Calls one close in the top frame. `false` means it failed at once, onto the primary.
-    fn close_unwound_leaf(&mut self, close: FnId, value: Value) -> bool {
+    /// Closes one leaf in the top frame. `false` means no close frame is running: a release ran
+    /// in place, or the close failed at once, onto the primary.
+    fn close_unwound_leaf(&mut self, close: Close, value: Value) -> bool {
         let cursor = self.active_cursor_mut();
         let observation = cursor.observations.pop_front().flatten();
         let (arg, site) = (cursor.arg, cursor.site);
+        let close = match close {
+            Close::Fn(close) => close,
+            Close::Builtin(release) => {
+                if let Err(failure) = self.run_release(release, value, site) {
+                    self.suppress_on_primary(*failure);
+                }
+                return false;
+            }
+        };
         let owner = self.frames.len();
         let frame = owner - 1;
         let base = self.frames[frame].base;
@@ -759,7 +793,7 @@ impl Vm<'_> {
     }
 
     /// What identities retired since the last step still owned, as close calls in handover order.
-    fn retired_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+    fn retired_leaves(&mut self) -> VecDeque<(Close, Value)> {
         let mut leaves = VecDeque::new();
         while heap::retirements_pending() {
             for value in heap::take_retired() {
@@ -807,7 +841,7 @@ impl Vm<'_> {
         }
     }
 
-    fn entry_capture_leaves(&mut self) -> VecDeque<(FnId, Value)> {
+    fn entry_capture_leaves(&mut self) -> VecDeque<(Close, Value)> {
         let frame = self.frames.last_mut().expect("an unstarted frame");
         let declared = &self.program.body(frame.body).captures;
         let mut leaves = VecDeque::new();
@@ -892,7 +926,7 @@ impl Vm<'_> {
     }
 
     /// Queues the closes of `leaves`, with `arg` as the register their value passes through.
-    fn queue_unwind_leaves(&mut self, leaves: VecDeque<(FnId, Value)>, arg: Reg) {
+    fn queue_unwind_leaves(&mut self, leaves: VecDeque<(Close, Value)>, arg: Reg) {
         let anchor = self.active_cursor().anchor;
         let observations =
             self.cleanup_observations(anchor, crate::vm::coverage::CleanupMode::Unwind, &leaves);

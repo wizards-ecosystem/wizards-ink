@@ -12,18 +12,14 @@ pub binding sqlite from "libwzk_notes" {
     fn put(path: read String, key: read String, body: read Bytes) -> Result<(), SqliteError>
         symbol "wzk_put"
         returns status
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
         uses ambient, fs
 
     fn get(path: read String, key: read String, dst: inout Bytes) -> Result<Int, SqliteError>
         symbol "wzk_get"
         returns size-or-error
-        blocking bounded
         callbacks none
         reentrancy none
-        cleanup none
         uses ambient, fs.read
 }

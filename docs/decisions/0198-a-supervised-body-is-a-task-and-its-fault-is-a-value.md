@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 - Extends: [ADR-0130](0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md) (this record builds
   the construct it decided), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (a resource
   limit is supervisable), [ADR-0082](0082-linearity-is-structural.md) (the one unwind)

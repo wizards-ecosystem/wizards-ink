@@ -208,7 +208,7 @@ root through the chosen versions' own requirements. A package held only by a sup
 requirement is not fetched, judged or locked.
 
 Only the build list is fetched, judged and cached. A superseded version is read for its requirements
-alone (it is read as its `wzi.toml` only, not its tree), is never cached, and is not refused for being yanked; a reached version the registry does not
+alone (it is read as its `wzi.toml` only, not its tree, and that file must hash to the `manifest` digest of its index row, else `manifest-mismatch`), is never cached, and is not refused for being yanked; a reached version the registry does not
 hold contributes no requirements, and is `unknown-version` only if it is chosen. A selection that
 holds more packages in its build list than the `modules` program limit allows, or that costs more than the request's
 budget, is a typed stop under [ADR-0177](../decisions/0177-three-kinds-of-compiler-limit.md).
@@ -342,12 +342,15 @@ The protocol is `wizzy.registry-v1`. A registry is a directory:
 
 ```text
 registry.toml                       protocol = "wizzy.registry-v1"
-index/<name>/versions.toml          [[version]] rows: version, tree, yanked, publisher, signature
+index/<name>/versions.toml          [[version]] rows: version, tree, manifest, yanked, publisher, signature
 index/<name>/owners.toml            signature, and [[owner]] rows: publisher, since
 artifacts/<tree-digest>/            the package directory itself
 ```
 
-`publisher`, `signature` and `owners.toml` exist only for signed releases.
+`manifest` is the SHA-256 of the release's `wzi.toml`, which `wzi publish` always writes; a registry that pins no key
+may list a row without it, and then a lone `wzi.toml` is not checked. Every read of a `wzi.toml` without its tree,
+from the registry or the cache, must hash to the row's `manifest`. `publisher`, `signature` and `owners.toml` exist
+only for signed releases. A row holds only these keys.
 
 `wzi publish --registry <dir>` reads the package as a dependency (a path dependency or a
 `[registries]` table is refused), writes `artifacts/<tree-digest>/` whole, and writes the index
@@ -375,7 +378,8 @@ A release is identified by its tree digest and, when signed, attested by an Ed25
 ([ADR-0192](../decisions/0192-package-integrity-is-identity-signature-and-drill.md)). A key is
 `ed25519:` and the base64 of 32 bytes, a signature the same of 64.
 
-- The **publisher** signs `name\0version\0tree` with its key. A row of `versions.toml` carries the `publisher` key and the
+- The **publisher** signs `name\0version\0tree\0manifest` with its key, `manifest` being the digest of the release's
+  `wzi.toml`, which covers the requirements of a version whose tree is never fetched. A row of `versions.toml` carries the `publisher` key and the
   `signature`, both or neither.
 - `owners.toml` lists, in order of `since`, the publisher key answerable for a package from each version on: a
   release belongs to the last row whose `since` is not above its version. Its `signature` is the **registry** key's
@@ -383,11 +387,12 @@ A release is identified by its tree digest and, when signed, attested by an Ed25
   transfer is a new row.
 - A consumer pins the registry key in `[registries]`. With a pin, `owners.toml` must verify under it
   (`owners-missing`, `owners-signature-invalid`), each release must be signed (`unsigned-release`) by the key the owner
-  list names for it (`publisher-not-owner`), and the signature must verify for the tree (`signature-invalid`). Without
+  list names for it (`publisher-not-owner`), the row must carry its `manifest` (`manifest-digest-missing`), and the
+  signature must verify for the tree and the manifest (`signature-invalid`). Without
   a pin nothing is verified and the lock records no provenance.
 - The lock records `(registry key, publisher key, signature)` beside the tree digest, which with the index record the
   signature signs is the provenance of the package. Every command that loads the project checks that the lock's
-  registry key is the pinned one and that the signature still verifies for the locked tree, offline
+  registry key is the pinned one and that the signature still verifies for the locked tree and its `wzi.toml`, offline
   (`lockfile-stale`, `signature-invalid`). No SLSA or OIDC property is claimed: a signature says who published, and
   nothing here says the publisher published the right thing, which is why the diff shows the publisher and the tree
   of every change.

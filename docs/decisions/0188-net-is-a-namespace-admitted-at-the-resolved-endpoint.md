@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
 - Extends: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (its ordering: `std.secrets`
   before `net`), [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (`net.Host` is a
   narrowed capability value), [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) (every

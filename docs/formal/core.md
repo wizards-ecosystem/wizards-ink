@@ -507,8 +507,7 @@ implementation it reaches is chosen by the caller's type argument.
 `abi c`, `trust` in {trusted-native, opaque-native}, `affinity` in {any, loader}, `twin` and
 `error`, and each `resource R cleanup "symbol"` names a distinct `R`. Each of its functions
 `f` has exactly one each of `symbol`, `returns` in {value, status, size-or-error, handle,
-nullable-handle}, `blocking` in {none, bounded, unbounded}, `callbacks`, `reentrancy none`
-and `cleanup`, and its signature agrees with `returns`. The C arguments of `f` number at most
+nullable-handle}, `callbacks` and `reentrancy none`, and its signature agrees with `returns`. The C arguments of `f` number at most
 eight, at most two of them floating: a scalar and a `read String` or resource are one, a
 `read Bytes` or `inout Bytes` is two, a callback is two, its thunk and then its context. `inout`
 appears only on `Bytes`. A function parameter is a callback only when `callbacks p via n abort
@@ -791,9 +790,11 @@ and that every scoped grant of the right names this `name` for, and `ports` is t
 the ports those grants name, empty when no grant names one; a name no grant of a held right names
 answers `Err(Denied)`. `net.host(host, port)` keeps the rights and chain and sets `ports` to `{port}`
 when `ports` is empty or holds `port`, and answers `Err(Denied)` otherwise. `net.connect(host, port)`
-and `net.listen(caps, Bind(host, port))` check, in the step that submits their request, that the
+and `net.listen(host, port)` check, in the step that submits their request, that the
 right is held, that no revoker on the chain is closed and that `ports` admits `port`; a failure
-answers `Err(Denied)` and issues no request. A host spelled as an address `a` (`net.host` of a
+answers `Err(Denied)` and issues no request. A socket or listener keeps the chain of the host it
+came from, and `accept`, `read`, `write` and `shutdown_write` on it answer `Err(Denied)` once a
+revoker on that chain is closed. A host spelled as an address `a` (`net.host` of a
 name that parses as one) admits exactly `a`; a host spelled as a name admits no loopback,
 link-local, private, unspecified, shared carrier-grade, multicast or reserved address, and an
 IPv4-mapped IPv6 address is admitted as the IPv4 address it carries. `net-connect(host, port)`
@@ -1263,7 +1264,7 @@ a resource-limit or a component trap applies `[R-RESTART]`; when no restart rema
 owner leaves the domain under `[R-SCOPE]` and the expression has the value `Err(fault)`.
 The fault holds the primary's kind (`Panic`, `ResourceLimit` or `ComponentTrap`), message,
 site and rendered report, the
-incarnation and restart count, the failures suppressed on the primary as faults, and the
+restart count, the failures suppressed on the primary as faults, and the
 retained primary as `chain`; `propagate` raises that primary again with the `supervise`
 site pushed on its stack. The failed stack is never resumed and no value of the failed
 incarnation survives except the fault. A primary that is cancellation, termination or
