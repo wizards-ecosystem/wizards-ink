@@ -299,7 +299,15 @@ under it.
 **Audit.** Under `--audit` an instantiation and each export call is an `exercised` event, and a refused import, a
 world or digest mismatch, a trap and an unsupported shape is a `denied` event, each with boundary `component` and the
 operation `<component>.<fn>` or `<component>.<refusal code>`. The enforcer is `component-isolation`, and
-`unsupported` for `unsupported-boundary`.
+`unsupported` for `unsupported-boundary`. Each of these events carries `evidence: "component-enforced"`.
+
+A binding call is an `exercised` event with boundary `native`, the operation `<binding>.<fn>` and `evidence`
+set to the binding's class. The enforcer is `trusted-native` for a `trusted-native` binding. For an `opaque-native`
+binding nothing holds the line, so it is `unsupported`. The report's `summary.unacknowledged` lists, sorted and once
+each, the `opaque-native` bindings that ran and that the root `wzi.toml` does not name under `[audit]`
+([chapter 14](14-packages.md#the-package-file)), and `wzi run --audit` and `wzi test --audit` print
+``warning[opaque-native]: binding `<name>` ran with full host authority and is not acknowledged under [audit] in wzi.toml``
+to stderr for each. An acknowledged binding keeps its events and class and is left out of the list.
 
 ## Refusals
 

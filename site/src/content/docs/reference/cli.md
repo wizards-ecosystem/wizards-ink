@@ -59,7 +59,7 @@ and `net.listen:<host>:<port>`. `io`, `time`, `random`,
 the run ends, however it ends: `mode`, the `root` the launch minted, the `events`, a
 `summary`, and `static`, which is what `wzi capabilities --json` prints for the program. An event is
 `minted`, `attenuated`, `delegated`, `received`, `revoked`, `exercised` or `denied`, and
-names its `effect`, `capability`, `operation`, `module`, `boundary` and `enforcer`. `wzi test`
+names its `effect`, `capability`, `operation`, `module`, `boundary` and `enforcer`, and a call through a binding or component adds its `evidence` class. A run that called an `opaque-native` binding the root `wzi.toml` does not name under `[audit]` lists it in `summary.unacknowledged` and prints `warning[opaque-native]` on stderr. `wzi test`
 reports the events of every test block in one index space, with the blocks listed in
 `summary.blocks`; `wzi repl` writes its report when the session ends. An audit changes what
 is observed and never what is permitted, and no launch reads standard input.

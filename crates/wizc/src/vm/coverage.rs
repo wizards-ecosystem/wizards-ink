@@ -671,9 +671,10 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn native(
         &mut self,
         call: &str,
+        class: crate::foreign::evidence::EvidenceClass,
         digest: &dyn Fn() -> String,
     ) -> std::io::Result<crate::runtime::NativeAnswer> {
-        self.inner.native(call, digest)
+        self.inner.native(call, class, digest)
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);

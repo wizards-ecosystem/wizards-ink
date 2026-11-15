@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -985,13 +985,54 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
         .collect())
 }
 
-/// The libraries and component artifacts `wzi.lock` holds, with the project as the place their paths are read from; `None` when it holds neither.
+/// What a launch reads from the project: the lock's sources and the bindings the root's `[audit]` table acknowledges.
+#[derive(Debug)]
+pub struct Launched {
+    pub sources: Option<Sources>,
+    pub acknowledged: Vec<String>,
+}
+
+/// `wzi.lock`'s sources and the root's `[audit]` acknowledgments, each refused unless it names one of the `opaque` bindings the program declares.
 pub fn launch_sources(
     request: &CompilerRequest,
     root: &Path,
-) -> Result<Option<Sources>, CompilerError> {
+    opaque: &BTreeSet<String>,
+) -> Result<Launched, CompilerError> {
     let project = Project::ambient(root)?;
-    let Some((lock, _)) = read_lock(request, &project)? else {
+    let acknowledged = match read_root(request, &project)? {
+        Some(file) => file
+            .audit
+            .iter()
+            .map(|held| {
+                if opaque.contains(&held.name) {
+                    Ok(held.name.clone())
+                } else {
+                    Err(refuse(
+                        "unknown-opaque-binding",
+                        PACKAGE_FILE,
+                        Some(held.pos),
+                        format_args!(
+                            "no binding `{}` in this program is opaque-native: an acknowledgment for nothing is refused",
+                            held.name
+                        ),
+                    ))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
+    };
+    Ok(Launched {
+        sources: locked_sources(request, &project)?,
+        acknowledged,
+    })
+}
+
+/// The libraries and component artifacts `wzi.lock` holds, with the project as the place their paths are read from; `None` when it holds neither.
+fn locked_sources(
+    request: &CompilerRequest,
+    project: &Project,
+) -> Result<Option<Sources>, CompilerError> {
+    let Some((lock, _)) = read_lock(request, project)? else {
         return Ok(None);
     };
     let libraries: Vec<LockedLibrary> = lock

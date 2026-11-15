@@ -60,10 +60,13 @@ pub(super) fn run(
             return ExitCode::FAILURE;
         }
     };
-    let launch = match locked_sources(file) {
-        Ok(Some(sources)) => launch.with_components(sources),
-        Ok(None) => launch,
+    let launched = match locked_sources(file, &analyzed.modules) {
+        Ok(launched) => launched,
         Err(error) => return fail(Format::Human, error),
+    };
+    let launch = match launched.sources {
+        Some(sources) => launch.with_components(sources),
+        None => launch,
     };
     let what = match file {
         Some(file) => file.display().to_string(),
@@ -91,7 +94,7 @@ pub(super) fn run(
         return ExitCode::FAILURE;
     }
     let mut log = audit_path.map(|_| {
-        let mut log = AuditLog::new(mode, &units);
+        let mut log = AuditLog::new(mode, &units).acknowledging(launched.acknowledged);
         log.minted(&launch, analyzed.checked.entry());
         log
     });
@@ -132,15 +135,20 @@ pub(super) fn run(
     code
 }
 
-/// The native libraries and component artifacts the project's lock holds, which a launch loads bindings and components from.
+/// The native libraries and component artifacts the project's lock holds, which a launch loads bindings and components from, and the bindings its `[audit]` table acknowledges.
 pub(super) fn locked_sources(
     file: Option<&Path>,
-) -> Result<Option<wizc::foreign::sources::Sources>, wizc::compiler_control::CompilerError> {
+    modules: &[wizc::project::ModuleData],
+) -> Result<wizc::package::Launched, wizc::compiler_control::CompilerError> {
     let request = wizc::compiler_control::CompilerRequest::new(
         wizc::compiler_control::CompilerProfile::default(),
     );
     let root = super::package::project_directory(&request, file)?;
-    wizc::package::launch_sources(&request, &root)
+    wizc::package::launch_sources(
+        &request,
+        &root,
+        &wizc::foreign::evidence::opaque_bindings(modules),
+    )
 }
 
 pub(super) fn build(file: Option<&Path>, output: &Path, offline: bool) -> ExitCode {

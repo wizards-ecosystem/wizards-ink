@@ -78,9 +78,14 @@ inferred = "deny"
   `max_evidence` and `build_from_source` bound the graph ([Integrity and provenance](#integrity-and-provenance)).
   Any other key, including one for build steps, is `unknown-package-field`, and any other value is
   `invalid-package-field`.
+- `[audit]` holds one key, `opaque-native`, a list of binding names: the `opaque-native` bindings of the program
+  whose run report (`--audit`) is not to warn about them ([Evidence](15-foreign-boundaries.md#evidence)). A name
+  listed twice is `invalid-package-field`. A name that no binding of the checked program declares `opaque-native` is
+  `unknown-opaque-binding`, refused at launch and at the name's position, because an acknowledgment for nothing is inert.
+  An acknowledgment silences the warning and never changes the events, which keep their class.
 - `[plugin]` and `[build.<step>]` declare build plugins ([Build plugins](#build-plugins)).
 
-`[registries]`, `[policy]` and `[build.<step>]` belong to the root package: in a dependency's file each is
+`[registries]`, `[policy]`, `[audit]` and `[build.<step>]` belong to the root package: in a dependency's file each is
 `root-only-table`, never ignored. A path dependency belongs to the root too: elsewhere it is `path-dependency-not-root`.
 Registry names are those of the root package's table for the whole build.
 

@@ -120,15 +120,16 @@ fn run_selected_tests(run: &TestRun, offline: bool) -> Result<ExitCode, Failure>
             ),
         });
     }
+    let launched = locked_sources(run.file.as_deref(), &analyzed.modules)?;
     let allowance = tests_permitted(&analyzed, &selected, &run.allow, run.deny_all)?
-        .with_locked(locked_sources(run.file.as_deref())?);
+        .with_locked(launched.sources);
     if !run.json {
         println!("running {running} test{}", plural(running));
     }
     let mut log = run
         .audit
         .as_ref()
-        .map(|_| AuditLog::new(allowance.mode(), &units));
+        .map(|_| AuditLog::new(allowance.mode(), &units).acknowledging(launched.acknowledged));
     let passed = (|| -> Result<bool, Failure> {
         let observations = if run.coverage || run.fault_matrix {
             let matrix = run.fault_matrix.then_some((&world, matrix_options));

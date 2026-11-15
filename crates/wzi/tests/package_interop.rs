@@ -192,6 +192,70 @@ fn each_foreign_reach_carries_its_evidence_class_on_capabilities_explain_and_doc
     }
 }
 
+fn audit_run(world: &World, report: &str) -> (String, serde_json::Value) {
+    let database = world.app.join(format!("{report}.db"));
+    let path = format!("{report}.json");
+    let ran = wzi(
+        &world.app,
+        &[
+            "run",
+            "--audit",
+            &path,
+            "--allow",
+            "io",
+            "--allow",
+            "env",
+            "--allow",
+            "fs",
+            "--allow",
+            "ambient",
+            "--",
+            database.to_str().unwrap(),
+            "out",
+            "put:alpha",
+            &format!("get:{}", key("alpha")),
+        ],
+    );
+    assert!(ran.status.success(), "{}", text(&ran));
+    let audit = serde_json::from_slice(&std::fs::read(world.app.join(path)).unwrap()).unwrap();
+    (String::from_utf8_lossy(&ran.stderr).into_owned(), audit)
+}
+
+fn reached(report: &serde_json::Value, class: &str, name: &str) -> bool {
+    report["events"].as_array().unwrap().iter().any(|event| {
+        event["evidence"] == class
+            && event["operation"]
+                .as_str()
+                .is_some_and(|operation| operation.starts_with(&format!("{name}.")))
+    })
+}
+
+#[test]
+fn an_audit_report_carries_each_reach_class_and_an_acknowledgment_silences_only_the_warning() {
+    let world = built("audit");
+    let (stderr, report) = audit_run(&world, "unacknowledged");
+    for (class, name) in REACHES {
+        assert!(reached(&report, class, name), "{class} event of {name}");
+    }
+    assert_eq!(
+        report["summary"]["unacknowledged"],
+        serde_json::json!(["sqlite"])
+    );
+    assert!(
+        stderr.contains("warning[opaque-native]: binding `sqlite` ran with full host authority and is not acknowledged under [audit] in wzi.toml"),
+        "{stderr}"
+    );
+
+    let manifest = world.app.join("wzi.toml");
+    let mut table = std::fs::read_to_string(&manifest).unwrap();
+    table.push_str("\n[audit]\nopaque-native = [\"sqlite\"]\n");
+    std::fs::write(&manifest, table).unwrap();
+    let (stderr, report) = audit_run(&world, "acknowledged");
+    assert!(reached(&report, "opaque-native", "sqlite"));
+    assert!(report["summary"].get("unacknowledged").is_none());
+    assert!(!stderr.contains("warning[opaque-native]"), "{stderr}");
+}
+
 fn narrowed(label: &str, restricted: bool) -> (String, serde_json::Value, Vec<Vec<u8>>) {
     use std::io::Read as _;
     let parent = std::env::temp_dir().join(format!("wzi-narrowed-{}-{label}", std::process::id()));

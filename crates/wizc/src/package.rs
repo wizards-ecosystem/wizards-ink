@@ -40,17 +40,17 @@ pub use lock::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
-    Audited, Description, Locks, Outcome, Published, TrustedStep, acknowledge, add, audit,
-    describe, launch_sources, load_graph, prepare, program_identity, publish, raise, trust, update,
-    yank,
+    Audited, Description, Launched, Locks, Outcome, Published, TrustedStep, acknowledge, add,
+    audit, describe, launch_sources, load_graph, prepare, program_identity, publish, raise, trust,
+    update, yank,
 };
 pub use policy::{Disposition, Fact, Policy};
 #[cfg(not(target_family = "wasm"))]
 pub use registry::Keys;
 pub use resolve::{Disagreement, Identity, Need, reachable, select, verify};
 pub use schema::{
-    DEFAULT_REGISTRY, Dependency, PackageFile, Registry, Requirement, Target, Version,
-    confusable_key, near_name, parse_package_file, valid_name,
+    DEFAULT_REGISTRY, Dependency, OpaqueAcknowledgment, PackageFile, Registry, Requirement, Target,
+    Version, confusable_key, near_name, parse_package_file, valid_name,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use sign::{Signer, seed_text};

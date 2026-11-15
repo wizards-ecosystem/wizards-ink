@@ -95,7 +95,10 @@ impl Vm<'_> {
     fn native_twin(&mut self, fields: &[Value], site: Site) -> Raised<Value> {
         let (binding, member, _) = self.binding_site(fields, site)?;
         let call = call_name(&binding, member);
-        match self.driver.native(&call, &|| digest(&fields[2..])) {
+        match self
+            .driver
+            .native(&call, binding.class, &|| digest(&fields[2..]))
+        {
             Ok(NativeAnswer::Library) => Ok(Value::Bool(false)),
             Ok(NativeAnswer::Twin) if binding.twin.is_some() => {
                 self.observe_foreign(Kind::ForeignBegin {

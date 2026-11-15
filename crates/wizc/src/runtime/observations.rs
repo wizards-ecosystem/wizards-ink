@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::time::Instant;
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
+use crate::foreign::evidence::EvidenceClass;
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
@@ -1017,8 +1018,18 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
-        host!(self, Native, self.inner.native(call, digest), io_outcome)
+    fn native(
+        &mut self,
+        call: &str,
+        class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
+        host!(
+            self,
+            Native,
+            self.inner.native(call, class, digest),
+            io_outcome
+        )
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);

@@ -118,8 +118,16 @@ pub struct PackageFile {
     pub dependencies: Vec<Dependency>,
     pub registries: Vec<Registry>,
     pub policy: Policy,
+    pub audit: Vec<OpaqueAcknowledgment>,
     pub build: Vec<BuildStep>,
     pub plugin: Option<PluginDecl>,
+}
+
+/// A binding named under `[audit]` `opaque-native`, with where the manifest names it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OpaqueAcknowledgment {
+    pub name: String,
+    pub pos: Pos,
 }
 
 fn identifier(name: &str) -> Result<(), &'static str> {
@@ -188,6 +196,8 @@ fn one_edit(left: &str, right: &str) -> bool {
             && short[at + 2..] == long[at + 2..])
 }
 
+const ROOT_TABLES: [&str; 3] = ["registries", "policy", "audit"];
+
 pub fn parse_package_file(
     request: &CompilerRequest,
     path: &str,
@@ -205,8 +215,8 @@ pub fn parse_package_file(
         &doc.root,
         &[],
     )?;
-    let (mut package, mut dependencies, mut registries, mut policy, mut plugin) =
-        (None, None, None, None, None);
+    let (mut package, mut dependencies, mut registries, mut policy, mut audit, mut plugin) =
+        (None, None, None, None, None, None);
     let mut steps = Vec::new();
     for section in &doc.sections {
         request.work(1)?;
@@ -215,14 +225,13 @@ pub fn parse_package_file(
             ("dependencies", false) => &mut dependencies,
             ("registries", false) if root => &mut registries,
             ("policy", false) if root => &mut policy,
+            ("audit", false) if root => &mut audit,
             ("plugin", false) => &mut plugin,
             (table, false) if table.starts_with("build.") && root => {
                 steps.push(section);
                 continue;
             }
-            (table, false)
-                if table == "registries" || table == "policy" || table.starts_with("build.") =>
-            {
+            (table, false) if ROOT_TABLES.contains(&table) || table.starts_with("build.") => {
                 return Err(refuse(
                     "root-only-table",
                     path,
@@ -239,7 +248,7 @@ pub fn parse_package_file(
                     path,
                     Some(section.pos),
                     format_args!(
-                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[plugin]` and `[build.<step>]`",
+                        "unknown table `{}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[audit]`, `[plugin]` and `[build.<step>]`",
                         section.name
                     ),
                 ));
@@ -262,14 +271,18 @@ pub fn parse_package_file(
         }
         None => Vec::new(),
     };
-    let registries = match registries {
-        Some(section) => read_registries(request, path, section.pos, &section.entries)?,
-        None => Vec::new(),
-    };
-    let policy = match policy {
-        Some(section) => Policy::read(request, path, section.pos, &section.entries)?,
-        None => Policy::default(),
-    };
+    let registries = registries
+        .map(|section| read_registries(request, path, section.pos, &section.entries))
+        .transpose()?
+        .unwrap_or_default();
+    let policy = policy
+        .map(|section| Policy::read(request, path, section.pos, &section.entries))
+        .transpose()?
+        .unwrap_or_default();
+    let audit = audit
+        .map(|section| read_audit(request, path, section.pos, &section.entries))
+        .transpose()?
+        .unwrap_or_default();
     let plugin = plugin
         .map(|section| read_plugin(request, section))
         .transpose()?;
@@ -286,9 +299,39 @@ pub fn parse_package_file(
         dependencies,
         registries,
         policy,
+        audit,
         build,
         plugin,
     })
+}
+
+fn read_audit(
+    request: &CompilerRequest,
+    path: &str,
+    at: Pos,
+    entries: &[Entry],
+) -> Result<Vec<OpaqueAcknowledgment>, CompilerError> {
+    let fields = Fields::new(
+        request,
+        path,
+        PACKAGE_FILE_CODES,
+        "[audit]",
+        at,
+        entries,
+        &["opaque-native"],
+    )?;
+    let mut acknowledged: Vec<OpaqueAcknowledgment> = Vec::new();
+    for (name, pos) in fields.strings("opaque-native")?.unwrap_or_default() {
+        request.work(1)?;
+        if acknowledged.iter().any(|held| held.name == name) {
+            return Err(fields.invalid(pos, format_args!("`{name}` is listed twice")));
+        }
+        acknowledged.push(OpaqueAcknowledgment {
+            name: name.to_string(),
+            pos,
+        });
+    }
+    Ok(acknowledged)
 }
 
 fn read_identity<'doc>(

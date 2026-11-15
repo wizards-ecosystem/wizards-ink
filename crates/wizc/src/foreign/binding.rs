@@ -2,6 +2,7 @@ use crate::ast::{
     ClauseWord, ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
 use crate::foreign::contract::{param_name, validate};
+use crate::foreign::evidence::{EvidenceClass, binding_class};
 use crate::numeric::IntKind;
 
 /// A `resource Name cleanup "symbol"` header clause, optionally ending `transfer yes`.
@@ -107,6 +108,7 @@ pub struct Resource {
 pub struct Binding {
     pub name: String,
     pub library: String,
+    pub class: EvidenceClass,
     pub affinity: Affinity,
     pub twin: Option<String>,
     pub resources: Vec<Resource>,
@@ -143,6 +145,7 @@ impl Binding {
         Some(Self {
             name: def.name.text.clone(),
             library: def.origin.text.clone(),
+            class: binding_class(def),
             affinity: match def.header("affinity")? {
                 "loader" => Affinity::Loader,
                 _ => Affinity::Any,

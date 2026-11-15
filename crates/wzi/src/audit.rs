@@ -6,6 +6,11 @@ use wizc::authority::{AuditReport, Manifest};
 use super::{Failure, edit};
 
 pub(super) fn write(path: &Path, report: &AuditReport) -> Result<(), Failure> {
+    for name in &report.summary.unacknowledged {
+        eprintln!(
+            "warning[opaque-native]: binding `{name}` ran with full host authority and is not acknowledged under [audit] in wzi.toml"
+        );
+    }
     let mut bytes = serde_json::to_vec_pretty(report).expect("an audit report serializes");
     bytes.push(b'\n');
     edit::publish_new(path, &bytes)

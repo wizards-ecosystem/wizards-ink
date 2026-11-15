@@ -2,6 +2,7 @@
 //! under single faults at the native twins and the plugin, and once against real zstd and `SQLite`.
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -185,8 +186,9 @@ fn key(text: &str) -> String {
 
 // What `wzi run` hands a launch: the lock's libraries and component digests, with the cached artifact swapped for `variant` when a test needs another plugin.
 fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
-    let mut held = package::launch_sources(&request(), &world.app)
+    let mut held = package::launch_sources(&request(), &world.app, &BTreeSet::new())
         .unwrap()
+        .sources
         .expect("the lock holds the libraries and the component");
     let artifact = variant.map_or_else(shipped, <[u8]>::to_vec);
     let row = held
@@ -407,7 +409,7 @@ fn check_stop(stop: &Stop, ran: &Ran, answers: &[String]) {
                 ran.events
                     .iter()
                     .any(|(_, operation, enforcer)| operation.starts_with("sqlite.")
-                        && *enforcer == Enforcer::TrustedNative),
+                        && *enforcer == Enforcer::Unsupported),
                 "{label}: {:?}",
                 ran.events
             );

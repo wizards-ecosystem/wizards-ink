@@ -7,6 +7,7 @@ use std::io;
 use crate::check::types::ModuleId;
 use crate::check::world::STD_MODULES;
 use crate::execution::{ConfigurationError, ExecutionProfile};
+use crate::foreign::evidence::EvidenceClass;
 use crate::interp::ModuleUnit;
 use crate::runtime::files::{FsOutcome, FsRequest, HostPath, OpenMode};
 use crate::runtime::host::{Completion, HostOp, OpId, ProcOutcome, ProcRequest, Reply};
@@ -80,6 +81,9 @@ pub struct AuditEvent {
     pub module: String,
     pub boundary: Boundary,
     pub enforcer: Enforcer,
+    /// The class of a foreign reach; `None` for an event no binding or component caused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<EvidenceClass>,
 }
 
 /// What the runtime tells the driver about a capability value; the driver adds where and by whom.
@@ -114,6 +118,9 @@ pub struct Summary {
     pub revoked: u64,
     pub exercised: u64,
     pub denied: u64,
+    /// The opaque-native bindings that ran and no `[audit]` acknowledgment names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unacknowledged: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<AuditBlock>,
 }
@@ -135,6 +142,7 @@ pub struct AuditLog {
     events: Vec<AuditEvent>,
     blocks: Vec<AuditBlock>,
     modules: Vec<String>,
+    acknowledged: Vec<String>,
 }
 
 impl AuditLog {
@@ -145,9 +153,17 @@ impl AuditLog {
             events: Vec::new(),
             blocks: Vec::new(),
             modules: Vec::new(),
+            acknowledged: Vec::new(),
         };
         log.learn(units);
         log
+    }
+
+    /// The opaque-native bindings the manifest's `[audit]` table acknowledges.
+    #[must_use]
+    pub fn acknowledging(mut self, names: Vec<String>) -> Self {
+        self.acknowledged = names;
+        self
     }
 
     /// Names the modules events will point at; a session whose modules change calls it again.
@@ -190,6 +206,7 @@ impl AuditLog {
                 module: module.clone(),
                 boundary: Boundary::Package,
                 enforcer: Enforcer::LanguageCheck,
+                evidence: None,
             });
         }
         self.root.extend(entries);
@@ -228,6 +245,16 @@ impl AuditLog {
                 EventKind::Denied => &mut summary.denied,
             } += 1;
         }
+        summary.unacknowledged = self
+            .events
+            .iter()
+            .filter(|event| event.evidence == Some(EvidenceClass::OpaqueNative))
+            .filter_map(|event| event.operation.split('.').next())
+            .filter(|name| !self.acknowledged.iter().any(|held| held.as_str() == *name))
+            .map(str::to_string)
+            .collect();
+        summary.unacknowledged.sort_unstable();
+        summary.unacknowledged.dedup();
         AuditReport {
             mode: self.mode,
             root: self.root,
@@ -319,6 +346,8 @@ impl<'inner> AuditDriver<'inner> {
             module: self.log.module(self.site.map(|site| site.module)),
             boundary: event.boundary.unwrap_or_else(|| self.boundary()),
             enforcer: event.enforcer,
+            evidence: (event.boundary == Some(Boundary::Component))
+                .then_some(EvidenceClass::ComponentEnforced),
         };
         self.log.push(entry);
     }
@@ -335,6 +364,7 @@ impl<'inner> AuditDriver<'inner> {
             module: self.log.module(self.site.map(|site| site.module)),
             boundary: Boundary::ExternalChild,
             enforcer: Enforcer::Unsupported,
+            evidence: None,
         };
         self.log.push(entry);
     }
@@ -356,6 +386,7 @@ impl<'inner> AuditDriver<'inner> {
             } else {
                 Enforcer::LanguageCheck
             },
+            evidence: None,
         };
         self.log.push(entry);
     }
@@ -602,7 +633,12 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        call: &str,
+        class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
         let entry = AuditEvent {
             index: 0,
             kind: EventKind::Exercised,
@@ -613,10 +649,15 @@ impl RuntimeDriver for AuditDriver<'_> {
             operation: call.to_string(),
             module: self.log.module(self.site.map(|site| site.module)),
             boundary: Boundary::Native,
-            enforcer: Enforcer::TrustedNative,
+            enforcer: if class == EvidenceClass::TrustedNative {
+                Enforcer::TrustedNative
+            } else {
+                Enforcer::Unsupported
+            },
+            evidence: Some(class),
         };
         self.log.push(entry);
-        self.inner.native(call, digest)
+        self.inner.native(call, class, digest)
     }
     fn request_exit(&mut self, code: u8) {
         self.exercised("proc", "exit", None);

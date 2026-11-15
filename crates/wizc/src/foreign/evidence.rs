@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use crate::ast::{ForeignDef, ForeignKind, MemberKind};
+use crate::ast::{ForeignDef, ForeignKind, Item, MemberKind};
+use crate::project::ModuleData;
 
 /// What is proved about a reach, from the weakest claim to the strongest hazard (ADR-0197).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -33,6 +35,12 @@ impl EvidenceClass {
     }
 }
 
+impl serde::Serialize for EvidenceClass {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
 /// A binding function, a component export or a method of a component resource, named by where its declaration is written.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ForeignId {
@@ -55,6 +63,23 @@ pub fn binding_class(def: &ForeignDef) -> EvidenceClass {
         Some("trusted-native") => EvidenceClass::TrustedNative,
         _ => EvidenceClass::OpaqueNative,
     }
+}
+
+/// The names of the bindings `modules` declare opaque-native, which an `[audit]` table may acknowledge.
+pub fn opaque_bindings(modules: &[ModuleData]) -> BTreeSet<String> {
+    modules
+        .iter()
+        .flat_map(|module| &module.ast().items)
+        .filter_map(|item| match item {
+            Item::Foreign(def)
+                if def.kind == ForeignKind::Binding
+                    && binding_class(def) == EvidenceClass::OpaqueNative =>
+            {
+                Some(def.name.text.clone())
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// What a `ForeignId` names in its declaration, displayed as every surface prints it.

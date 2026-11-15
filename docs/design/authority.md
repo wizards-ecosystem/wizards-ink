@@ -145,7 +145,9 @@ summary, static }` to a new file when the run ends, normally or by panic, `exit`
 limit or cancellation. `root` is what the launch minted, `static` is the manifest of layer 4
 for the same program, and an event is one of `minted`, `attenuated`, `delegated`, `received`,
 `revoked`, `exercised` or `denied`, carrying the effect, capability, operation, module, the
-boundary it happened at (`package` or `task` today) and the `enforcer` that held the line. A
+boundary it happened at (`package` or `task` today) and the `enforcer` that held the line; a foreign
+reach adds its `evidence` class, and the summary lists the `opaque-native` bindings the root's `[audit]` table does not
+acknowledge. A
 `denied` event carries ADR-0184's `Denial`. The report type lives in `wizc::authority`, so any
 surface shares its shape. An audit changes what is observed and never what is permitted.
 

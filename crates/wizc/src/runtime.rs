@@ -13,6 +13,7 @@ use std::io::{self, Write};
 
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::execution::{ConfigurationError, ExecutionProfile};
+use crate::foreign::evidence::EvidenceClass;
 
 use files::{FsFailure, FsOutcome, FsRequest, HostPath};
 use host::{
@@ -277,8 +278,13 @@ pub trait RuntimeDriver {
     fn loads_native(&self) -> bool {
         true
     }
-    /// A binding call is about to run: the driver records it and says who answers; an error is the call failing before it starts. `digest` names the arguments and is asked only by a driver that records it.
-    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer>;
+    /// A binding call is about to run: the driver records it with the binding's evidence `class` and says who answers; an error is the call failing before it starts. `digest` names the arguments and is asked only by a driver that records it.
+    fn native(
+        &mut self,
+        call: &str,
+        class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer>;
     /// A capability was narrowed, delegated, received, revoked or refused: an event for an auditor, not an effect, so no trace event.
     fn capability(&mut self, event: CapabilityEvent);
     /// The next host request is made through this capability value; for an auditor.
@@ -470,7 +476,12 @@ impl RuntimeDriver for ProductionDriver<'_> {
         trace!(self, format!("cap.revoke:#{revoker}"));
     }
 
-    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        call: &str,
+        _class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
         trace!(self, format!("native:{call}:{}", digest()));
         Ok(NativeAnswer::Library)
     }
@@ -1171,7 +1182,12 @@ impl RuntimeDriver for SimulationDriver {
         false
     }
 
-    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
+    fn native(
+        &mut self,
+        call: &str,
+        _class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
         let request = HostRequest::Native {
             call: call.to_string(),
             digest: digest(),
