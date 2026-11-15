@@ -440,7 +440,9 @@ indices, stale units, and cross-program backend objects are structured preparati
 ### The query catalogue
 
 The catalogue API uses the same engine as the CLI. `wzi serve` and `wzi mcp` serve it over
-one dispatch table, and `wzi lsp` maps its supported editor operations into the same engine:
+one dispatch table, and `wzi lsp` maps its supported editor operations into the same engine.
+The workspace behind all three, `wizc::service::Service` with the catalogue and its resident limits,
+lives in the compiler library on native hosts; `wzi` keeps only the transports and their framing:
 
 ```text
 open(file|root)                  edit(file, source)

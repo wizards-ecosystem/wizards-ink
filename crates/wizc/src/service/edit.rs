@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
-use wizc::compiler_control::{CompilerError, CompilerRequest};
+use crate::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{
+use crate::admission::{
     charge_collection_retirement_walk, charge_lookup, checked_capacity, checked_sum, request_size,
 };
 
@@ -77,7 +77,7 @@ impl<'buffers> BufferEdit<'buffers> {
         let mut index = None;
         for (position, (open, _)) in buffers.iter().enumerate() {
             request.work(1)?;
-            if wizc::project::same_file_with_request(request, open, file)? {
+            if crate::project::same_file_with_request(request, open, file)? {
                 index = Some(position);
                 break;
             }
@@ -202,7 +202,7 @@ struct EditedDocument<'edit> {
     file: &'edit str,
     source: Option<&'edit str>,
     buffers: &'edit [(String, String)],
-    root: Option<&'edit wizc::project::ConfinedSourceRoot>,
+    root: Option<&'edit crate::project::ConfinedSourceRoot>,
 }
 
 impl EditedDocument<'_> {
@@ -456,12 +456,12 @@ pub(super) fn target_is_document_with_request(
     file: &str,
 ) -> Result<bool, CompilerError> {
     match target {
-        ProgramTarget::File(entry) => wizc::project::same_file_with_request(
+        ProgramTarget::File(entry) => crate::project::same_file_with_request(
             request,
             path_text_with_request(request, entry)?,
             file,
         ),
-        ProgramTarget::Virtual(open) => wizc::project::same_file_with_request(request, open, file),
+        ProgramTarget::Virtual(open) => crate::project::same_file_with_request(request, open, file),
         ProgramTarget::Project(_) => Ok(false),
     }
 }
@@ -494,7 +494,7 @@ fn buffered_source<'buffers>(
 ) -> Result<Option<&'buffers str>, CompilerError> {
     for (open, source) in buffers {
         request.work(1)?;
-        if wizc::project::same_file_with_request(request, open, file)? {
+        if crate::project::same_file_with_request(request, open, file)? {
             return Ok(Some(source.as_str()));
         }
     }
@@ -507,7 +507,7 @@ fn load_anchor(
 ) -> Result<OpenProgram, CompilerError> {
     let target_retirement = program_target_retirement_work(request)?;
     request.work(target_retirement)?;
-    let target = if wizc::project::is_virtual_uri_with_request(request, document.file)? {
+    let target = if crate::project::is_virtual_uri_with_request(request, document.file)? {
         ProgramTarget::Virtual(request.copy_text(document.file)?)
     } else {
         ProgramTarget::File(PathBuf::from(request.copy_text(document.file)?))
@@ -752,7 +752,7 @@ fn target_covers_with_request(
 ) -> Result<bool, CompilerError> {
     match target {
         ProgramTarget::Project(root)
-            if !wizc::project::is_virtual_uri_with_request(request, file)? =>
+            if !crate::project::is_virtual_uri_with_request(request, file)? =>
         {
             let Some(parent) = std::path::Path::new(file).parent() else {
                 return Ok(false);
@@ -762,10 +762,10 @@ fn target_covers_with_request(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| {
-                    name == wizc::package::PACKAGE_FILE || name == wizc::package::LOCK_FILE
+                    name == crate::package::PACKAGE_FILE || name == crate::package::LOCK_FILE
                 });
             if package_file {
-                return wizc::project::same_file_with_request(
+                return crate::project::same_file_with_request(
                     request,
                     path_text_with_request(request, parent)?,
                     path_text_with_request(request, root)?,
@@ -781,7 +781,7 @@ fn target_covers_with_request(
             let Some(base) = parent.parent() else {
                 return Ok(false);
             };
-            wizc::project::same_file_with_request(
+            crate::project::same_file_with_request(
                 request,
                 path_text_with_request(request, base)?,
                 path_text_with_request(request, root)?,

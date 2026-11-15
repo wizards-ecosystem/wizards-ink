@@ -658,11 +658,13 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     }
 }
 
-pub fn admit_module_data_collection_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
+pub(crate) fn admit_module_data_collection_owner(
+    request: &CompilerRequest,
+) -> Result<(), CompilerError> {
     admit_collection_shell(request.control())
 }
 
-pub fn admit_module_data_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
+pub(crate) fn admit_module_data_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
     request.work(MODULE_DATA_RETIREMENT_WORK)
 }
 
@@ -683,13 +685,15 @@ pub(crate) fn load_program_confined_with_analyzer(
     lookup.load_program(entry, analyze)
 }
 
-pub fn charge_module_data_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
+pub(crate) fn charge_module_data_retirement_walk(
+    request: &CompilerRequest,
+) -> Result<(), CompilerError> {
     request.poll()?;
     request.work(MODULE_DATA_RETIREMENT_WORK)?;
     request.poll()
 }
 
-pub fn charge_module_data_collection_retirement_walk(
+pub(crate) fn charge_module_data_collection_retirement_walk(
     request: &CompilerRequest,
     modules: &[ModuleData],
 ) -> Result<(), CompilerError> {

@@ -1,11 +1,9 @@
 #[path = "../tests/support/stack_acceptance.rs"]
 mod acceptance;
-#[path = "../src/compiler/admission.rs"]
-mod compiler;
 
 use wizc::stack_profile::{document, require_default_stack_environment};
 
-use client::{lsp, mcp, queries, serve, wire};
+use client::{lsp, mcp, serve, wire};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
     require_default_stack_environment()?;
@@ -30,7 +28,6 @@ fn protocols_answer_on_an_ordinary_spawned_thread() {
 mod client {
     pub(super) mod lsp;
     pub(super) mod mcp;
-    pub(super) mod queries;
     pub(super) mod serve;
     pub(super) mod wire;
 }

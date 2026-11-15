@@ -1,15 +1,14 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use wizc::admission::{
+    MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
+};
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
 use wizc::project;
 use wizc::project::{FormatSource, LoadError};
-
-use crate::compiler::{
-    MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
-};
 
 use super::{
     CommitChange, Format, commit_changes, compiler, exit_code, fail, fail_request, plural,

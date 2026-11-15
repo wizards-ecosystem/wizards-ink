@@ -12,7 +12,7 @@ use wizc::project;
 
 use super::{
     Failure, Format, compiler, exit_code, fail, fail_request, open_session,
-    open_session_with_request, package, queries, report_diagnostics,
+    open_session_with_request, package, report_diagnostics,
 };
 
 const CAPABILITY_ROW: &str = "      ";
@@ -170,7 +170,7 @@ pub(super) fn prepare_capabilities(
             )?;
         }
         output.stdout().push_str("\n")?;
-        output.stdout().push_str(queries::SUSPENSION_NOTE)?;
+        output.stdout().push_str(wizc::service::SUSPENSION_NOTE)?;
         output.stdout().push_str("\n")?;
         if let Some(dependencies) = dependencies {
             output.stdout().push_format(format_args!(
@@ -277,7 +277,7 @@ fn render_transition(
     }
     render_transition_comparisons(request, output, transition)?;
     output.push_str("\n")?;
-    output.push_str(queries::SUSPENSION_NOTE)?;
+    output.push_str(wizc::service::SUSPENSION_NOTE)?;
     output.push_str("\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")
 }
 

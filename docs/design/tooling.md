@@ -694,7 +694,9 @@ CLI surface), and fuzzing.
    separate language knowledge. The CLI, JSON query service, LSP server, and MCP server are
    thin clients of that engine ([compiler-architecture.md](compiler-architecture.md)).
    The service catalogue and MCP tools literally share one dispatch table, and the MCP
-   tool list is generated from it. LSP maps the editor operations its protocol advertises
+   tool list is generated from it. The service, `wzi fix`'s settling algorithm
+   (`Session::fix_all_with_request`) and the validation of rename edits are compiler
+   library code; the frontends convert and transport the answers. LSP maps the editor operations its protocol advertises
    into the same engine; it does not expose every catalogue-only question. Mapped
    operations share compiler answers rather than parallel semantic implementations.
    Their stdio transports share one byte-bounded reader: JSON messages are capped at

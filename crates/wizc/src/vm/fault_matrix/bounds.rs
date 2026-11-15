@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use crate::interp::Panic;
+use crate::check::Checked;
+use crate::check::world::STD_MODULES;
+use crate::interp::{ModuleUnit, Panic};
 use crate::runtime::ScriptedNetwork;
 use crate::runtime::files::{FsRequest, HostPath};
 use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
@@ -81,6 +83,18 @@ pub struct AggregateRefusal {
     pub completed_pairs: usize,
     pub pending_tests: usize,
     pub cleanup_incomplete: bool,
+}
+
+impl AggregateRefusal {
+    /// The path of the unit the refused test is declared in.
+    pub fn test_source<'units>(
+        &self,
+        checked: &Checked,
+        units: &'units [ModuleUnit<'_>],
+    ) -> &'units str {
+        let module = checked.world().tests[self.test].module.0 as usize - STD_MODULES;
+        &units[module].path
+    }
 }
 
 pub(in crate::vm) struct Ledger {

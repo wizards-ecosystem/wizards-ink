@@ -1,7 +1,7 @@
-use wizc::api::Session;
-use wizc::compiler_control::{CompilerError, CompilerRequest};
+use crate::api::Session;
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{
+use crate::admission::{
     charge_collection_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 

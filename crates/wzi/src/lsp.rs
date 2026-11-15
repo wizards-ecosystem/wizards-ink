@@ -14,11 +14,11 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use serde_json::Value;
+use wizc::admission::charge_lookup;
 use wizc::api::{Hover, RetireWithRequest};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::service::{QueryError, Service, prepare_json, prepare_query_error, request_error};
 
-use crate::compiler::charge_lookup;
-use crate::queries::{QueryError, Service, prepare_json, prepare_query_error, request_error};
 use crate::wire::{
     BACKLOG_EXCEEDED, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, NOT_INITIALIZED,
     PARSE_ERROR, REQUEST_CANCELLED,

@@ -37,8 +37,7 @@ pub(super) use loading::{
     load_project_recoverable_with_analyzer, load_project_with_analyzer, local_imports,
     same_standard_imports, standard_imports,
 };
-#[doc(hidden)]
-pub use loading::{
+pub(crate) use loading::{
     admit_module_data_collection_owner, admit_module_data_owner,
     charge_module_data_collection_retirement_walk, charge_module_data_retirement_walk,
 };

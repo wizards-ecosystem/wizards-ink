@@ -5,6 +5,7 @@ mod authority_transition;
 mod diagnostics;
 mod edit;
 mod fix;
+mod fix_all;
 mod interface;
 mod load;
 mod member_access;
@@ -27,7 +28,7 @@ pub use authority_transition::{
 };
 pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;
-pub use fix::MachineFixSource;
+pub use fix_all::{FixError, FixedModule};
 pub use interface::{
     Bump, Change, Clause, DefHash, DefinitionHash, DiffCertificate, Direction, InterfaceDiff,
     InterfaceError, InterfaceItem, MislabelledBump, Moved, PublicInterface, Verdict,

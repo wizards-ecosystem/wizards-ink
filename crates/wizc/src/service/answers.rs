@@ -1,17 +1,17 @@
 use std::fmt;
 
-use wizc::api::{
+use crate::api::{
     AuthorityTransition, DefinitionHash, DiffCertificate, FileDiagnostic, FnEffects, HoleAt,
     HoleContext, Hover, InterfaceDiff, Location, OwnedSarifReport, PrefixTypability,
     PublicInterface, RetireWithRequest, Symbol, WorkspaceChange,
 };
-use wizc::compiler_control::{CompilerError, CompilerRequest};
-use wizc::diagnostics::Diagnostic;
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::Diagnostic;
 
-pub(crate) const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
+pub const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum QueryError {
+pub enum QueryError {
     Request(String),
     Compiler(CompilerError),
 }
@@ -65,7 +65,8 @@ impl RetireWithRequest for QueryError {
     }
 }
 
-pub(crate) enum QueryAnswer<'request> {
+#[derive(Debug)]
+pub enum QueryAnswer<'request> {
     Files {
         files: Vec<String>,
         workspace: Option<String>,
@@ -85,7 +86,7 @@ pub(crate) enum QueryAnswer<'request> {
     ContextFor(Option<HoleContext>),
     PrefixTypability(Option<PrefixTypability>),
     Effects(Vec<FnEffects>),
-    Capabilities(wizc::authority::Manifest),
+    Capabilities(crate::authority::Manifest),
     AuthorityTransition(Box<AuthorityTransition>),
     PublicInterface(PublicInterface),
     InterfaceDiff(InterfaceDiff),
@@ -239,7 +240,7 @@ struct ExplainAnswer<'code> {
     explanation: Option<&'static str>,
 }
 
-pub(crate) fn prepare_query_answer<'request, R>(
+pub fn prepare_query_answer<'request, R>(
     request: &'request CompilerRequest,
     answer: QueryAnswer<'request>,
     prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
@@ -249,7 +250,7 @@ pub(crate) fn prepare_query_answer<'request, R>(
     response
 }
 
-pub(crate) fn prepare_query_error<R>(
+pub fn prepare_query_error<R>(
     request: &CompilerRequest,
     error: QueryError,
     prepare: impl FnOnce(&QueryError) -> Result<R, QueryError>,
@@ -259,7 +260,7 @@ pub(crate) fn prepare_query_error<R>(
     response
 }
 
-pub(crate) fn publish_when_prepared<R>(
+pub fn publish_when_prepared<R>(
     request: &CompilerRequest,
     prepared: Result<R, QueryError>,
 ) -> Result<R, QueryError> {
@@ -268,7 +269,7 @@ pub(crate) fn publish_when_prepared<R>(
     Ok(prepared)
 }
 
-pub(crate) fn prepare_json<T: serde::Serialize + ?Sized>(
+pub fn prepare_json<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     value: &T,
 ) -> Result<String, CompilerError> {
@@ -277,12 +278,9 @@ pub(crate) fn prepare_json<T: serde::Serialize + ?Sized>(
     answer.finish()
 }
 
-pub(crate) fn rename_query_error(
-    request: &CompilerRequest,
-    error: wizc::api::RenameError,
-) -> QueryError {
+pub fn rename_query_error(request: &CompilerRequest, error: crate::api::RenameError) -> QueryError {
     match error {
-        wizc::api::RenameError::Rejected(failure) => {
+        crate::api::RenameError::Rejected(failure) => {
             let replacement = request_error(
                 request,
                 format_args!("{}: {}", failure.code, failure.message),
@@ -292,14 +290,11 @@ pub(crate) fn rename_query_error(
                 Err(error) => QueryError::Compiler(error),
             }
         }
-        wizc::api::RenameError::Compiler(error) => QueryError::Compiler(error),
+        crate::api::RenameError::Compiler(error) => QueryError::Compiler(error),
     }
 }
 
-pub(crate) fn request_error(
-    request: &CompilerRequest,
-    arguments: fmt::Arguments<'_>,
-) -> QueryError {
+pub fn request_error(request: &CompilerRequest, arguments: fmt::Arguments<'_>) -> QueryError {
     match request.format_temporary_text(arguments) {
         Ok(message) => QueryError::Request(message),
         Err(error) => QueryError::Compiler(error),

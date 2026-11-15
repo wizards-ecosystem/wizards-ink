@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use wizc::api::RetireWithRequest;
-use wizc::compiler_control::CompilerRequest;
-
-use crate::compiler::{
+use wizc::admission::{
     charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
     checked_capacity, checked_sum, request_size,
 };
-use crate::queries::{QueryError, request_error};
+use wizc::api::RetireWithRequest;
+use wizc::compiler_control::CompilerRequest;
+use wizc::service::{QueryError, request_error};
 
 use super::metering::json_field_with_request;
 

@@ -16,7 +16,6 @@ mod mcp;
 mod merge;
 mod observations;
 mod package;
-mod queries;
 mod repl;
 mod run;
 mod scaffold;
@@ -640,14 +639,6 @@ fn report_diagnostics(
     Ok(())
 }
 
-fn open_session_with_request(
-    request: &CompilerRequest,
-    file: Option<&Path>,
-    offline: bool,
-) -> Result<Session, CompilerError> {
-    open_session_classified_with_request(request, file, offline).map(|(session, _)| session)
-}
-
 fn fail_request(
     format: Format,
     request: &CompilerRequest,
@@ -662,19 +653,18 @@ fn fail_request(
     }
 }
 
-fn open_session_classified_with_request(
+fn open_session_with_request(
     request: &CompilerRequest,
     file: Option<&Path>,
     offline: bool,
-) -> Result<(Session, bool), CompilerError> {
+) -> Result<Session, CompilerError> {
     package::prepare(request, file, offline)?;
     match file {
         Some(path) if project::path_is_directory_with_request(request, path)? => {
-            Session::open_project_with_request(request, path).map(|session| (session, true))
+            Session::open_project_with_request(request, path)
         }
-        Some(path) => Session::open_with_request(request, path).map(|session| (session, false)),
-        None => Session::open_project_with_request(request, Path::new("."))
-            .map(|session| (session, true)),
+        Some(path) => Session::open_with_request(request, path),
+        None => Session::open_project_with_request(request, Path::new(".")),
     }
 }
 
@@ -720,17 +710,6 @@ fn prepare_request_failure(
             prepared.map(PreparedFailure::Sarif)
         }
     }
-}
-
-fn failure_with_request(
-    request: &CompilerRequest,
-    code: &'static str,
-    arguments: std::fmt::Arguments<'_>,
-) -> Result<Failure, CompilerError> {
-    Ok(Failure::Message {
-        code,
-        message: request.format_temporary_text(arguments)?,
-    })
 }
 
 fn exit_code(succeeded: bool) -> ExitCode {

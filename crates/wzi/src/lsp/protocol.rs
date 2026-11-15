@@ -2,12 +2,11 @@ use std::borrow::Cow;
 use std::fmt;
 
 use serde_json::Value;
+use wizc::admission::charge_lookup;
 use wizc::api::{CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
+use wizc::service::{QueryError, request_error};
 use wizc::span::At;
-
-use crate::compiler::charge_lookup;
-use crate::queries::{QueryError, request_error};
 
 use super::metering::{json_field_with_request, json_path_with_request};
 
@@ -148,7 +147,7 @@ impl fmt::Display for CallableText<'_> {
             }
         }
         formatter.write_str("\n\n")?;
-        formatter.write_str(crate::queries::SUSPENSION_NOTE)
+        formatter.write_str(wizc::service::SUSPENSION_NOTE)
     }
 }
 

@@ -3,8 +3,8 @@ use std::io::Write;
 
 use serde_json::{Value, json};
 use wizc::compiler_control::CompilerRequest;
+use wizc::service::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 
-use crate::queries::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 use crate::wire::write_line;
 
 const SERVER: ToolServerInfo = ToolServerInfo {

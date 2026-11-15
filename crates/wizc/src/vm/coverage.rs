@@ -225,7 +225,42 @@ pub struct Report {
     pub unfinished_bodies: Vec<u32>,
 }
 
+/// Failure sites no run failed: `lines` holds `(index into Report::sources, one-based line)`, `elsewhere` the sites with no user source.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub struct UnexercisedSites {
+    pub lines: std::collections::BTreeSet<(usize, usize)>,
+    pub elsewhere: usize,
+}
+
 impl Report {
+    pub fn unexercised_sites(&self, kind: &str) -> UnexercisedSites {
+        let mut unexercised = UnexercisedSites::default();
+        for site in self
+            .failures
+            .iter()
+            .filter(|site| site.kind == kind && !site.counts.failed())
+        {
+            let located = site.module.zip(site.span).and_then(|(module, span)| {
+                let index = self
+                    .sources
+                    .iter()
+                    .position(|source| source.module == module && source.name != "<prelude>")?;
+                let text = &self.sources[index].source;
+                let head = text.get(..span.start as usize).unwrap_or(text);
+                let line_ends = head.matches('\n').count() + head.matches('\r').count()
+                    - head.matches("\r\n").count();
+                Some((index, line_ends + 1))
+            });
+            match located {
+                Some(line) => {
+                    unexercised.lines.insert(line);
+                }
+                None => unexercised.elsewhere += 1,
+            }
+        }
+        unexercised
+    }
+
     pub(super) fn merge(&mut self, other: Self) {
         for (site, other) in self.sites.iter_mut().zip(other.sites) {
             site.counts.add(&other.counts);

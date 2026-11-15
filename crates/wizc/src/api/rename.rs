@@ -71,8 +71,7 @@ pub struct RenameFailure {
 }
 
 impl RenameFailure {
-    #[doc(hidden)]
-    pub fn into_parts_with_request(
+    pub(super) fn into_parts_with_request(
         self,
         request: &CompilerRequest,
     ) -> Result<(&'static str, String), CompilerError> {
@@ -423,7 +422,7 @@ impl Session {
         finish_owned(meter, occurrences, renamed, retire_occurrences)
     }
 
-    pub fn canonical_name_change_with_request(
+    pub(super) fn canonical_name_change_with_request(
         &self,
         request: &CompilerRequest,
     ) -> Result<WorkspaceChange, RenameError> {
@@ -642,6 +641,7 @@ impl Session {
                 &mut renames,
                 &mut renames_capacity,
             )
+            .and_then(|()| self.require_sound_edits(meter, &by_module))
             .and_then(|()| {
                 role.map_or(Ok(()), |role| {
                     self.validate_virtual(request, role, &by_module, &renames, changes)
@@ -678,6 +678,31 @@ impl Session {
             if let Some(rename) = self.file_rename(request, *index, new_name)? {
                 push_owned_node(meter, renames, capacity, rename)?;
             }
+        }
+        Ok(())
+    }
+
+    fn require_sound_edits(
+        &self,
+        budget: &dyn Budget,
+        by_module: &HashMap<usize, Bucket<TextEdit>>,
+    ) -> Result<(), RenameError> {
+        for (&module, bucket) in by_module {
+            budget.work(1)?;
+            let module = &self.modules[module];
+            let mut spans = Vec::new();
+            let mut spans_capacity = 0;
+            let checked = check_edit_spans(
+                budget,
+                &module.path,
+                module.source.len(),
+                &bucket.values,
+                &mut spans,
+                &mut spans_capacity,
+            );
+            finish_owned(budget, spans, checked, |budget, spans| {
+                charge_collection_retirement_walk(budget, spans_capacity, spans.len())
+            })?;
         }
         Ok(())
     }
@@ -862,6 +887,62 @@ fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameErro
         Ok(message) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
     }
+}
+
+fn check_edit_spans(
+    budget: &dyn Budget,
+    file: &str,
+    source_length: usize,
+    edits: &[TextEdit],
+    spans: &mut Vec<Span>,
+    capacity: &mut u64,
+) -> Result<(), RenameError> {
+    for (index, edit) in edits.iter().enumerate() {
+        budget.work(1)?;
+        let span = edit.span;
+        let fault = if span.end < span.start {
+            "has a reversed byte span"
+        } else if span.start as usize > source_length {
+            "starts outside the source"
+        } else if span.end as usize > source_length {
+            "ends outside the source"
+        } else {
+            push_slot(budget, spans, capacity, span)?;
+            continue;
+        };
+        let message = format_prepaid_text(
+            budget,
+            format_args!("rename edit {index} for `{file}` {fault}"),
+        )?;
+        return Err(failure_owned(budget, "invalid-rename-edits", message));
+    }
+    let count = u64_len(budget, spans.len())?;
+    budget.sort(
+        count,
+        count
+            .checked_mul(SPAN_KEY_BYTES)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    spans.sort_by_key(|span| (span.start, span.end));
+    for pair in spans.windows(2) {
+        budget.work(1)?;
+        let (previous, span) = (pair[0], pair[1]);
+        let overlap = span.start < previous.end && previous.start < span.end
+            || span.start == span.end
+                && previous.start == previous.end
+                && span.start == previous.start;
+        if overlap {
+            let message = format_prepaid_text(
+                budget,
+                format_args!(
+                    "rename edits for `{file}` overlap at byte span {}..{}",
+                    span.start, span.end
+                ),
+            )?;
+            return Err(failure_owned(budget, "invalid-rename-edits", message));
+        }
+    }
+    Ok(())
 }
 
 fn order_changes<'changes>(

@@ -1,15 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
-use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, SourcePositions};
-use wizc::compiler_control::{CompilerError, CompilerRequest};
-use wizc::diagnostics::Severity;
-
-use crate::compiler::{
+use wizc::admission::{
     charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
     checked_capacity, checked_sum, request_size,
 };
-use crate::queries::{
+use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, SourcePositions};
+use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::diagnostics::Severity;
+use wizc::service::{
     QueryError, Service, WorkspaceView, prepare_json, publish_when_prepared, request_error,
 };
 

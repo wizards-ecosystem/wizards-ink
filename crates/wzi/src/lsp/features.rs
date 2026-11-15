@@ -1,28 +1,24 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 use serde_json::Value;
-use wizc::api::{
-    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RetireWithRequest, Session,
-    SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
-};
-use wizc::compiler_control::{CompilerError, CompilerRequest};
-use wizc::diagnostics::FixIt;
-use wizc::span::Span;
-
-use crate::compiler::{
+use wizc::admission::{
     charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
     checked_capacity, checked_sum, request_size,
 };
-use crate::queries::{QueryError, Service, request_error};
+use wizc::api::{
+    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RenameError, RetireWithRequest,
+    Session, SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
+};
+use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::diagnostics::FixIt;
+use wizc::service::{QueryError, Service, request_error};
 
 use super::identity::{
     document_with_request, to_uri_with_request, uri_for_with_request, version_key_with_request,
 };
-use super::metering::{
-    admit_temporary_lsp_collection, admit_temporary_lsp_scalar, checked_product,
-};
+use super::metering::{admit_temporary_lsp_collection, admit_temporary_lsp_scalar};
 use super::protocol::{
     CallableDocumentation, CallableText, ClientCapabilities, CodeAction, CodeActionDiagnostic,
     CodeActionEdit, CompletionItem, DefinitionReply, DocumentEdit, OneFileChanges, Range,
@@ -455,7 +451,16 @@ pub(super) fn rename_at(
     let (session, offset) = selected_position(request, service, &position)?;
     session
         .rename_with_request(request, &position.path, offset, new_name)
-        .map_err(|failure| crate::queries::rename_query_error(request, failure))
+        .map_err(|error| match error {
+            RenameError::Rejected(failure) if failure.code == "invalid-rename-edits" => {
+                let reported = request_error(request, format_args!("{}", failure.message));
+                match failure.retire_with_request(request) {
+                    Ok(()) => reported,
+                    Err(error) => QueryError::Compiler(error),
+                }
+            }
+            error => wizc::service::rename_query_error(request, error),
+        })
 }
 
 pub(super) fn lsp_position(
@@ -533,50 +538,19 @@ pub(super) fn workspace_edit<'change>(
         admit_temporary_lsp_collection(request)?;
     }
     let mut output = WorkspaceEditOutput::default();
-    if !change.edits.is_empty() {
-        admit_temporary_lsp_collection(request)?;
-    }
-    let mut seen_edit_files = HashSet::new();
-    let mut seen_edit_files_capacity = 0;
     for file_edits in &change.edits {
         request.work(1)?;
         let file = file_edits.file.as_str();
         let key = version_key_with_request(request, file)?;
-        if !reserve_first_sighting(
-            request,
-            &mut seen_edit_files,
-            &mut seen_edit_files_capacity,
-            &key,
-        )? {
-            return Err(request_error(
-                request,
-                format_args!("rename query returned more than one edit group for `{file}`"),
-            ));
-        }
-        let edits = checked_group_edits(request, service, file_edits)?;
+        let edits = group_edits(request, service, file_edits)?;
         charge_lookup(request, key.len())?;
         let version = versions.get(&key).copied();
         let uri = uri_for_with_request(request, file, document_uris)?;
         charge_owned_text_retirement_walk(request, &uri)?;
-        seen_edit_files.insert(key);
         output.push_file_edits(request, capabilities, edits, uri, version)?;
     }
-    if !change.renames.is_empty() {
-        admit_temporary_lsp_collection(request)?;
-    }
-    let mut seen_renames = HashSet::new();
-    let mut seen_renames_capacity = 0;
     for rename in &change.renames {
         request.work(1)?;
-        let old_file = rename.old_file.as_str();
-        let key = version_key_with_request(request, old_file)?;
-        if !reserve_first_sighting(request, &mut seen_renames, &mut seen_renames_capacity, &key)? {
-            return Err(request_error(
-                request,
-                format_args!("rename query returned more than one file operation for `{old_file}`"),
-            ));
-        }
-        seen_renames.insert(key);
         output.push_file_rename(request, service, document_uris, rename)?;
     }
     request.nodes(1)?;
@@ -881,24 +855,7 @@ fn clamped_offset(
     Ok((character > line_end.column).then_some(end))
 }
 
-fn reserve_first_sighting(
-    request: &CompilerRequest,
-    seen: &mut HashSet<String>,
-    seen_capacity: &mut u64,
-    key: &str,
-) -> Result<bool, QueryError> {
-    charge_lookup(request, key.len())?;
-    if seen.contains(key) {
-        return Ok(false);
-    }
-    let required = checked_capacity(request, seen.len(), 1)?;
-    request.reserve_set(seen, seen_capacity, required)?;
-    admit_temporary_lsp_scalar(request)?;
-    request.nodes(1)?;
-    Ok(true)
-}
-
-fn checked_group_edits<'change>(
+fn group_edits<'change>(
     request: &CompilerRequest,
     service: &Service,
     file_edits: &'change WorkspaceEdits,
@@ -920,44 +877,15 @@ fn checked_group_edits<'change>(
         .positions_with_request(request, file)?
         .ok_or_else(|| request_error(request, unknown_file))?;
     let edits = (|| {
-        let source_length = session
-            .source_with_request(request, file)?
-            .ok_or_else(|| request_error(request, unknown_file))?
-            .len();
         if !file_edits.edits.is_empty() {
-            admit_temporary_lsp_collection(request)?;
             admit_temporary_lsp_collection(request)?;
         }
         let mut edits = Vec::new();
         let mut edits_capacity = 0;
         request.reserve_vec(&mut edits, &mut edits_capacity, file_edits.edits.len())?;
-        let mut spans = Vec::new();
-        let mut spans_capacity = 0;
-        request.reserve_vec(&mut spans, &mut spans_capacity, file_edits.edits.len())?;
-        for (edit_index, edit) in file_edits.edits.iter().enumerate() {
+        for edit in &file_edits.edits {
             request.work(1)?;
-            let span = edit.span;
-            if span.end < span.start {
-                return Err(request_error(
-                    request,
-                    format_args!("rename edit {edit_index} for `{file}` has a reversed byte span"),
-                ));
-            }
-            if span.start as usize > source_length {
-                return Err(request_error(
-                    request,
-                    format_args!("rename edit {edit_index} for `{file}` starts outside the source"),
-                ));
-            }
-            if span.end as usize > source_length {
-                return Err(request_error(
-                    request,
-                    format_args!("rename edit {edit_index} for `{file}` ends outside the source"),
-                ));
-            }
-            admit_temporary_lsp_scalar(request)?;
-            request.push_vec(&mut spans, &mut spans_capacity, span)?;
-            let (start, end) = positions.utf16_span(span)?;
+            let (start, end) = positions.utf16_span(edit.span)?;
             admit_temporary_lsp_scalar(request)?;
             request.nodes(1)?;
             request.push_vec(
@@ -969,7 +897,6 @@ fn checked_group_edits<'change>(
                 },
             )?;
         }
-        refuse_overlapping_spans(request, file, spans)?;
         Ok(edits)
     })();
     positions.retire_with_request(request)?;
@@ -987,34 +914,4 @@ fn open_source<'session>(
             format_args!("position refers to a file outside the selected session"),
         )
     })
-}
-
-fn refuse_overlapping_spans(
-    request: &CompilerRequest,
-    file: &str,
-    mut spans: Vec<Span>,
-) -> Result<(), QueryError> {
-    let span_count = request_size(request, spans.len())?;
-    let span_key_bytes = checked_product(request, span_count, 8)?;
-    request.sort(span_count, span_key_bytes)?;
-    spans.sort_by_key(|span| (span.start, span.end));
-    for pair in spans.windows(2) {
-        request.work(1)?;
-        let previous = pair[0];
-        let span = pair[1];
-        let overlap = span.start < previous.end && previous.start < span.end
-            || span.start == span.end
-                && previous.start == previous.end
-                && span.start == previous.start;
-        if overlap {
-            return Err(request_error(
-                request,
-                format_args!(
-                    "rename edits for `{file}` overlap at byte span {}..{}",
-                    span.start, span.end
-                ),
-            ));
-        }
-    }
-    Ok(())
 }

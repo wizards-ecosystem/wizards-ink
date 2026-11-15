@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
+use wizc::admission::{charge_collection_retirement_walk, charge_lookup};
 use wizc::api::SourcePositions;
 use wizc::compiler_control::{CompilerError, CompilerRequest};
-
-use crate::compiler::{charge_collection_retirement_walk, charge_lookup};
 
 pub(super) fn retire_source_positions(
     request: &CompilerRequest,
@@ -15,15 +14,6 @@ pub(super) fn retire_source_positions(
         positions.retire_with_request(request)?;
     }
     Ok(())
-}
-
-pub(super) fn checked_product(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_mul(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
 }
 
 pub(super) fn admit_temporary_lsp_collection(

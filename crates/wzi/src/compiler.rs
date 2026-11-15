@@ -1,37 +1,8 @@
-mod admission;
-
-pub(super) use admission::{
-    charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
-    checked_capacity, checked_sum, request_size,
-};
-
 use std::fmt;
 
 use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
-
-pub(super) struct MeteredVec<T> {
-    pub(super) items: Vec<T>,
-    pub(super) capacity: u64,
-}
-
-impl<T> MeteredVec<T> {
-    pub(super) fn new() -> Self {
-        Self {
-            items: Vec::new(),
-            capacity: 0,
-        }
-    }
-
-    pub(super) fn push(&mut self, request: &CompilerRequest, item: T) -> Result<(), CompilerError> {
-        if self.capacity == 0 {
-            request.work(1)?;
-        }
-        request.work(1)?;
-        request.push_vec(&mut self.items, &mut self.capacity, item)
-    }
-}
 
 pub(super) struct Output<'request> {
     stdout: CompilerAnswer<'request>,
@@ -85,18 +56,6 @@ impl CompilerArgs {
     pub(super) fn profile(&self) -> CompilerProfile {
         self.limits.unwrap_or_default()
     }
-}
-
-pub(super) fn charge_scalar_collection_retirement_walk(
-    request: &CompilerRequest,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    if capacity == 0 {
-        return Ok(());
-    }
-    charge_collection_retirement_walk(request, length)?;
-    request.poll()
 }
 
 fn parse_profile(text: &str) -> Result<CompilerProfile, String> {

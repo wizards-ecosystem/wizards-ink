@@ -1,12 +1,12 @@
-use wizc::api::RetainedInputUsage;
-use wizc::compiler_control::{CompilerError, CompilerRequest};
+use crate::api::RetainedInputUsage;
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{checked_sum, request_size};
+use crate::admission::{checked_sum, request_size};
 
 use super::ProgramTarget;
 use super::answers::{QueryError, request_error};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct ServiceLimits {
     pub(super) programs: u64,
     pub(super) program_modules: u64,

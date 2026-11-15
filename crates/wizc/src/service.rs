@@ -7,21 +7,22 @@ mod edit;
 mod limits;
 mod retirement;
 
-pub(super) use answers::{
+pub use answers::{
     QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_json, prepare_query_answer,
     prepare_query_error, publish_when_prepared, rename_query_error, request_error,
 };
-pub(super) use catalogue::{ParamKind, ParamRule, QUERIES, Query};
+pub use catalogue::{Param, ParamKind, ParamRule, QUERIES, Query};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use wizc::api::{FileDiagnostic, ProgramView, RetireWithRequest, Session, SourcePositions};
-use wizc::compiler_control::{CompilerError, CompilerRequest};
-use wizc::span::At;
 
-use crate::compiler::{
+use crate::api::{FileDiagnostic, ProgramView, RetireWithRequest, Session, SourcePositions};
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::span::At;
+
+use crate::admission::{
     charge_collection_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 
@@ -36,18 +37,25 @@ use retirement::{
 };
 
 /// A workspace: one session per program the client has opened.
-pub(super) struct Service {
+#[derive(Debug)]
+pub struct Service {
     programs: Vec<OpenProgram>,
     buffers: Vec<(String, String)>,
     /// The program preferred when a file belongs to several.
     current: Option<usize>,
     /// The directory every opened file must be under; `None` answers about any path it is given.
-    root: Option<Arc<wizc::project::ConfinedSourceRoot>>,
+    root: Option<Arc<crate::project::ConfinedSourceRoot>>,
     limits: ServiceLimits,
 }
 
+impl Default for Service {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Service {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             programs: Vec::new(),
             buffers: Vec::new(),
@@ -57,23 +65,23 @@ impl Service {
         }
     }
 
-    pub(super) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Self {
+    pub fn within(root: Arc<crate::project::ConfinedSourceRoot>) -> Self {
         Self {
             root: Some(root),
             ..Self::new()
         }
     }
 
-    pub(super) fn within_with_request(
+    pub fn within_with_request(
         request: &CompilerRequest,
-        root: &Arc<wizc::project::ConfinedSourceRoot>,
+        root: &Arc<crate::project::ConfinedSourceRoot>,
     ) -> Result<Self, CompilerError> {
         let retirement = service_base_retirement_work(request, false, true)?;
         request.work(retirement)?;
         Ok(Self::within(Arc::clone(root)))
     }
 
-    pub(super) fn retirement_work_with_request(
+    pub fn retirement_work_with_request(
         &self,
         request: &CompilerRequest,
     ) -> Result<u64, CompilerError> {
@@ -102,18 +110,18 @@ impl Service {
         Ok(work)
     }
 
-    pub(super) fn view(&self) -> WorkspaceView<'_> {
+    pub fn view(&self) -> WorkspaceView<'_> {
         WorkspaceView {
             programs: WorkspacePrograms::Published(&self.programs),
             current: self.current,
         }
     }
 
-    pub(super) fn sessions(&self) -> impl Iterator<Item = &Session> {
+    fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.programs.iter().map(|program| &program.session)
     }
 
-    pub(super) fn open_buffer_view_prepared_with_request<R>(
+    pub fn open_buffer_view_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -127,7 +135,7 @@ impl Service {
         )
     }
 
-    pub(super) fn close_view_prepared_with_request<R>(
+    pub fn close_view_prepared_with_request<R>(
         &mut self,
         request: &CompilerRequest,
         file: &str,
@@ -140,7 +148,7 @@ impl Service {
         )
     }
 
-    pub(super) fn open_project_recoverable_prepared_with_request<'request, R>(
+    pub fn open_project_recoverable_prepared_with_request<'request, R>(
         &mut self,
         request: &'request CompilerRequest,
         root: &str,
@@ -153,7 +161,7 @@ impl Service {
         self.open_target_prepared_with_request(request, target, ProjectLoadMode::Recover, prepare)
     }
 
-    pub(super) fn call_prepared_with_request<'request, R>(
+    pub fn call_prepared_with_request<'request, R>(
         &mut self,
         request: &'request CompilerRequest,
         method: &str,
@@ -176,7 +184,7 @@ impl Service {
         }
     }
 
-    pub(super) fn for_file_with_request(
+    pub fn for_file_with_request(
         &self,
         request: &CompilerRequest,
         file: &str,
@@ -447,7 +455,7 @@ impl Service {
             QueryKind::Format => self.format_query(request, params),
             QueryKind::Explain => explain_query(request, params),
             QueryKind::Explained => Ok(QueryAnswer::Explained(
-                wizc::explain::explained_with_request(request)?,
+                crate::explain::explained_with_request(request)?,
             )),
             QueryKind::Sarif => self.sarif_query(request),
         }
@@ -591,7 +599,7 @@ impl Service {
         let file = value_text(request, &params["file"], "file")?;
         let session = self.for_file_with_request(request, file)?;
         Ok(QueryAnswer::Capabilities(
-            wizc::authority::manifest_with_request(session, request)?,
+            crate::authority::manifest_with_request(session, request)?,
         ))
     }
 
@@ -613,7 +621,7 @@ impl Service {
                 ),
                 QueryKind::InterfaceDiff => {
                     let (base, patch) = self.sessions_of(request, params)?;
-                    QueryAnswer::InterfaceDiff(wizc::api::interface_diff_with_request(
+                    QueryAnswer::InterfaceDiff(crate::api::interface_diff_with_request(
                         request, base, patch,
                     )?)
                 }
@@ -622,7 +630,7 @@ impl Service {
                     let previous = value_text(request, &params["previous"], "previous")?;
                     let proposed = value_text(request, &params["proposed"], "proposed")?;
                     QueryAnswer::InterfaceDiff(
-                        wizc::api::check_version_bump_with_request(
+                        crate::api::check_version_bump_with_request(
                             request, base, patch, previous, proposed,
                         )
                         .map_err(InterfaceFailure::Version)?,
@@ -630,7 +638,7 @@ impl Service {
                 }
                 _ => {
                     let (base, patch) = self.sessions_of(request, params)?;
-                    QueryAnswer::DiffCertificate(wizc::api::diff_certificate_with_request(
+                    QueryAnswer::DiffCertificate(crate::api::diff_certificate_with_request(
                         request, base, patch,
                     )?)
                 }
@@ -638,7 +646,9 @@ impl Service {
         })();
         answer.map_err(|error: InterfaceFailure| match error {
             InterfaceFailure::Query(error) => error,
-            InterfaceFailure::Interface(wizc::api::InterfaceError::Compiler(error)) => error.into(),
+            InterfaceFailure::Interface(crate::api::InterfaceError::Compiler(error)) => {
+                error.into()
+            }
             InterfaceFailure::Interface(error) => request_error(request, format_args!("{error}")),
             InterfaceFailure::Version(refusal) => {
                 let error = request_error(request, format_args!("{refusal}"));
@@ -680,10 +690,10 @@ impl Service {
         let session = self.for_file_with_request(request, file)?;
         match session.format_with_request(request, file) {
             Ok(Some(text)) => Ok(QueryAnswer::Formatted(text)),
-            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
+            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => {
                 Ok(QueryAnswer::FormatDiagnostics(diagnostics))
             }
-            Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),
+            Err(crate::fmt::FormatError::Compiler(error)) => Err(error.into()),
             Ok(None) => Err(request_error(request, format_args!("`{file}` is not open"))),
         }
     }
@@ -715,7 +725,7 @@ impl Service {
                 )?;
             }
         }
-        let report = wizc::api::owned_sarif_report_with_request(request, found, &sources)?;
+        let report = crate::api::owned_sarif_report_with_request(request, found, &sources)?;
         let retirement = checked_sum(
             request,
             request_size(request, sources.len())?,
@@ -758,29 +768,30 @@ struct SessionAt<'session, 'params> {
     offset: u32,
 }
 
+#[derive(Debug)]
 struct OpenProgram {
     target: ProgramTarget,
     session: Session,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum WorkspacePrograms<'open_program> {
     Published(&'open_program [OpenProgram]),
     Prepared(&'open_program [ProgramView<'open_program>]),
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct WorkspaceView<'programs> {
+#[derive(Clone, Copy, Debug)]
+pub struct WorkspaceView<'programs> {
     programs: WorkspacePrograms<'programs>,
     current: Option<usize>,
 }
 
 impl<'programs> WorkspaceView<'programs> {
-    pub(super) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
+    pub fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
         (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
     }
 
-    pub(super) fn session_of_with_request(
+    pub fn session_of_with_request(
         self,
         request: &CompilerRequest,
         file: &str,
@@ -791,7 +802,7 @@ impl<'programs> WorkspaceView<'programs> {
         }
     }
 
-    pub(super) fn positions_with_request<'request>(
+    pub fn positions_with_request<'request>(
         self,
         request: &'request CompilerRequest,
         file: &str,
@@ -814,11 +825,8 @@ impl<'programs> WorkspaceView<'programs> {
         Ok(None)
     }
 
-    pub(super) fn diagnostics(
-        self,
-        request: &CompilerRequest,
-    ) -> Result<Vec<FileDiagnostic>, QueryError> {
-        Ok(wizc::api::workspace_diagnostics_with_request(
+    pub fn diagnostics(self, request: &CompilerRequest) -> Result<Vec<FileDiagnostic>, QueryError> {
+        Ok(crate::api::workspace_diagnostics_with_request(
             request,
             self.sessions(),
         )?)
@@ -864,7 +872,7 @@ impl<'programs> WorkspaceView<'programs> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum ProgramTarget {
     File(PathBuf),
     Project(PathBuf),
@@ -876,7 +884,7 @@ impl ProgramTarget {
         &self,
         request: &CompilerRequest,
         sources: &[(String, String)],
-        confined: Option<&wizc::project::ConfinedSourceRoot>,
+        confined: Option<&crate::project::ConfinedSourceRoot>,
     ) -> Result<Session, CompilerError> {
         self.load_confined_in_mode(request, sources, confined, ProjectLoadMode::Stop)
     }
@@ -885,7 +893,7 @@ impl ProgramTarget {
         &self,
         request: &CompilerRequest,
         sources: &[(String, String)],
-        confined: Option<&wizc::project::ConfinedSourceRoot>,
+        confined: Option<&crate::project::ConfinedSourceRoot>,
         mode: ProjectLoadMode,
     ) -> Result<Session, CompilerError> {
         match self {
@@ -910,14 +918,14 @@ impl ProgramTarget {
                 let mut found = None;
                 for (open, source) in sources {
                     request.work(1)?;
-                    if wizc::project::same_file_with_request(request, open, file)? {
+                    if crate::project::same_file_with_request(request, open, file)? {
                         found = Some(source.as_str());
                         break;
                     }
                 }
                 let Some(source) = found else {
                     return Err(CompilerError::Load(
-                        wizc::project::LoadError::missing_buffer_with_request(request, file)?,
+                        crate::project::LoadError::missing_buffer_with_request(request, file)?,
                     ));
                 };
                 Session::from_buffer_with_request(request, file, source)
@@ -932,15 +940,15 @@ impl ProgramTarget {
     ) -> Result<bool, CompilerError> {
         match (self, other) {
             (Self::File(left), Self::File(right)) | (Self::Project(left), Self::Project(right)) => {
-                Ok(wizc::project::same_file_with_request(
+                Ok(crate::project::same_file_with_request(
                     request,
                     path_text_with_request(request, left)?,
                     path_text_with_request(request, right)?,
                 )?)
             }
-            (Self::Virtual(left), Self::Virtual(right)) => {
-                Ok(wizc::project::same_file_with_request(request, left, right)?)
-            }
+            (Self::Virtual(left), Self::Virtual(right)) => Ok(
+                crate::project::same_file_with_request(request, left, right)?,
+            ),
             _ => Ok(false),
         }
     }
@@ -956,7 +964,7 @@ fn path_text_with_request<'path>(
     request: &CompilerRequest,
     path: &'path Path,
 ) -> Result<&'path str, CompilerError> {
-    wizc::project::module_path_text_with_request(request, path)
+    crate::project::module_path_text_with_request(request, path)
 }
 
 fn expected_revision(request: &CompilerRequest, params: &Value) -> Result<u64, QueryError> {
@@ -976,14 +984,14 @@ fn explain_query<'request>(
     request.work(1)?;
     Ok(QueryAnswer::Explain {
         code: request.copy_text(code)?,
-        explanation: wizc::explain::explain_with_request(request, code)?,
+        explanation: crate::explain::explain_with_request(request, code)?,
     })
 }
 
 enum InterfaceFailure {
     Query(QueryError),
-    Interface(wizc::api::InterfaceError),
-    Version(wizc::api::VersionRefusal),
+    Interface(crate::api::InterfaceError),
+    Version(crate::api::VersionRefusal),
 }
 
 impl From<QueryError> for InterfaceFailure {
@@ -992,8 +1000,8 @@ impl From<QueryError> for InterfaceFailure {
     }
 }
 
-impl From<wizc::api::InterfaceError> for InterfaceFailure {
-    fn from(error: wizc::api::InterfaceError) -> Self {
+impl From<crate::api::InterfaceError> for InterfaceFailure {
+    fn from(error: crate::api::InterfaceError) -> Self {
         Self::Interface(error)
     }
 }

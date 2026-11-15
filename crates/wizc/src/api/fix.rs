@@ -7,14 +7,14 @@ use crate::project::ModuleData;
 use super::Session;
 
 #[derive(Debug)]
-pub enum MachineFixSource {
+pub(super) enum MachineFixSource {
     None,
     Changed(String),
     Overlapping,
 }
 
 impl Session {
-    pub fn machine_fix_source_with_request(
+    pub(super) fn machine_fix_source_with_request(
         &self,
         request: &CompilerRequest,
         index: usize,
@@ -39,7 +39,7 @@ impl Session {
         }
     }
 
-    pub fn has_machine_fix_with_request(
+    pub(super) fn has_machine_fix_with_request(
         &self,
         request: &CompilerRequest,
         index: usize,

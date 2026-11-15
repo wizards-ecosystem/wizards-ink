@@ -2,8 +2,8 @@ use std::io::Write;
 
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::service::QUERIES;
 
-use crate::queries::QUERIES;
 use crate::wire::{INVALID_PARAMS, METHOD_NOT_FOUND, write_line};
 
 use super::replies::{

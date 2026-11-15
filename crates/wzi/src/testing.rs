@@ -445,8 +445,7 @@ fn print_matrix_refusal(refusal: &AggregateRefusal, checked: &Checked, units: &[
         AggregatePhase::ReportAdmission => "report admission",
     };
     let test = &checked.world().tests[refusal.test];
-    let module = test.module.0 as usize - wizc::check::world::STD_MODULES;
-    let source = &units[module].path;
+    let source = refusal.test_source(checked, units);
     print!(
         "fault matrix refused: {} at test {} ({} in {source}); phase {phase}",
         refusal.reason.code(),
@@ -500,31 +499,7 @@ fn print_matrix(entry: &TestMatrix, units: &[ModuleUnit<'_>]) {
 }
 
 fn unexercised_sites(report: &wizc::vm::coverage::Report, kind: &str) {
-    let mut lines = std::collections::BTreeSet::new();
-    let mut elsewhere = 0usize;
-    for site in report
-        .failures
-        .iter()
-        .filter(|site| site.kind == kind && !site.counts.failed())
-    {
-        let located = site.module.zip(site.span).and_then(|(module, span)| {
-            let index = report
-                .sources
-                .iter()
-                .position(|source| source.module == module && source.name != "<prelude>")?;
-            let text = &report.sources[index].source;
-            let head = text.get(..span.start as usize).unwrap_or(text);
-            let line_ends = head.matches('\n').count() + head.matches('\r').count()
-                - head.matches("\r\n").count();
-            Some((index, line_ends + 1))
-        });
-        match located {
-            Some(line) => {
-                lines.insert(line);
-            }
-            None => elsewhere += 1,
-        }
-    }
+    let wizc::vm::coverage::UnexercisedSites { lines, elsewhere } = report.unexercised_sites(kind);
     if lines.is_empty() && elsewhere == 0 {
         return;
     }

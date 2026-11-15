@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use serde_json::{Value, json};
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerRequest};
+use wizc::service::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 
-use crate::queries::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 use crate::wire::{
     DetailedLine, INVALID_PARAMS, INVALID_REQUEST, LineEnding, MAX_MESSAGE_BYTES,
     REQUEST_CANCELLED, REQUEST_FAILED,

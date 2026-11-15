@@ -9,13 +9,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use wizc::admission::{checked_capacity, checked_sum, request_size};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-
-use crate::compiler::{checked_capacity, checked_sum, request_size};
-use crate::queries::{
+use wizc::service::{
     ParamKind, ParamRule, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
     request_error,
 };
+
 use crate::wire::{
     INVALID_PARAMS, INVALID_REQUEST, Line, MAX_MESSAGE_BYTES, METHOD_NOT_FOUND, NOT_INITIALIZED,
     PARSE_ERROR, UNSUPPORTED_PROTOCOL_VERSION, write_line,

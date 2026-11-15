@@ -1,13 +1,13 @@
 use std::fmt;
 
+use crate::compiler_control::CompilerRequest;
 use serde_json::{Map, Value};
-use wizc::compiler_control::CompilerRequest;
 
-use crate::compiler::{charge_lookup, checked_capacity};
+use crate::admission::{charge_lookup, checked_capacity};
 
 use super::answers::{QueryError, request_error};
 
-pub(crate) const QUERIES: &[Query] = &[
+pub const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Open,
         name: "open",
@@ -336,19 +336,20 @@ pub(crate) const QUERIES: &[Query] = &[
     },
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamKind {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamKind {
     String,
     UnsignedInteger,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamRule {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamRule {
     Required,
     ExactlyOne(&'static str),
 }
 
-pub(crate) struct Param {
+#[derive(Debug)]
+pub struct Param {
     pub name: &'static str,
     pub kind: ParamKind,
     pub rule: ParamRule,
@@ -386,7 +387,8 @@ pub(super) enum QueryKind {
     Sarif,
 }
 
-pub(crate) struct Query {
+#[derive(Debug)]
+pub struct Query {
     pub(super) kind: QueryKind,
     pub name: &'static str,
     pub summary: &'static str,
@@ -394,7 +396,7 @@ pub(crate) struct Query {
 }
 
 impl Query {
-    pub(crate) fn needs_program(&self) -> bool {
+    pub fn needs_program(&self) -> bool {
         !matches!(
             self.kind,
             QueryKind::Open | QueryKind::Explain | QueryKind::Explained

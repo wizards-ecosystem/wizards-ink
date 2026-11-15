@@ -145,8 +145,7 @@ impl Session {
         Ok(work)
     }
 
-    #[doc(hidden)]
-    pub fn into_modules_with_request(
+    pub(super) fn into_modules_with_request(
         self,
         request: &CompilerRequest,
     ) -> Result<(Vec<ModuleData>, usize), CompilerError> {

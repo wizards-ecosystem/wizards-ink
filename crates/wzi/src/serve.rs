@@ -4,11 +4,11 @@ use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-
-use crate::queries::{
+use wizc::service::{
     ParamKind, ParamRule, QUERIES, Query, QueryError, Service, prepare_json, prepare_query_error,
     publish_when_prepared,
 };
+
 use crate::wire::{Line, MAX_MESSAGE_BYTES, write_line};
 
 #[derive(serde::Serialize)]

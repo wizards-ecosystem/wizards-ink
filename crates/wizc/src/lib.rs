@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), warn(clippy::too_many_lines))]
 #![warn(clippy::unwrap_used)]
 
+pub mod admission;
 pub mod api;
 pub mod artifact;
 pub mod ast;
@@ -31,6 +32,8 @@ pub mod package;
 pub mod project;
 pub mod repl;
 pub mod runtime;
+#[cfg(not(target_family = "wasm"))]
+pub mod service;
 pub mod sha256;
 pub mod span;
 #[cfg(feature = "stack-profile")]
