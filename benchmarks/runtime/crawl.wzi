@@ -1,0 +1,101 @@
+import std.http
+import std.net
+
+let pages: Int = 120
+
+let width: Int = 8
+
+fn links(page: Int) -> List<Int> {
+    [(page * 3 + 1) % pages, (page * 5 + 2) % pages, (page + 1) % pages]
+}
+
+fn serve_page(request: http.Request) -> http.Response {
+    let parts = request.path().split("/")
+    if parts.len() != 3 || parts[1] != "page" {
+        return http.not_found()
+    }
+    let page = parts[2].parse_int().unwrap_or(-1)
+    if page < 0 || page >= pages {
+        return http.not_found()
+    }
+    var lines = ["page {page}"]
+    for next in links(page) {
+        lines.push("/page/{next}")
+    }
+    http.ok(lines.join("\n"))
+}
+
+fn fetch(handed: Delegated<net.Host>, port: Int, path: String) -> String
+    uses net.connect
+{
+    let endpoint = http.Endpoint(
+        scheme: "http",
+        host: receive(handed),
+        port: port,
+        path_prefix: "",
+    )
+    match http.get(endpoint, path) {
+        Ok(body) => body
+        Err(error) => panic("GET {path}: {http.message(error)}")
+    }
+}
+
+fn page_number(path: String) -> Int {
+    match path.slice(6..path.len()).parse_int() {
+        Ok(page) => page
+        Err(_) => panic("{path} is not a page path")
+    }
+}
+
+fn main(caps: Caps) uses io, net.connect, net.listen, proc {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    let port = net.local_port(listener)
+    scope {
+        let _ = spawn http.serve(listener, serve_page)
+        var seen = Set<String>()
+        seen.add("/page/0")
+        var frontier = ["/page/0"]
+        var order = 0
+        var bytes = 0
+        var count = 0
+        while frontier.len() > 0 {
+            var next: List<String> = []
+            var at = 0
+            while at < frontier.len() {
+                let end = min(at + width, frontier.len())
+                var bodies: List<String> = []
+                scope {
+                    var tasks: List<Task<String>> = []
+                    for index in at..end {
+                        let path = frontier[index]
+                        tasks.push(spawn fetch(delegate(host), port, path))
+                    }
+                    for task in tasks {
+                        bodies.push(task.join())
+                    }
+                }
+                for index in 0..bodies.len() {
+                    let body = bodies[index]
+                    count += 1
+                    bytes += body.len()
+                    order = (order * 31 + page_number(frontier[at + index])) % 1000000007
+                    for line in body.split("\n") {
+                        if line.starts_with("/page/") && !seen.contains(line) {
+                            seen.add(line)
+                            next.push(line)
+                        }
+                    }
+                }
+                at = end
+            }
+            frontier = next
+        }
+        if count != pages {
+            panic("the crawl reached {count} of {pages} pages")
+        }
+        print("detail pages {count}")
+        print("checksum {order + bytes}")
+        exit(0)
+    }
+}

@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use super::files::Handle;
 use super::host::{HostOp, OpId, Reply};
 use super::network::{self, NetOutcome, NetRequest};
-use super::{Fault, SimulationDriver};
+use super::{Fault, SimulationDriver, gone};
 
 const FIRST_PORT: u16 = 40_000;
 
@@ -13,10 +13,9 @@ const FIRST_PORT: u16 = 40_000;
 struct Stream {
     incoming: VecDeque<Vec<u8>>,
     delay_ms: u64,
-    transcript: usize,
 }
 
-/// What the world's network has done so far: how often each name resolved and each endpoint was reached, and what the program sent.
+/// What the world's network has done so far: how often each name resolved and each endpoint was reached.
 #[derive(Debug, Default)]
 pub(super) struct State {
     resolutions: BTreeMap<String, usize>,
@@ -25,25 +24,9 @@ pub(super) struct State {
     next_port: u16,
     listeners: BTreeMap<Handle, u16>,
     streams: BTreeMap<Handle, Stream>,
-    transcripts: Vec<(String, Vec<u8>)>,
-}
-
-impl State {
-    pub(super) fn open_handles(&self) -> usize {
-        self.listeners.len() + self.streams.len()
-    }
-}
-
-fn gone(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
 }
 
 impl SimulationDriver {
-    /// What the program wrote to each connection, in the order the connections were made.
-    pub fn network_transcripts(&self) -> &[(String, Vec<u8>)] {
-        &self.simulated_net.transcripts
-    }
-
     /// How long a submitted network operation takes, and the scripted client an accept will meet.
     pub(super) fn net_timing(&mut self, op: &HostOp) -> (u64, Option<usize>) {
         match op {
@@ -122,18 +105,14 @@ impl SimulationDriver {
             .collect())
     }
 
-    fn open_stream(&mut self, peer: &str, chunks: &[String], delay_ms: u64) -> Handle {
+    fn open_stream(&mut self, chunks: &[String], delay_ms: u64) -> Handle {
         let handle = self.sim_handle();
-        self.simulated_net
-            .transcripts
-            .push((peer.to_string(), Vec::new()));
         let stream = Stream {
             incoming: chunks
                 .iter()
                 .map(|chunk| chunk.as_bytes().to_vec())
                 .collect(),
             delay_ms,
-            transcript: self.simulated_net.transcripts.len() - 1,
         };
         self.simulated_net.streams.insert(handle, stream);
         handle
@@ -169,7 +148,7 @@ impl SimulationDriver {
             }
             network::admit(host, address)?;
             let peer = format!("{address}:{port}");
-            let handle = self.open_stream(&peer, &server.response, server.delay_ms);
+            let handle = self.open_stream(&server.response, server.delay_ms);
             return Ok(Reply::Socket { handle, peer });
         }
         Err(io::Error::new(
@@ -225,7 +204,7 @@ impl SimulationDriver {
                 let index = claim.ok_or_else(|| gone(listener))?;
                 let client = self.network.clients[index].clone();
                 let peer = format!("client-{index}");
-                let handle = self.open_stream(&peer, &client.request, client.delay_ms);
+                let handle = self.open_stream(&client.request, client.delay_ms);
                 Ok(Reply::Socket { handle, peer })
             }
             HostOp::Recv { socket, max } => {
@@ -244,18 +223,12 @@ impl SimulationDriver {
                 Ok(Reply::Bytes(chunk))
             }
             HostOp::Send { socket, bytes } => {
-                let stream = self
-                    .simulated_net
-                    .streams
-                    .get(&socket)
-                    .ok_or_else(|| gone(socket))?;
+                if !self.simulated_net.streams.contains_key(&socket) {
+                    return Err(gone(socket));
+                }
                 let accepted = bytes
                     .len()
                     .min(usize::try_from(limit).unwrap_or(usize::MAX));
-                let transcript = stream.transcript;
-                self.simulated_net.transcripts[transcript]
-                    .1
-                    .extend_from_slice(&bytes[..accepted]);
                 Ok(Reply::Count(accepted as u64))
             }
             _ => unreachable!("only network operations reach the network"),

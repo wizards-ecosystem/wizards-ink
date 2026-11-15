@@ -2,7 +2,6 @@ use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::package::{
@@ -84,7 +83,7 @@ pub(super) enum Package {
 }
 
 impl Package {
-    pub(super) fn run(self) -> ExitCode {
+    pub(super) fn run(self, offline: bool) -> ExitCode {
         match self {
             Self::Add {
                 name,
@@ -96,12 +95,18 @@ impl Package {
                 version.as_deref(),
                 registry.as_deref(),
                 non_interactive,
+                offline,
             ),
             Self::Update {
                 name,
                 version,
                 non_interactive,
-            } => update(name.as_deref(), version.as_deref(), non_interactive),
+            } => update(
+                name.as_deref(),
+                version.as_deref(),
+                non_interactive,
+                offline,
+            ),
             Self::Publish {
                 registry,
                 key,
@@ -120,53 +125,39 @@ impl Package {
                 trust,
             } => {
                 if trust {
-                    self::trust(json)
+                    self::trust(json, offline)
                 } else {
-                    audit(json, acknowledge.as_deref())
+                    audit(json, acknowledge.as_deref(), offline)
                 }
             }
         }
     }
 }
 
-static OFFLINE: AtomicBool = AtomicBool::new(false);
-
-fn offline() -> bool {
-    OFFLINE.load(Ordering::Relaxed)
-}
-
-pub(super) fn set_offline(offline: bool) {
-    OFFLINE.store(offline, Ordering::Relaxed);
-}
-
-/// The directory whose `wzi.toml` governs `file`: a project directory itself, or the one above a file's `src/` or `tests/`.
-fn package_root(file: Option<&Path>) -> PathBuf {
-    let Some(file) = file else {
-        return PathBuf::from(".");
-    };
-    if file.is_dir() {
-        return file.to_path_buf();
-    }
-    let directory = file
-        .parent()
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let in_package_directory = directory
-        .file_name()
-        .is_some_and(|name| name == "src" || name == "tests");
-    match directory.parent() {
-        Some(root) if in_package_directory && !root.as_os_str().is_empty() => root.to_path_buf(),
-        Some(_) if in_package_directory => PathBuf::from("."),
-        _ => directory.to_path_buf(),
+/// The directory whose `wzi.toml` governs `file`: the directory itself, or the project root of a source file.
+pub(super) fn project_directory(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+) -> Result<PathBuf, CompilerError> {
+    match file {
+        None => Ok(PathBuf::from(".")),
+        Some(path) if wizc::project::path_is_directory_with_request(request, path)? => {
+            Ok(path.to_path_buf())
+        }
+        Some(path) => wizc::project::project_root(request, path),
     }
 }
 
 /// Puts the locked artifacts in the cache before a command loads the program, unless `--offline`.
-pub(super) fn prepare(request: &CompilerRequest, file: Option<&Path>) -> Result<(), CompilerError> {
-    if offline() {
+pub(super) fn prepare(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+    offline: bool,
+) -> Result<(), CompilerError> {
+    if offline {
         return Ok(());
     }
-    let Ok(project) = Project::ambient(&package_root(file)) else {
+    let Some(project) = Project::existing(&project_directory(request, file)?)? else {
         return Ok(());
     };
     package::prepare(request, &project)
@@ -176,7 +167,7 @@ pub(super) fn description(
     request: &CompilerRequest,
     file: Option<&Path>,
 ) -> Result<Option<Description>, CompilerError> {
-    let project = Project::ambient(&package_root(file))?;
+    let project = Project::ambient(&project_directory(request, file)?)?;
     package::describe(request, &project)
 }
 
@@ -299,6 +290,7 @@ fn add(
     requested: Option<&str>,
     registry: Option<&str>,
     non_interactive: bool,
+    offline: bool,
 ) -> ExitCode {
     let requested = match requested.map(version).transpose() {
         Ok(requested) => requested,
@@ -311,43 +303,53 @@ fn add(
             name,
             requested,
             registry,
-            offline(),
+            offline,
             accepted,
         )
     })
 }
 
-fn update(name: Option<&str>, requested: Option<&str>, non_interactive: bool) -> ExitCode {
+fn update(
+    name: Option<&str>,
+    requested: Option<&str>,
+    non_interactive: bool,
+    offline: bool,
+) -> ExitCode {
     let requested = match requested.map(version).transpose() {
         Ok(requested) => requested,
         Err(failure) => return fail(Format::Human, failure),
     };
     lock(non_interactive, |request, accepted| match name {
-        Some(name) => package::raise(
-            request,
-            Path::new("."),
-            name,
-            requested,
-            offline(),
-            accepted,
-        ),
-        None => package::update(request, Path::new("."), offline(), accepted),
+        Some(name) => package::raise(request, Path::new("."), name, requested, offline, accepted),
+        None => package::update(request, Path::new("."), offline, accepted),
     })
 }
 
-fn audit(json: bool, acknowledge: Option<&[String]>) -> ExitCode {
+fn audit(json: bool, acknowledge: Option<&[String]>, offline: bool) -> ExitCode {
     with_request(
         |request| {
             if let Some([package, fact, digest]) = acknowledge {
                 let row = Acknowledgment::parse(package, fact, digest)?;
-                let said = if package::acknowledge(request, Path::new("."), row)? {
+                let recorded = package::acknowledge(request, Path::new("."), row)?;
+                if json {
+                    let shown = serde_json::json!({
+                        "acknowledged": recorded,
+                        "package": package,
+                        "fact": fact,
+                        "digest": digest,
+                    });
+                    return Ok(
+                        serde_json::to_string_pretty(&shown).expect("an acknowledgment serializes")
+                    );
+                }
+                let said = if recorded {
                     "acknowledged"
                 } else {
                     "already acknowledged:"
                 };
                 return Ok(format!("{said} {package} {fact}"));
             }
-            prepare(request, None)?;
+            prepare(request, None, offline)?;
             let audited = package::audit(request, Path::new("."))?;
             let shown = if json {
                 serde_json::to_string_pretty(&audited).expect("an audit serializes")
@@ -369,10 +371,10 @@ fn audit(json: bool, acknowledge: Option<&[String]>) -> ExitCode {
     )
 }
 
-fn trust(json: bool) -> ExitCode {
+fn trust(json: bool, offline: bool) -> ExitCode {
     with_request(
         |request| {
-            prepare(request, None)?;
+            prepare(request, None, offline)?;
             Ok(package::trust(request, Path::new("."))?)
         },
         |steps| {
@@ -387,7 +389,12 @@ fn trust(json: bool) -> ExitCode {
                 println!("no build steps: `wzi.toml` declares no `[build.<step>]`");
             }
             for step in steps {
-                for tool in &step.tools {
+                let ran_tools = if step.runs == 0 {
+                    &[][..]
+                } else {
+                    &step.tools[..]
+                };
+                for tool in ran_tools {
                     let name = tool.split(':').next().unwrap_or(tool);
                     eprintln!(
                         "warning[unconfined-tool]: step `{}` ran `{name}`, a child process with this host's authority; its trust row pins its sha256 and nothing else confines it",
@@ -441,10 +448,13 @@ fn new_key(file: &Path) -> Result<String, Failure> {
 }
 
 fn key(file: &Path) -> ExitCode {
-    with_request(
-        |_| new_key(file),
-        |public| println!("wrote {} (public key {public})", file.display()),
-    )
+    match new_key(file) {
+        Ok(public) => {
+            println!("wrote {} (public key {public})", file.display());
+            ExitCode::SUCCESS
+        }
+        Err(failure) => fail(Format::Human, failure),
+    }
 }
 
 fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> ExitCode {
@@ -453,13 +463,14 @@ fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> 
             let publisher = key.map(signer).transpose()?;
             let operator = registry_key.map(signer).transpose()?;
             let Some(publisher) = &publisher else {
-                return Ok((package::publish(request, Path::new("."), registry)?, None));
+                let published = package::publish(request, Path::new("."), registry, None)?;
+                return Ok((published, None));
             };
             let keys = Keys {
                 publisher,
                 registry: operator.as_ref(),
             };
-            let published = package::publish_signed(request, Path::new("."), registry, &keys)?;
+            let published = package::publish(request, Path::new("."), registry, Some(&keys))?;
             Ok((published, operator.map(|operator| operator.public())))
         },
         |(published, registry_key)| {

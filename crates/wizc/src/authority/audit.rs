@@ -92,6 +92,8 @@ pub struct CapabilityEvent {
     pub target: Option<String>,
     pub operation: String,
     pub enforcer: Enforcer,
+    /// A foreign boundary the runtime crossed; `None` is the running task's own, which the driver knows.
+    pub boundary: Option<Boundary>,
 }
 
 /// A test block's slice of the events, which carry one index space across the run.
@@ -164,25 +166,17 @@ impl AuditLog {
 
     /// Records the root a launch minted: one entry per effect, or per bound when the effect has bounds.
     pub fn minted(&mut self, launch: &Launch, module: ModuleId) {
-        let root = launch.root();
-        let mut entries = Vec::new();
-        for effect in root.effects() {
-            let bounds: Vec<_> = root
-                .bounds()
-                .iter()
-                .filter(|bound| &bound.effect == effect)
-                .collect();
-            if bounds.is_empty() {
-                entries.push(RootEntry {
-                    effect: effect.clone(),
-                    target: None,
-                });
-            }
-            entries.extend(bounds.into_iter().map(|bound| RootEntry {
-                effect: effect.clone(),
-                target: Some(bound.target.clone()),
-            }));
-        }
+        self.mint(root_entries(launch), module);
+    }
+
+    /// Records what a session's root gained: an entry that runs under a grant already minted mints nothing.
+    pub fn grown(&mut self, launch: &Launch, module: ModuleId) {
+        let mut entries = root_entries(launch);
+        entries.retain(|entry| !self.root.contains(entry));
+        self.mint(entries, module);
+    }
+
+    fn mint(&mut self, entries: Vec<RootEntry>, module: ModuleId) {
         let module = self.module(Some(module.0));
         for entry in &entries {
             self.push(AuditEvent {
@@ -244,6 +238,29 @@ impl AuditLog {
     }
 }
 
+fn root_entries(launch: &Launch) -> Vec<RootEntry> {
+    let root = launch.root();
+    let mut entries = Vec::new();
+    for effect in root.effects() {
+        let bounds: Vec<_> = root
+            .bounds()
+            .iter()
+            .filter(|bound| &bound.effect == effect)
+            .collect();
+        if bounds.is_empty() {
+            entries.push(RootEntry {
+                effect: effect.clone(),
+                target: None,
+            });
+        }
+        entries.extend(bounds.into_iter().map(|bound| RootEntry {
+            effect: effect.clone(),
+            target: Some(bound.target.clone()),
+        }));
+    }
+    entries
+}
+
 /// Wraps a driver and records every admission it sees; the wrapped driver decides, unchanged.
 pub struct AuditDriver<'inner> {
     inner: &'inner mut dyn RuntimeDriver,
@@ -300,11 +317,7 @@ impl<'inner> AuditDriver<'inner> {
             target: event.target,
             operation: event.operation,
             module: self.log.module(self.site.map(|site| site.module)),
-            boundary: if event.capability == "Component" {
-                Boundary::Component
-            } else {
-                self.boundary()
-            },
+            boundary: event.boundary.unwrap_or_else(|| self.boundary()),
             enforcer: event.enforcer,
         };
         self.log.push(entry);
@@ -377,9 +390,7 @@ impl RuntimeDriver for AuditDriver<'_> {
     }
     fn observation_site(&mut self, site: Option<SourceSite>) {
         self.site = site;
-        if site.is_none() {
-            self.through = None;
-        }
+        self.through = None;
         self.inner.observation_site(site);
     }
     fn observation_task(&mut self, task: Option<Task>) {
@@ -451,15 +462,6 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.inner.fs(request)
     }
     fn revoked(&mut self, revoker: i64) {
-        self.record(CapabilityEvent {
-            kind: EventKind::Revoked,
-            effect: "fs".to_string(),
-            capability: "Revoker",
-            from: None,
-            target: Some(format!("#{revoker}")),
-            operation: "revoke".to_string(),
-            enforcer: Enforcer::HostEnforcement,
-        });
         self.inner.revoked(revoker);
     }
     fn capability(&mut self, event: CapabilityEvent) {
@@ -573,6 +575,9 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.reaching.retain(|(id, _)| *id != op);
         self.inner.abandon(op);
     }
+    fn signal(&mut self) -> Option<crate::runtime::host::HostSignal> {
+        self.inner.signal()
+    }
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
         if let ProcRequest::Spawn(spec) = &request {
             self.through = Some("process.Runner");
@@ -597,7 +602,7 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
         let entry = AuditEvent {
             index: 0,
             kind: EventKind::Exercised,

@@ -11,3 +11,5 @@ exercised net.write language-check
 denied net.connect 127.0.0.1 host-enforcement
 revoked revoke host-enforcement
 denied fs.read_text host-enforcement
+delegated delegate language-check
+received receive language-check

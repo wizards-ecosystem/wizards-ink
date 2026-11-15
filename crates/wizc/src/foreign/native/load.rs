@@ -76,11 +76,7 @@ mod os {
 
     pub(super) fn open(path: &Path) -> Result<*mut c_void, String> {
         // Dependent libraries resolve beside the library and in System32, never through the process's default search order.
-        let flags = if path.is_absolute() {
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
-        } else {
-            LOAD_LIBRARY_SEARCH_SYSTEM32
-        };
+        let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         if wide[..wide.len() - 1].contains(&0) {
             return Err("library path contains a NUL".into());
@@ -103,7 +99,7 @@ mod os {
     }
 }
 
-pub fn open(path: &Path) -> Result<Library, String> {
+fn open(path: &Path) -> Result<Library, String> {
     Ok(Library {
         handle: os::open(path)?,
     })

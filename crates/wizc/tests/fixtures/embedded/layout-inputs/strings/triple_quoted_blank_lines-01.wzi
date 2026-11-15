@@ -1,7 +1,0 @@
-fn text() -> String {
-    """
-    first
-
-        second
-    """
-}

@@ -134,6 +134,13 @@ impl HostRequest {
 }
 
 const DELAYED_EXIT_MS: u64 = 60_000;
+/// The most one read answers, whatever the caller asked for.
+const READ_CHUNK: u64 = 1 << 20;
+const MAX_DELAY_MS: u64 = 86_400_000;
+
+fn gone(handle: files::Handle) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Shape {
@@ -177,22 +184,6 @@ impl ScriptedFault {
             shape: Shape::Error,
             fired: false,
             exact: None,
-        }
-    }
-
-    /// A read or write that completes with at most `limit` bytes.
-    pub fn short(operation: impl Into<String>, occurrence: u64, limit: u64) -> Self {
-        Self {
-            shape: Shape::Short(limit),
-            ..Self::new(operation, occurrence, io::ErrorKind::Other, "short")
-        }
-    }
-
-    /// A completion that arrives `ms` virtual milliseconds late.
-    pub fn delay(operation: impl Into<String>, occurrence: u64, ms: u64) -> Self {
-        Self {
-            shape: Shape::Delay(ms),
-            ..Self::new(operation, occurrence, io::ErrorKind::Other, "delay")
         }
     }
 
@@ -279,30 +270,21 @@ pub trait RuntimeDriver {
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// The names `allowed` admits; the trace holds only those.
-    fn env_names(&mut self, _allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this driver has no environment",
-        ))
-    }
-    fn fs(&mut self, _request: FsRequest) -> FsOutcome {
-        Err(FsFailure::Unsupported("this driver has no filesystem"))
-    }
-    fn revoked(&mut self, _revoker: i64) {}
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>>;
+    fn fs(&mut self, request: FsRequest) -> FsOutcome;
+    fn revoked(&mut self, revoker: i64);
     /// Whether a program's native libraries are opened; a driver that answers every binding call from a twin never opens one.
     fn loads_native(&self) -> bool {
         true
     }
-    /// A binding call is about to run: the driver records it and says who answers; an error is the call failing before it starts.
-    fn native(&mut self, _call: &str, _digest: &str) -> io::Result<NativeAnswer> {
-        Ok(NativeAnswer::Library)
-    }
-    /// A capability was narrowed, delegated, received or refused: an event for an auditor, not an effect, so no trace event.
-    fn capability(&mut self, _event: CapabilityEvent) {}
+    /// A binding call is about to run: the driver records it and says who answers; an error is the call failing before it starts. `digest` names the arguments and is asked only by a driver that records it.
+    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer>;
+    /// A capability was narrowed, delegated, received, revoked or refused: an event for an auditor, not an effect, so no trace event.
+    fn capability(&mut self, event: CapabilityEvent);
     /// The next host request is made through this capability value; for an auditor.
-    fn through(&mut self, _capability: &'static str) {}
+    fn through(&mut self, capability: &'static str);
     /// The last reference to a directory handle dropped; no request, no trace event.
-    fn release_directory(&mut self, _handle: u64) {}
+    fn release_directory(&mut self, handle: u64);
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String>;
     fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()>;
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>>;
@@ -313,9 +295,7 @@ pub trait RuntimeDriver {
     /// Milliseconds since the run began; it never goes back, and the wall clock's adjustments do not move it.
     fn monotonic_ms(&mut self) -> i64;
     /// The host signal a user or supervisor sent since the last call; a driver with none answers `None`.
-    fn signal(&mut self) -> Option<HostSignal> {
-        None
-    }
+    fn signal(&mut self) -> Option<HostSignal>;
     /// Starts a parking host operation; its completion arrives from `complete`.
     fn submit(&mut self, op: HostOp) -> OpId;
     /// The operations that finished; with `block`, waits for at least one when any is outstanding.
@@ -323,12 +303,7 @@ pub trait RuntimeDriver {
     /// The operation's task is gone: its completion, if it arrives, is dropped.
     fn abandon(&mut self, op: OpId);
     fn process(&mut self, request: ProcRequest) -> ProcOutcome;
-    fn network(&mut self, _request: NetRequest) -> NetOutcome {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this driver has no network",
-        ))
-    }
+    fn network(&mut self, request: NetRequest) -> NetOutcome;
     fn entropy(&mut self) -> u64;
     /// `count` bytes of secret-grade randomness; the trace names the count and never the bytes.
     fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>>;
@@ -344,7 +319,7 @@ pub trait RuntimeDriver {
     }
     fn effect_trace(&self) -> &[EffectEvent];
     fn requested_exits(&self) -> &[u8];
-    fn finish(&mut self) {}
+    fn finish(&mut self);
 }
 
 /// Runs one host operation to completion on the calling thread, for a machine with no scheduler.
@@ -370,8 +345,21 @@ pub struct ProductionDriver<'stdout> {
     host: HostIo,
     leaked_handles: usize,
     started: std::time::Instant,
-    trace: Vec<EffectEvent>,
+    trace: Option<Vec<EffectEvent>>,
     exits: Vec<u8>,
+}
+
+/// Records an effect only when the driver was built `traced`, so an untraced run formats nothing.
+macro_rules! trace {
+    ($driver:ident, $operation:expr) => {
+        if let Some(trace) = &mut $driver.trace {
+            let index = trace.len() as u64;
+            trace.push(EffectEvent {
+                index,
+                operation: $operation.into(),
+            });
+        }
+    };
 }
 
 impl<'stdout> ProductionDriver<'stdout> {
@@ -390,9 +378,16 @@ impl<'stdout> ProductionDriver<'stdout> {
             host: HostIo::default(),
             leaked_handles: 0,
             started: std::time::Instant::now(),
-            trace: Vec::new(),
+            trace: None,
             exits: Vec::new(),
         }
+    }
+
+    /// Keeps the effect trace `effect_trace` answers; without it the trace is empty.
+    #[must_use]
+    pub fn traced(mut self) -> Self {
+        self.trace = Some(Vec::new());
+        self
     }
 
     /// Scoped file grants and a child's relative working directory name directories below `base` instead of below the working directory.
@@ -408,28 +403,9 @@ impl<'stdout> ProductionDriver<'stdout> {
         self.files.open_files()
     }
 
-    pub fn open_directories(&self) -> usize {
-        self.files.open_directories()
-    }
-
-    pub fn peak_directories(&self) -> usize {
-        self.files.peak_directories()
-    }
-
-    pub fn open_process_handles(&self) -> usize {
-        self.host.open_handles()
-    }
-
     /// The process handles still open when the run ended; the driver closed them, and a program should have.
     pub fn leaked_process_handles(&self) -> usize {
         self.leaked_handles
-    }
-
-    fn event(&mut self, operation: impl Into<EffectOperation>) {
-        self.trace.push(EffectEvent {
-            index: self.trace.len() as u64,
-            operation: operation.into(),
-        });
     }
 }
 
@@ -444,13 +420,13 @@ impl fmt::Debug for ProductionDriver<'_> {
 impl RuntimeDriver for ProductionDriver<'_> {
     fn stdout(&mut self, text: &str) -> io::Result<()> {
         let result = self.stdout.write_all(text.as_bytes());
-        self.event(format!("stdout:{text:?}=>{}", io_result(&result)));
+        trace!(self, format!("stdout:{text:?}=>{}", io_result(&result)));
         result
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         let result = self.stderr.write_all(text.as_bytes());
-        self.event(format!("stderr:{text:?}=>{}", io_result(&result)));
+        trace!(self, format!("stderr:{text:?}=>{}", io_result(&result)));
         result
     }
 
@@ -462,18 +438,18 @@ impl RuntimeDriver for ProductionDriver<'_> {
                 0 => None,
                 _ => Some(trim_line_end(line)),
             });
-        self.event(format!("stdin.read_line=>{}", io_result(&result)));
+        trace!(self, format!("stdin.read_line=>{}", io_result(&result)));
         result
     }
 
     fn args(&mut self) -> &[String] {
-        self.event(format!("env.args=>{:?}", self.args));
+        trace!(self, format!("env.args=>{:?}", self.args));
         &self.args
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
         let value = std::env::var(name).ok();
-        self.event(format!("env:{name:?}=>{value:?}"));
+        trace!(self, format!("env:{name:?}=>{value:?}"));
         value
     }
 
@@ -486,18 +462,22 @@ impl RuntimeDriver for ProductionDriver<'_> {
             }
         }
         names.sort();
-        self.event(format!("env.names=>{names:?}"));
+        trace!(self, format!("env.names=>{names:?}"));
         Ok(names)
     }
 
     fn revoked(&mut self, revoker: i64) {
-        self.event(format!("cap.revoke:#{revoker}"));
+        trace!(self, format!("cap.revoke:#{revoker}"));
     }
 
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
-        self.event(format!("native:{call}:{digest}"));
+    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
+        trace!(self, format!("native:{call}:{}", digest()));
         Ok(NativeAnswer::Library)
     }
+
+    fn capability(&mut self, _event: CapabilityEvent) {}
+
+    fn through(&mut self, _capability: &'static str) {}
 
     fn release_directory(&mut self, handle: u64) {
         self.files.release_directory(handle);
@@ -505,49 +485,57 @@ impl RuntimeDriver for ProductionDriver<'_> {
 
     fn fs(&mut self, request: FsRequest) -> FsOutcome {
         let outcome = self.files.handle(&request);
-        self.event(format!(
-            "{}=>{}",
-            request.operation(),
-            files::render(&outcome)
-        ));
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), files::render(&outcome))
+        );
         outcome
     }
 
     fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
         let result = path.to_path().and_then(std::fs::read_to_string);
-        self.event(format!("fs.read:{path:?}=>{}", io_result(&result)));
+        trace!(self, format!("fs.read:{path:?}=>{}", io_result(&result)));
         result
     }
 
     fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
         let result = path.to_path().and_then(|path| std::fs::write(path, text));
-        self.event(format!(
-            "fs.write:{path:?}:{} bytes=>{}",
-            text.len(),
-            io_result(&result)
-        ));
+        trace!(
+            self,
+            format!(
+                "fs.write:{path:?}:{} bytes=>{}",
+                text.len(),
+                io_result(&result)
+            )
+        );
         result
     }
 
     fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
         let result = path.to_path().and_then(std::fs::read);
-        self.event(format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result)));
+        trace!(
+            self,
+            format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result))
+        );
         result
     }
 
     fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
         let result = path.to_path().and_then(|path| std::fs::write(path, bytes));
-        self.event(format!(
-            "fs.write_bytes:{path:?}:{} bytes=>{}",
-            bytes.len(),
-            io_result(&result)
-        ));
+        trace!(
+            self,
+            format!(
+                "fs.write_bytes:{path:?}:{} bytes=>{}",
+                bytes.len(),
+                io_result(&result)
+            )
+        );
         result
     }
 
     fn fs_exists(&mut self, path: &HostPath) -> bool {
         let exists = path.to_path().is_ok_and(std::path::Path::exists);
-        self.event(format!("fs.exists:{path:?}=>{exists}"));
+        trace!(self, format!("fs.exists:{path:?}=>{exists}"));
         exists
     }
 
@@ -560,7 +548,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
             names.sort();
             Ok(names)
         })();
-        self.event(format!("fs.list_dir:{path:?}=>{}", io_result(&result)));
+        trace!(
+            self,
+            format!("fs.list_dir:{path:?}=>{}", io_result(&result))
+        );
         result
     }
 
@@ -568,87 +559,89 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |duration| duration.as_millis() as i64);
-        self.event(format!("time.now_ms=>{now}"));
+        trace!(self, format!("time.now_ms=>{now}"));
         now
     }
 
     fn monotonic_ms(&mut self) -> i64 {
         let elapsed = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
-        self.event(format!("time.monotonic_ms=>{elapsed}"));
+        trace!(self, format!("time.monotonic_ms=>{elapsed}"));
         elapsed
     }
 
     fn signal(&mut self) -> Option<HostSignal> {
         let signal = signals::take()?;
-        self.event(format!("host.signal:{}", signal.name()));
+        trace!(self, format!("host.signal:{}", signal.name()));
         Some(signal)
     }
 
     fn submit(&mut self, op: HostOp) -> OpId {
         let id = self.host.submit(&op);
-        self.event(format!("host.submit:#{}:{}", id.0, op.operation()));
+        trace!(self, format!("host.submit:#{}:{}", id.0, op.operation()));
         id
     }
 
     fn complete(&mut self, block: bool) -> Vec<Completion> {
         let done = self.host.complete(block);
         for completion in &done {
-            self.event(completion.render());
+            trace!(self, completion.render());
         }
         done
     }
 
     fn abandon(&mut self, op: OpId) {
         self.host.abandon(op);
-        self.event(format!("host.abandon:#{}", op.0));
+        trace!(self, format!("host.abandon:#{}", op.0));
     }
 
     fn process(&mut self, request: ProcRequest) -> ProcOutcome {
         let outcome = self.host.process(&request);
-        self.event(format!(
-            "{}=>{}",
-            request.operation(),
-            render_proc(&outcome)
-        ));
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), render_proc(&outcome))
+        );
         outcome
     }
 
     fn network(&mut self, request: NetRequest) -> NetOutcome {
         let outcome = self.host.network(&request);
-        self.event(format!("{}=>{}", request.operation(), render_net(&outcome)));
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), render_net(&outcome))
+        );
         outcome
     }
 
     fn entropy(&mut self) -> u64 {
         let value = next_random(&mut self.rng);
-        self.event(format!("random.draw=>{value}"));
+        trace!(self, format!("random.draw=>{value}"));
         value
     }
 
     fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
         let mut bytes = vec![0; count];
         let result = fill_secret(&mut bytes).map(|()| bytes);
-        self.event(secret_event(count, &result));
+        trace!(self, secret_event(count, &result));
         result
     }
 
     fn request_exit(&mut self, code: u8) {
         self.exits.push(code);
-        self.event(format!("proc.exit:{code}=>Ok"));
+        trace!(self, format!("proc.exit:{code}=>Ok"));
     }
 
     fn choose_task(&mut self, _runnable: &[usize], _event: u64) -> usize {
-        self.event("schedule");
+        trace!(self, "schedule");
         0
     }
 
     fn choose_queued_task(&mut self, _runnable: &VecDeque<usize>, _event: u64) -> usize {
-        self.event("schedule");
+        trace!(self, "schedule");
         0
     }
 
     fn effect_trace(&self) -> &[EffectEvent] {
-        &self.trace
+        self.trace.as_deref().unwrap_or_default()
     }
 
     fn requested_exits(&self) -> &[u8] {
@@ -809,20 +802,8 @@ impl SimulationDriver {
         self.fault_stdin.as_deref()
     }
 
-    pub fn fault_now_ms(&self) -> Option<i64> {
-        self.fault_now_ms
-    }
-
     pub fn open_files(&self) -> usize {
         self.handles.open_files()
-    }
-
-    pub fn open_directories(&self) -> usize {
-        self.handles.open_directories()
-    }
-
-    pub fn open_process_handles(&self) -> usize {
-        self.scripted.open_handles() + self.simulated_net.open_handles()
     }
 
     pub fn outstanding_operations(&self) -> usize {
@@ -831,10 +812,6 @@ impl SimulationDriver {
 
     pub fn delegations(&self) -> u64 {
         self.delegations
-    }
-
-    pub fn peak_directories(&self) -> usize {
-        self.handles.peak_directories()
     }
 
     pub fn applied_faults(&self) -> usize {
@@ -1042,11 +1019,7 @@ impl SimulationDriver {
         if let Some(error) = self.record_host_request(operation, request) {
             return Err(error);
         }
-        self.refuse_non_file(path)?;
-        self.files
-            .get(path)
-            .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path))
+        self.load(path)
     }
 
     fn write_file(
@@ -1059,15 +1032,7 @@ impl SimulationDriver {
         if let Some(error) = self.record_host_request(operation, request) {
             return Err(error);
         }
-        self.refuse_non_file(&path)?;
-        let parent_missing = path
-            .rsplit_once('/')
-            .is_some_and(|(parent, _)| !parent.is_empty() && !self.is_directory(parent));
-        if parent_missing {
-            return Err(io::Error::new(io::ErrorKind::NotFound, path));
-        }
-        self.files.insert(path, bytes.to_vec());
-        Ok(())
+        self.store(path, bytes)
     }
 
     fn list_directory(&self, path: &str) -> io::Result<Vec<String>> {
@@ -1200,14 +1165,16 @@ impl RuntimeDriver for SimulationDriver {
         self.event(format!("cap.revoke:#{revoker}"));
     }
 
+    fn through(&mut self, _capability: &'static str) {}
+
     fn loads_native(&self) -> bool {
         false
     }
 
-    fn native(&mut self, call: &str, digest: &str) -> io::Result<NativeAnswer> {
+    fn native(&mut self, call: &str, digest: &dyn Fn() -> String) -> io::Result<NativeAnswer> {
         let request = HostRequest::Native {
             call: call.to_string(),
-            digest: digest.to_string(),
+            digest: digest(),
         };
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {

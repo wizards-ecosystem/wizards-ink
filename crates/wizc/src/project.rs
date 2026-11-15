@@ -44,12 +44,12 @@ pub use loading::{
 };
 pub use loading::{
     load_program, load_program_with_request, load_program_with_sources, load_project,
-    load_project_with_request, load_project_with_sources,
+    load_project_with_request, load_project_with_sources, project_root,
 };
 #[cfg(not(target_family = "wasm"))]
 pub(super) use loading::{
     load_program_confined_with_analyzer, load_project_confined_with_analyzer,
-    load_project_staged_with_analyzer,
+    load_project_hashed_with_analyzer, load_project_staged_with_analyzer,
 };
 pub(super) use materialize::copy_modules;
 #[doc(hidden)]

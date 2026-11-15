@@ -41,6 +41,9 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// Locked versions their registry has since yanked, as `name@version`.
     pub yanked: Vec<String>,
+    /// Names the registry holds that read like a dependency a refused `wzi add` asked for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 fn items(package: &LockedPackage, fact: Fact) -> Vec<String> {
@@ -193,6 +196,7 @@ pub fn package_diff(before: &Lock, after: &Lock, direct: &[String], policy: &Pol
             .filter(|package| package.yanked)
             .map(|package| format!("{}@{}", package.name, package.version))
             .collect(),
+        warnings: Vec::new(),
     }
 }
 
@@ -224,6 +228,9 @@ impl Report {
 
     pub fn render(&self) -> String {
         let mut out = String::new();
+        for warning in &self.warnings {
+            let _ = writeln!(out, "warning[near-name]: {warning}");
+        }
         if self.changes.is_empty() {
             out.push_str("no dependency fact changed\n");
         }

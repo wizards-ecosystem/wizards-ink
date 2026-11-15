@@ -314,65 +314,21 @@ impl Projection<'_, '_> {
         for entry in &found.evidence {
             meter.work(1)?;
             let via = entry.via;
-            let item = self
-                .view
-                .modules
-                .get(via.module as usize - crate::check::world::STD_MODULES)
-                .and_then(|module| module.lowered.module.items.get(via.item as usize));
-            let Some(ast::Item::Foreign(def)) = item else {
+            let reach = (via.module as usize)
+                .checked_sub(crate::check::world::STD_MODULES)
+                .and_then(|at| self.view.modules.get(at))
+                .and_then(|module| module.lowered.module.items.get(via.item as usize))
+                .and_then(|item| match item {
+                    ast::Item::Foreign(def) => crate::foreign::evidence::reach(def, via),
+                    _ => None,
+                });
+            let Some(reach) = reach else {
                 return Err(meter.stop_error(CompilerError::Invalidated));
-            };
-            let Some(member) = def.members.get(via.member as usize) else {
-                let cleanup = (via.member as usize)
-                    .checked_sub(def.members.len())
-                    .and_then(|at| {
-                        def.clauses
-                            .iter()
-                            .filter(|clause| clause.key.text == "resource")
-                            .nth(at)
-                    })
-                    .and_then(|clause| clause.words.first());
-                let Some(resource) = cleanup else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                admit_aggregate_owner(meter)?;
-                let fact = EvidenceFact {
-                    class: copy_prepaid_text(meter, entry.class.name())?,
-                    via: format_prepaid_text(
-                        meter,
-                        format_args!("binding {}.{}.close", def.name.text, resource.text),
-                    )?,
-                };
-                push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
-                continue;
-            };
-            let method = match via.method {
-                Some(index) => match member.methods.get(index as usize) {
-                    Some(method) => Some(method),
-                    None => return Err(meter.stop_error(CompilerError::Invalidated)),
-                },
-                None => None,
-            };
-            let kind = match def.kind {
-                ast::ForeignKind::Binding => "binding",
-                ast::ForeignKind::Component => "component",
             };
             admit_aggregate_owner(meter)?;
             let fact = EvidenceFact {
                 class: copy_prepaid_text(meter, entry.class.name())?,
-                via: match method {
-                    Some(method) => format_prepaid_text(
-                        meter,
-                        format_args!(
-                            "{kind} {}.{}.{}",
-                            def.name.text, member.name.text, method.name.text
-                        ),
-                    )?,
-                    None => format_prepaid_text(
-                        meter,
-                        format_args!("{kind} {}.{}", def.name.text, member.name.text),
-                    )?,
-                },
+                via: format_prepaid_text(meter, format_args!("{reach}"))?,
             };
             push_admitting_shell(meter, &mut facts, &mut capacity, fact)?;
         }

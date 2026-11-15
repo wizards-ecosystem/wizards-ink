@@ -45,7 +45,7 @@ fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
     }
 }
 
-pub(super) fn authority_transition(transition: &Transition) -> ExitCode {
+pub(super) fn authority_transition(transition: &Transition, offline: bool) -> ExitCode {
     let file = transition.file.as_path();
     let replacement = transition.replacement.as_path();
     let json = transition.json;
@@ -63,7 +63,7 @@ pub(super) fn authority_transition(transition: &Transition) -> ExitCode {
         );
     }
     let prepared = (|| {
-        let mut session = open_session_with_request(&request, Some(file))?;
+        let mut session = open_session_with_request(&request, Some(file), offline)?;
         let file = project::module_path_text_with_request(&request, file)?;
         let revision = session
             .revision_with_request(&request, file)?
@@ -94,13 +94,9 @@ pub(super) fn authority_transition(transition: &Transition) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-pub(super) fn capabilities(file: Option<&Path>, json: bool, explain_evidence: bool) -> ExitCode {
-    if explain_evidence {
-        println!("{}", wizc::foreign::evidence::explain());
-        return ExitCode::SUCCESS;
-    }
+pub(super) fn capabilities(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
     let request = CompilerRequest::new(CompilerProfile::default());
-    let session = match open_session_with_request(&request, file) {
+    let session = match open_session_with_request(&request, file, offline) {
         Ok(session) => session,
         Err(error) => return fail_request(Format::of(json), &request, error),
     };
@@ -188,8 +184,8 @@ pub(super) fn prepare_capabilities(
     Ok((output.finish()?, incomplete))
 }
 
-pub(super) fn effects(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file, Format::of(json)) {
+pub(super) fn effects(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
+    let session = match open_session(file, Format::of(json), offline) {
         Ok(session) => session,
         Err(code) => return code,
     };
@@ -527,10 +523,7 @@ fn render_evidence(
         }
         output.push_format(format_args!("{} ({})", fact.class, fact.via))?;
     }
-    output.push_str(
-        "
-",
-    )
+    output.push_str("\n")
 }
 
 fn render_manifest_row(

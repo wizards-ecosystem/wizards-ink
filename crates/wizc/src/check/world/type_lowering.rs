@@ -13,6 +13,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
+use super::capabilities::standard_nominal;
 use super::conformances::{BoundWitness, InterfaceBounds};
 use super::materialize;
 use super::materialize::{function, leaf, nominal, tuple, vector};
@@ -692,18 +693,14 @@ impl World {
             prepare_ty_vector_drop(&args, meter)?;
             return materialize::leaf(meter, || ty);
         }
+        if let Some((def, true)) = standard_nominal(name) {
+            return self.lower_standard_nominal(meter, def, name, args, span, output);
+        }
         match name {
-            "Range" | "Caps" | "Utf8Error" | "Denial" | "Revoker" => {
-                self.lower_standard_struct(meter, name, args, span, output)
-            }
-            "Delegated" => Self::lower_delegated(meter, args, span, output),
             "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
                 self.lower_container_type(meter, scope, name, args, span, output)
             }
             "Map" => self.lower_map_type(meter, scope, args, span, output),
-            "Option" | "Result" | "Desc" | "ParseError" | "FaultKind" | "Enforcer" => {
-                self.lower_standard_enum(meter, name, args, span, output)
-            }
             _ => self.lower_declared_type(meter, scope, name, args, span, output),
         }
     }
@@ -820,7 +817,7 @@ impl World {
         let bound_to_task = wanted == Trait::Transfer
             && matches!(arg, Ty::Struct(id, _) if self.struct_info(*id).task_bound);
         let reason = if bound_to_task {
-            ": a component's instance or resource stays on the task that created it (ADR-0196)"
+            ": a component's instance or resource stays on the task that created it"
         } else {
             ""
         };
@@ -887,39 +884,26 @@ impl World {
         Ok(EffectRow::of(&ids))
     }
 
-    fn lower_standard_struct(
+    fn lower_standard_nominal(
         &self,
         meter: &Controlled<'_>,
+        def: TypeDef,
         name: &str,
         args: Vec<Ty>,
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 0, name, span, output)? {
-            return invalid_type(meter, args);
-        }
-        let id = match name {
-            "Range" => self.range,
-            "Caps" => self.caps,
-            "Fault" => self.fault,
-            "Denial" => super::DENIAL,
-            "Revoker" => super::REVOKER,
-            "Secret" => super::SECRET,
-            _ => self.utf8_error,
+        let expected = match def {
+            TypeDef::Struct(id) => self.struct_info(id).generics,
+            TypeDef::Enum(id) => self.enum_info(id).generics,
         };
-        nominal(meter, id, args, Ty::Struct)
-    }
-
-    fn lower_delegated(
-        meter: &Controlled<'_>,
-        args: Vec<Ty>,
-        span: Span,
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 1, "Delegated", span, output)? {
+        if !type_arity(meter, args.len(), expected as usize, name, span, output)? {
             return invalid_type(meter, args);
         }
-        nominal(meter, super::DELEGATED, args, Ty::Struct)
+        match def {
+            TypeDef::Struct(id) => nominal(meter, id, args, Ty::Struct),
+            TypeDef::Enum(id) => nominal(meter, id, args, Ty::Enum),
+        }
     }
 
     fn lower_container_type(
@@ -1009,29 +993,6 @@ impl World {
         materialize::map(meter, key, value)
     }
 
-    fn lower_standard_enum(
-        &self,
-        meter: &Controlled<'_>,
-        name: &str,
-        args: Vec<Ty>,
-        span: Span,
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Ty, CompilerError> {
-        let (expected, id) = match name {
-            "Option" => (1, self.option),
-            "Desc" => (1, self.desc),
-            "Result" => (2, self.result),
-            "ParseError" => (0, self.parse_error),
-            "FaultKind" => (0, self.fault_kind),
-            "Enforcer" => (0, super::ENFORCER),
-            _ => unreachable!("a standard enum name"),
-        };
-        if !type_arity(meter, args.len(), expected, name, span, output)? {
-            return invalid_type(meter, args);
-        }
-        nominal(meter, id, args, Ty::Enum)
-    }
-
     fn lower_declared_type(
         &self,
         meter: &Controlled<'_>,
@@ -1074,8 +1035,8 @@ impl World {
                 output,
             );
         }
-        if !interface && matches!(name, "Fault" | "Secret") {
-            return self.lower_standard_struct(meter, name, args, span, output);
+        if !interface && let Some((def, false)) = standard_nominal(name) {
+            return self.lower_standard_nominal(meter, def, name, args, span, output);
         }
         if interface {
             report_error(

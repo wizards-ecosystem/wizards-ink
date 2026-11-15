@@ -9,6 +9,7 @@ use crate::interp::heap::FrameContext;
 use crate::interp::value::{Capture, Heap, TaskKey, Value};
 use crate::interp::{Panic, heap};
 use crate::vm::code::{BodyId, Reg, Root};
+use crate::vm::coverage::{Outcome, Phase};
 
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
 
@@ -80,8 +81,12 @@ impl Vm<'_> {
                 collector.observe(
                     anchor,
                     crate::vm::code::FailureSiteKind::ResourceLimit,
-                    "boundary",
-                    if refusal.is_some() { "failed" } else { "clear" },
+                    Phase::Boundary,
+                    if refusal.is_some() {
+                        Outcome::Failed
+                    } else {
+                        Outcome::Clear
+                    },
                 );
             }
         }

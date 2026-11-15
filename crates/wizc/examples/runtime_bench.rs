@@ -1,14 +1,14 @@
 #[cfg(not(target_family = "wasm"))]
 mod native {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::mpsc;
     use std::time::Instant;
 
     use wizc::authority::Launch;
     use wizc::execution::ExecutionProfile;
-    use wizc::foreign::component::{LockedLibrary, Sources};
     use wizc::foreign::native::libraries::host_triple;
+    use wizc::foreign::sources::{LockedLibrary, Sources};
     use wizc::interp::ModuleUnit;
     use wizc::project::{self, ModuleData};
     use wizc::runtime::ProductionDriver;
@@ -31,6 +31,7 @@ mod native {
         samples_ns: Vec<u64>,
         checksum: String,
         detail: Vec<String>,
+        latency: Vec<String>,
         setup: Option<Setup>,
         peak_rss_before_samples: Option<u64>,
         peak_rss: Option<u64>,
@@ -180,21 +181,29 @@ mod native {
         if libraries.is_empty() {
             return Ok(None);
         }
+        // A launch reads libraries from under one root, so the first library's directory is it.
+        let root = libraries[0]
+            .1
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         let mut locked = Vec::new();
         for (name, path) in libraries {
             let bytes =
                 std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let relative = path
+                .strip_prefix(&root)
+                .map_err(|_| format!("{} is not under {}", path.display(), root.display()))?;
             locked.push(LockedLibrary {
                 library: name.clone(),
                 triple: host_triple(),
-                sha256: Sources::digest_of(&bytes),
-                path: path.clone(),
+                sha256: wizc::sha256::sha256(&bytes),
+                path: relative.to_path_buf(),
             });
         }
         Ok(Some(Sources {
-            root: std::env::temp_dir(),
-            digests: BTreeMap::default(),
-            locations: std::collections::BTreeMap::new(),
+            root,
+            components: Vec::new(),
             libraries: locked,
         }))
     }
@@ -227,10 +236,20 @@ mod native {
         let peak_rss_before_samples = peak_rss();
         let mut samples_ns = Vec::new();
         let mut output = String::new();
+        let mut latency = Vec::new();
         for _ in 0..options.samples {
             let started = Instant::now();
-            let current = run()?;
+            let printed = run()?;
             samples_ns.push(nanos(started));
+            let mut current = String::new();
+            for line in printed.lines() {
+                if let Some(value) = line.strip_prefix("latency ") {
+                    latency.push(value.to_string());
+                } else {
+                    current.push_str(line);
+                    current.push('\n');
+                }
+            }
             if !output.is_empty() && current != output {
                 return Err("workload output changed between samples".to_string());
             }
@@ -252,6 +271,7 @@ mod native {
             samples_ns,
             checksum: checksum.ok_or("workload printed no checksum line")?,
             detail,
+            latency,
             setup: None,
             peak_rss_before_samples,
             peak_rss: peak_rss(),

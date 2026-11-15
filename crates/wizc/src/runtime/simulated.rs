@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use super::SimulationDriver;
 use super::files::{
     FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode,
     bound_remainder, parts,
 };
+use super::{READ_CHUNK, SimulationDriver, gone};
 
-const READ_CHUNK: u64 = 1 << 20;
 const MAX_LINKS: usize = 40;
 
 #[derive(Debug)]
@@ -28,7 +27,6 @@ pub(super) struct Handles {
     next: Handle,
     open: BTreeMap<Handle, Open>,
     nodes: BTreeMap<String, u64>,
-    peak_directories: usize,
 }
 
 impl Handles {
@@ -37,17 +35,6 @@ impl Handles {
             .values()
             .filter(|open| matches!(open, Open::File { .. }))
             .count()
-    }
-
-    pub(super) fn open_directories(&self) -> usize {
-        self.open
-            .values()
-            .filter(|open| matches!(open, Open::Dir(_)))
-            .count()
-    }
-
-    pub(super) fn peak_directories(&self) -> usize {
-        self.peak_directories
     }
 
     pub(super) fn release_directory(&mut self, handle: Handle) {
@@ -288,6 +275,9 @@ impl SimulationDriver {
             FsRequest::Rename { dir, from, to } => {
                 let source = self.beneath(*dir, from)?;
                 let target = self.beneath(*dir, to)?;
+                if !self.files.contains_key(&source) && self.is_directory(&source) {
+                    return self.rename_directory(&source, &target);
+                }
                 if self.is_directory(&target) {
                     return Err(failure(io::ErrorKind::IsADirectory, target));
                 }
@@ -327,18 +317,63 @@ impl SimulationDriver {
         }
     }
 
+    /// Moves a directory and everything below it; the target may be absent or an empty directory.
+    fn rename_directory(&mut self, source: &str, target: &str) -> FsOutcome {
+        if source == target {
+            return Ok(FsReply::Done);
+        }
+        let inside = format!("{source}/");
+        if source == "/" || target.starts_with(&inside) {
+            return Err(failure(io::ErrorKind::InvalidInput, target));
+        }
+        if self.files.contains_key(target) {
+            return Err(failure(io::ErrorKind::NotADirectory, target));
+        }
+        if self
+            .list_directory(target)
+            .is_ok_and(|names| !names.is_empty())
+        {
+            return Err(failure(io::ErrorKind::DirectoryNotEmpty, target));
+        }
+        if !self.is_directory(parent(target)) {
+            return Err(failure(io::ErrorKind::NotFound, target));
+        }
+        let moved = |name: String| -> String {
+            if name == source {
+                target.to_string()
+            } else if let Some(rest) = name.strip_prefix(&inside) {
+                format!("{target}/{rest}")
+            } else {
+                name
+            }
+        };
+        self.files = std::mem::take(&mut self.files)
+            .into_iter()
+            .map(|(name, bytes)| (moved(name), bytes))
+            .collect();
+        self.directories = std::mem::take(&mut self.directories)
+            .into_iter()
+            .map(&moved)
+            .collect();
+        self.links = std::mem::take(&mut self.links)
+            .into_iter()
+            .map(|(name, link)| (moved(name), link))
+            .collect();
+        self.handles.nodes = std::mem::take(&mut self.handles.nodes)
+            .into_iter()
+            .map(|(name, node)| (moved(name), node))
+            .collect();
+        Ok(FsReply::Done)
+    }
+
     fn adopt(&mut self, open: Open) -> Handle {
         self.handles.next += 1;
         self.handles.open.insert(self.handles.next, open);
-        self.handles.peak_directories = self
-            .handles
-            .peak_directories
-            .max(self.handles.open_directories());
         self.handles.next
     }
 
     fn unknown(handle: Handle) -> FsFailure {
-        failure(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+        FsFailure::Io(gone(handle))
     }
 
     fn dir_path(&self, handle: Handle) -> Result<String, FsFailure> {
@@ -443,7 +478,7 @@ impl SimulationDriver {
         Ok(current)
     }
 
-    fn load(&self, path: &str) -> io::Result<Vec<u8>> {
+    pub(super) fn load(&self, path: &str) -> io::Result<Vec<u8>> {
         self.refuse_non_file(path)?;
         self.files
             .get(path)
@@ -451,7 +486,7 @@ impl SimulationDriver {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path))
     }
 
-    fn store(&mut self, path: String, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn store(&mut self, path: String, bytes: &[u8]) -> io::Result<()> {
         self.refuse_non_file(&path)?;
         let parent_missing = path
             .rsplit_once('/')

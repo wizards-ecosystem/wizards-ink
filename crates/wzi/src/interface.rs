@@ -9,9 +9,10 @@ use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, Com
 
 use super::{Failure, Format, compiler, fail, fail_request, open_session_with_request};
 
-pub(super) fn interface(file: Option<&Path>, json: bool) -> ExitCode {
+pub(super) fn interface(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
     run(
         json,
+        offline,
         &[file],
         |request, sessions| sessions[0].public_interface_with_request(request),
         |output, interface: &PublicInterface| {
@@ -48,9 +49,10 @@ pub(super) fn interface(file: Option<&Path>, json: bool) -> ExitCode {
     )
 }
 
-pub(super) fn interface_diff(base: &Path, file: &Path, json: bool) -> ExitCode {
+pub(super) fn interface_diff(base: &Path, file: &Path, json: bool, offline: bool) -> ExitCode {
     run(
         json,
+        offline,
         &[Some(base), Some(file)],
         |request, sessions| {
             wizc::api::interface_diff_with_request(request, &sessions[0], &sessions[1])
@@ -78,9 +80,10 @@ pub(super) fn interface_diff(base: &Path, file: &Path, json: bool) -> ExitCode {
     )
 }
 
-pub(super) fn diff_certificate(base: &Path, file: &Path, json: bool) -> ExitCode {
+pub(super) fn diff_certificate(base: &Path, file: &Path, json: bool, offline: bool) -> ExitCode {
     run(
         json,
+        offline,
         &[Some(base), Some(file)],
         |request, sessions| {
             wizc::api::diff_certificate_with_request(request, &sessions[0], &sessions[1])
@@ -91,9 +94,10 @@ pub(super) fn diff_certificate(base: &Path, file: &Path, json: bool) -> ExitCode
     )
 }
 
-pub(super) fn def_hash(file: Option<&Path>, json: bool) -> ExitCode {
+pub(super) fn def_hash(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
     run(
         json,
+        offline,
         &[file],
         |request, sessions| sessions[0].def_hashes_with_request(request),
         |output, rows: &Vec<DefinitionHash>| {
@@ -114,6 +118,7 @@ fn flat(text: &str) -> String {
 
 fn run<T: serde::Serialize + RetireWithRequest>(
     json: bool,
+    offline: bool,
     files: &[Option<&Path>],
     query: impl FnOnce(&CompilerRequest, &[Session]) -> Result<T, InterfaceError>,
     render: impl FnOnce(&mut CompilerAnswer<'_>, &T) -> Result<(), CompilerError>,
@@ -123,7 +128,7 @@ fn run<T: serde::Serialize + RetireWithRequest>(
     let prepared = (|| {
         let mut sessions = Vec::new();
         for file in files {
-            sessions.push(open_session_with_request(&request, *file)?);
+            sessions.push(open_session_with_request(&request, *file, offline)?);
         }
         let value = match query(&request, &sessions) {
             Ok(value) => value,

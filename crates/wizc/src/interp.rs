@@ -109,7 +109,7 @@ pub struct ModuleUnit<'source> {
     pub path: String,
     pub source: &'source str,
     pub ast: &'source ast::Module,
-    assembly: Option<&'source std::sync::Arc<crate::project::AnalysisIdentity>>,
+    assembly: &'source std::sync::Arc<crate::project::AnalysisIdentity>,
 }
 
 impl<'source> ModuleUnit<'source> {
@@ -119,22 +119,7 @@ impl<'source> ModuleUnit<'source> {
             path: module.path.clone(),
             source: &module.source,
             ast: module.ast(),
-            assembly: Some(module.execution_identity()),
-        }
-    }
-
-    pub fn unbound(
-        name: String,
-        path: String,
-        source: &'source str,
-        ast: &'source ast::Module,
-    ) -> Self {
-        Self {
-            name,
-            path,
-            source,
-            ast,
-            assembly: None,
+            assembly: module.execution_identity(),
         }
     }
 }
@@ -421,22 +406,12 @@ pub fn run_tests(
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, ExecutionError> {
-    run_tests_with_profile(checked, units, seed, filter, ExecutionProfile::default())
-}
-
-pub fn run_tests_with_profile(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    filter: Option<&str>,
-    profile: ExecutionProfile,
-) -> Result<TestOutcome, ExecutionError> {
     run_tests_launched(
         checked,
         units,
         seed,
         filter,
-        profile,
+        ExecutionProfile::default(),
         &crate::authority::Allowance::default(),
     )
 }
@@ -501,12 +476,10 @@ pub(super) fn validate_execution(
             && unit.path == expected.path
             && unit.source == expected.source
             && std::ptr::from_ref(unit.ast) as usize == expected.ast.0
-            && unit.assembly.is_some_and(|assembly| {
-                expected
-                    .assembly
-                    .upgrade()
-                    .is_some_and(|expected| std::sync::Arc::ptr_eq(assembly, &expected))
-            });
+            && expected
+                .assembly
+                .upgrade()
+                .is_some_and(|expected| std::sync::Arc::ptr_eq(unit.assembly, &expected));
         if !matches {
             return Err(ExecutionError::UnitMismatch {
                 index,

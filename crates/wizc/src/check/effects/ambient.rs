@@ -141,12 +141,9 @@ fn ceiling_holds(
 }
 
 fn capability_type(effect: &str) -> Option<&'static str> {
-    match effect.split('.').next()? {
-        "fs" => Some("fs.Dir"),
-        "env" => Some("env.Vars"),
-        "time" => Some("time.Clock"),
-        "random" => Some("random.Source"),
-        "io" => Some("io.Console"),
-        _ => None,
-    }
+    let namespace = effect.split('.').next()?;
+    world::CAPABILITIES
+        .into_iter()
+        .find(|held| held.effect == namespace)
+        .map(|held| held.name)
 }

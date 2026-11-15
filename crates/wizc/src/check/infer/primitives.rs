@@ -139,14 +139,9 @@ impl Checker<'_> {
         self.share_type(ty)
     }
 
-    /// A struct the prelude declares, such as `Restart`; `None` when the check has no prelude.
-    pub(super) fn prelude_struct_type(&mut self, name: &str) -> CheckResult<Option<Ty>> {
-        let Some(prelude) = self.world.prelude_module else {
-            return Ok(None);
-        };
-        let Some(crate::check::world::TypeDef::Struct(id)) =
-            self.world.declared_type(prelude, name)
-        else {
+    /// The prelude's `Restart`; `None` when the check has no prelude.
+    pub(super) fn restart_type(&mut self) -> CheckResult<Option<Ty>> {
+        let Some(id) = self.world.restart else {
             return Ok(None);
         };
         let ty = materialize::struct_type(self.budget, id, Vec::new())?;

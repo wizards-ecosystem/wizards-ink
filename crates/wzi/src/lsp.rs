@@ -42,8 +42,8 @@ use protocol::{
     initialize_result,
 };
 use transport::{
-    Cancellations, DisplayText, Frame, MessageParts, Notification, ShowMessage, message_parts,
-    notification_method, prepare_reply, publish_failure, publish_invalid_params,
+    Cancellations, DisplayText, Frame, MessageParts, Notification, ShowMessage, client_response,
+    message_parts, notification_method, prepare_reply, publish_failure, publish_invalid_params,
     publish_notification_failure, publish_reply, publish_request_failed, publish_temporary_reply,
     read_frames, reply, reply_error, request_method, show_error, write_prepared_message,
 };
@@ -577,6 +577,9 @@ pub(crate) fn run_with_profile(
             }
             Frame::Io(error) => return Err(error),
         };
+        if client_response(&message) {
+            continue;
+        }
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
             Err(failure) => {

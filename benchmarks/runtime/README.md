@@ -13,6 +13,8 @@ describes the machine, revision and run that produced it.
 | `interfaces` | bound generic calls through `conform` over three types | trait generics |
 | `channels` | four tasks send 80,000 values through a 64-slot channel to one receiver | threads and `sync_channel` |
 | `graph` | a compiler-like module graph: interned names, dependency edges, topological order, depths | `HashMap`, `Vec` |
+| `http` | a loopback `std.http` server task answers 300 sequential `http.get` requests from the client in the same program | none |
+| `crawl` | the server serves a 120-page link graph; the client crawls it breadth-first from `/page/0`, up to 8 concurrent fetch tasks, with a visited set | none |
 | `zstd_binding` | compresses and restores 200 KB through the `libzstd` native binding | none |
 | `zstd_pure` | the same bytes through a greedy LZ compressor written in Wizzy | the same algorithm in Rust |
 | `zstd_control` | only the data generation and checksum the two `zstd` workloads share | the same in Rust |
@@ -21,6 +23,21 @@ describes the machine, revision and run that produced it.
 bytes, which must equal the input's; the compressed sizes are printed as `detail` lines. Subtract
 `zstd_control` from both to compare the compression itself. No Rust zstd is in the workspace, so
 `zstd_binding` has no Rust baseline.
+
+`http` and `crawl` bind an ephemeral port on `127.0.0.1`, so a run needs no free fixed port. Each
+ends the program with `exit(0)` once the client is done, because `http.serve` runs until accepting
+fails. They have no Rust baseline, so their rows carry the VM column and the checksum agreement
+between processes only. The `http` checksum sums every response body's value and length; the `crawl`
+checksum folds the pages in discovery order (each level is fetched concurrently and joined in spawn
+order, so the order is deterministic) and adds the body bytes, and the program refuses to print unless it
+reached all 120 pages.
+
+Latency is the `http` workload's per-request wall time from `std.time`'s monotonic clock around each
+`http.get`, printed as `latency min_ms=.. median_ms=.. p99_ms=..`. The runner keeps `latency` lines out
+of the checksum comparison (they differ by run) and records one object per sample under
+`rows[].vm.latency_ms`. The clock reads whole milliseconds, so a loopback request that takes less than a
+millisecond reads 0 and the figures are coarse; a microsecond figure needs a finer clock than `std.time`
+has.
 
 Startup is `wzi run examples/v0.1/hello.wzi` by wall clock. Binary size is the release `wzi` and
 `runtime_bench`. Peak RSS is the process's `ru_maxrss` after the samples, with the figure before the
@@ -47,7 +64,7 @@ samples beside it, so the cost of parsing, checking and compiling is visible.
 
 ## Not measured yet
 
-- HTTP waits on the network capability (M2-S4).
+- `http` and `crawl` are written and wired but no record includes them yet.
 - Actors wait on M6.
 - macOS: unexecuted. Windows: the `zstd_binding` row is skipped, because the native binding fixtures
   build on Linux only, and peak RSS is empty.

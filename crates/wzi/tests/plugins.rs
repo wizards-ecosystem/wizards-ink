@@ -77,6 +77,30 @@ fn entries(dir: &Path) -> usize {
     std::fs::read_dir(dir).map_or(0, Iterator::count)
 }
 
+fn set_plugin(world: &World, imports: &str, uses: &str, body: &str) {
+    let main = format!(
+        "import std.fs
+{imports}
+fn write_records(work: fs.Dir) uses fs.write {{
+    let _ = work.write_text(\"{OUTPUT}\", \"generated\\n\")
+}}
+
+pub fn main(caps: Caps) -> Result<(), String> uses {uses} {{
+    let work = fs.read_write(caps, \".\").unwrap()
+{body}
+}}
+"
+    );
+    std::fs::write(world.parent.join("wizzy_schema/src/main.wzi"), main).expect("plugin");
+}
+
+fn leaves_nothing(world: &World) {
+    assert_eq!(entries(&world.app.join(".wzi/cache/build")), 0);
+    assert_eq!(entries(&world.app.join(".wzi/stage")), 0);
+    assert!(!world.app.join(OUTPUT).exists());
+    assert!(!lock(world).contains("[[trust]]"), "{}", lock(world));
+}
+
 fn lock(world: &World) -> String {
     std::fs::read_to_string(world.app.join("wzi.lock")).expect("lock")
 }
@@ -114,4 +138,126 @@ fn the_schema_plugin_writes_its_output_and_the_lock_trusts_it() {
         "{}",
         text(&again)
     );
+}
+
+const ZSTD_ERRORS: &str = "pub enum ZstdError {
+    DstTooSmall
+    Other(Int)
+}
+
+pub fn from_code(code: Int64) -> ZstdError {
+    if code == -70 { DstTooSmall } else { Other(code) }
+}
+";
+const ZSTD_CONTRACT: &str = r#"{
+  "binding": "zstd", "library": "libzstd", "imports": ["zstd_errors", "zstd_errors.ZstdError"],
+  "trust": "trusted-native", "affinity": "any", "twin": "none", "error": "ZstdError",
+  "functions": [
+    {"signature": "decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError>",
+     "symbol": "ZSTD_decompress", "returns": "size-or-error", "blocking": "bounded", "callbacks": "none", "cleanup": "none"}
+  ]
+}"#;
+
+#[test]
+fn the_binding_plugin_places_the_binding_a_native_contract_describes() {
+    let world = world("binding");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/packages");
+    copy(
+        &examples.join("wizzy_binding"),
+        &world.parent.join("wizzy_binding"),
+    );
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        "[package]
+name = \"inventory\"
+version = \"0.3.0\"
+
+[dependencies]
+wizzy_binding = { path = \"../wizzy_binding\" }
+
+[build.bindings]
+plugin = \"wizzy_binding\"
+inputs = [\"native/*.json\"]
+outputs = [\"src/zstd_binding.wzi\"]
+",
+    )
+    .expect("package file");
+    std::fs::create_dir_all(world.app.join("native")).expect("native");
+    std::fs::write(world.app.join("native/zstd.json"), ZSTD_CONTRACT).expect("contract");
+    std::fs::write(world.app.join("src/zstd_errors.wzi"), ZSTD_ERRORS).expect("errors");
+    locked(&world);
+
+    let trusted = wzi(&world.app, &["audit", "--trust"]);
+    assert!(trusted.status.success(), "{}", text(&trusted));
+    let binding = std::fs::read_to_string(world.app.join("src/zstd_binding.wzi")).expect("binding");
+    assert!(
+        binding.contains("pub binding zstd from \"libzstd\""),
+        "{binding}"
+    );
+    assert!(lock(&world).contains("[[trust]]"));
+}
+
+#[test]
+fn a_plugin_that_oversteps_its_declaration_is_refused_and_diagnosed() {
+    let write_records = "    write_records(work)
+";
+    for (label, imports, uses, body, code, needle) in [
+        (
+            "scope",
+            "",
+            "fs",
+            format!(
+                "{write_records}    match work.read_text(\"../../app/wzi.toml\") {{
+        Ok(_) => Ok(())
+        Err(error) => Err(\"{{error}}\")
+    }}"
+            ),
+            "plugin-failed",
+            "beneath its directory",
+        ),
+        (
+            "stray",
+            "",
+            "fs",
+            format!(
+                "{write_records}    let _ = work.write_text(\"src/stray.wzi\", \"x\")
+    Ok(())"
+            ),
+            "undeclared-output",
+            "src/stray.wzi",
+        ),
+        (
+            "network",
+            "import std.net
+",
+            "fs, net.connect",
+            "    let host = net.host(caps, \"127.0.0.1\").unwrap()
+    let _ = net.connect(host, 9)
+    Ok(())"
+                .to_string(),
+            "undeclared-effect",
+            "net",
+        ),
+        (
+            "clock",
+            "import std.time as time
+",
+            "fs, time",
+            "    let _ = time.now_ms()
+    Ok(())"
+                .to_string(),
+            "undeclared-effect",
+            "time",
+        ),
+    ] {
+        let world = world(label);
+        set_plugin(&world, imports, uses, &body);
+        locked(&world);
+        let output = wzi(&world.app, &["audit", "--trust"]);
+        let shown = text(&output);
+        assert!(!output.status.success(), "{label}: {shown}");
+        assert!(shown.contains(code), "{label}: {shown}");
+        assert!(shown.contains(needle), "{label}: {shown}");
+        leaves_nothing(&world);
+    }
 }

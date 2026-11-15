@@ -303,16 +303,6 @@ impl Session {
     }
 
     /// Prepares a rebuilt graph while retaining the published revision history.
-    pub fn prepare_refresh(
-        &mut self,
-        next: Self,
-    ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = self.prepare_refresh_with_request(&request, next)?;
-        request.try_publish()?;
-        Ok(prepared)
-    }
-
     pub fn prepare_refresh_with_request(
         &mut self,
         request: &CompilerRequest,

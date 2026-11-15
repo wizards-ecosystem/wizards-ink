@@ -115,7 +115,7 @@ fn start(source: &str, flags: &[String]) -> Running {
         let units = units(&modules);
         let launch = launch(&checked, &flags);
         let (mut stdout, mut stderr) = (sink, Shared::default());
-        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
         let outcome = vm::run_main_with_profile(
             &checked,
             &units,
@@ -303,4 +303,189 @@ fn a_service_whose_listener_never_hears_a_connection_ends_in_the_deadlock_verdic
         driver.stdout
     );
     assert_eq!(driver.outstanding_operations(), 0);
+}
+
+#[test]
+fn a_large_write_is_partial_and_reports_the_accepted_count() {
+    let source = r#"
+import std.net
+
+fn main(caps: Caps) uses io, net.listen {
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    var listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    print("port={net.local_port(listener)}")
+    var socket = net.accept(&listener).unwrap()
+    var payload = Bytes()
+    for _ in 0..1024 {
+        payload.push(65)
+    }
+    for _ in 0..14 {
+        let copy = payload
+        payload = payload.concat(copy)
+    }
+    var at = 0
+    var calls = 0
+    while at < payload.len() {
+        at += net.write(&socket, payload[at..payload.len()]).unwrap()
+        calls += 1
+    }
+    print("wrote {at} in {calls}")
+    close(socket)
+    close(listener)
+}
+"#;
+    let running = start(source, &[]);
+    let mut peer = connect(&running.out.after("port="));
+    let mut received = Vec::new();
+    peer.read_to_end(&mut received).unwrap();
+    assert_eq!(received.len(), 1024 << 14);
+    assert!(received.iter().all(|byte| *byte == b'A'));
+    let run = running.finish();
+    assert_eq!(run.failure, None);
+    let line = run
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("wrote "))
+        .unwrap();
+    let calls: usize = line.rsplit(' ').next().unwrap().parse().unwrap();
+    assert!(calls > 1, "{line}: one write took it all");
+    assert_eq!(run.leaked, 0);
+}
+
+const LOCALHOST: &str = r#"
+import std.net
+
+fn attempt(label: String, host: net.Host, port: Int) uses io, net.connect {
+    match net.connect(host, port) {
+        Ok(socket) => {
+            print("{label}: connected")
+            close(socket)
+        }
+        Err(net.Error.Denied(denial)) => print("{label}: denied {denial.required}")
+        Err(_) => print("{label}: failed")
+    }
+}
+
+fn main(caps: Caps) uses io, net.connect {
+    let literal = net.host(caps, "127.0.0.1").unwrap()
+    attempt("literal", literal, PORT)
+    attempt("other port", literal, 1)
+NAMED}
+"#;
+
+#[test]
+fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal_is_admitted() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let named = "    let named = net.host(caps, \"localhost\").unwrap()
+    attempt(\"name\", named, PORT)
+";
+    let source = LOCALHOST
+        .replace("NAMED", named)
+        .replace("PORT", &port.to_string());
+    let run = host(&source, &[]);
+    assert_eq!(run.failure, None);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines[0], "literal: connected");
+    assert_eq!(lines[1], "other port: failed");
+    assert!(
+        lines[2] == "name: denied 127.0.0.1" || lines[2] == "name: denied ::1",
+        "{lines:?}"
+    );
+    assert_eq!(run.leaked, 0);
+    drop(listener);
+}
+
+#[test]
+fn a_scoped_grant_admits_the_literal_endpoint_and_refuses_every_other_port_and_name() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let source = LOCALHOST
+        .replace("NAMED", "")
+        .replace("PORT", &port.to_string());
+    let flags = ["io".to_string(), format!("net.connect:127.0.0.1:{port}")];
+    let run = host(&source, &flags);
+    assert_eq!(run.failure, None);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines[0], "literal: connected");
+    assert_eq!(lines[1], "other port: denied port 1");
+    let named = r#"
+import std.net
+
+fn main(caps: Caps) uses io, net.connect {
+    match net.host(caps, "example.com") {
+        Ok(host) => match net.connect(host, 80) {
+            Ok(socket) => close(socket)
+            Err(_) => print("failed")
+        }
+        Err(net.Error.Denied(denial)) => print("denied {denial.required}")
+        Err(_) => print("other")
+    }
+}
+"#;
+    let refused = host(
+        named,
+        &["io".to_string(), "net.connect:127.0.0.1".to_string()],
+    );
+    assert_eq!(
+        refused.stdout,
+        "denied net:example.com
+"
+    );
+}
+
+fn exchange(port: &str, request: &str) -> String {
+    let mut stream = connect(port);
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
+    let source = SERVICE.replace("port: 8080", "port: 0");
+    let flags = ["io", "secrets", "net.listen"].map(str::to_string);
+    let running = start(&source, &flags);
+    let port = running.out.after("listening on :");
+    let token = running.out.after("preview token ");
+    let get = |target: &str, header: &str| {
+        exchange(
+            &port,
+            &format!("GET {target} HTTP/1.1\r\nhost: x\r\n{header}\r\n"),
+        )
+    };
+    let greeted = get("/greet?name=Ada%20L", "");
+    assert!(greeted.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(greeted.contains("content-type: application/json"));
+    assert!(
+        greeted.ends_with(r#"{"name":"Ada L","message":"Hello, Ada L!"}"#),
+        "{greeted}"
+    );
+    let health = get("/health", "");
+    assert!(health.starts_with("HTTP/1.1 200 OK\r\n") && health.ends_with("up"));
+    assert!(get("/nope", "").starts_with("HTTP/1.1 404 Not Found\r\n"));
+    let posted = exchange(
+        &port,
+        "POST /health HTTP/1.1\r\ncontent-length: 4\r\n\r\nping",
+    );
+    assert!(posted.starts_with("HTTP/1.1 200 OK\r\n"));
+    let malformed = exchange(&port, "nonsense\r\n\r\n");
+    assert!(
+        malformed.starts_with("HTTP/1.1 400 Bad Request\r\n"),
+        "{malformed}"
+    );
+    let refused = get("/preview", "x-preview-token: not-the-token\r\n");
+    assert!(
+        refused.starts_with("HTTP/1.1 401 ") && refused.ends_with("the token does not match"),
+        "{refused}"
+    );
+    let admitted = get(
+        "/preview",
+        &format!("x-preview-token: {}\r\n", token.trim()),
+    );
+    assert!(
+        admitted.starts_with("HTTP/1.1 200 OK\r\n") && admitted.ends_with("preview preview"),
+        "{admitted}"
+    );
 }

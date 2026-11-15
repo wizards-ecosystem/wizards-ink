@@ -1,0 +1,4 @@
+run inner
+run inner
+inner gave up after 1 restart
+outer: crash inner, 0 restarts

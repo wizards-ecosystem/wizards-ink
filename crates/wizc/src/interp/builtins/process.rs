@@ -12,7 +12,7 @@ use crate::runtime::host::{
 };
 use crate::span::Span;
 
-use super::capabilities::{Denial, field, int, items, structure, text};
+use super::capabilities::{Denial, field, int, items, root_bounds, root_grants, structure, text};
 use super::{BuiltinArgs, BuiltinFailure, BuiltinSuccess, Host, Outcome, RawOutcome};
 
 const DENIED: u32 = 4;
@@ -113,7 +113,7 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match op {
             C::ProcRunner => {
-                self.minted_from_root("process.Runner", "process", None, "process.runner");
+                self.narrowed_from_root("process.Runner", "process", None, "process.runner");
                 plain(Self::runner(args))
             }
             C::ProcSpawn => plain(self.spawn(args)),
@@ -209,18 +209,8 @@ impl dyn Host + '_ {
     }
 
     fn runner(args: &BuiltinArgs) -> Value {
-        let granted = items(field(&args[0], 0))
-            .iter()
-            .any(|e| text(e) == "process");
-        let exes: Vec<Value> = items(field(&args[0], 1))
-            .iter()
-            .filter_map(|entry| {
-                let Value::Tuple(pair) = entry else {
-                    return None;
-                };
-                (text(&pair[0]) == "process").then(|| Value::str(text(&pair[1])))
-            })
-            .collect();
+        let granted = root_grants(&args[0]).any(|effect| effect == "process");
+        let exes: Vec<Value> = root_bounds(&args[0], "process").map(Value::str).collect();
         let restricted = !granted || !exes.is_empty();
         structure(
             RUNNER,
@@ -299,6 +289,21 @@ impl dyn Host + '_ {
         }
     }
 
+    fn sleep_op(&self, ms: i64, module: ModuleId, span: Span) -> Result<HostOp, Box<Panic>> {
+        if ms < 0 {
+            return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
+        }
+        Ok(HostOp::Sleep { ms: ms as u64 })
+    }
+
+    /// A sleep on a machine with no scheduler: the calling thread waits.
+    pub(super) fn sleep_blocking(&mut self, ms: i64, module: ModuleId, span: Span) -> RawOutcome {
+        let op = self.sleep_op(ms, module, span)?;
+        crate::runtime::block_on(self.driver(), op)
+            .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
+        Ok((Value::unit(), None))
+    }
+
     /// Checks a parking call's arguments and chooses its first step; the caller submits and parks.
     pub fn begin_wait(
         &mut self,
@@ -312,10 +317,7 @@ impl dyn Host + '_ {
                 let Value::Int(ms) = args[at] else {
                     unreachable!("a checked Int duration")
                 };
-                if ms < 0 {
-                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
-                }
-                Prepared::Submit(HostOp::Sleep { ms: ms as u64 })
+                Prepared::Submit(self.sleep_op(ms, module, span)?)
             }
             WaitKind::Read => {
                 let Value::Int(max) = args[1] else {

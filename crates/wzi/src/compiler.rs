@@ -1,9 +1,8 @@
 mod admission;
 
 pub(super) use admission::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
-    retire_scalar_owner, scalar_retirement_work,
+    charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
+    checked_capacity, checked_sum, request_size,
 };
 
 use std::fmt;
@@ -27,9 +26,9 @@ impl<T> MeteredVec<T> {
 
     pub(super) fn push(&mut self, request: &CompilerRequest, item: T) -> Result<(), CompilerError> {
         if self.capacity == 0 {
-            admit_scalar_collection_owner(request)?;
+            request.work(1)?;
         }
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         request.push_vec(&mut self.items, &mut self.capacity, item)
     }
 }
@@ -98,12 +97,6 @@ pub(super) fn charge_scalar_collection_retirement_walk(
     }
     charge_collection_retirement_walk(request, length)?;
     request.poll()
-}
-
-pub(super) fn charge_owned_path_retirement_walk(
-    request: &CompilerRequest,
-) -> Result<(), CompilerError> {
-    request.work(1)
 }
 
 fn parse_profile(text: &str) -> Result<CompilerProfile, String> {

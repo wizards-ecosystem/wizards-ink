@@ -1,13 +1,13 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{
-    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, HOST, METADATA, REVOKER, RUNNER,
-    SECRETS_SOURCE, SOURCE, VARS,
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
+    capability,
 };
 use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
@@ -21,6 +21,7 @@ const WRITE: i64 = 2;
 #[derive(Default, Debug)]
 pub struct CapabilityState {
     next: i64,
+    issued: BTreeMap<i64, String>,
     revoked: BTreeSet<i64>,
     released: Rc<RefCell<Vec<u64>>>,
     texts: VecDeque<ZeroedBytes>,
@@ -28,6 +29,7 @@ pub struct CapabilityState {
 
 /// The shortest text a report redacts: `<redacted>` itself is ten bytes, so nothing shorter is told from its own mark.
 const MIN_REDACTED: usize = 12;
+/// ADR-0139 redacts a `Secret` value; text given to `wrap` or taken by `expose` is ordinary text, so remembering it is bounded and the oldest is forgotten first.
 const MAX_REMEMBERED: usize = 1024;
 
 impl CapabilityState {
@@ -62,13 +64,17 @@ impl CapabilityState {
             .fold(message, |message, text| message.replace(text, "<redacted>"))
     }
 
-    fn issue(&mut self) -> i64 {
+    fn issue(&mut self, effect: String) -> i64 {
         self.next += 1;
+        self.issued.insert(self.next, effect);
         self.next
     }
 
-    fn revoke(&mut self, id: i64) -> bool {
-        self.revoked.insert(id)
+    /// The effect the revoker's capability held, the first time it is revoked.
+    fn revoke(&mut self, id: i64) -> Option<String> {
+        let effect = self.issued.remove(&id)?;
+        self.revoked.insert(id);
+        Some(effect)
     }
 
     pub(super) fn revoked(&self, chain: &[Value]) -> bool {
@@ -162,18 +168,8 @@ fn capability_name(value: &Value) -> &'static str {
     let Value::Struct { id, .. } = value else {
         unreachable!("a checked capability argument")
     };
-    match *id {
-        DIR => "fs.Dir",
-        FILE => "fs.File",
-        VARS => "env.Vars",
-        CLOCK => "time.Clock",
-        SOURCE => "random.Source",
-        CONSOLE => "io.Console",
-        HOST => "net.Host",
-        RUNNER => "process.Runner",
-        SECRETS_SOURCE => "secrets.Source",
-        _ => "Caps",
-    }
+    // An `fs.File` is admitted like the directory that opened it and is the one such value that is no capability.
+    capability(*id).map_or("fs.File", |held| held.name)
 }
 
 fn capability_effect(value: &Value) -> String {
@@ -182,19 +178,36 @@ fn capability_effect(value: &Value) -> String {
     };
     match *id {
         DIR | FILE => rights_text(int(field(value, 1))),
-        VARS => "env".to_string(),
-        CLOCK => "time".to_string(),
-        SOURCE => "random".to_string(),
-        CONSOLE => "io".to_string(),
-        HOST => "net".to_string(),
-        RUNNER => "process".to_string(),
-        SECRETS_SOURCE => "secrets".to_string(),
-        _ => items(field(value, 0))
-            .iter()
-            .map(text)
-            .collect::<Vec<_>>()
-            .join(", "),
+        id => match capability(id) {
+            Some(held) if !held.effect.is_empty() => held.effect.to_string(),
+            _ => root_grants(value).collect::<Vec<_>>().join(", "),
+        },
     }
+}
+
+/// The effects a root `Caps` holds.
+pub(super) fn root_grants(caps: &Value) -> impl Iterator<Item = &str> {
+    items(field(caps, 0)).iter().map(text)
+}
+
+/// Whether `grant` covers `effect`: the effect itself, or the namespace it belongs to.
+pub(super) fn covers(grant: &str, effect: &str) -> bool {
+    effect
+        .strip_prefix(grant)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The targets a launch bounded `effect` to on a root `Caps`; none when the grant is whole.
+pub(super) fn root_bounds<'caps>(
+    caps: &'caps Value,
+    effect: &'caps str,
+) -> impl Iterator<Item = &'caps str> {
+    items(field(caps, 1)).iter().filter_map(move |entry| {
+        let Value::Tuple(pair) = entry else {
+            unreachable!("a root bound is an (effect, target) pair")
+        };
+        (text(&pair[0]) == effect).then(|| text(&pair[1]))
+    })
 }
 
 impl dyn Host + '_ {
@@ -216,11 +229,12 @@ impl dyn Host + '_ {
             target: None,
             operation: operation.to_string(),
             enforcer: Enforcer::LanguageCheck,
+            boundary: None,
         };
         self.audit(event);
     }
 
-    pub(super) fn minted_from_root(
+    pub(super) fn narrowed_from_root(
         &mut self,
         capability: &'static str,
         effect: &str,
@@ -235,6 +249,7 @@ impl dyn Host + '_ {
             target,
             operation: operation.to_string(),
             enforcer: Enforcer::HostEnforcement,
+            boundary: None,
         });
     }
 
@@ -291,7 +306,7 @@ impl dyn Host + '_ {
                         .collect::<Vec<_>>()
                         .join(","),
                 );
-                self.minted_from_root(
+                self.narrowed_from_root(
                     "env.Vars",
                     "env",
                     target.filter(|names| !names.is_empty()),
@@ -314,6 +329,7 @@ impl dyn Host + '_ {
                     target: Some(names),
                     operation: "env.only".to_string(),
                     enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
                 });
                 plain(vars)
             }
@@ -340,7 +356,7 @@ impl dyn Host + '_ {
                 )))
             }
             C::TimeClock => {
-                self.minted_from_root("time.Clock", "time", None, "time.clock");
+                self.narrowed_from_root("time.Clock", "time", None, "time.clock");
                 plain(structure(CLOCK, Vec::new()))
             }
             C::TimeNow => {
@@ -353,19 +369,10 @@ impl dyn Host + '_ {
             }
             C::TimeSleep => {
                 self.driver().through("time.Clock");
-                let millis = args.int(1);
-                if millis < 0 {
-                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
-                }
-                crate::runtime::block_on(
-                    self.driver(),
-                    crate::runtime::host::HostOp::Sleep { ms: millis as u64 },
-                )
-                .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
-                plain(Value::unit())
+                self.sleep_blocking(args.int(1), module, span)
             }
             C::RandomSource => {
-                self.minted_from_root("random.Source", "random", None, "random.source");
+                self.narrowed_from_root("random.Source", "random", None, "random.source");
                 plain(structure(SOURCE, Vec::new()))
             }
             C::RandomInt => {
@@ -386,7 +393,7 @@ impl dyn Host + '_ {
             | C::SecretExpose
             | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
             C::IoConsole => {
-                self.minted_from_root("io.Console", "io", None, "io.console");
+                self.narrowed_from_root("io.Console", "io", None, "io.console");
                 plain(structure(CONSOLE, Vec::new()))
             }
             C::IoPrint => {
@@ -445,16 +452,18 @@ impl dyn Host + '_ {
             }
             C::Revocable => {
                 let name = capability_name(&args[0]);
+                let effect = capability_effect(&args[0]);
                 self.audit(CapabilityEvent {
                     kind: EventKind::Attenuated,
-                    effect: capability_effect(&args[0]),
+                    effect: effect.clone(),
                     capability: name,
                     from: Some(name),
                     target: None,
                     operation: "revocable".to_string(),
                     enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
                 });
-                let id = self.capability_state().issue();
+                let id = self.capability_state().issue(effect);
                 let Value::Struct { id: kind, fields } = &args[0] else {
                     unreachable!("a checked capability argument")
                 };
@@ -469,7 +478,17 @@ impl dyn Host + '_ {
             C::TestRoot => plain(self.root()),
             C::Revoke => {
                 let id = int(field(&args[0], 0));
-                if self.capability_state().revoke(id) {
+                if let Some(effect) = self.capability_state().revoke(id) {
+                    self.audit(CapabilityEvent {
+                        kind: EventKind::Revoked,
+                        effect,
+                        capability: "Revoker",
+                        from: None,
+                        target: Some(format!("#{id}")),
+                        operation: "revoke".to_string(),
+                        enforcer: Enforcer::HostEnforcement,
+                        boundary: None,
+                    });
                     self.driver().revoked(id);
                 }
                 plain(Value::unit())
@@ -499,6 +518,7 @@ impl dyn Host + '_ {
             target: None,
             operation: denial.operation.clone(),
             enforcer: denial.enforcer,
+            boundary: None,
         });
         let denial = structure(
             DENIAL,
@@ -591,7 +611,7 @@ impl dyn Host + '_ {
                 field(held, 2).clone(),
             )
         } else {
-            let granted: Vec<&str> = items(field(&args[0], 0)).iter().map(text).collect();
+            let granted: Vec<&str> = root_grants(&args[0]).collect();
             let effect = if write { "fs.write" } else { "fs.read" };
             if !granted.contains(&effect) {
                 let held = ["fs.read", "fs.write"]
@@ -617,15 +637,7 @@ impl dyn Host + '_ {
                     0
                 };
             let bound = |effect: &str| -> Vec<String> {
-                items(field(&args[0], 1))
-                    .iter()
-                    .filter_map(|entry| {
-                        let Value::Tuple(pair) = entry else {
-                            return None;
-                        };
-                        (text(&pair[0]) == effect).then(|| text(&pair[1]).to_string())
-                    })
-                    .collect()
+                root_bounds(&args[0], effect).map(str::to_string).collect()
             };
             let mut bounds = bound(effect);
             if write {
@@ -661,6 +673,7 @@ impl dyn Host + '_ {
                     target: Some(path.clone()),
                     operation: operation.to_string(),
                     enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
                 });
                 let released = Rc::clone(&self.capability_state().released);
                 self.ok_value(structure(
@@ -878,16 +891,9 @@ impl dyn Host + '_ {
     }
 
     fn env_vars(args: &BuiltinArgs) -> Value {
-        let granted = items(field(&args[0], 0)).iter().any(|e| text(e) == "env");
-        let names: Vec<Value> = items(field(&args[0], 1))
-            .iter()
-            .filter_map(|entry| {
-                let Value::Tuple(pair) = entry else {
-                    return None;
-                };
-                (text(&pair[0]) == "env").then(|| text(&pair[1]).to_string())
-            })
-            .flat_map(|list| list.split(',').map(Value::str).collect::<Vec<_>>())
+        let granted = root_grants(&args[0]).any(|effect| effect == "env");
+        let names: Vec<Value> = root_bounds(&args[0], "env")
+            .flat_map(|list| list.split(',').map(Value::str))
             .collect();
         let restricted = !granted || !names.is_empty();
         structure(

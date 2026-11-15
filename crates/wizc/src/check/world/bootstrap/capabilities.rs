@@ -5,9 +5,10 @@ use crate::check::world::materialize::{
     WorldProducer, leaf, nominal, record, signature, text, text_record, tuple, unary,
 };
 use crate::check::world::{
-    BIND, BuiltinSig, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER,
-    EnumInfo, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
-    REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, StructInfo, VARS,
+    BIND, BuiltinSig, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR,
+    ENFORCER, EnumInfo, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE,
+    PROCESS_ERROR, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed,
+    StructInfo, VARS,
 };
 use crate::span::Span;
 
@@ -43,7 +44,7 @@ fn nominal_struct<M: WorldProducer>(
             docs: text(meter, docs)?,
             generics: u32::from(generic),
             generic_names: if generic {
-                sequence![meter; text_record(meter, "T")?]
+                sequence![meter; text_record(meter, "C")?]
             } else {
                 sequence![meter; ]
             },
@@ -57,6 +58,7 @@ fn nominal_struct<M: WorldProducer>(
             opaque: shape.opaque,
             resource: shape.resource,
             task_bound: false,
+            sealed: shape.sealed,
             close: None,
             span: Span::new(0, 0),
         })
@@ -68,22 +70,31 @@ struct Shape {
     opaque: bool,
     resource: bool,
     generic: bool,
+    sealed: Sealed,
 }
 
 const VALUE: Shape = Shape {
     opaque: true,
     resource: false,
     generic: false,
+    sealed: Sealed::NONE,
 };
 const RESOURCE: Shape = Shape {
     opaque: true,
     resource: true,
     generic: false,
+    sealed: Sealed::NONE,
+};
+/// A resource that may move to another task.
+const MOVED: Shape = Shape {
+    sealed: Sealed::TRANSFER,
+    ..RESOURCE
 };
 const RECORD: Shape = Shape {
     opaque: false,
     resource: false,
     generic: false,
+    sealed: Sealed::NONE,
 };
 
 fn int<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
@@ -187,7 +198,7 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             FS,
             "File",
             "A file opened through a directory, closed exactly once.",
-            RESOURCE,
+            MOVED,
             handle(meter)?
         )?,
         nominal_struct(
@@ -261,6 +272,10 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             "A capability on its way to another task: `receive` unwraps it.",
             Shape {
                 generic: true,
+                sealed: Sealed {
+                    affine: true,
+                    ..Sealed::TRANSFER
+                },
                 ..VALUE
             },
             sequence![meter; field(meter, "value", leaf(meter, || Ty::Param(0))?)?]
@@ -311,7 +326,7 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             PROCESS,
             "Child",
             "A running child process; closing it ends it and everything it started.",
-            RESOURCE,
+            MOVED,
             sequence![
                 meter;
                 field(meter, "handle", int(meter)?)?,
@@ -325,7 +340,7 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             PROCESS,
             "Pipe",
             "One end of a child's stream, closed exactly once.",
-            RESOURCE,
+            MOVED,
             sequence![meter; field(meter, "handle", int(meter)?)?]
         )?,
         nominal_struct(
@@ -354,7 +369,13 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             SECRETS,
             "Secret",
             "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed.",
-            VALUE,
+            Shape {
+                sealed: Sealed {
+                    show: true,
+                    ..Sealed::TRANSFER
+                },
+                ..VALUE
+            },
             sequence![meter; ]
         )?,
         nominal_struct(
@@ -368,7 +389,18 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
                 field(meter, "name", str_ty(meter)?)?,
                 field(meter, "rights", int(meter)?)?,
                 field(meter, "chain", list_of(meter, int(meter)?)?)?,
-                field(meter, "port", int(meter)?)?
+                field(
+                    meter,
+                    "ports",
+                    tuple(
+                        meter,
+                        sequence![
+                            meter;
+                            list_of(meter, int(meter)?)?,
+                            list_of(meter, int(meter)?)?
+                        ]
+                    )?
+                )?
             ]
         )?,
         nominal_struct(
@@ -376,7 +408,7 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             NET,
             "Listener",
             "A bound socket that accepts connections, closed exactly once.",
-            RESOURCE,
+            MOVED,
             sequence![
                 meter;
                 field(meter, "handle", int(meter)?)?,
@@ -388,7 +420,7 @@ pub(super) fn structs<M: WorldProducer>(meter: &M) -> Result<Vec<StructInfo>, M:
             NET,
             "Socket",
             "One connection, closed exactly once.",
-            RESOURCE,
+            MOVED,
             sequence![meter; field(meter, "handle", int(meter)?)?]
         )?,
         nominal_struct(
@@ -571,8 +603,8 @@ pub(super) fn append<M: WorldProducer>(
     use CapOp as C;
     append_sequence![
         meter,
-        signatures,
-        capacity;
+        &mut *signatures,
+        &mut *capacity;
         sig(meter, "read_only", sequence![meter; caps(meter)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: false })?,
         sig(meter, "read_only", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: false })?,
         sig(meter, "read_write", sequence![meter; caps(meter)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: true })?,
@@ -629,23 +661,6 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "revocable", sequence![meter; strukt(meter, DIR)?], tuple(meter, sequence![meter; strukt(meter, DIR)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
         sig(meter, "revocable", sequence![meter; strukt(meter, HOST)?], tuple(meter, sequence![meter; strukt(meter, HOST)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
         sig(meter, "%revoke", sequence![meter; strukt(meter, REVOKER)?], unit(meter)?, C::Revoke)?,
-        sig(meter, "delegate", sequence![meter; caps(meter)?], delegated(meter, caps(meter)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, DIR)?], delegated(meter, strukt(meter, DIR)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, VARS)?], delegated(meter, strukt(meter, VARS)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, CLOCK)?], delegated(meter, strukt(meter, CLOCK)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, SOURCE)?], delegated(meter, strukt(meter, SOURCE)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, CONSOLE)?], delegated(meter, strukt(meter, CONSOLE)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, RUNNER)?], delegated(meter, strukt(meter, RUNNER)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, SECRETS_SOURCE)?], delegated(meter, strukt(meter, SECRETS_SOURCE)?)?, C::Delegate)?,
-        sig(meter, "delegate", sequence![meter; strukt(meter, HOST)?], delegated(meter, strukt(meter, HOST)?)?, C::Delegate)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, caps(meter)?)?], caps(meter)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, DIR)?)?], strukt(meter, DIR)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, VARS)?)?], strukt(meter, VARS)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CLOCK)?)?], strukt(meter, CLOCK)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SOURCE)?)?], strukt(meter, SOURCE)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, CONSOLE)?)?], strukt(meter, CONSOLE)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, RUNNER)?)?], strukt(meter, RUNNER)?, C::Receive)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, HOST)?)?], strukt(meter, HOST)?, C::Receive)?,
         sig(meter, "runner", sequence![meter; caps(meter)?], strukt(meter, RUNNER)?, C::ProcRunner)?,
         sig(meter, "spawn", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, COMMAND)?], process_result(meter, strukt(meter, CHILD)?)?, C::ProcSpawn)?,
         sig(meter, "take_stdin", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdin)?,
@@ -670,8 +685,28 @@ pub(super) fn append<M: WorldProducer>(
         sig(meter, "write", sequence![meter; strukt(meter, SOCKET)?, bytes(meter)?], net_result(meter, int(meter)?)?, C::NetWrite)?,
         sig(meter, "shutdown_write", sequence![meter; strukt(meter, SOCKET)?], net_result(meter, unit(meter)?)?, C::NetShutdown)?,
         sig(meter, "%release", sequence![meter; strukt(meter, LISTENER)?], unit(meter)?, C::ListenerRelease)?,
-        sig(meter, "%release", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?,
-        sig(meter, "receive", sequence![meter; delegated(meter, strukt(meter, SECRETS_SOURCE)?)?], strukt(meter, SECRETS_SOURCE)?, C::Receive)?
+        sig(meter, "%release", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?
     ];
+    for capability in CAPABILITIES.map(|held| held.id) {
+        append_sequence![
+            meter,
+            &mut *signatures,
+            &mut *capacity;
+            sig(
+                meter,
+                "delegate",
+                sequence![meter; strukt(meter, capability)?],
+                delegated(meter, strukt(meter, capability)?)?,
+                C::Delegate
+            )?,
+            sig(
+                meter,
+                "receive",
+                sequence![meter; delegated(meter, strukt(meter, capability)?)?],
+                strukt(meter, capability)?,
+                C::Receive
+            )?
+        ];
+    }
     Ok(())
 }

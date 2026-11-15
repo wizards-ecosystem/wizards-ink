@@ -1,5 +1,0 @@
-import std.fs
-
-pub fn present() -> Bool uses fs.read {
-    fs.exists("config.txt")
-}

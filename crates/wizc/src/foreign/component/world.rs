@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Type};
 use wasmtime::component::{Component, ComponentExportIndex, ResourceType};
 
+use crate::foreign::contract::Reason;
 use crate::foreign::declaration::{Declaration, Function, Wit, kebab};
 use crate::numeric::IntKind;
 
@@ -11,7 +12,7 @@ use crate::numeric::IntKind;
 pub enum Refusal {
     ImportDenied(String),
     WorldMismatch(String),
-    Unsupported(&'static str, String),
+    Unsupported(Reason, String),
 }
 
 impl Refusal {
@@ -34,7 +35,8 @@ impl Refusal {
                 declaration.world
             ),
             Self::Unsupported(reason, detail) => format!(
-                "component `{name}` has a shape the boundary cannot reach (reason `{reason}`): {detail}"
+                "component `{name}` has a shape the boundary cannot reach (reason `{}`): {detail}",
+                reason.name()
             ),
         }
     }
@@ -70,7 +72,7 @@ pub fn resolve(
         };
         let ComponentItem::ComponentFunc(func) = &extern_.ty else {
             return Err(Refusal::Unsupported(
-                "import-kind",
+                Reason::ImportKind,
                 format!("`{name}` is not a function"),
             ));
         };
@@ -179,7 +181,7 @@ fn exported(
             ComponentItem::Type(_) | ComponentItem::Resource(_) => {}
             _ => {
                 return Err(Refusal::Unsupported(
-                    "shape",
+                    Reason::Shape,
                     format!("export `{name}` is not a function or an interface"),
                 ));
             }
@@ -220,7 +222,7 @@ fn check_function(
 ) -> Result<(), Refusal> {
     if actual.async_() {
         return Err(Refusal::Unsupported(
-            "async-canonical-abi",
+            Reason::AsyncCanonicalAbi,
             format!("{place} uses the asynchronous canonical ABI"),
         ));
     }

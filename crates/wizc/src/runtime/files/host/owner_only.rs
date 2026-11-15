@@ -102,6 +102,7 @@ pub(super) fn create(dir: &Dir, path: &str) -> io::Result<std::fs::File> {
     Ok(unsafe { std::fs::File::from_raw_handle(file) })
 }
 
+/// The native call takes the leaf verbatim: a colon would name a stream of another file, and Win32 cannot reopen a trailing dot or space.
 fn split(path: &str) -> io::Result<(Option<&Path>, &std::ffi::OsStr)> {
     let path = Path::new(path);
     let Some(Component::Normal(leaf)) = path.components().next_back() else {
@@ -110,6 +111,15 @@ fn split(path: &str) -> io::Result<(Option<&Path>, &std::ffi::OsStr)> {
             "a file name is required",
         ));
     };
+    if leaf
+        .to_str()
+        .is_none_or(|name| name.contains(':') || name.ends_with(['.', ' ']))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a private file name cannot hold `:` or end in a dot or a space",
+        ));
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());

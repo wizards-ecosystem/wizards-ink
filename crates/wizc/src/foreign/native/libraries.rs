@@ -5,10 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::load::{self, Library};
 use crate::foreign::binding::Binding;
-use crate::foreign::component::{Digest32, Sources, hex};
+use crate::foreign::sources::{Digest32, LockedLibrary, Sources, hex};
 
-// The file stays open with its library: the loader names it by descriptor, and a name still held is never reused for another file.
-// Libraries are never unloaded, and the bytes that were hashed are the bytes opened, so one open per digest serves every launch.
+// A library is never unloaded and its file stays open, so one open per digest serves every launch.
 static OPEN: Mutex<BTreeMap<Digest32, (Arc<Library>, File)>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug)]
@@ -25,33 +24,73 @@ pub struct Linked {
     pub cleanups: Vec<usize>,
 }
 
+/// Whether this target's C ABI is one the shape table's premise holds for ([ADR-0195]).
+const TABLE_ABI: bool = cfg!(all(
+    target_pointer_width = "64",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+));
+
 pub fn host_triple() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+/// The one row the lock holds for the binding's library on this target.
+fn locked_library<'lock>(
+    sources: Option<&'lock Sources>,
+    binding: &Binding,
+    triple: &str,
+) -> Result<(&'lock Sources, &'lock LockedLibrary), Refusal> {
+    let refuse = |code, message: String| Refusal { code, message };
+    let held = sources.map(|sources| {
+        let mut rows = sources
+            .libraries
+            .iter()
+            .filter(|locked| locked.library == binding.library && locked.triple == triple);
+        (sources, rows.next(), rows.next())
+    });
+    match held {
+        Some((sources, Some(locked), None)) => Ok((sources, locked)),
+        Some((_, Some(_), Some(_))) => Err(refuse(
+            "native-library-invalid",
+            format!(
+                "the lock holds `{}` twice for {triple}: a library is named once per target",
+                binding.library
+            ),
+        )),
+        _ => Err(refuse(
+            "native-unlocked",
+            format!(
+                "binding `{}` has no lock: nothing says which `{}` it may load on {triple}",
+                binding.name, binding.library
+            ),
+        )),
+    }
 }
 
 /// Checks the library against the lock for this target, and only then opens it and looks up every symbol.
 pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refusal> {
     let triple = host_triple();
     let refuse = |code, message: String| Refusal { code, message };
-    let locked = sources
-        .and_then(|sources| {
-            sources
-                .libraries
-                .iter()
-                .find(|locked| locked.library == binding.library && locked.triple == triple)
-                .map(|locked| (sources, locked))
-        })
-        .ok_or_else(|| {
-            refuse(
-                "native-unlocked",
-                format!(
-                    "binding `{}` has no lock: nothing says which `{}` it may load on {triple}",
-                    binding.name, binding.library
-                ),
-            )
-        })?;
-    let (sources, locked) = locked;
-    let path = sources.root.join(&locked.path);
+    if !TABLE_ABI {
+        return Err(refuse(
+            "unsupported-boundary",
+            format!(
+                "unsupported boundary, reason `shape`: binding `{}` cannot be called on {triple}, whose C ABI the shape table does not cover",
+                binding.name
+            ),
+        ));
+    }
+    let (sources, locked) = locked_library(sources, binding, &triple)?;
+    let path = sources.confined(&locked.path).ok_or_else(|| {
+        refuse(
+            "native-library-invalid",
+            format!(
+                "`{}` ({triple}) is locked at `{}`, which is not a path inside the project",
+                binding.library,
+                locked.path.display()
+            ),
+        )
+    })?;
     let unreadable = |error: std::io::Error| {
         refuse(
             "native-library-invalid",
@@ -103,6 +142,13 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
         .iter()
         .map(|resource| symbol(&resource.cleanup))
         .collect::<Result<_, _>>()?;
+    let own = binding
+        .functions
+        .iter()
+        .filter_map(|function| function.cleanup.as_deref());
+    for cleanup in own {
+        symbol(cleanup)?;
+    }
     Ok(Linked {
         library,
         functions,
@@ -110,7 +156,7 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
     })
 }
 
-/// The file, opened so that nothing can rewrite or replace it while it is held.
+/// The file, held open; only Windows also denies writers and deleters while it is held.
 fn open_exclusive(path: &std::path::Path) -> std::io::Result<File> {
     #[cfg(windows)]
     {

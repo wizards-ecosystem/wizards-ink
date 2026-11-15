@@ -30,7 +30,7 @@ examples/site/diagnostics/typed_hole.wzi: ok
 The JSON form carries the same fields as data: `file`, `start` and `end` (line and column
 counted from zero, as an editor counts), `span` (byte offsets), `code`, `severity`,
 `message`, `labels`, and `fixits`. Human text and SARIF count lines from one. When the
-program does not check, `--json` still answers with the diagnostics as data, and a
+program does not check, `--format json` still answers with the diagnostics as data, and a
 command that cannot do its job at all answers with an `error` object in the same format.
 
 ## Warnings

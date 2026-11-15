@@ -1,9 +1,9 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use wasmtime::component::{Component, Linker, Val};
-use wasmtime::{Engine, Store};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 use crate::interp::Panic;
 
@@ -12,11 +12,46 @@ use crate::foreign::declaration::{Declaration, kebab};
 use super::world::Resolved;
 
 const GUEST_STACK: usize = 8 << 20;
+/// The most one linear memory of an instance may hold; growing past it traps.
+pub const GUEST_MEMORY: usize = 1 << 30;
+const GUEST_MEMORIES: usize = 4;
+const GUEST_TABLES: usize = 16;
+const GUEST_TABLE_ELEMENTS: usize = 1 << 20;
+const GUEST_INSTANCES: usize = 64;
 
-/// What a store carries: the way an import reaches the program that called into the guest.
-#[derive(Default, Debug)]
+/// What a store carries: the way an import reaches the program that called into the guest, and the guest's limits.
 pub struct Link {
     bridge: Option<Bridge>,
+    limits: StoreLimits,
+}
+
+impl Link {
+    fn new() -> Self {
+        Self {
+            bridge: None,
+            limits: StoreLimitsBuilder::new()
+                .memory_size(GUEST_MEMORY)
+                .memories(GUEST_MEMORIES)
+                .tables(GUEST_TABLES)
+                .table_elements(GUEST_TABLE_ELEMENTS)
+                .instances(GUEST_INSTANCES)
+                .trap_on_grow_failure(true)
+                .build(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Link {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Link").finish_non_exhaustive()
+    }
+}
+
+/// A store for one instance, held to the guest limits.
+pub fn store(engine: &Engine) -> Store<Link> {
+    let mut store = Store::new(engine, Link::new());
+    store.limiter(|link| &mut link.limits);
+    store
 }
 
 #[derive(Debug)]
@@ -141,6 +176,7 @@ pub fn drive<R: Send>(
         replies,
     });
     let mut raised = None;
+    let mut lost = None;
     let finished = thread::scope(|scope| {
         let guest = thread::Builder::new()
             .stack_size(GUEST_STACK)
@@ -151,10 +187,15 @@ pub fn drive<R: Send>(
             })
             .map_err(|error| error.to_string())?;
         while let Ok(Message::Import(index, params)) = incoming.recv() {
-            let reply = match serve(index, params) {
-                Ok(values) => Reply::Values(values),
-                Err(carrier) => {
+            // A host panic is carried past the join, or the guest would wait on its reply for ever.
+            let reply = match catch_unwind(AssertUnwindSafe(|| serve(index, params))) {
+                Ok(Ok(values)) => Reply::Values(values),
+                Ok(Err(carrier)) => {
                     raised = Some(carrier);
+                    Reply::Abort
+                }
+                Err(payload) => {
+                    lost = Some(payload);
                     Reply::Abort
                 }
             };
@@ -167,6 +208,9 @@ pub fn drive<R: Send>(
             .map_err(|_| "the guest thread was lost".to_string())
     });
     store.data_mut().bridge = None;
+    if let Some(payload) = lost {
+        resume_unwind(payload);
+    }
     if let Some(carrier) = raised {
         return Driven::Raised(carrier);
     }

@@ -1,6 +1,5 @@
-//! `Secret`, `std.secrets` and `std.crypto` ([ADR-0139], G-134): a holder that never shows, compares or
-//! orders its bytes, a draw the simulation replays and production does not, and digests held to the
-//! published vectors on every backend.
+//! `Secret` and `std.secrets` ([ADR-0139], G-134): a holder that never shows, compares or orders its
+//! bytes, and a draw the simulation replays and production does not.
 
 #[path = "support/backends.rs"]
 mod backends;
@@ -8,7 +7,7 @@ mod backends;
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;
 use wizc::interp::{self, RunOutcome};
-use wizc::runtime::{RuntimeDriver, SimulationDriver};
+use wizc::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
 use wizc::vm;
 
 const MINTED: [&str; 2] = [
@@ -33,7 +32,8 @@ const TWIN: [&str; 3] = [
 const TRACED: &str = include_str!(
     "fixtures/embedded/programs/secrets/a_trace_names_the_draw_and_never_its_bytes-01.wzi"
 );
-const CRYPTO: &str = include_str!("../src/standard/crypto.wzi");
+const FAULT: &str =
+    include_str!("fixtures/embedded/programs/secrets/a_fault_report_leaves_secret_text_out-01.wzi");
 
 const URL_SAFE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -112,6 +112,31 @@ fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
     runs.into_iter().next().expect("a run").lines
 }
 
+fn production(source: &str, tree_walk: bool) -> Vec<String> {
+    let source = source.to_owned();
+    std::thread::spawn(move || {
+        let (modules, checked) = backends::checked(&source);
+        let units = backends::units(&modules);
+        let launch = Launch::unflagged(&checked);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
+        let outcome = if tree_walk {
+            interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+        } else {
+            vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+        };
+        drop(driver);
+        assert_eq!(outcome.failure, None);
+        String::from_utf8(out)
+            .expect("UTF-8 output")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    })
+    .join()
+    .expect("the program finishes")
+}
+
 fn is_token(text: &str, length: usize) -> bool {
     text.len() == length && text.chars().all(|character| URL_SAFE.contains(character))
 }
@@ -154,25 +179,37 @@ fn a_trace_names_the_draw_and_never_its_bytes() {
 }
 
 #[test]
-fn std_crypto_holds_the_published_vectors_whole_and_in_pieces() {
-    let source = CRYPTO.to_owned();
-    let (tree, bytecode) = std::thread::spawn(move || {
+fn production_draws_differ() {
+    for tree_walk in [true, false] {
+        let first = production(TWIN[0], tree_walk);
+        let second = production(TWIN[0], tree_walk);
+        assert!(is_token(&first[0], 43) && is_token(&second[0], 43));
+        assert_ne!(first, second);
+    }
+}
+
+#[test]
+fn a_fault_report_leaves_secret_text_out() {
+    let source = FAULT.to_owned();
+    let run = std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
-        let seed = interp::eval::TEST_SEED;
-        (
-            interp::run_tests(&checked, &units, seed, None).unwrap(),
-            vm::run_tests(&checked, &units, seed, None).unwrap(),
-        )
+        let mut driver = SimulationDriver::new(7);
+        let outcome =
+            vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut driver);
+        finished("VM", &driver, outcome)
     })
     .join()
-    .expect("the tests finish");
-    for (backend, outcome) in [("tree", tree), ("VM", bytecode)] {
-        let failed: Vec<_> = outcome
-            .tests
-            .iter()
-            .filter(|test| test.failure.is_some())
-            .collect();
-        assert!(failed.is_empty(), "{backend}: {failed:?}");
-    }
+    .unwrap();
+    assert_eq!(run.failure, None);
+    assert_eq!(
+        run.lines,
+        [
+            "false",
+            "false",
+            "false",
+            "false",
+            "panic: no session for <redacted>"
+        ]
+    );
 }

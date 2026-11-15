@@ -101,3 +101,20 @@ fn a_pinned_project_rebuilds_from_the_registry_then_from_the_cache_alone() {
     assert!(!missing.status.success());
     assert!(text(&missing).contains("not-cached"), "{}", text(&missing));
 }
+
+#[test]
+fn the_program_identity_is_stable_on_a_rebuild_and_follows_a_source_change() {
+    let world = world("identity");
+    let first = identity(&world.app, &[]);
+    std::fs::remove_dir_all(world.app.join(".wzi")).expect("cache gone");
+    assert_eq!(identity(&world.app, &[]), first, "a clean rebuild");
+
+    let main = world.app.join("src/main.wzi");
+    let source = std::fs::read_to_string(&main).expect("main");
+    std::fs::write(
+        &main,
+        source.replace("banner.tripled(2)", "banner.tripled(3)"),
+    )
+    .expect("edit");
+    assert_ne!(identity(&world.app, &[]), first, "a changed source file");
+}

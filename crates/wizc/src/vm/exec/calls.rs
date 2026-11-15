@@ -9,7 +9,9 @@ use crate::interp::{Panic, StackEntry};
 use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
 };
+use crate::vm::coverage::{Outcome, Phase};
 
+use super::tasks::WaitReason;
 use super::unwind::{Cleanup, CleanupAfter};
 use super::{DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
 
@@ -115,15 +117,7 @@ impl Vm<'_> {
                     site,
                 };
                 if let Some(wait) = wait_kind(kind) {
-                    return self.host_call(
-                        wait,
-                        &mut args,
-                        retain.as_slice(),
-                        target,
-                        start,
-                        count,
-                        writebacks,
-                    );
+                    return self.host_call(wait, &mut args, retain.as_slice(), target, call);
                 }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     return self.finish_concurrency(outcome, args, target, start, count);
@@ -150,27 +144,54 @@ impl Vm<'_> {
                 Ok(None)
             }
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
-            Callee::Value(reg) => {
-                let value = self.read_reg(base, reg);
-                // A scheduling builtin behind a value parks and re-runs this
-                // instruction, so its argument window must survive the retry.
-                let restartable = matches!(&value, Value::Builtin(id)
-                    if scheduling(self.checked.world.builtin(*id).kind));
-                let retain = if matches!(&value, Value::Builtin(_)) {
-                    self.retained_call_args(frame, callee, start, count, writebacks)
-                } else {
-                    RetainMask::default()
-                };
-                let args = self.collect(base, start, count, restartable);
-                if let Some(result) = self.enter_value(value, args, &retain, dst, base, site)? {
-                    if restartable {
-                        self.clear_argument_window(base, start, count);
-                    }
-                    self.set_reg(base, dst, result);
-                }
-                Ok(None)
-            }
+            Callee::Value(reg) => self.call_value(frame, base, call, reg, site),
         }
+    }
+
+    fn call_value(
+        &mut self,
+        frame: usize,
+        base: usize,
+        call: Invocation,
+        reg: Reg,
+        site: Site,
+    ) -> Trap<Option<Value>> {
+        let Invocation {
+            dst,
+            callee,
+            start,
+            count,
+            writebacks,
+        } = call;
+        let value = self.read_reg(base, reg);
+        // A scheduling builtin behind a value parks and re-runs this
+        // instruction, so its argument window must survive the retry.
+        let restartable = matches!(&value, Value::Builtin(id)
+            if scheduling(self.checked.world.builtin(*id).kind));
+        let retain = if matches!(&value, Value::Builtin(_)) {
+            self.retained_call_args(frame, callee, start, count, writebacks)
+        } else {
+            RetainMask::default()
+        };
+        let mut args = self.collect(base, start, count, restartable);
+        if let Value::Builtin(id) = &value
+            && let Some(wait) = wait_kind(self.checked.world.builtin(*id).kind)
+        {
+            let target = DeliveryTarget {
+                frame,
+                base,
+                dst,
+                site,
+            };
+            return self.host_call(wait, &mut args, retain.as_slice(), target, call);
+        }
+        if let Some(result) = self.enter_value(value, args, &retain, dst, base, site)? {
+            if restartable {
+                self.clear_argument_window(base, start, count);
+            }
+            self.set_reg(base, dst, result);
+        }
+        Ok(None)
     }
 
     pub(super) fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
@@ -198,14 +219,14 @@ impl Vm<'_> {
                 collector.observe(
                     anchor,
                     crate::vm::code::FailureSiteKind::TryPropagation,
-                    "signal",
-                    "failed",
+                    Phase::Signal,
+                    Outcome::Failed,
                 );
             }
             if let Some(anchor) = call.filter(|_| !deferred) {
                 collector.observe_panic(
                     anchor,
-                    "boundary",
+                    Phase::Boundary,
                     result.as_ref().err().map(|failure| &failure.cause),
                 );
             }
@@ -362,19 +383,13 @@ impl Vm<'_> {
             .collect()
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the call's window and its delivery target"
-    )]
     fn host_call(
         &mut self,
         wait: WaitKind,
         args: &mut Vec<Value>,
         retain: &[bool],
         target: DeliveryTarget,
-        start: Reg,
-        count: u32,
-        writebacks: u32,
+        call: Invocation,
     ) -> Trap<Option<Value>> {
         let DeliveryTarget {
             frame,
@@ -382,9 +397,30 @@ impl Vm<'_> {
             dst,
             site,
         } = target;
-        let outcome = match self.pending_failure(site) {
-            Some(panic) => Err(panic),
-            None => self.host_wait(wait, args, retain, site),
+        let Invocation {
+            start,
+            count,
+            writebacks,
+            ..
+        } = call;
+        let outcome = if let Some(completion) = self.take_completion() {
+            let host: &mut dyn Host = self;
+            Ok(Some(host.end_wait(
+                wait,
+                std::mem::take(args),
+                retain,
+                completion.result,
+                site.module,
+                site.span,
+            )))
+        } else if let Some(panic) = self.pending_failure(site) {
+            Err(panic)
+        } else if let Some(scope) = self.orphaned_wait_scope() {
+            self.retry();
+            self.park(Some(WaitReason::Scope(scope)), site)
+                .map(|()| None)
+        } else {
+            self.host_wait(wait, args, retain, site)
         };
         match outcome {
             Ok(None) => Ok(None),
@@ -532,13 +568,6 @@ impl Vm<'_> {
             }
             Value::Builtin(id) => {
                 let kind = self.checked.world.builtin(id).kind;
-                if wait_kind(kind).is_some() {
-                    return Err(self.raise_boxed(
-                        module,
-                        span,
-                        "a parking host operation runs only where it is called, not through a function value".to_string(),
-                    ));
-                }
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let Err(panic) = outcome else {
                         return outcome;

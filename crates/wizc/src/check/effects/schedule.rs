@@ -486,6 +486,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Closure { .. }
             | ExprKind::Range { .. }
             | ExprKind::Spawn(_)
+            | ExprKind::Supervise { .. }
             | ExprKind::MapLit(_) => true,
             ExprKind::List(elements) | ExprKind::Tuple(elements) => !elements.is_empty(),
             ExprKind::Str(parts) => parts

@@ -2,6 +2,7 @@ use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use super::MAX_DELAY_MS;
 use super::files::Handle;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -99,12 +100,15 @@ impl GrantDenied {
     }
 }
 
-/// The address a host spelled as a literal; a name is `None`.
+/// The address a host spelled as a literal, an IPv6 one optionally in one pair of brackets; a name is `None`.
 pub fn literal(host: &str) -> Option<IpAddr> {
-    host.trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse()
-        .ok()
+    match host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        Some(inner) => inner.parse::<Ipv6Addr>().ok().map(IpAddr::V6),
+        None => host.parse().ok(),
+    }
 }
 
 /// Admits a resolved or connected address for the host a grant spelled: a literal reaches only itself, a name never reaches an internal network.
@@ -129,9 +133,22 @@ pub fn admit(host: &str, address: IpAddr) -> io::Result<()> {
 fn internal(address: IpAddr) -> Option<&'static str> {
     match address {
         IpAddr::V4(address) => internal_v4(address),
-        IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .map_or_else(|| internal_v6(address), internal_v4),
+        IpAddr::V6(address) => {
+            embedded_v4(address).map_or_else(|| internal_v6(address), internal_v4)
+        }
+    }
+}
+
+/// The IPv4 address an IPv6 one carries: mapped, compatible, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`).
+fn embedded_v4(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let joined = |high: u16, low: u16| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low));
+    match address.segments() {
+        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            Some(joined(high, low))
+        }
+        [0, 0, 0, 0, 0, 0, high, low] if high != 0 || low > 1 => Some(joined(high, low)),
+        [0x2002, high, low, ..] => Some(joined(high, low)),
+        _ => None,
     }
 }
 
@@ -145,6 +162,8 @@ fn internal_v4(address: Ipv4Addr) -> Option<&'static str> {
         "a link-local address"
     } else if address.is_unspecified() {
         "an unspecified address"
+    } else if first == 0 {
+        "a this-network address"
     } else if address.is_broadcast() || address.is_multicast() || first >= 240 {
         "a broadcast, multicast or reserved address"
     } else if first == 100 && (64..128).contains(&second) {
@@ -162,7 +181,7 @@ fn internal_v6(address: Ipv6Addr) -> Option<&'static str> {
         "an unspecified address"
     } else if first & 0xffc0 == 0xfe80 {
         "a link-local address"
-    } else if first & 0xfe00 == 0xfc00 {
+    } else if first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfec0 {
         "a private address"
     } else if address.is_multicast() {
         "a multicast address"
@@ -208,8 +227,6 @@ pub struct ScriptedClient {
     pub request: Vec<String>,
     pub delay_ms: u64,
 }
-
-const MAX_DELAY_MS: u64 = 86_400_000;
 
 impl ScriptedNetwork {
     pub(crate) fn validate(&self) -> Result<(), String> {

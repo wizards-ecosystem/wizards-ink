@@ -9,8 +9,8 @@ use crate::diagnostics::Diagnostic;
 use crate::diagnostics::{PositionColumns, SourceIndex};
 use crate::project::{self, ModuleData};
 
+use super::FileDiagnostic;
 use super::positions::SourcePositions;
-use super::{At, FileDiagnostic};
 
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy, Debug)]
@@ -165,10 +165,6 @@ impl<'modules> ProgramView<'modules> {
         retire_owned_text(meter, key)?;
         meter.poll()?;
         Ok(None)
-    }
-
-    pub fn at_utf16(self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
-        self.with_positions(file, |positions| positions.utf16_at(offset))
     }
 
     pub(super) fn with_positions<T>(

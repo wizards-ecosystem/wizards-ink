@@ -9,6 +9,7 @@ use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
     retire_aggregate_owner, retire_text, text_eq, u64_len,
 };
+use crate::foreign::evidence::EvidenceClass;
 
 use super::texts::add_len;
 use super::{Projection, push_node};
@@ -87,10 +88,10 @@ impl Projection<'_, '_> {
         &mut self,
     ) -> Result<crate::authority::Manifest, CompilerError> {
         let unsound = self.authority_unsoundness()?;
-        let program = self.authority_category(ManifestKind::Program)?;
-        let package = self.authority_category(ManifestKind::Package)?;
-        let tests = self.authority_category(ManifestKind::Tests)?;
-        let mut full_authority = false;
+        let (program, program_opaque) = self.authority_category(ManifestKind::Program)?;
+        let (package, package_opaque) = self.authority_category(ManifestKind::Package)?;
+        let (tests, tests_opaque) = self.authority_category(ManifestKind::Tests)?;
+        let mut full_authority = program_opaque || package_opaque || tests_opaque;
         for row in program
             .inferred
             .iter()
@@ -99,20 +100,6 @@ impl Projection<'_, '_> {
         {
             self.meter().work(1)?;
             full_authority |= row.full_authority;
-        }
-        let opaque = crate::foreign::evidence::EvidenceClass::OpaqueNative.name();
-        for declaration in program
-            .declarations
-            .iter()
-            .chain(&package.declarations)
-            .chain(&tests.declarations)
-        {
-            self.meter().work(1)?;
-            full_authority |= declaration
-                .callable
-                .evidence
-                .iter()
-                .any(|fact| fact.class == opaque);
         }
         admit_aggregate_owner(self.meter())?;
         Ok(crate::authority::Manifest {
@@ -189,10 +176,11 @@ impl Projection<'_, '_> {
         Ok(rows)
     }
 
+    /// The category and whether any declaration in it reaches opaque native code.
     fn authority_category(
         &mut self,
         kind: ManifestKind,
-    ) -> Result<crate::authority::ManifestCategory, CompilerError> {
+    ) -> Result<(crate::authority::ManifestCategory, bool), CompilerError> {
         let meter = self.request.control();
         let world = &self.view.checked.world;
         let main = world
@@ -201,6 +189,7 @@ impl Projection<'_, '_> {
             .get("main")
             .and_then(ValueDef::sole_fn);
         let mut ground = EffectSet::new_in(meter)?;
+        let mut opaque = false;
         let mut declarations = Vec::new();
         let mut capacity = 0;
         if matches!(kind, ManifestKind::Tests) {
@@ -214,6 +203,7 @@ impl Projection<'_, '_> {
                     .get(index)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 ground.extend_in(meter, &summary.ground)?;
+                opaque |= reaches_opaque(summary);
                 let source = self
                     .view
                     .index_of_module(info.module)
@@ -247,6 +237,7 @@ impl Projection<'_, '_> {
                     .get(index)
                     .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
                 ground.extend_in(meter, &summary.ground)?;
+                opaque |= reaches_opaque(summary);
                 let row = self.authority_declaration(FnId(
                     u32::try_from(index).map_err(|_| meter.overflow_error())?,
                 ))?;
@@ -281,10 +272,11 @@ impl Projection<'_, '_> {
                 ))
         });
         admit_aggregate_owner(meter)?;
-        Ok(crate::authority::ManifestCategory {
+        let category = crate::authority::ManifestCategory {
             inferred,
             declarations,
-        })
+        };
+        Ok((category, opaque))
     }
 
     fn authority_declaration(
@@ -408,4 +400,11 @@ impl Projection<'_, '_> {
         rows.sort_by(|left, right| left.effect.cmp(&right.effect));
         Ok(rows)
     }
+}
+
+fn reaches_opaque(summary: &crate::check::effects::FnEffects) -> bool {
+    summary
+        .evidence
+        .iter()
+        .any(|entry| entry.class == EvidenceClass::OpaqueNative)
 }

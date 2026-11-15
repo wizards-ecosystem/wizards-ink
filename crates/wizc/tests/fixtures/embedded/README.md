@@ -5,5 +5,4 @@ and formatted as Wizzy rather than as escaped Rust text. Programs that run or fa
 their own belong in `../../programs/` or `examples/`, where the corpus runner checks them.
 
 - `programs/` contains complete sources read by a single test.
-- `layout-inputs/` contains sources whose noncanonical layout is the subject of a test.
 - `templates/` contains fragments the generated-program tests assemble.

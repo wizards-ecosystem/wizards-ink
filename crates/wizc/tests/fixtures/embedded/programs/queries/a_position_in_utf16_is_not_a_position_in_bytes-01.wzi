@@ -1,5 +1,0 @@
-fn main() uses io {
-    let tag = 1
-    let xs = ["🎉🎉🎉", "{tag}"]
-    print("{xs}")
-}

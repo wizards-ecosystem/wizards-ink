@@ -1,3 +1,7 @@
+use super::TypeDef;
+use super::bootstrap::{
+    CAPS, DESC, FAULT, FAULT_KIND, OPTION, PARSE_ERROR, RANGE, RESULT, UTF8_ERROR,
+};
 use super::builtins::BuiltinBehavior;
 use crate::check::types::{EnumId, StructId};
 
@@ -28,6 +32,118 @@ pub const STATUS: EnumId = EnumId(8);
 pub const LIVENESS: EnumId = EnumId(9);
 pub const PROCESS_ERROR: EnumId = EnumId(10);
 pub const NET_ERROR: EnumId = EnumId(11);
+
+/// A type that is authority to hold: the name it is written with and the effect namespace it grants, empty for the root, which grants what its launch did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capability {
+    pub id: StructId,
+    pub name: &'static str,
+    pub effect: &'static str,
+}
+
+/// Every type that is authority to hold and may be delegated: each crosses into a task only inside `Delegated`.
+pub const CAPABILITIES: [Capability; 9] = [
+    Capability {
+        id: CAPS,
+        name: "Caps",
+        effect: "",
+    },
+    Capability {
+        id: DIR,
+        name: "fs.Dir",
+        effect: "fs",
+    },
+    Capability {
+        id: VARS,
+        name: "env.Vars",
+        effect: "env",
+    },
+    Capability {
+        id: CLOCK,
+        name: "time.Clock",
+        effect: "time",
+    },
+    Capability {
+        id: SOURCE,
+        name: "random.Source",
+        effect: "random",
+    },
+    Capability {
+        id: CONSOLE,
+        name: "io.Console",
+        effect: "io",
+    },
+    Capability {
+        id: RUNNER,
+        name: "process.Runner",
+        effect: "process",
+    },
+    Capability {
+        id: SECRETS_SOURCE,
+        name: "secrets.Source",
+        effect: "secrets",
+    },
+    Capability {
+        id: HOST,
+        name: "net.Host",
+        effect: "net",
+    },
+];
+
+pub fn capability(id: StructId) -> Option<Capability> {
+    CAPABILITIES.into_iter().find(|held| held.id == id)
+}
+
+/// Whether a value of the struct is authority: a capability, or the right to revoke one.
+pub fn holds_authority(id: StructId) -> bool {
+    id == REVOKER || capability(id).is_some()
+}
+
+/// What an opaque compiler-owned nominal answers outside its module, where a declared one answers from its fields.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sealed {
+    pub transfer: bool,
+    pub show: bool,
+    /// Not `Copy`, though it is no resource.
+    pub affine: bool,
+}
+
+impl Sealed {
+    pub(super) const NONE: Self = Self {
+        transfer: false,
+        show: false,
+        affine: false,
+    };
+    pub(super) const TRANSFER: Self = Self {
+        transfer: true,
+        ..Self::NONE
+    };
+}
+
+/// The compiler-owned nominal types a bare name means in every module, and whether a declaration may not reuse the name.
+const STANDARD_NOMINALS: [(&str, TypeDef, bool); 14] = [
+    ("Range", TypeDef::Struct(RANGE), true),
+    ("Caps", TypeDef::Struct(CAPS), true),
+    ("Utf8Error", TypeDef::Struct(UTF8_ERROR), true),
+    ("Fault", TypeDef::Struct(FAULT), false),
+    ("Denial", TypeDef::Struct(DENIAL), true),
+    ("Delegated", TypeDef::Struct(DELEGATED), true),
+    ("Revoker", TypeDef::Struct(REVOKER), true),
+    ("Secret", TypeDef::Struct(SECRET), false),
+    ("Option", TypeDef::Enum(OPTION), true),
+    ("Result", TypeDef::Enum(RESULT), true),
+    ("ParseError", TypeDef::Enum(PARSE_ERROR), true),
+    ("Desc", TypeDef::Enum(DESC), true),
+    ("FaultKind", TypeDef::Enum(FAULT_KIND), true),
+    ("Enforcer", TypeDef::Enum(ENFORCER), true),
+];
+
+pub(super) fn standard_nominal(name: &str) -> Option<(TypeDef, bool)> {
+    STANDARD_NOMINALS
+        .iter()
+        .find(|(known, ..)| *known == name)
+        .map(|&(_, def, reserved)| (def, reserved))
+}
 
 /// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -243,12 +359,50 @@ impl CapOp {
                 nondeterministic: true,
                 ..BuiltinBehavior::default()
             },
-            _ => BuiltinBehavior {
+            Self::OpenDir { .. }
+            | Self::ReadText
+            | Self::WriteText
+            | Self::ReadBytes
+            | Self::WriteBytes
+            | Self::Exists
+            | Self::ListDir
+            | Self::Stat
+            | Self::MkdirAll
+            | Self::RemoveFile
+            | Self::RemoveDirAll
+            | Self::RenameReplace
+            | Self::OpenRead
+            | Self::OpenWrite
+            | Self::OpenAppend
+            | Self::CreateNew
+            | Self::CreatePrivate
+            | Self::FileRead
+            | Self::FileWrite
+            | Self::FileSync
+            | Self::TryLock
+            | Self::EnvGet
+            | Self::EnvNames
+            | Self::ProcSpawn
+            | Self::ProcLiveness
+            | Self::ProcTerminate
+            | Self::NetHost
+            | Self::NetShutdown
+            | Self::NetLocalPort => BuiltinBehavior {
                 state: true,
                 nonportable: true,
                 ..BuiltinBehavior::default()
             },
         }
+    }
+
+    /// Whether the call reaches the host with no capability argument: the `secrets` draws that take no `Source`.
+    pub fn is_ambient(self) -> bool {
+        matches!(
+            self,
+            Self::SecretToken { source: false }
+                | Self::SecretBytes { source: false }
+                | Self::SecretInt { source: false }
+        )
     }
 
     pub(super) fn first_read(self) -> bool {
@@ -281,22 +435,6 @@ impl CapOp {
                 | Self::NetRead
                 | Self::NetWrite
                 | Self::NetShutdown
-        )
-    }
-
-    /// Whether the call parks the task on a host operation and runs again when it completes.
-    pub fn parks(self) -> bool {
-        matches!(
-            self,
-            Self::TimeSleep
-                | Self::ProcRead
-                | Self::ProcWrite
-                | Self::ProcWait
-                | Self::NetConnect
-                | Self::NetListen
-                | Self::NetAccept
-                | Self::NetRead
-                | Self::NetWrite
         )
     }
 }

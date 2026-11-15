@@ -1,3 +1,0 @@
-fn main() {
-    let _f: Float64 = 1e300
-}

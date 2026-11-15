@@ -25,9 +25,10 @@ pub use builtins::{
 };
 pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
 pub use capabilities::{
-    BIND, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, HOST,
-    IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR, REVOKER, RUNNER,
-    SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
+    BIND, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, Capability, DELEGATED, DENIAL, DIR,
+    ENFORCER, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
+    REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed, VARS,
+    capability, holds_authority,
 };
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
@@ -100,12 +101,14 @@ pub struct World {
     pub prelude_fns: HashMap<String, FunctionSet>,
     /// The prelude's own module, which tools leave out of what a program wrote.
     pub prelude_module: Option<ModuleId>,
-    /// `std.json`, when the program imports it.
+    /// Each of `standard::MODULES` the program imports, in that order.
+    pub standard_modules: [Option<ModuleId>; crate::standard::MODULE_COUNT],
+    /// `std.json`, when the program imports it: derived codecs conform through it.
     pub json_module: Option<ModuleId>,
-    /// `std.crypto`, when the program imports it.
-    pub crypto_module: Option<ModuleId>,
-    /// `std.http`, when the program imports it.
-    pub http_module: Option<ModuleId>,
+    /// The prelude's `Stride`, `Restart` and `reversed(Range)`, which the compiler itself reads; found where the prelude is published.
+    pub stride: Option<StructId>,
+    pub restart: Option<StructId>,
+    pub range_reversal: Option<FnId>,
     /// The packages the program's modules belong to; `None` for modules that carry no package graph.
     pub packages: Option<std::sync::Arc<crate::package::Packages>>,
     pub range: StructId,
@@ -311,15 +314,8 @@ impl World {
 
     /// The compiler-owned structs a type name means in every module.
     pub fn prelude_struct(&self, name: &str) -> Option<StructId> {
-        match name {
-            "Range" => Some(self.range),
-            "Caps" => Some(self.caps),
-            "Utf8Error" => Some(self.utf8_error),
-            "Fault" => Some(self.fault),
-            "Denial" => Some(DENIAL),
-            "Delegated" => Some(DELEGATED),
-            "Revoker" => Some(REVOKER),
-            "Secret" => Some(SECRET),
+        match capabilities::standard_nominal(name) {
+            Some((TypeDef::Struct(id), _)) => Some(id),
             _ => None,
         }
     }
@@ -502,29 +498,31 @@ impl World {
     }
 
     pub fn is_range_reversal(&self, id: FnId) -> bool {
-        let info = self.fn_info(id);
-        self.is_prelude(info.module)
-            && info.name == "reversed"
-            && matches!(&info.params[..], [param] if matches!(param.ty, Ty::Struct(range, _) if range == self.range))
+        self.range_reversal == Some(id)
     }
 
     pub fn stride(&self) -> Option<StructId> {
-        match self.declared_type(self.prelude_module?, "Stride") {
-            Some(TypeDef::Struct(id)) => Some(id),
-            _ => None,
-        }
+        self.stride
+    }
+
+    /// The module the program loaded for a standard source, if it imports it.
+    pub(crate) fn standard_module(
+        &self,
+        source: &'static crate::standard::StandardSource,
+    ) -> Option<ModuleId> {
+        let at = crate::standard::MODULES
+            .iter()
+            .position(|known| std::ptr::eq(*known, source))?;
+        self.standard_modules[at]
     }
 
     pub fn is_prelude(&self, module: ModuleId) -> bool {
         self.prelude_module == Some(module)
     }
 
-    /// Whether the compiler supplied `module` from its standard sources: the prelude, `std.json`, `std.crypto` or `std.http`.
+    /// Whether the compiler supplied `module` from its standard sources: the prelude or a standard module written in Wizzy.
     pub fn is_standard_module(&self, module: ModuleId) -> bool {
-        self.is_prelude(module)
-            || self.json_module == Some(module)
-            || self.crypto_module == Some(module)
-            || self.http_module == Some(module)
+        self.is_prelude(module) || self.standard_modules.contains(&Some(module))
     }
 
     fn prepare_unsettle_trait_tables_with<M: Producer>(
@@ -566,9 +564,8 @@ impl fmt::Debug for World {
             .field("prelude_values", &self.prelude_values)
             .field("prelude_fns", &self.prelude_fns)
             .field("prelude_module", &self.prelude_module)
+            .field("standard_modules", &self.standard_modules)
             .field("json_module", &self.json_module)
-            .field("crypto_module", &self.crypto_module)
-            .field("http_module", &self.http_module)
             .field("range", &self.range)
             .field("caps", &self.caps)
             .field("utf8_error", &self.utf8_error)
@@ -694,6 +691,7 @@ pub struct StructInfo {
     pub resource: bool,
     /// A component's instance or resource, which stays on the task that created it ([ADR-0196]).
     pub task_bound: bool,
+    pub sealed: Sealed,
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<FnId>,
     pub span: Span,

@@ -20,6 +20,14 @@ const TAKEN: [&str; 2] = [
         "fixtures/embedded/programs/supervise/a_supervised_body_closes_the_resource_it_took-02.wzi"
     ),
 ];
+const CANCELLATION: [&str; 2] = [
+    include_str!(
+        "fixtures/embedded/programs/supervise/cancellation_reaches_a_supervised_body-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/supervise/cancellation_reaches_a_supervised_body-02.wzi"
+    ),
+];
 
 struct Run {
     stdout: String,
@@ -120,4 +128,21 @@ fn a_supervised_body_closes_the_resource_it_took() {
     );
     let (output, _) = twin_output(TAKEN);
     assert_eq!(output, "closing M\n");
+}
+
+#[test]
+fn cancellation_reaches_a_supervised_body_and_is_not_converted() {
+    let supervised = run(CANCELLATION[0], None);
+    assert_eq!(supervised.outcome.code, 1);
+    assert_eq!(supervised.stdout, "");
+    assert!(
+        supervised
+            .outcome
+            .failure
+            .is_some_and(|failure| failure.starts_with("panic: sibling failed")),
+        "the sibling's panic is the primary failure"
+    );
+    let (output, failure) = twin_output(CANCELLATION);
+    assert_eq!(output, "");
+    assert!(failure.starts_with("panic: sibling failed"), "{failure}");
 }

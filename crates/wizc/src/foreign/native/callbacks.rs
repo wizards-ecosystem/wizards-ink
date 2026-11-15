@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -24,16 +24,16 @@ enum Claim {
     Misused,
 }
 
-// What each call's callback is owed on any thread and after the call: its abort value, and whether a thunk was used where it may not be.
+// What a thunk used on another thread or after its call still needs: the abort value, and the launch to blame.
 struct Record {
     owner: u64,
     abort: Value,
-    misused: bool,
 }
 
 struct Records {
     by_token: BTreeMap<usize, Record>,
     retired: VecDeque<usize>,
+    misused: BTreeSet<u64>,
 }
 
 const RETIRED: usize = 4096;
@@ -41,6 +41,7 @@ const RETIRED: usize = 4096;
 static RECORDS: Mutex<Records> = Mutex::new(Records {
     by_token: BTreeMap::new(),
     retired: VecDeque::new(),
+    misused: BTreeSet::new(),
 });
 static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(1);
 static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
@@ -61,13 +62,7 @@ pub fn new_owner() -> u64 {
 
 /// Whether a callback of `owner` was used re-entrantly, from another thread, or after its call returned; asking clears it.
 pub fn take_misuse(owner: u64) -> bool {
-    let mut any = false;
-    for record in records().by_token.values_mut() {
-        if record.owner == owner {
-            any |= mem::take(&mut record.misused);
-        }
-    }
-    any
+    records().misused.remove(&owner)
 }
 
 struct Registration(usize);
@@ -98,14 +93,7 @@ pub fn with_context<R>(
             NonNull::from(run),
         )
     };
-    records().by_token.insert(
-        token,
-        Record {
-            owner,
-            abort,
-            misused: false,
-        },
-    );
+    records().by_token.insert(token, Record { owner, abort });
     CONTEXTS.with_borrow_mut(|contexts| {
         contexts.push(Context {
             token,
@@ -137,13 +125,16 @@ fn claim(token: usize) -> Claim {
 }
 
 fn misuse(token: usize) -> Value {
-    records()
+    let mut records = records();
+    let Some((owner, abort)) = records
         .by_token
-        .get_mut(&token)
-        .map_or(Value::Void, |record| {
-            record.misused = true;
-            record.abort
-        })
+        .get(&token)
+        .map(|record| (record.owner, record.abort))
+    else {
+        return Value::Void;
+    };
+    records.misused.insert(owner);
+    abort
 }
 
 fn settle(token: usize, outcome: Result<Value, ()>) -> Value {

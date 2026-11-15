@@ -1,35 +1,25 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Format, fail, open_session, output, report_diagnostics};
+use super::{Format, edit, fail, open_clean_session};
 
-pub(super) fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
-    let session = match open_session(file, Format::of(json)) {
-        Ok(session) => session,
+pub(super) fn doc(
+    file: Option<&Path>,
+    out: Option<&Path>,
+    private: bool,
+    format: Format,
+    offline: bool,
+) -> ExitCode {
+    let (session, found) = match open_clean_session(file, format, offline) {
+        Ok(opened) => opened,
         Err(code) => return code,
     };
-    let found = match session.diagnostics() {
-        Ok(found) => found,
-        Err(error) => return fail(Format::of(json), error),
-    };
-    if found
-        .iter()
-        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
-    {
-        if let Err(error) = report_diagnostics(&session, &found, Format::of(json)) {
-            return fail(Format::of(json), error);
-        }
-        return ExitCode::FAILURE;
-    }
-    if !json && let Err(error) = report_diagnostics(&session, &found, Format::Human) {
-        return fail(Format::Human, error);
-    }
     let visibility = if private {
         wizc::docgen::Visibility::IncludingPrivate
     } else {
         wizc::docgen::Visibility::PublicOnly
     };
-    let page = if json {
+    let page = if matches!(format, Format::Json) {
         let modules = wizc::docgen::collect(&session, visibility);
         let mut text = serde_json::to_string_pretty(&serde_json::json!({
             "diagnostics": found,
@@ -45,12 +35,11 @@ pub(super) fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: 
         print!("{page}");
         return ExitCode::SUCCESS;
     };
-    match output::publish(path, page.as_bytes(), None) {
-        Ok(publication) => {
-            publication.report();
+    match edit::publish(path, page.as_bytes(), None) {
+        Ok(()) => {
             println!("{}", path.display());
             ExitCode::SUCCESS
         }
-        Err(failure) => fail(Format::of(json), failure),
+        Err(failure) => fail(format, failure),
     }
 }

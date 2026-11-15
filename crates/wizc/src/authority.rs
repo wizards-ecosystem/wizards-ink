@@ -56,7 +56,7 @@ pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
     scoped: Vec<(String, String)>,
     #[cfg(not(target_family = "wasm"))]
-    components: Option<crate::foreign::component::Sources>,
+    components: Option<crate::foreign::sources::Sources>,
 }
 
 const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
@@ -65,7 +65,7 @@ impl Allowance {
     /// Where the program's locked libraries and components are read from; a test launch hands them on.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
-    pub fn with_locked(mut self, sources: Option<crate::foreign::component::Sources>) -> Self {
+    pub fn with_locked(mut self, sources: Option<crate::foreign::sources::Sources>) -> Self {
         self.components = sources;
         self
     }
@@ -241,22 +241,17 @@ impl Withheld {
                 .collect::<Vec<_>>()
                 .join(" ");
             lines.push(format!(
-                "error: {subject} {verb} {}, which you did not allow
-  = help: add {flags}, or drop the flags to grant everything it declares",
+                "error: {subject} {verb} {}, which you did not allow\n  = help: add {flags}, or drop the flags to grant everything it declares",
                 self.effects.join(", ")
             ));
         }
         for used in &self.ambient {
             lines.push(format!(
-                "error: {subject} {verb} {} ambiently, and `--allow {}` bounds only a capability
-  = help: pass a capability to the code that needs {}, or allow `{}` without a target",
+                "error: {subject} {verb} {} ambiently, and `--allow {}` bounds only a capability\n  = help: pass a capability to the code that needs {}, or allow `{}` without a target",
                 used.effect, used.grant, used.effect, used.effect
             ));
         }
-        lines.join(
-            "
-",
-        )
+        lines.join("\n")
     }
 }
 
@@ -269,7 +264,7 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
         return Err(refuse("the target is empty"));
     }
     match effect {
-        "process" if target.contains(' ') => Err(refuse("an executable cannot contain NUL")),
+        "process" if target.contains('\0') => Err(refuse("an executable cannot contain NUL")),
         "fs" | "fs.read" | "fs.write" | "process" => Ok(()),
         "net" | "net.connect" | "net.listen" => match net_target(target) {
             None => Err(refuse(
@@ -368,7 +363,7 @@ impl RootGrant {
 pub struct Launch {
     root: RootGrant,
     #[cfg(not(target_family = "wasm"))]
-    components: Option<crate::foreign::component::Sources>,
+    components: Option<crate::foreign::sources::Sources>,
 }
 
 impl Launch {
@@ -416,13 +411,13 @@ impl Launch {
     /// Where the program's components are read from and the digest the lock holds for each.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
-    pub fn with_components(mut self, sources: crate::foreign::component::Sources) -> Self {
+    pub fn with_components(mut self, sources: crate::foreign::sources::Sources) -> Self {
         self.components = Some(sources);
         self
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn components(&self) -> Option<&crate::foreign::component::Sources> {
+    pub fn components(&self) -> Option<&crate::foreign::sources::Sources> {
         self.components.as_ref()
     }
 
@@ -452,10 +447,6 @@ pub(super) fn leaves_inference_complete(code: &str) -> bool {
         code,
         "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
     )
-}
-
-pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
-    publish_default(|request| session.authority_unsoundness_with_request(request))
 }
 
 pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {

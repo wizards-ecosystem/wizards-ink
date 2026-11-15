@@ -7,23 +7,65 @@ import reporter.push
 import std.fs
 import std.net
 
+resource Lease {
+    name: String
+}
+
+fn close(lease: Lease) uses io {
+    match lease {
+        Lease(name: name) => print("closed {name}")
+    }
+}
+
+fn hold(lease: Lease, handed: Delegated<fs.Dir>, ready: Channel<Int>, stay: Channel<Int>)
+    uses io
+{
+    let _dir = receive(handed)
+    let _ = ready.send(1)
+    let _ = stay.receive()
+}
+
+fn fail() -> Int {
+    panic("the sibling failed")
+}
+
+fn cancelled_work(handed: Delegated<fs.Dir>) uses io {
+    let dir = receive(handed)
+    let ready: Channel<Int> = channel(0)
+    let stay: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn hold(Lease(name: "lease"), delegate(dir), ready, stay)
+        let _ = ready.receive()
+        let _ = spawn fail()
+    }
+}
+
 fn main(caps: Caps) uses fs, io, net.connect {
-    let data = fs.read_only(caps, "./data").unwrap()
-    let port = data.read_text("port.txt").unwrap().trim().parse_int().unwrap()
-    let host = net.host(net.host(caps, "127.0.0.1").unwrap(), port).unwrap()
-    let (granted_dir, dir_revoker) = revocable(data)
-    let (granted_host, host_revoker) = revocable(host)
-    let sink = push.sink(granted_dir, granted_host)
-    let job = push.later(sink)
-    print("read: {push.read_rows(sink)}")
-    print("callback: {push.invoke(job)}")
-    print("outside: {push.read_outside(sink)}")
-    print("write: {push.save(sink)}")
-    print("send: {push.push(sink, port)}")
-    print("other port: {push.push(sink, port + 1)}")
-    close(dir_revoker)
-    close(host_revoker)
-    print("read after revoking: {push.read_rows(sink)}")
-    print("callback after revoking: {push.invoke(job)}")
-    print("send after revoking: {push.push(sink, port)}")
+    scope {
+        let data = fs.read_only(caps, "./data").unwrap()
+        let port = data.read_text("port.txt").unwrap().trim().parse_int().unwrap()
+        let host = net.host(net.host(caps, "127.0.0.1").unwrap(), port).unwrap()
+        let (granted_dir, dir_revoker) = revocable(data)
+        let (granted_host, host_revoker) = revocable(host)
+        let sink = push.sink(granted_dir, granted_host)
+        let job = push.later(sink)
+        print("read: {push.read_rows(sink)}")
+        print("callback: {push.invoke(job)}")
+        print("outside: {push.read_outside(sink)}")
+        print("write: {push.save(sink)}")
+        print("send: {push.push(sink, port)}")
+        print("other port: {push.push(sink, port + 1)}")
+        close(dir_revoker)
+        close(host_revoker)
+        print("read after revoking: {push.read_rows(sink)}")
+        print("callback after revoking: {push.invoke(job)}")
+        print("send after revoking: {push.push(sink, port)}")
+        let spare = fs.read_only(caps, "./data").unwrap()
+        match supervise {
+            cancelled_work(delegate(spare))
+        } {
+            Ok(_) => print("cancelled work finished")
+            Err(_) => print("cancelled work contained")
+        }
+    }
 }

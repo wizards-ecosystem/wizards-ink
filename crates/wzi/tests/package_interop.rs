@@ -48,8 +48,8 @@ fn text(output: &Output) -> String {
     text
 }
 
-fn built() -> World {
-    let scratch = std::env::temp_dir().join(format!("wzi-interop-{}", std::process::id()));
+fn built(label: &str) -> World {
+    let scratch = std::env::temp_dir().join(format!("wzi-interop-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let base = scratch.join("evals/package-interop");
     let app = base.join("notes");
@@ -80,7 +80,7 @@ fn key(text: &str) -> String {
 
 #[test]
 fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
-    let world = built();
+    let world = built("run");
     let database = world.app.join("notes.db");
     let alpha = key("alpha");
     let ran = wzi(
@@ -120,4 +120,157 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
 
     let tested = wzi(&world.app, &["test"]);
     assert!(tested.status.success(), "{}", text(&tested));
+}
+
+const REACHES: [(&str, &str); 3] = [
+    ("trusted-native", "zstd"),
+    ("opaque-native", "sqlite"),
+    ("component-enforced", "formatter"),
+];
+
+fn collect_reaches(value: &serde_json::Value, found: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if let (Some(class), Some(via)) = (
+                fields.get("class").and_then(|class| class.as_str()),
+                fields.get("via").and_then(|via| via.as_str()),
+            ) {
+                found.push((class.to_string(), via.to_string()));
+            }
+            for field in fields.values() {
+                collect_reaches(field, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_reaches(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn each_foreign_reach_carries_its_evidence_class_on_capabilities_explain_and_doc() {
+    let world = built("evidence");
+    let capabilities = wzi(&world.app, &["capabilities", "--json"]);
+    assert!(capabilities.status.success(), "{}", text(&capabilities));
+    let manifest: serde_json::Value = serde_json::from_slice(&capabilities.stdout).expect("JSON");
+    let mut found = Vec::new();
+    collect_reaches(&manifest, &mut found);
+    for (class, name) in REACHES {
+        assert!(
+            found
+                .iter()
+                .any(|(c, via)| c == class && via.contains(name)),
+            "{class} reach of {name} in {found:?}"
+        );
+    }
+
+    let explained = wzi(&world.app, &["capabilities", "--explain-evidence"]);
+    assert!(explained.status.success(), "{}", text(&explained));
+    let table = text(&explained);
+    for (class, _) in REACHES {
+        assert!(table.contains(class), "{class} in:\n{table}");
+    }
+
+    let doc = wzi(&world.app, &["doc", "--private"]);
+    assert!(doc.status.success(), "{}", text(&doc));
+    let page = text(&doc);
+    let notes: Vec<&str> = page
+        .split("evidence: ")
+        .skip(1)
+        .filter_map(|note| note.split('<').next())
+        .collect();
+    for (class, name) in REACHES {
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.starts_with(class) && note.contains(name)),
+            "{class} note of {name} in {notes:?}"
+        );
+    }
+}
+
+fn narrowed(label: &str, restricted: bool) -> (String, serde_json::Value, Vec<Vec<u8>>) {
+    use std::io::Read as _;
+    let parent = std::env::temp_dir().join(format!("wzi-narrowed-{}-{label}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    copy(
+        &Path::new(INTEROP).join("registry"),
+        &parent.join("registry"),
+    );
+    let app = parent.join("narrowed");
+    copy(&Path::new(INTEROP).join("narrowed"), &app);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    std::fs::write(app.join("data/port.txt"), &port).unwrap();
+    let net = format!("net.connect:127.0.0.1:{port}");
+    let mut args = vec!["run", "--audit", "audit.json"];
+    if restricted {
+        args.extend([
+            "--allow",
+            "io",
+            "--allow",
+            "fs.read:./data",
+            "--allow",
+            "fs.write:./data",
+            "--allow",
+            &net,
+        ]);
+    }
+    let output = wzi(&app, &args);
+    assert!(output.status.success(), "{}", text(&output));
+    let mut received = Vec::new();
+    while let Ok((mut stream, _)) = listener.accept() {
+        stream.set_nonblocking(false).unwrap();
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).unwrap();
+        received.push(bytes);
+    }
+    let audit = serde_json::from_slice(&std::fs::read(app.join("audit.json")).unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(&parent);
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        audit,
+        received,
+    )
+}
+
+fn expected(name: &str) -> String {
+    std::fs::read_to_string(Path::new(INTEROP).join("expected").join(name))
+        .unwrap()
+        .replace("\r\n", "\n")
+}
+
+fn enforcers(report: &serde_json::Value) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for event in report["events"].as_array().unwrap() {
+        let line = format!(
+            "{} {} {}",
+            event["kind"].as_str().unwrap(),
+            event["operation"].as_str().unwrap(),
+            event["enforcer"].as_str().unwrap()
+        );
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn a_package_holds_only_the_narrowed_capabilities_it_was_handed_in_both_modes() {
+    for (mode, restricted) in [("open", false), ("restricted", true)] {
+        let (stdout, report, received) = narrowed(mode, restricted);
+        assert_eq!(stdout, expected("narrowed.out"), "{mode}");
+        assert_eq!(report["mode"], mode);
+        assert_eq!(enforcers(&report), expected("narrowed.audit"), "{mode}");
+        assert_eq!(
+            received,
+            [b"metrics\n".to_vec()],
+            "{mode}: only the permitted push reached the listener"
+        );
+    }
 }

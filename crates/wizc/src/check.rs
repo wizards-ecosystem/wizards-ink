@@ -419,9 +419,8 @@ pub enum CaptureSource {
 #[derive(Clone, Copy)]
 pub(super) struct StandardModules<'packages> {
     pub(super) prelude: usize,
-    pub(super) json: Option<usize>,
-    pub(super) crypto: Option<usize>,
-    pub(super) http: Option<usize>,
+    /// Where each of `standard::MODULES` sits, in that order, when the program loaded it.
+    pub(super) modules: [Option<usize>; crate::standard::MODULE_COUNT],
     pub(super) packages: Option<&'packages Arc<crate::package::Packages>>,
 }
 
@@ -960,7 +959,12 @@ fn check_all(
     mut inference: Option<&mut InferenceRequest<'_>>,
 ) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
-    if standard.prelude >= modules.len() || standard.json.is_some_and(|json| json >= modules.len())
+    if standard.prelude >= modules.len()
+        || standard
+            .modules
+            .iter()
+            .flatten()
+            .any(|at| *at >= modules.len())
     {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
@@ -1075,31 +1079,17 @@ fn declare_modules(
     standard: StandardModules<'_>,
 ) -> Result<Declarations, CompilerError> {
     let mut world = World::new_in(budget)?;
+    for (held, at) in world.standard_modules.iter_mut().zip(standard.modules) {
+        *held = at
+            .map(|at| {
+                u32::try_from(at + world::STD_MODULES)
+                    .map(ModuleId)
+                    .map_err(|_| budget.overflow_error())
+            })
+            .transpose()?;
+    }
     // Registration reaches a conformance `std.json` writes through it, not by name.
-    world.json_module = standard
-        .json
-        .map(|json| {
-            u32::try_from(json + world::STD_MODULES)
-                .map(ModuleId)
-                .map_err(|_| budget.overflow_error())
-        })
-        .transpose()?;
-    world.crypto_module = standard
-        .crypto
-        .map(|crypto| {
-            u32::try_from(crypto + world::STD_MODULES)
-                .map(ModuleId)
-                .map_err(|_| budget.overflow_error())
-        })
-        .transpose()?;
-    world.http_module = standard
-        .http
-        .map(|http| {
-            u32::try_from(http + world::STD_MODULES)
-                .map(ModuleId)
-                .map_err(|_| budget.overflow_error())
-        })
-        .transpose()?;
+    world.json_module = world.standard_module(&crate::standard::JSON);
     world.packages = standard.packages.cloned();
     let mut slots = ModuleSlots::new(budget)?;
     register_modules(budget, &mut world, modules, &mut slots)?;
@@ -1236,9 +1226,7 @@ fn check_program_with_prelude(
     all.push(budget, crate::project::PRELUDE, prelude)?;
     let standard = StandardModules {
         prelude: prelude_index,
-        json: None,
-        crypto: None,
-        http: None,
+        modules: [None; crate::standard::MODULE_COUNT],
         packages: None,
     };
     let result = check_all(budget, all.as_slice(), entry, standard, None);

@@ -44,16 +44,14 @@ impl Member {
     }
 
     /// The `artifact:sha256` of each component the package declares and ships under `src/`.
-    fn components(&self, native: &[String]) -> Vec<String> {
-        let mut held: Vec<String> = native
+    pub(super) fn components(&self, artifacts: &[String]) -> Vec<String> {
+        let mut held: Vec<String> = artifacts
             .iter()
-            .filter_map(|fact| fact.strip_prefix("component-enforced component "))
-            .filter_map(|rest| rest.split(' ').nth(1))
             .filter_map(|artifact| {
                 let (_, content) = self
                     .files
                     .iter()
-                    .find(|(path, _)| path.strip_prefix("src/") == Some(artifact))?;
+                    .find(|(path, _)| path.strip_prefix("src/") == Some(artifact.as_str()))?;
                 Some(format!("{artifact}:{}", crate::sha256::sha256_hex(content)))
             })
             .collect();
@@ -109,7 +107,7 @@ impl Resolution {
                         .plugin
                         .as_ref()
                         .map_or_else(Vec::new, PluginDecl::facts),
-                    components: member.components(&facts.native),
+                    components: member.components(&facts.components),
                     provenance: member.provenance.clone(),
                     yanked: member.yanked,
                 })

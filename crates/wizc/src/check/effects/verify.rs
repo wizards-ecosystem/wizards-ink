@@ -173,8 +173,8 @@ pub(super) fn callbacks(
                 };
                 let sig = world.builtin(*builtin);
                 let span = ast.expr(*expr).span;
-                if is_wrapper_primitive(sig.kind) && !ast.is_wrapped_span(span) {
-                    refusals.push((id, reserved(sig.name, span)));
+                if sig.kind.is_wrapper_primitive() && !ast.is_wrapped_span(span) {
+                    refusals.push((id, reserved(sig.kind, sig.name, span)));
                 }
             }
             let mut calls: Vec<_> = tables[index].call_resolutions.iter().collect();
@@ -184,11 +184,11 @@ pub(super) fn callbacks(
                 if let CallTarget::Builtin(builtin) = call.target {
                     let sig = world.builtin(builtin);
                     let span = ast.expr(*expr).span;
-                    if is_wrapper_primitive(sig.kind)
+                    if sig.kind.is_wrapper_primitive()
                         && !ast.is_wrapped_span(span)
                         && !refusals.iter().any(|(_, seen)| seen.span == span)
                     {
-                        refusals.push((id, reserved(sig.name, span)));
+                        refusals.push((id, reserved(sig.kind, sig.name, span)));
                     }
                     continue;
                 }
@@ -239,8 +239,11 @@ pub(super) fn callbacks(
     budget.poll()
 }
 
-fn reserved(name: &str, span: crate::span::Span) -> Diagnostic {
-    let (code, declaration) = if name.starts_with("native") {
+fn reserved(kind: world::Builtin, name: &str, span: crate::span::Span) -> Diagnostic {
+    let (code, declaration) = if matches!(
+        kind,
+        world::Builtin::NativeCall | world::Builtin::NativeTwin
+    ) {
         ("native-primitive", "binding")
     } else {
         ("component-primitive", "component")
@@ -251,17 +254,6 @@ fn reserved(name: &str, span: crate::span::Span) -> Diagnostic {
         format!(
             "`{name}` is what the wrappers of a `{declaration}` declaration call, and nothing written by hand may"
         ),
-    )
-}
-
-fn is_wrapper_primitive(kind: world::Builtin) -> bool {
-    matches!(
-        kind,
-        world::Builtin::ComponentInstantiate
-            | world::Builtin::ComponentCall
-            | world::Builtin::ComponentClose
-            | world::Builtin::NativeCall
-            | world::Builtin::NativeTwin
     )
 }
 
@@ -767,7 +759,7 @@ fn private_fixit(
             info,
             &wanted,
             format_args!(
-                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values"
+                "an effect reaches a function through a primitive, and every primitive is a builtin today: nothing in Wizzy source performs a declared effect yet"
             ),
             Applicability::MaybeIncorrect,
         )?;

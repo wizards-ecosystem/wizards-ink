@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use crate::ast::{ForeignDef, ForeignKind, ForeignMember, Item, Module, TypeId, TypeRefKind};
+use crate::ast::{
+    EffectPath, ForeignDef, ForeignKind, ForeignMember, Item, Module, TypeId, TypeRefKind,
+};
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::binding::{Binding, Returns};
@@ -10,7 +12,7 @@ use crate::foreign::contract::{describe, param_name};
 use crate::span::Span;
 
 use super::Writer;
-use super::components::camel;
+use super::components::{camel, plain};
 
 pub(super) fn source(
     writer: &mut Writer<'_, '_>,
@@ -44,16 +46,6 @@ pub(super) fn source(
             continue;
         }
         let Some(binding) = Binding::read(def, module) else {
-            if crate::foreign::contract::validate(def, module).is_empty() {
-                diagnostics.push(Diagnostic::error(
-                    "unsupported-boundary",
-                    def.span,
-                    format!(
-                        "binding `{}` has a shape the boundary cannot reach (reason `shape`): a binding resource is a whole `read` parameter, and a function type is its callback",
-                        def.name.text
-                    ),
-                ));
-            }
             continue;
         };
         let from = writer.text.len();
@@ -61,21 +53,6 @@ pub(super) fn source(
         blocks.push((from, writer.text.len(), def.name.span));
     }
     Ok(blocks)
-}
-
-fn plain(def: &ForeignDef) -> bool {
-    let word = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '_')
-    };
-    word(&def.name.text)
-        && def.members.iter().all(|member| word(&member.name.text))
-        && def.clauses.iter().all(|clause| {
-            clause.key.text != "resource"
-                || clause.words.first().is_some_and(|name| word(&name.text))
-        })
 }
 
 fn wrap(
@@ -148,7 +125,7 @@ fn function(
     let mut rows: Vec<String> = member
         .uses
         .iter()
-        .flat_map(|uses| row(&uses.effects))
+        .flat_map(|uses| uses.effects.iter().map(EffectPath::text))
         .collect();
     let mut views = Vec::new();
     for (index, param) in member.params.iter().enumerate() {
@@ -189,6 +166,7 @@ fn function(
             views.push(argument);
         }
     }
+    rows.sort();
     rows.dedup();
     let returns = member.return_type.map(|ty| describe(module, ty));
     let signature = returns
@@ -301,13 +279,7 @@ fn is_path(module: &Module, ty: TypeId, name: &str) -> bool {
 
 /// The `from_code` of the `error` enum: local to this module, or behind the module an import of the enum names.
 fn from_code(module: &Module, def: &ForeignDef) -> String {
-    let error = def
-        .clauses
-        .iter()
-        .find(|clause| clause.key.text == "error")
-        .and_then(|clause| clause.words.first())
-        .map(|word| word.text.as_str())
-        .unwrap_or_default();
+    let error = def.header("error").unwrap_or_default();
     let imported = module.items.iter().find_map(|item| match item {
         Item::Import(import) if import.bound_name().is_some_and(|name| name.text == error) => {
             import
@@ -322,19 +294,6 @@ fn from_code(module: &Module, def: &ForeignDef) -> String {
         Some(qualifier) => format!("{qualifier}.from_code"),
         None => "from_code".to_string(),
     }
-}
-
-fn row(effects: &[crate::ast::EffectPath]) -> Vec<String> {
-    effects
-        .iter()
-        .map(|path| {
-            path.segments
-                .iter()
-                .map(|segment| segment.text.as_str())
-                .collect::<Vec<_>>()
-                .join(".")
-        })
-        .collect()
 }
 
 /// A type as written; a callback type with no row is authority-free, and its row joins the wrapper's.
@@ -357,7 +316,7 @@ fn type_text(module: &Module, ty: TypeId, rows: &mut Vec<String>) -> String {
     }
     match uses {
         Some(uses) if !uses.effects.is_empty() => {
-            let effects = row(&uses.effects);
+            let effects: Vec<String> = uses.effects.iter().map(EffectPath::text).collect();
             let _ = write!(text, " uses {}", effects.join(", "));
             rows.extend(effects);
         }

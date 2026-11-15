@@ -2,21 +2,15 @@
 //! `harness = false`: with the environment variable set, `main` plays the child, so the output is only what the child prints.
 
 use std::io::{Read, Write};
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use std::process::ExitCode;
-
 use std::time::{Duration, Instant};
 
 use wizc::authority::Launch;
-
 use wizc::execution::ExecutionProfile;
-
 use wizc::project::{self, ModuleData};
-
-use wizc::runtime::{EffectEvent, ProductionDriver, RuntimeDriver};
-
+use wizc::runtime::{EffectEvent, ProductionDriver, RuntimeDriver, SimulationDriver};
+use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
 
 const MODE: &str = "WZ_CHILD";
@@ -133,7 +127,7 @@ fn host(program: &str, profile: ExecutionProfile) -> Run {
         let launch = Launch::unflagged(&checked);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
         let outcome = vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
         let (leaked, trace) = (
             driver.leaked_process_handles(),
@@ -189,6 +183,53 @@ fn number(text: &str, key: &str) -> i64 {
         .trim()
         .parse()
         .unwrap()
+}
+
+const REPORT: &str = r#"
+import std.process
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let cmd = process.Command(
+        exe: "EXE",
+        argv: ["child-name", "a b", "c\"d", "e\\", "", "tab\there"],
+        cwd: "TMP",
+        env: [("WZ_CHILD", "report"), ("WZ_EXTRA", "kept")],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Null,
+    )
+    var child = process.spawn(runner, cmd).unwrap()
+    var out = process.take_stdout(&child).unwrap()
+    var text = ""
+    loop {
+        let chunk = process.read(&out, 4096).unwrap()
+        if chunk.len() == 0 {
+            break
+        }
+        text = "{text}{chunk.decode_utf8().unwrap()}"
+    }
+    close(out)
+    print(text)
+    print("status: {process.wait(child).unwrap()}")
+}
+"#;
+
+fn the_child_gets_the_exact_arguments_directory_and_environment() {
+    let run = host(REPORT, ExecutionProfile::default());
+    assert_eq!(run.failure, None);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    let wanted = ["child-name", "a b", "c\"d", "e\\", "", "tab\there"];
+    assert_eq!(lines[0], format!("argv={wanted:?}"));
+    assert_eq!(
+        std::fs::canonicalize(lines[1].strip_prefix("cwd=").unwrap()).unwrap(),
+        std::fs::canonicalize(std::env::temp_dir()).unwrap()
+    );
+    assert_eq!(
+        &lines[2..],
+        ["path=false", "extra=kept", "", "status: Exited(0)"]
+    );
+    assert_eq!(run.leaked, 0);
 }
 
 fn program(mode: &str, stdin: &str, uses: &str, body: &str) -> String {
@@ -316,6 +357,155 @@ fn a_panic_ends_the_child_and_its_descendants() {
     assert_ended_once(&run);
 }
 
+fn partial_chunks_are_at_most_max_and_the_end_is_empty() {
+    let run = host(
+        &program(
+            "echo",
+            "Piped",
+            "io, process",
+            r#"
+    var input = process.take_stdin(&child).unwrap()
+    var output = process.take_stdout(&child).unwrap()
+    print("sent {process.write(&input, "abcdefghij".encode_utf8()).unwrap()}")
+    close(input)
+    var sizes: List<Int> = []
+    loop {
+        let chunk = process.read(&output, 3).unwrap()
+        if chunk.len() == 0 {
+            break
+        }
+        sizes.push(chunk.len())
+    }
+    print("sizes {sizes}")
+    print("most {sizes.max().unwrap()}")
+    print("total {sizes.sum()}")
+    close(output)"#,
+        ),
+        ExecutionProfile::default(),
+    );
+    assert_eq!(run.failure, None);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines[0], "sent 10");
+    assert!(
+        lines[2]
+            .strip_prefix("most ")
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+            <= 3
+    );
+    assert_eq!(lines[3], "total 10");
+    assert_eq!(run.leaked, 0);
+}
+
+fn cancellation_abandons_a_parked_read_and_ends_the_child_and_its_descendants() {
+    let run = read_first_report(
+        "tree",
+        "io, process",
+        r"
+    scope {
+        let _ = spawn reader(out)
+        let _ = spawn boom()
+    }",
+    );
+    assert!(
+        run.failure.as_deref().is_some_and(|f| f.contains("boom")),
+        "{:?}",
+        run.failure
+    );
+    assert!(run.count("host.abandon:#") >= 1, "{:?}", run.trace);
+    assert!(!run.stdout.contains("unexpected"));
+    assert_ended_once(&run);
+}
+
+const EMIT: &str = r#"
+import std.process
+
+fn drain(source: process.Pipe, label: String, out: Channel<String>) uses process {
+    var p = source
+    var sizes = ""
+    loop {
+        let chunk = process.read(&p, 4).unwrap()
+        if chunk.len() == 0 {
+            break
+        }
+        sizes = "{sizes}{chunk.len()} "
+    }
+    close(p)
+    out.send("{label} {sizes}")
+}
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let cmd = process.Command(
+        exe: "./emit",
+        argv: ["emit", "3"],
+        cwd: ".",
+        env: [],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Piped,
+        stderr: process.Stdio.Piped,
+    )
+    var child = match process.spawn(runner, cmd) {
+        Ok(started) => started
+        Err(_) => {
+            print("start failed")
+            return
+        }
+    }
+    let out: Channel<String> = channel(4)
+    let standard = process.take_stdout(&child).unwrap()
+    let diagnostic = process.take_stderr(&child).unwrap()
+    scope {
+        let _ = spawn drain(standard, "out", out)
+        let _ = spawn drain(diagnostic, "err", out)
+    }
+    var lines: List<String> = []
+    lines.push(out.receive().unwrap())
+    lines.push(out.receive().unwrap())
+    lines.sort()
+    for line in lines {
+        print(line)
+    }
+    print("status: {process.wait(child).unwrap()}")
+}
+"#;
+
+const WORLD: &str = r#"{"processes":[{"exe":"./emit","stdout":["abcd","efg"],"stderr":["warning"],"code":3,"delayMs":5}]}"#;
+
+fn simulate(world: &str) -> (SimulationDriver, interp::RunOutcome) {
+    let world = SimulationWorld::from_json(world).unwrap();
+    let (modules, checked) = checked(EMIT);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let mut driver = world.driver(11, ExecutionProfile::default());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+    (driver, outcome)
+}
+
+fn scripted_children_replay_exactly_under_a_seed() {
+    let (first, outcome) = simulate(WORLD);
+    assert_eq!(outcome.failure, None);
+    assert_eq!(first.stdout, "err 4 3 \nout 4 3 \nstatus: Exited(3)\n");
+    assert_eq!(first.outstanding_operations(), 0);
+    let recording = first.recording();
+    assert!(
+        recording
+            .effects
+            .iter()
+            .any(|event| event.operation.as_str().starts_with("host.complete:#"))
+    );
+    let world = SimulationWorld::from_json(WORLD).unwrap();
+    let mut replay = world.replay(recording);
+    let (modules, checked) = checked(EMIT);
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let again = vm::run_main_with_driver(&checked, &units, &launch, &mut replay);
+    assert_eq!(again.failure, None);
+    assert_eq!(replay.divergence(), None);
+    assert_eq!(replay.stdout, first.stdout);
+}
+
 fn main() -> ExitCode {
     if let Ok(mode) = std::env::var(MODE) {
         child(&mode);
@@ -327,12 +517,28 @@ fn main() -> ExitCode {
         .collect();
     let tests: Vec<(&str, fn())> = vec![
         (
+            "the_child_gets_the_exact_arguments_directory_and_environment",
+            the_child_gets_the_exact_arguments_directory_and_environment,
+        ),
+        (
             "a_panic_ends_the_child_and_its_descendants",
             a_panic_ends_the_child_and_its_descendants,
         ),
         (
             "two_tasks_read_a_childs_output_while_a_third_sends_on_a_channel",
             two_tasks_read_a_childs_output_while_a_third_sends_on_a_channel,
+        ),
+        (
+            "partial_chunks_are_at_most_max_and_the_end_is_empty",
+            partial_chunks_are_at_most_max_and_the_end_is_empty,
+        ),
+        (
+            "cancellation_abandons_a_parked_read_and_ends_the_child_and_its_descendants",
+            cancellation_abandons_a_parked_read_and_ends_the_child_and_its_descendants,
+        ),
+        (
+            "scripted_children_replay_exactly_under_a_seed",
+            scripted_children_replay_exactly_under_a_seed,
         ),
     ];
     let mut failed = Vec::new();

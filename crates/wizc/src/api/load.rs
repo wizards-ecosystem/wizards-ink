@@ -95,13 +95,6 @@ impl Session {
     }
 
     /// Opens a program with editor-held source taking precedence over disk.
-    pub fn open_from_sources(
-        entry: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Self, CompilerError> {
-        publish_default(|request| Self::open_from_sources_with_request(request, entry, sources))
-    }
-
     pub fn open_from_sources_with_request(
         request: &CompilerRequest,
         entry: &Path,
@@ -120,17 +113,6 @@ impl Session {
     }
 
     /// Opens a program through a retained source-directory capability.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn open_confined_from_sources(
-        root: &project::ConfinedSourceRoot,
-        entry: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Self, CompilerError> {
-        publish_default(|request| {
-            Self::open_confined_from_sources_with_request(request, root, entry, sources)
-        })
-    }
-
     #[cfg(not(target_family = "wasm"))]
     pub fn open_confined_from_sources_with_request(
         request: &CompilerRequest,
@@ -164,15 +146,6 @@ impl Session {
     }
 
     /// Opens a project with editor-held source taking precedence over disk.
-    pub fn open_project_from_sources(
-        root: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Self, CompilerError> {
-        publish_default(|request| {
-            Self::open_project_from_sources_with_request(request, root, sources)
-        })
-    }
-
     pub fn open_project_from_sources_with_request(
         request: &CompilerRequest,
         root: &Path,
@@ -209,18 +182,26 @@ impl Session {
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
 
-    /// Opens a project through a retained source-directory capability.
+    /// Opens a project whose `src/` is `files` held in memory, by file name; nothing is read from the disk.
     #[cfg(not(target_family = "wasm"))]
-    pub fn open_project_confined_from_sources(
-        confined: &project::ConfinedSourceRoot,
+    pub fn open_project_hashed_with_request(
+        request: &CompilerRequest,
         root: &Path,
-        sources: &[(String, String)],
+        files: &[(String, String)],
     ) -> Result<Self, CompilerError> {
-        publish_default(|request| {
-            Self::open_project_confined_from_sources_with_request(request, confined, root, sources)
-        })
+        request.poll()?;
+        let role = project::check_path_role_with_request(request, root)?;
+        let mut inputs = DatabaseModules::new(request, role);
+        let (modules, entry) = project::load_project_hashed_with_analyzer(
+            request,
+            root,
+            files,
+            &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
+        )?;
+        Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
 
+    /// Opens a project through a retained source-directory capability.
     #[cfg(not(target_family = "wasm"))]
     pub fn open_project_confined_from_sources_with_request(
         request: &CompilerRequest,

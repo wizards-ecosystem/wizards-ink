@@ -43,15 +43,21 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use super::net::{NET_KEY, Net};
+use super::net::Net;
 use super::{
-    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
-    Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, Stdio,
+    TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
 use crate::runtime::network::{NetOutcome, NetRequest};
+use crate::runtime::{READ_CHUNK, gone};
 
+/// The port's completion keys; a pipe's key is its handle number, which is below them all.
+pub(super) const WAKE_KEY: usize = 1 << 60;
+pub(super) const NET_KEY: usize = 1 << 61;
 const JOB_KEY: usize = 1 << 62;
+/// A job's exit packet is not guaranteed, so a wait on a child looks again this often.
+const WAIT_TICK: Duration = Duration::from_millis(50);
 const TOKEN: &str = "windows";
 const ENTRIES: usize = 32;
 static PIPES: AtomicU64 = AtomicU64::new(0);
@@ -100,10 +106,6 @@ fn last_error() -> io::Error {
 
 fn last_code() -> u32 {
     last_error().raw_os_error().unwrap_or(0) as u32
-}
-
-fn gone(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
 }
 
 fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
@@ -168,17 +170,11 @@ fn quoted(argument: &str, line: &mut String) {
     line.push('"');
 }
 
-fn environment(env: &[(String, String)]) -> io::Result<Vec<u16>> {
+fn environment(env: &[(String, String)]) -> Vec<u16> {
     let mut sorted: Vec<&(String, String)> = env.iter().collect();
     sorted.sort_by_key(|(name, _)| name.to_uppercase());
     let mut block = Vec::new();
     for (name, value) in sorted {
-        if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "an environment entry needs a name without `=` and no NUL",
-            ));
-        }
         block.extend(format!("{name}={value}").encode_utf16());
         block.push(0);
     }
@@ -186,7 +182,7 @@ fn environment(env: &[(String, String)]) -> io::Result<Vec<u16>> {
     if env.is_empty() {
         block.push(0);
     }
-    Ok(block)
+    block
 }
 
 fn duplicate_inheritable(handle: HANDLE) -> io::Result<OwnedHandle> {
@@ -329,11 +325,15 @@ impl Os {
     }
 
     #[expect(clippy::too_many_lines, reason = "one process start, step by step")]
-    pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
-        let exe = resolve_executable(&spec.exe)?;
+    pub(super) fn spawn(
+        &mut self,
+        spec: &SpawnSpec,
+        base: Option<&std::path::Path>,
+    ) -> io::Result<Spawned> {
+        let exe = resolve_executable(&spec.exe, base)?;
         let application = wide(exe.as_os_str())?;
         let mut command_line = command_line(spec)?;
-        let env = environment(&spec.env)?;
+        let env = environment(&spec.env);
         let directory = wide(std::path::absolute(&spec.cwd)?.as_os_str())?;
 
         let mut ours: [Option<OwnedHandle>; 3] = [None, None, None];
@@ -485,8 +485,7 @@ impl Os {
         let length = inflight.buffer.len() as u32;
         let data = inflight.buffer.as_mut_ptr();
         let overlapped: *mut OVERLAPPED = &raw mut inflight.overlapped;
-        // SAFETY: the buffer and the OVERLAPPED live in the boxed record, which stays in `inflight` until the
-        // system reports the operation complete.
+        // SAFETY: the buffer and the OVERLAPPED live in the boxed record, which `inflight` keeps until the packet.
         let started = unsafe {
             if writing {
                 WriteFile(handle, data, length, null_mut(), overlapped)
@@ -549,10 +548,12 @@ impl Os {
             (None, Some(limit)) => Some(limit),
             (wait, None) => wait,
         };
-        let wait = if done.is_empty() {
+        let wait = if !done.is_empty() {
+            Some(Duration::ZERO)
+        } else if self.waits.is_empty() {
             limit
         } else {
-            Some(Duration::ZERO)
+            Some(limit.map_or(WAIT_TICK, |wait| wait.min(WAIT_TICK)))
         };
         // SAFETY: plain data, filled by the call.
         let mut entries: [OVERLAPPED_ENTRY; ENTRIES] = unsafe { zeroed() };
@@ -570,14 +571,17 @@ impl Os {
         };
         if dequeued != 0 {
             for entry in &entries[..removed as usize] {
-                if entry.lpCompletionKey == NET_KEY {
-                    self.net
-                        .complete(port, entry.lpOverlapped as usize, &mut done);
-                } else if entry.lpCompletionKey & (JOB_KEY | super::signals::WAKE_KEY) == 0
-                    && let Some(inflight) = self.inflight.remove(&(entry.lpOverlapped as usize))
-                    && let Some(completion) = finish(&inflight)
-                {
-                    done.push(completion);
+                let overlapped = entry.lpOverlapped as usize;
+                match entry.lpCompletionKey {
+                    WAKE_KEY | JOB_KEY => {}
+                    NET_KEY => self.net.complete(port, overlapped, &mut done),
+                    _ => {
+                        if let Some(inflight) = self.inflight.remove(&overlapped)
+                            && let Some(completion) = finish(&inflight)
+                        {
+                            done.push(completion);
+                        }
+                    }
                 }
             }
         }
@@ -670,9 +674,15 @@ impl Os {
             inflight.op = None;
             cancel(inflight);
         }
-        for (_, process) in std::mem::take(&mut self.children) {
-            terminate_and_wait(&process.job, &process.process);
+        let children = std::mem::take(&mut self.children);
+        for process in children.values() {
+            terminate_job(&process.job);
         }
+        let deadline = Instant::now() + TERMINATE_GRACE;
+        for process in children.values() {
+            await_exit(&process.process, deadline);
+        }
+        drop(children);
         self.pipes.clear();
         self.drain();
     }
@@ -703,8 +713,14 @@ impl Os {
                 break;
             }
             for entry in &entries[..removed as usize] {
-                self.inflight.remove(&(entry.lpOverlapped as usize));
-                self.net.discard(entry.lpOverlapped as usize);
+                let overlapped = entry.lpOverlapped as usize;
+                match entry.lpCompletionKey {
+                    WAKE_KEY | JOB_KEY => {}
+                    NET_KEY => self.net.discard(overlapped),
+                    _ => {
+                        self.inflight.remove(&overlapped);
+                    }
+                }
             }
         }
         for (_, leaked) in std::mem::take(&mut self.inflight) {
@@ -762,8 +778,7 @@ fn kill_on_close_job(port: HANDLE) -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// The attribute list that limits a child's inherited handles to `inherited` and starts it inside `job`.
-/// `storage` holds the list, so it outlives the returned guard.
+/// The attribute list that limits a child's inherited handles to `inherited` and starts it inside `job`; `storage` holds it and outlives the guard.
 fn attribute_list(
     storage: &mut Vec<u64>,
     inherited: &[HANDLE],
@@ -854,9 +869,17 @@ fn finish(inflight: &Inflight) -> Option<Completion> {
 
 /// Kills everything in the job, which is the only escalation Windows offers, and waits for the leader.
 fn terminate_and_wait(job: &OwnedHandle, process: &OwnedHandle) {
-    // SAFETY: both handles are live; the job's processes end with exit code 1.
-    unsafe {
-        TerminateJobObject(raw(job), 1);
-        WaitForSingleObject(raw(process), TERMINATE_GRACE.as_millis() as u32);
-    }
+    terminate_job(job);
+    await_exit(process, Instant::now() + TERMINATE_GRACE);
+}
+
+fn terminate_job(job: &OwnedHandle) {
+    // SAFETY: the job handle is live; its processes end with exit code 1.
+    unsafe { TerminateJobObject(raw(job), 1) };
+}
+
+fn await_exit(process: &OwnedHandle, deadline: Instant) {
+    let left = timeout_ms(Some(deadline.saturating_duration_since(Instant::now())));
+    // SAFETY: the process handle is live; the wait only observes it.
+    unsafe { WaitForSingleObject(raw(process), left) };
 }

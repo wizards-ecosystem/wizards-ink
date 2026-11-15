@@ -4,7 +4,7 @@ use crate::check::world::materialize::{
     WorldProducer, leaf, record, text, text_record, tuple, unary,
 };
 use crate::check::world::storage::WorldStorage;
-use crate::check::world::{EnumInfo, StructInfo};
+use crate::check::world::{EnumInfo, Sealed, StructInfo};
 use crate::span::Span;
 
 pub(super) fn nominals<M: WorldProducer>(
@@ -63,6 +63,7 @@ fn range<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             opaque: false,
             resource: false,
             task_bound: false,
+            sealed: Sealed::NONE,
             close: None,
             span: Span::new(0, 0),
         })
@@ -118,6 +119,7 @@ fn caps<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             opaque: true,
             resource: false,
             task_bound: false,
+            sealed: Sealed::NONE,
             close: None,
             span: Span::new(0, 0),
         })
@@ -145,6 +147,7 @@ fn utf8_error<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             opaque: false,
             resource: false,
             task_bound: false,
+            sealed: Sealed::NONE,
             close: None,
             span: Span::new(0, 0),
         })
@@ -169,6 +172,7 @@ fn fault<M: WorldProducer>(meter: &M) -> Result<StructInfo, M::Error> {
             opaque: true,
             resource: false,
             task_bound: false,
+            sealed: Sealed::TRANSFER,
             close: None,
             span: Span::new(0, 0),
         })

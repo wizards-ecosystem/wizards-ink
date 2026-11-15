@@ -6,6 +6,7 @@ use crate::runtime::RuntimeDriver;
 use crate::runtime::host::{HostSignal, signals};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, Callee, Op};
+use crate::vm::coverage::{Outcome, Phase};
 
 use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
 use super::{DEFERRED_DROP_BUDGET, FUEL, Ret, Site, Trap, Vm};
@@ -360,22 +361,19 @@ impl Vm<'_> {
         reason = "one loop over what can run, and the verdict when nothing can"
     )]
     pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
-        // No outstanding operation can complete: the machine is stuck, and the root takes the verdict where it waits.
-        let mut stuck = false;
         loop {
             self.take_signal();
-            if self.ready.is_empty() && self.host_ops.is_empty() {
-                break;
-            }
             let idle = self.ready.is_empty();
-            if !self.deliver_completions(idle) && idle {
+            if self.host_ops.is_empty() {
+                if idle {
+                    break;
+                }
+            } else if !self.deliver_completions(idle) && idle {
                 if self.take_signal() {
                     continue;
                 }
-                stuck = true;
                 break;
-            }
-            if self.ready.is_empty() {
+            } else if self.ready.is_empty() {
                 continue;
             }
             let choice = self
@@ -439,8 +437,10 @@ impl Vm<'_> {
             let site = self.current_site(site);
             if deadlocked {
                 self.task_mut(id).deadlocked = false;
+                self.drop_host_wait();
                 self.begin_unwind(self.deadlock(site));
             } else if self.cancellation_checkpoint(site, anchor) {
+                self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
             }
             return Ok(());
@@ -454,8 +454,10 @@ impl Vm<'_> {
             self.abandon_wait(owner);
             return self.schedule(site);
         }
+        // Host operations are outstanding and none can complete: the machine is stuck.
+        let stuck = !self.host_ops.is_empty();
         if let Some(root) = self.tasks.first_mut().and_then(Option::as_mut) {
-            // A root held by a failed scope takes the deadlock where it resumes.
+            // A stuck machine's root, or one held by a failed scope, takes the deadlock where it resumes.
             if let TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) = &root.state
                 && saved.unwind.is_none()
             {
@@ -497,13 +499,13 @@ impl Vm<'_> {
             collector.observe(
                 anchor,
                 crate::vm::code::FailureSiteKind::Cancellation,
-                "boundary",
+                Phase::Boundary,
                 if !cancelling {
-                    "clear"
+                    Outcome::Clear
                 } else if shielded {
-                    "deferred"
+                    Outcome::Deferred
                 } else {
-                    "failed"
+                    Outcome::Failed
                 },
             );
         }

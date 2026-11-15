@@ -1,24 +1,5 @@
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
-pub(crate) fn admit_scalar_collection_owner(
-    request: &CompilerRequest,
-) -> Result<(), CompilerError> {
-    request.work(1)
-}
-
-pub(crate) fn admit_scalar_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
-    request.work(1)
-}
-
-pub(crate) fn retire_scalar_owner(request: &CompilerRequest) -> Result<(), CompilerError> {
-    request.work(1)
-}
-
-pub(crate) fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
-}
-
 pub(crate) fn charge_collection_retirement_walk(
     request: &CompilerRequest,
     length: usize,

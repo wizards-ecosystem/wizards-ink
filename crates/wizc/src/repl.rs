@@ -88,10 +88,6 @@ impl Repl {
     }
 
     /// A session that may do only what `--allow` granted; the empty session knows every effect.
-    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Self, ReplError> {
-        Self::with_grants_and_profile(allow, deny_all, ExecutionProfile::default())
-    }
-
     pub fn with_grants_and_profile(
         allow: &[String],
         deny_all: bool,
@@ -105,6 +101,18 @@ impl Repl {
             .map_err(ReplError::Allowance)?;
         request.try_publish().map_err(ReplError::Compiler)?;
         Ok(repl)
+    }
+
+    pub fn allowance(&self) -> &Allowance {
+        &self.allowance
+    }
+
+    /// Whether the session's allowance covers `effect`, resolved in the world of the program built so far.
+    pub fn permits(&self, effect: &str) -> Result<bool, ReplError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let built = self.compile(&request, &RootDatabase::default())?;
+        request.try_publish().map_err(ReplError::Compiler)?;
+        Ok(self.allowance.permits(&built.checked.world, effect))
     }
 
     pub fn last_failure(&self) -> Option<&Panic> {
@@ -368,7 +376,7 @@ impl Repl {
         if let Some(log) = audit.as_mut() {
             log.learn(&units);
             if let Ok(launch) = Launch::authorize(&checked, &self.allowance) {
-                log.minted(&launch, checked.entry);
+                log.grown(&launch, checked.entry);
             }
         }
         let resumed =

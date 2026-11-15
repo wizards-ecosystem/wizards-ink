@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::foreign::component::{LockedLibrary, Sources};
+use crate::foreign::sources::{LockedComponent, LockedLibrary, Sources};
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
@@ -175,6 +175,29 @@ pub fn load_graph(
     .map(Some)
 }
 
+/// The `.wzi` files of a member's `src/` as its tree digest covered them: file name and text.
+pub(super) fn sources_of(
+    member: &super::resolution::Member,
+    directory: &str,
+) -> Result<Vec<(String, String)>, CompilerError> {
+    let mut sources = Vec::new();
+    for (name, content) in source_files(&member.files) {
+        let text = std::str::from_utf8(content).map_err(|error| {
+            refuse(
+                "cannot-read",
+                &format!("{directory}/src/{name}"),
+                None,
+                format_args!(
+                    "the file is not UTF-8 (invalid byte {})",
+                    error.valid_up_to()
+                ),
+            )
+        })?;
+        sources.push((name.to_string(), text.to_string()));
+    }
+    Ok(sources)
+}
+
 pub(super) fn finish(
     resolution: &Resolution,
     graph: &Graph,
@@ -187,21 +210,7 @@ pub(super) fn finish(
             .path
             .clone()
             .unwrap_or_else(|| Project::cache_path(&member.tree));
-        let mut sources = Vec::new();
-        for (name, content) in source_files(&member.files) {
-            let text = std::str::from_utf8(content).map_err(|error| {
-                refuse(
-                    "cannot-read",
-                    &format!("{directory}/src/{name}"),
-                    None,
-                    format_args!(
-                        "the file is not UTF-8 (invalid byte {})",
-                        error.valid_up_to()
-                    ),
-                )
-            })?;
-            sources.push((name.to_string(), text.to_string()));
-        }
+        let sources = sources_of(member, &directory)?;
         members.push(Member {
             name: member.identity.name.clone(),
             version: member.version,
@@ -296,7 +305,7 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
     let Some((lock, _)) = read_lock(request, project)? else {
         return Ok(());
     };
-    let mut opened: Vec<(String, Option<Registry>)> = Vec::new();
+    let mut opened: Vec<(String, Result<Registry, String>)> = Vec::new();
     for package in &lock.packages {
         request.poll()?;
         let LockSource::Registry(name) = &package.source else {
@@ -310,15 +319,19 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
                 format_args!("no registry is named `{name}`: add it under `[registries]`"),
             ));
         };
-        if !opened.iter().any(|(held, _)| held == name) {
+        let at = if let Some(at) = opened.iter().position(|(held, _)| held == name) {
+            at
+        } else {
             let registry = match Registry::open_named(request, project, definition) {
-                Ok(registry) => Some(registry),
-                Err(CompilerError::Load(load)) if load.code == "cannot-read" => None,
+                Ok(registry) => Ok(registry),
+                Err(CompilerError::Load(load)) if load.code == "cannot-read" => Err(load.message),
                 Err(error) => return Err(error),
             };
             opened.push((name.clone(), registry));
-        }
-        if let Some((_, Some(registry))) = opened.iter().find(|(held, _)| held == name)
+            opened.len() - 1
+        };
+        let registry = &opened[at].1;
+        if let Ok(registry) = registry
             && let Some(row) = registry
                 .rows(request, &package.name)?
                 .iter()
@@ -349,11 +362,10 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
                 ),
             )
         };
-        let registry =
-            Registry::open_named(request, project, definition).map_err(|error| match error {
-                CompilerError::Load(load) => not_cached(&load.message),
-                other => other,
-            })?;
+        let registry = match registry {
+            Ok(registry) => registry,
+            Err(why) => return Err(not_cached(why)),
+        };
         if !registry.has_artifact(&package.tree) {
             return Err(not_cached("the registry does not hold it"));
         }
@@ -364,57 +376,40 @@ pub fn prepare(request: &CompilerRequest, project: &Project) -> Result<(), Compi
     Ok(())
 }
 
-fn requirement_text(requirement: &Requirement, version: Version) -> String {
+fn requirement_text(version: Version, registry: &str, targets: &[Target]) -> String {
     let mut parts = vec![format!("version = \"{version}\"")];
-    if let Requirement::Registry {
-        registry, targets, ..
-    } = requirement
-    {
-        if registry != DEFAULT_REGISTRY {
-            parts.push(format!("registry = \"{registry}\""));
-        }
-        if !targets.is_empty() {
-            let names: Vec<String> = targets
-                .iter()
-                .map(|target| format!("\"{}\"", target.name()))
-                .collect();
-            parts.push(format!("targets = [{}]", names.join(", ")));
-        }
+    if registry != DEFAULT_REGISTRY {
+        parts.push(format!("registry = \"{registry}\""));
+    }
+    if !targets.is_empty() {
+        let names: Vec<String> = targets
+            .iter()
+            .map(|target| format!("\"{}\"", target.name()))
+            .collect();
+        parts.push(format!("targets = [{}]", names.join(", ")));
     }
     format!("{{ {} }}", parts.join(", "))
 }
 
-/// `text` with `[dependencies]` naming `key` at `version`, every other line as it was.
+/// `text` with `[dependencies]` naming `key` at `version` from `registry`, every other line as it was.
 fn with_dependency(
     request: &CompilerRequest,
     text: &str,
     file: &PackageFile,
     key: &str,
     version: Version,
-    registry: Option<&str>,
+    registry: &str,
 ) -> Result<String, CompilerError> {
     let doc = parse_doc(request, PACKAGE_FILE, text)?;
     let existing = file
         .dependencies
         .iter()
         .find(|dependency| dependency.key == key);
-    let requirement = match existing.map(|dependency| &dependency.requirement) {
-        Some(Requirement::Registry {
-            registry: held,
-            targets,
-            ..
-        }) => Requirement::Registry {
-            version,
-            registry: registry.unwrap_or(held).to_string(),
-            targets: targets.clone(),
-        },
-        _ => Requirement::Registry {
-            version,
-            registry: registry.unwrap_or(DEFAULT_REGISTRY).to_string(),
-            targets: Vec::new(),
-        },
+    let targets: &[Target] = match existing.map(|dependency| &dependency.requirement) {
+        Some(Requirement::Registry { targets, .. }) => targets,
+        _ => &[],
     };
-    let line = format!("{key} = {}", requirement_text(&requirement, version));
+    let line = format!("{key} = {}", requirement_text(version, registry, targets));
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     let carriage = |line: String| {
@@ -471,24 +466,23 @@ pub enum Outcome {
     Denied(Report),
 }
 
-fn write_atomic(project: &Project, name: &str, text: &str) -> Result<(), CompilerError> {
-    let partial = store::unique(&format!("{name}.partial"));
-    let written = project
-        .dir
-        .write(&partial, text)
-        .and_then(|()| project.dir.rename(&partial, &project.dir, name));
-    if written.is_err() {
-        let _ = project.dir.remove_file(&partial);
+fn write_atomic(project: &Project, path: &str, content: &[u8]) -> Result<(), CompilerError> {
+    if let Some((parent, _)) = path.rsplit_once('/') {
+        project
+            .dir
+            .create_dir_all(parent)
+            .map_err(|error| store::cannot_write(path, &error))?;
     }
-    written.map_err(|error| store::cannot_write(name, &error))
+    store::write_atomic(&project.dir, path, content)
+        .map_err(|error| store::cannot_write(path, &error))
 }
 
+/// Resolves and locks `root`; `manifest` is the edited package file to write with the lock and the text it replaces.
 fn lock_project(
     request: &CompilerRequest,
     project: &Project,
-    text: &str,
     root: &PackageFile,
-    rewrite: bool,
+    manifest: Option<(&str, &str)>,
     offline: bool,
     acknowledged: &[Acknowledgment],
 ) -> Result<Outcome, CompilerError> {
@@ -528,14 +522,16 @@ fn lock_project(
     }
     lock.acknowledgments = standing(&lock);
     request.poll()?;
-    let mut changed = rewrite;
-    if rewrite {
-        write_atomic(project, PACKAGE_FILE, text)?;
-    }
     let emitted = lock.emit();
-    if previous.as_ref().map(|(_, held)| held.as_str()) != Some(emitted.as_str()) {
-        write_atomic(project, LOCK_FILE, &emitted)?;
-        changed = true;
+    let relock = previous.as_ref().map(|(_, held)| held.as_str()) != Some(emitted.as_str());
+    if let Some((edited, _)) = manifest {
+        write_atomic(project, PACKAGE_FILE, edited.as_bytes())?;
+    }
+    if relock && let Err(error) = write_atomic(project, LOCK_FILE, emitted.as_bytes()) {
+        if let Some((_, original)) = manifest {
+            let _ = write_atomic(project, PACKAGE_FILE, original.as_bytes());
+        }
+        return Err(error);
     }
     Ok(Outcome::Locked(Locks {
         members: resolution
@@ -543,7 +539,7 @@ fn lock_project(
             .iter()
             .map(|member| (member.identity.name.clone(), member.version))
             .collect(),
-        changed,
+        changed: relock || manifest.is_some(),
         report,
         warnings: Vec::new(),
     }))
@@ -573,16 +569,8 @@ pub fn update(
     acknowledged: &[Acknowledgment],
 ) -> Result<Outcome, CompilerError> {
     let project = Project::ambient(root)?;
-    let (text, file) = root_text(request, &project)?;
-    lock_project(
-        request,
-        &project,
-        &text,
-        &file,
-        false,
-        offline,
-        acknowledged,
-    )
+    let (_, file) = root_text(request, &project)?;
+    lock_project(request, &project, &file, None, offline, acknowledged)
 }
 
 /// Require `key` at `version` (or the latest the registry has), then lock.
@@ -634,51 +622,47 @@ pub fn add(
         Some(Requirement::Registry { version, .. }) => Some(version.major),
         _ => None,
     };
-    let version = match version {
-        Some(version) => version,
-        None => latest(
-            request,
-            &project,
-            &file,
-            &registry_name,
-            key,
-            major,
-            offline,
-        )?,
+    let definition = file
+        .registries
+        .iter()
+        .find(|held| held.name == registry_name);
+    let opened = match definition {
+        Some(definition) if !offline && (version.is_none() || existing.is_none()) => {
+            Some(Registry::open_named(request, &project, definition)?)
+        }
+        _ => None,
     };
-    let edited = with_dependency(request, &text, &file, key, version, Some(&registry_name))?;
+    let version = match (version, &opened) {
+        (Some(version), _) => version,
+        (None, Some(opened)) => latest(request, opened, &registry_name, key, major)?,
+        (None, None) => return Err(unread_registry(&registry_name, definition.is_some())),
+    };
+    let edited = with_dependency(request, &text, &file, key, version, &registry_name)?;
     let edited_file = parse_package_file(request, PACKAGE_FILE, &edited, true)?;
-    let warnings = if existing.is_none() && !offline {
-        near_names(request, &project, &file, &registry_name, key)?
-    } else {
-        Vec::new()
+    let warnings = match &opened {
+        Some(opened) if existing.is_none() => near_names(request, opened, &registry_name, key)?,
+        _ => Vec::new(),
     };
     let outcome = lock_project(
         request,
         &project,
-        &edited,
         &edited_file,
-        true,
+        Some((edited.as_str(), text.as_str())),
         offline,
         acknowledged,
     )?;
     Ok(match outcome {
         Outcome::Locked(locks) => Outcome::Locked(Locks { warnings, ..locks }),
-        denied @ Outcome::Denied(_) => denied,
+        Outcome::Denied(report) => Outcome::Denied(Report { warnings, ..report }),
     })
 }
 
 fn near_names(
     request: &CompilerRequest,
-    project: &Project,
-    file: &PackageFile,
+    opened: &Registry,
     registry: &str,
     key: &str,
 ) -> Result<Vec<String>, CompilerError> {
-    let Some(definition) = file.registries.iter().find(|held| held.name == registry) else {
-        return Ok(Vec::new());
-    };
-    let opened = Registry::open_named(request, project, definition)?;
     Ok(opened
         .near(request, key)?
         .into_iter()
@@ -686,32 +670,32 @@ fn near_names(
         .collect())
 }
 
-fn latest(
-    request: &CompilerRequest,
-    project: &Project,
-    file: &PackageFile,
-    registry: &str,
-    key: &str,
-    major: Option<u32>,
-    offline: bool,
-) -> Result<Version, CompilerError> {
-    let Some(definition) = file.registries.iter().find(|held| held.name == registry) else {
-        return Err(refuse(
-            "unknown-registry",
-            PACKAGE_FILE,
-            None,
-            format_args!("no registry is named `{registry}`: add it under `[registries]`"),
-        ));
-    };
-    if offline {
-        return Err(refuse(
+/// Why `wzi add` has no open registry to ask for a version: the root names none, or `--offline` forbids reading it.
+fn unread_registry(registry: &str, defined: bool) -> CompilerError {
+    if defined {
+        refuse(
             "not-cached",
             PACKAGE_FILE,
             None,
             format_args!("registry `{registry}` is not read under `--offline`"),
-        ));
+        )
+    } else {
+        refuse(
+            "unknown-registry",
+            PACKAGE_FILE,
+            None,
+            format_args!("no registry is named `{registry}`: add it under `[registries]`"),
+        )
     }
-    let opened = Registry::open_named(request, project, definition)?;
+}
+
+fn latest(
+    request: &CompilerRequest,
+    opened: &Registry,
+    registry: &str,
+    key: &str,
+    major: Option<u32>,
+) -> Result<Version, CompilerError> {
     opened
         .rows(request, key)?
         .iter()
@@ -779,24 +763,8 @@ pub struct Published {
     pub publisher: Option<String>,
 }
 
+/// Publishes the package at `package` to the registry directory, signed when `keys` are given.
 pub fn publish(
-    request: &CompilerRequest,
-    package: &Path,
-    registry: &Path,
-) -> Result<Published, CompilerError> {
-    publish_with(request, package, registry, None)
-}
-
-pub fn publish_signed(
-    request: &CompilerRequest,
-    package: &Path,
-    registry: &Path,
-    keys: &Keys<'_>,
-) -> Result<Published, CompilerError> {
-    publish_with(request, package, registry, Some(keys))
-}
-
-fn publish_with(
     request: &CompilerRequest,
     package: &Path,
     registry: &Path,
@@ -845,10 +813,17 @@ pub fn audit(request: &CompilerRequest, root: &Path) -> Result<Audited, Compiler
             .packages
             .iter()
             .find(|row| row.name == member.identity.name && row.version == member.version);
+        let plugins = member
+            .file
+            .plugin
+            .as_ref()
+            .map_or_else(Vec::new, build::PluginDecl::facts);
         let agrees = row.is_some_and(|row| {
             row.declared == found.declared
                 && row.inferred == found.inferred
                 && row.native == found.native
+                && row.plugins == plugins
+                && row.components == member.components(&found.components)
         });
         if !agrees {
             return Err(stale(format_args!(
@@ -947,7 +922,7 @@ pub fn acknowledge(
         return Ok(false);
     }
     request.poll()?;
-    write_atomic(&project, LOCK_FILE, &emitted)?;
+    write_atomic(&project, LOCK_FILE, emitted.as_bytes())?;
     Ok(true)
 }
 
@@ -969,7 +944,12 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
     let project = Project::ambient(root)?;
     let (_, file) = root_text(request, &project)?;
     let (resolution, held) = locked_resolution(request, &project, &file)?;
-    let steps = build::trust(request, &project, &resolution)?;
+    let steps = build::trust(
+        request,
+        &project,
+        &resolution,
+        held.as_ref().map(|(lock, _)| lock),
+    )?;
     let lock = held.as_ref().map_or_else(
         || Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),
@@ -985,12 +965,12 @@ pub fn trust(request: &CompilerRequest, root: &Path) -> Result<Vec<TrustedStep>,
     request.poll()?;
     for Trusted { outputs, .. } in &steps {
         for (path, content) in outputs {
-            place_output(&project, path, content)?;
+            write_atomic(&project, path, content)?;
         }
     }
     let emitted = updated.emit();
     if held.as_ref().map(|(_, text)| text.as_str()) != Some(emitted.as_str()) {
-        write_atomic(&project, LOCK_FILE, &emitted)?;
+        write_atomic(&project, LOCK_FILE, emitted.as_bytes())?;
     }
     Ok(steps
         .into_iter()
@@ -1018,64 +998,48 @@ pub fn launch_sources(
         .trust
         .iter()
         .flat_map(|row| &row.libraries)
-        .filter_map(|held| {
-            Some(LockedLibrary {
-                library: held.library.clone(),
-                triple: held.triple.clone(),
-                sha256: digest_bytes(&held.sha256)?,
-                path: held.path.clone().into(),
-            })
+        .map(|held| LockedLibrary {
+            library: held.library.clone(),
+            triple: held.triple.clone(),
+            sha256: digest_bytes(&held.sha256),
+            path: held.path.clone().into(),
         })
         .collect();
-    let mut digests = BTreeMap::new();
-    let mut locations = BTreeMap::new();
+    let mut components = Vec::new();
     for package in &lock.packages {
+        // A path dependency is read where it lies; only a registry package is placed in the cache.
+        let directory = match &package.source {
+            LockSource::Path(relative) => relative.clone(),
+            LockSource::Registry(_) => Project::cache_path(&package.tree),
+        };
         for held in &package.components {
-            let Some((artifact, pin)) = held.split_once(':') else {
-                continue;
-            };
-            let Some(digest) = digest_bytes(pin) else {
-                continue;
-            };
-            digests.insert(artifact.to_string(), digest);
-            locations.insert(
-                artifact.to_string(),
-                format!("{}/src/{artifact}", Project::cache_path(&package.tree)),
-            );
+            let (artifact, pin) = held
+                .split_once(':')
+                .expect("the lock reader admits a component only as `artifact:sha256`");
+            components.push(LockedComponent {
+                package: package.name.clone(),
+                major: package.version.major,
+                artifact: artifact.to_string(),
+                sha256: digest_bytes(pin),
+                path: format!("{directory}/src/{artifact}").into(),
+            });
         }
     }
     Ok(
-        (!libraries.is_empty() || !digests.is_empty()).then(|| Sources {
+        (!libraries.is_empty() || !components.is_empty()).then(|| Sources {
             root: project.root.clone(),
-            digests,
-            locations,
+            components,
             libraries,
         }),
     )
 }
 
-fn digest_bytes(hex: &str) -> Option<[u8; 32]> {
+/// The bytes of a digest the lock reader admitted, which is 64 lowercase hex digits.
+fn digest_bytes(hex: &str) -> [u8; 32] {
+    assert!(is_digest(hex), "the lock reader admits only a sha256");
     let mut bytes = [0u8; 32];
     for (at, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(hex.get(2 * at..2 * at + 2)?, 16).ok()?;
+        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).expect("two hex digits");
     }
-    Some(bytes)
-}
-
-fn place_output(project: &Project, path: &str, content: &[u8]) -> Result<(), CompilerError> {
-    if let Some((parent, _)) = path.rsplit_once('/') {
-        project
-            .dir
-            .create_dir_all(parent)
-            .map_err(|error| store::cannot_write(path, &error))?;
-    }
-    let partial = store::unique(&format!("{path}.partial"));
-    let written = project
-        .dir
-        .write(&partial, content)
-        .and_then(|()| project.dir.rename(&partial, &project.dir, path));
-    if written.is_err() {
-        let _ = project.dir.remove_file(&partial);
-    }
-    written.map_err(|error| store::cannot_write(path, &error))
+    bytes
 }

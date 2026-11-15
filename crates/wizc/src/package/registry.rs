@@ -17,8 +17,8 @@ use super::schema::{
 };
 use super::sign::{self, Owner, Signer};
 use super::store::{
-    Files, Project, cannot_write, digest_of, place_tree, read_manifest, read_tree, unique,
-    unreadable,
+    Files, Project, cannot_write, digest_of, place_tree, read_manifest, read_tree, unreadable,
+    write_atomic,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
 
@@ -210,14 +210,8 @@ impl Registry {
             root: vec![Entry::new("protocol", Value::Str(PROTOCOL.to_string()))],
             sections: Vec::new(),
         };
-        let partial = unique(&format!("{REGISTRY_FILE}.partial"));
-        let written = dir
-            .write(&partial, emit(&doc))
-            .and_then(|()| dir.rename(&partial, &dir, REGISTRY_FILE));
-        if written.is_err() {
-            let _ = dir.remove_file(&partial);
-        }
-        written.map_err(|error| cannot_write(&label, &error))
+        write_atomic(&dir, REGISTRY_FILE, emit(&doc).as_bytes())
+            .map_err(|error| cannot_write(&label, &error))
     }
 
     fn index_path(package: &str) -> String {
@@ -251,19 +245,13 @@ impl Registry {
                         .dir
                         .try_clone()
                         .map_err(|error| cannot_write(&self.label, &error))?;
-                    let mut held = RegistryLock { dir, held: true };
+                    let held = RegistryLock { dir, held: true };
                     let written = std::io::Write::write_all(
                         &mut file,
-                        format!(
-                            "pid {} started {started}
-",
-                            std::process::id()
-                        )
-                        .as_bytes(),
+                        format!("pid {} started {started}\n", std::process::id()).as_bytes(),
                     );
                     drop(file);
                     written.map_err(|error| cannot_write(&self.label, &error))?;
-                    held.held = true;
                     return Ok(held);
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
@@ -615,17 +603,12 @@ impl Registry {
         let directory = format!("index/{package}");
         let relative = format!("{directory}/{file}");
         let created = !self.dir.is_dir(&directory);
-        let partial = unique(&format!("{relative}.partial"));
         let written = self
             .dir
             .create_dir_all(&directory)
-            .and_then(|()| self.dir.write(&partial, emit(doc)))
-            .and_then(|()| self.dir.rename(&partial, &self.dir, &relative));
-        if written.is_err() {
-            let _ = self.dir.remove_file(&partial);
-            if created {
-                let _ = self.dir.remove_dir(&directory);
-            }
+            .and_then(|()| write_atomic(&self.dir, &relative, emit(doc).as_bytes()));
+        if written.is_err() && created {
+            let _ = self.dir.remove_dir(&directory);
         }
         written.map_err(|error| cannot_write(&self.label, &error))
     }
@@ -834,6 +817,16 @@ pub(super) fn publish(
             format_args!(
                 "{name} {} is already published with other contents: raise the version",
                 file.version
+            ),
+        ));
+    }
+    if keys.is_none() && registry.owners(request, name)?.is_some() {
+        return Err(refuse(
+            "unsigned-release",
+            &label,
+            None,
+            format_args!(
+                "`{name}` has a signed `{OWNERS_FILE}` in this registry, so each release is signed: publish with `--key`"
             ),
         ));
     }

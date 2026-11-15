@@ -9,7 +9,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
-use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId};
+use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId, binding_class};
 use crate::span::Span;
 
 use super::solver::retire_effects;
@@ -423,7 +423,30 @@ impl<'budget> Walk<'budget> {
         }
     }
 
-    /// A component call runs the callables its instance was handed, so it exercises what its imports declare, and a call of an export carries that export's evidence.
+    /// The effects a foreign declaration writes in a `uses` row, which a call through it exercises.
+    fn absorb_uses(
+        &self,
+        uses: &ast::UsesClause,
+        found: &mut FnEffects,
+    ) -> Result<(), CompilerError> {
+        for path in &uses.effects {
+            self.budget.work(1)?;
+            let Some(effect) = self.world.effects.lookup_in(self.budget, &path.text())? else {
+                continue;
+            };
+            found.ground.insert_in(self.budget, effect)?;
+            found.origins.insert_in(
+                self.budget,
+                CaptureOrigin {
+                    effect,
+                    provenance: CaptureProvenance::Supplied,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A component primitive runs guest code and the callables its instance was handed, so it exercises what its imports declare and carries the evidence of what it reaches: the instance, an export or a resource's destructor.
     pub(super) fn component_summary(
         &self,
         call: ExprId,
@@ -462,45 +485,31 @@ impl<'budget> Walk<'budget> {
             .iter()
             .filter(|member| member.kind == ast::MemberKind::Import)
         {
-            let Some(uses) = &import.uses else {
-                continue;
-            };
-            for path in &uses.effects {
-                self.budget.work(1)?;
-                let text = path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".");
-                let Some(effect) = self.world.effects.lookup_in(self.budget, &text)? else {
-                    continue;
-                };
-                found.ground.insert_in(self.budget, effect)?;
-                found.origins.insert_in(
-                    self.budget,
-                    CaptureOrigin {
-                        effect,
-                        provenance: CaptureProvenance::Supplied,
-                    },
-                )?;
+            if let Some(uses) = &import.uses {
+                self.absorb_uses(uses, found)?;
             }
-        }
-        if kind != world::Builtin::ComponentCall {
-            return Ok(());
         }
         let module = self
             .scopes
             .first()
             .and_then(|scope| scope.fn_id)
             .map(|id| self.world.fn_info(id).module);
-        let (Some(module), Some(operands), Some(item)) = (module, operands, item) else {
+        let (Some(module), Some(item), Ok(own)) = (module, item, u32::try_from(def.members.len()))
+        else {
             return Ok(());
         };
-        if let (Some(member), Some(method)) = (
-            self.component_number(operands, 1),
-            self.component_number(operands, 2),
-        ) {
+        let number = |at: usize| operands.and_then(|operands| self.component_number(operands, at));
+        // The instance is the declaration's own slot, one past its members; closing a resource is that resource's member.
+        let reach = match kind {
+            world::Builtin::ComponentInstantiate => Some((own, None)),
+            world::Builtin::ComponentClose => {
+                number(1).map(|closed| (closed.checked_sub(1).unwrap_or(own), None))
+            }
+            _ => number(1)
+                .zip(number(2))
+                .map(|(member, method)| (member, method.checked_sub(1))),
+        };
+        if let Some((member, method)) = reach {
             found.evidence.insert_in(
                 self.budget,
                 EvidenceEntry {
@@ -509,7 +518,7 @@ impl<'budget> Walk<'budget> {
                         module: module.0,
                         item,
                         member,
-                        method: method.checked_sub(1),
+                        method,
                     },
                 },
             )?;
@@ -551,42 +560,12 @@ impl<'budget> Walk<'budget> {
             .get(member as usize)
             .and_then(|member| member.uses.as_ref())
         {
-            for path in &uses.effects {
-                self.budget.work(1)?;
-                let text = path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".");
-                let Some(effect) = self.world.effects.lookup_in(self.budget, &text)? else {
-                    continue;
-                };
-                found.ground.insert_in(self.budget, effect)?;
-                found.origins.insert_in(
-                    self.budget,
-                    CaptureOrigin {
-                        effect,
-                        provenance: CaptureProvenance::Supplied,
-                    },
-                )?;
-            }
+            self.absorb_uses(uses, found)?;
         }
-        let opaque = def.clauses.iter().any(|clause| {
-            clause.key.text == "trust"
-                && clause
-                    .words
-                    .first()
-                    .is_some_and(|w| w.text == "opaque-native")
-        });
         found.evidence.insert_in(
             self.budget,
             EvidenceEntry {
-                class: if opaque {
-                    EvidenceClass::OpaqueNative
-                } else {
-                    EvidenceClass::TrustedNative
-                },
+                class: binding_class(def),
                 via: ForeignId {
                     module: module.0,
                     item,
@@ -608,7 +587,7 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
-                if !matches!(kind, world::Builtin::Cap(_)) {
+                if !matches!(kind, world::Builtin::Cap(op) if !op.is_ambient()) {
                     found.ambient.insert_in(self.budget, effect)?;
                 }
                 found.origins.insert_in(

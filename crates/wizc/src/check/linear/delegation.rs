@@ -3,9 +3,7 @@
 use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
-use crate::check::world::{
-    CLOCK, CONSOLE, CapOp, DIR, HOST, REVOKER, RUNNER, SECRETS_SOURCE, SOURCE, VARS,
-};
+use crate::check::world::CapOp;
 use crate::check::{CallTarget, CaptureSource, NameRes, PatRes};
 use crate::span::Span;
 
@@ -32,13 +30,29 @@ impl Walk<'_> {
         let mut nested_capacity = 0;
         push_scalar(self.budget, &mut pending, &mut capacity, || body)?;
         while let Some(expr) = pop_scalar(self.budget, &mut pending)? {
-            if let ExprKind::Call { args, .. } = self.expr_kind(expr)?
-                && self.delegates(expr)?
+            if matches!(
+                self.expr_kind(expr)?,
+                ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+            ) && self.delegates(expr)?
             {
-                for arg in args {
-                    push_scalar(self.budget, &mut delegated, &mut delegated_capacity, || {
-                        arg.value
-                    })?;
+                match self.expr_kind(expr)? {
+                    ExprKind::Call { args, .. } => {
+                        for arg in args {
+                            push_scalar(
+                                self.budget,
+                                &mut delegated,
+                                &mut delegated_capacity,
+                                || arg.value,
+                            )?;
+                        }
+                    }
+                    ExprKind::MethodCall { base, .. } => {
+                        let base = *base;
+                        push_scalar(self.budget, &mut delegated, &mut delegated_capacity, || {
+                            base
+                        })?;
+                    }
+                    _ => {}
                 }
             }
             if matches!(self.expr_kind(expr)?, ExprKind::Name(_))
@@ -181,22 +195,6 @@ impl Walk<'_> {
             ),
             _ => false,
         })
-    }
-
-    pub(super) fn holds_authority(&self, id: crate::check::types::StructId) -> bool {
-        id == self.world.caps
-            || [
-                DIR,
-                VARS,
-                CLOCK,
-                SOURCE,
-                CONSOLE,
-                REVOKER,
-                RUNNER,
-                SECRETS_SOURCE,
-                HOST,
-            ]
-            .contains(&id)
     }
 
     fn is_captured_capability(&self, expr: ExprId) -> Result<bool> {

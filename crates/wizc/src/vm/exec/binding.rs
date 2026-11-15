@@ -4,9 +4,7 @@ use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
 use crate::check::world::Builtin;
-use crate::execution::FailureCause;
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
-use crate::foreign::component::Sources;
 use crate::foreign::native::call::{
     Prepared, callback_abort, callback_classes, callback_reach, callback_values, callback_word,
     prepare,
@@ -14,12 +12,14 @@ use crate::foreign::native::call::{
 use crate::foreign::native::callbacks::{new_owner, take_misuse, thunk, with_context};
 use crate::foreign::native::libraries::{Linked, Refusal, link};
 use crate::foreign::native::shapes::{Arg, Value as Word};
+use crate::foreign::sources::Sources;
 use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
-use crate::runtime::observations::{Boundary, ForeignOutcome, Kind};
+use crate::runtime::observations::{Boundary, Kind};
 use crate::runtime::{NativeAnswer, RuntimeDriver};
 
+use super::dirty::foreign_outcome;
 use super::{Site, Vm};
 
 type Raised<T> = Result<T, Box<Panic>>;
@@ -95,8 +95,7 @@ impl Vm<'_> {
     fn native_twin(&mut self, fields: &[Value], site: Site) -> Raised<Value> {
         let (binding, member, _) = self.binding_site(fields, site)?;
         let call = call_name(&binding, member);
-        let digest = digest(&fields[2..]);
-        match self.driver.native(&call, &digest) {
+        match self.driver.native(&call, &|| digest(&fields[2..])) {
             Ok(NativeAnswer::Library) => Ok(Value::Bool(false)),
             Ok(NativeAnswer::Twin) if binding.twin.is_some() => {
                 self.observe_foreign(Kind::ForeignBegin {
@@ -112,7 +111,7 @@ impl Vm<'_> {
                     });
                 self.observe_foreign(Kind::ForeignEnd {
                     boundary: Boundary::Native,
-                    outcome: outcome_of(&checked),
+                    outcome: foreign_outcome(&checked),
                 });
                 checked.map(|()| Value::Bool(true))
             }
@@ -149,7 +148,7 @@ impl Vm<'_> {
         let result = self.call_library(fields, site);
         self.observe_foreign(Kind::ForeignEnd {
             boundary: Boundary::Native,
-            outcome: outcome_of(&result),
+            outcome: foreign_outcome(&result),
         });
         result
     }
@@ -224,6 +223,7 @@ impl Vm<'_> {
             symbol: resource.cleanup.clone(),
             params: vec![Cross::Handle],
             returns: Returns::Status,
+            cleanup: None,
         })
     }
 
@@ -273,16 +273,6 @@ impl Vm<'_> {
     }
 }
 
-fn outcome_of<T>(result: &Raised<T>) -> ForeignOutcome {
-    match result {
-        Ok(_) => ForeignOutcome::Returned,
-        Err(panic) if matches!(panic.cause, FailureCause::ResourceLimit(_)) => {
-            ForeignOutcome::ResourceLimit
-        }
-        Err(_) => ForeignOutcome::Panic,
-    }
-}
-
 fn call_name(binding: &Binding, member: usize) -> String {
     if let Some(function) = binding.functions.get(member) {
         return format!("{}.{}", binding.name, function.name);
@@ -297,7 +287,8 @@ fn call_name(binding: &Binding, member: usize) -> String {
     )
 }
 
-fn operand(fields: &[Value], at: usize) -> Option<i64> {
+/// The number a wrapper wrote at `at` of a primitive's operands.
+pub(super) fn operand(fields: &[Value], at: usize) -> Option<i64> {
     match fields.get(at) {
         Some(Value::Int(number)) => Some(*number),
         _ => None,

@@ -1,0 +1,21 @@
+// check-fail
+import std.env
+import std.io
+import std.random
+import std.time
+
+fn peek(vars: env.Vars) -> Option<String> { //~ ERROR missing-effect
+    env.get(vars, "HOME")
+}
+
+fn stamp(clock: time.Clock) -> Int { //~ ERROR missing-effect
+    time.now_ms(clock)
+}
+
+fn roll(source: random.Source) -> Int { //~ ERROR missing-effect
+    random.int(source, 1, 6)
+}
+
+fn say(console: io.Console) { //~ ERROR missing-effect
+    io.print(console, "hello")
+}

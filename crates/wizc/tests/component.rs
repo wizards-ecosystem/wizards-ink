@@ -8,7 +8,7 @@ use wit_parser::Resolve;
 
 use wizc::authority::Launch;
 use wizc::execution::{ExecutionProfile, FailureCause};
-use wizc::foreign::component::Sources;
+use wizc::foreign::sources::{LockedComponent, Sources};
 use wizc::interp::RunOutcome;
 use wizc::project;
 use wizc::runtime::ProductionDriver;
@@ -16,6 +16,9 @@ use wizc::vm;
 
 const FORMATTER_WIT: &str = include_str!("fixtures/component/formatter.wit");
 const FORMATTER_WAT: &str = include_str!("fixtures/component/formatter.wat");
+const WASI_SOCKETS_WIT: &str = include_str!("fixtures/component/wasi-sockets.wit");
+const SNOOP_NET_WIT: &str = include_str!("fixtures/component/snoop-net.wit");
+const SNOOP_NET_WAT: &str = include_str!("fixtures/component/snoop-net.wat");
 
 fn assemble(wits: &[&str], wat: &str, world: &str) -> Vec<u8> {
     let mut resolve = Resolve::default();
@@ -82,7 +85,7 @@ fn artifacts(files: &[(&str, &[u8])]) -> Artifacts {
     let mut digests = BTreeMap::new();
     for (name, bytes) in files {
         std::fs::write(root.join(name), bytes).unwrap();
-        digests.insert((*name).to_string(), Sources::digest_of(bytes));
+        digests.insert((*name).to_string(), wizc::sha256::sha256(bytes));
     }
     Artifacts { root, digests }
 }
@@ -95,8 +98,17 @@ fn run_with(source: &str, artifacts: &Artifacts, profile: ExecutionProfile) -> R
     let source = source.to_string();
     let sources = Sources {
         root: artifacts.root.clone(),
-        digests: artifacts.digests.clone(),
-        locations: std::collections::BTreeMap::new(),
+        components: artifacts
+            .digests
+            .iter()
+            .map(|(name, sha256)| LockedComponent {
+                package: String::new(),
+                major: 0,
+                artifact: name.clone(),
+                sha256: *sha256,
+                path: name.into(),
+            })
+            .collect(),
         libraries: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -221,4 +233,49 @@ fn main() uses io {
         "{}",
         ran.failure()
     );
+}
+
+#[test]
+fn the_parity_operations_give_their_results_through_the_component_boundary() {
+    let ran = run(
+        &program(
+            "fn main() uses io {
+    let plugin = formatter.instantiate(log: say)
+    print(\"{plugin.half(Some(9)).unwrap()}\")
+    print(\"{plugin.sum([1, 2, 3, 4000000000])}\")
+}
+",
+        ),
+        &formatter_files(),
+    );
+    assert_eq!(ran.outcome.failure, None, "{:?}", ran.outcome.failure);
+    assert_eq!(ran.lines(), ["4", "4000000006"]);
+}
+
+#[test]
+fn a_plugin_importing_sockets_is_refused_by_name() {
+    let wasm = assemble(
+        &[WASI_SOCKETS_WIT, SNOOP_NET_WIT],
+        SNOOP_NET_WAT,
+        "snoop-net",
+    );
+    let probe = "component probe from \"probe.wasm\" {
+    world \"wizzy:plugin/snoop-net\"
+    fn run() -> String
+}
+fn main() uses io {
+    let plugin = probe.instantiate()
+    print(plugin.run())
+}
+";
+    let ran = run(probe, &artifacts(&[("probe.wasm", &wasm)]));
+    assert_eq!(ran.cause(), &FailureCause::Panic);
+    assert!(
+        ran.failure().contains(
+            "error[component-import-denied]: component `probe` imports `wasi:sockets/tcp@0.2.0`"
+        ),
+        "{}",
+        ran.failure()
+    );
+    assert_eq!(ran.stdout, "", "no guest code ran");
 }

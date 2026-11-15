@@ -1,0 +1,94 @@
+// run
+// LC10 and LC238 with their loops counting down through a reversed range, each beside the
+// loop the audit corpus keeps, which subtracts from the length; the two must agree.
+fn is_match(s: String, p: String) -> Bool {
+    let text = s.chars()
+    let pattern = p.chars()
+    var matches = filled(text.len() + 1, filled(pattern.len() + 1, false))
+    matches[text.len()][pattern.len()] = true
+    for i in (0..=text.len()).reversed() {
+        for j in (0..pattern.len()).reversed() {
+            let first = i < text.len() && (pattern[j] == text[i] || pattern[j] == ".")
+            matches[i][j] = if j + 1 < pattern.len() && pattern[j + 1] == "*" {
+                matches[i][j + 2] || first && matches[i + 1][j]
+            } else {
+                first && matches[i + 1][j + 1]
+            }
+        }
+    }
+    matches[0][0]
+}
+
+fn is_match_subtracting(s: String, p: String) -> Bool {
+    let text = s.chars()
+    let pattern = p.chars()
+    var matches = filled(text.len() + 1, filled(pattern.len() + 1, false))
+    matches[text.len()][pattern.len()] = true
+    for back_i in 0..=text.len() {
+        let i = text.len() - back_i
+        for back_j in 0..pattern.len() {
+            let j = pattern.len() - 1 - back_j
+            let first = i < text.len() && (pattern[j] == text[i] || pattern[j] == ".")
+            matches[i][j] = if j + 1 < pattern.len() && pattern[j + 1] == "*" {
+                matches[i][j + 2] || first && matches[i + 1][j]
+            } else {
+                first && matches[i + 1][j + 1]
+            }
+        }
+    }
+    matches[0][0]
+}
+
+fn product_except_self(numbers: List<Int>) -> List<Int> {
+    let n = numbers.len()
+    var answer = filled(n, 1)
+    var prefix = 1
+    for i in 0..n {
+        answer[i] = prefix
+        prefix *= numbers[i]
+    }
+    var suffix = 1
+    for i in (0..n).reversed() {
+        answer[i] *= suffix
+        suffix *= numbers[i]
+    }
+    answer
+}
+
+fn product_except_self_subtracting(numbers: List<Int>) -> List<Int> {
+    let n = numbers.len()
+    var answer = filled(n, 1)
+    var prefix = 1
+    for i in 0..n {
+        answer[i] = prefix
+        prefix *= numbers[i]
+    }
+    var suffix = 1
+    for k in 0..n {
+        let i = n - 1 - k
+        answer[i] *= suffix
+        suffix *= numbers[i]
+    }
+    answer
+}
+
+fn matched(s: String, p: String) uses io {
+    assert is_match(s, p) == is_match_subtracting(s, p)
+    print("{s} {p} {is_match(s, p)}")
+}
+
+fn multiplied(numbers: List<Int>) uses io {
+    assert product_except_self(numbers) == product_except_self_subtracting(numbers)
+    print("{product_except_self(numbers)}")
+}
+
+fn main() uses io {
+    matched("aa", "a")
+    matched("aa", "a*")
+    matched("ab", ".*")
+    matched("aab", "c*a*b")
+    matched("mississippi", "mis*is*p*.")
+    multiplied([1, 2, 3, 4])
+    multiplied([-1, 1, 0, -3, 3])
+    multiplied([2, 3])
+}

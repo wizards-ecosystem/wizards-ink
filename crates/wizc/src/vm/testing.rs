@@ -37,28 +37,12 @@ pub fn run_tests(
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
-    run_tests_with_profile(
-        checked,
-        units,
-        seed,
-        filter,
-        crate::execution::ExecutionProfile::default(),
-    )
-}
-
-pub fn run_tests_with_profile(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    filter: Option<&str>,
-    profile: crate::execution::ExecutionProfile,
-) -> Result<TestOutcome, crate::interp::ExecutionError> {
     run_tests_launched(
         checked,
         units,
         seed,
         filter,
-        profile,
+        crate::execution::ExecutionProfile::default(),
         &Allowance::default(),
         None,
     )
@@ -104,26 +88,6 @@ pub fn run_tests_launched(
         tests.push(test_run(name, &captured, failure_detail, units));
     }
     Ok(TestOutcome { tests })
-}
-
-pub fn run_tests_observed(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    filter: Option<&str>,
-    profile: crate::execution::ExecutionProfile,
-    matrix: Option<(&SimulationWorld, MatrixOptions)>,
-) -> Result<ObservedTestOutcome, String> {
-    run_tests_observed_launched(
-        checked,
-        units,
-        seed,
-        filter,
-        profile,
-        matrix,
-        &Allowance::default(),
-        None,
-    )
 }
 
 #[expect(clippy::too_many_arguments, reason = "one launch's inputs")]

@@ -41,8 +41,8 @@ pub use lock::{
 #[cfg(not(target_family = "wasm"))]
 pub use operations::{
     Audited, Description, Locks, Outcome, Published, TrustedStep, acknowledge, add, audit,
-    describe, launch_sources, load_graph, prepare, program_identity, publish, publish_signed,
-    raise, trust, update, yank,
+    describe, launch_sources, load_graph, prepare, program_identity, publish, raise, trust, update,
+    yank,
 };
 pub use policy::{Disposition, Fact, Policy};
 #[cfg(not(target_family = "wasm"))]

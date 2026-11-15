@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
 use crate::ast::{self, BinOp, ExprId, PatId};
-use crate::authority::{Allowance, Launch};
+use crate::authority::Launch;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
 use crate::execution::{
@@ -102,11 +102,6 @@ impl<'checked> Interp<'checked> {
             frame.write_slot(index as u32, value);
         }
         self.eval_entry(&mut frame, body, callee, &patterns)
-    }
-
-    pub fn call_test(&mut self, index: usize) -> Flow<()> {
-        let launch = Launch::for_test(self.checked, index, &Allowance::default());
-        self.call_test_launched(index, &launch)
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Flow<()> {

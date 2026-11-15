@@ -9,7 +9,9 @@ use crate::runtime::host::{HostOp, Reply};
 use crate::runtime::network::{self, AddressDenied, GrantDenied, NetRequest};
 use crate::span::Span;
 
-use super::capabilities::{Denial, field, int, items, structure, text};
+use super::capabilities::{
+    Denial, covers, field, int, items, root_bounds, root_grants, structure, text,
+};
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
 
@@ -45,20 +47,39 @@ fn port_of(value: i64) -> Option<u16> {
     u16::try_from(value).ok()
 }
 
-fn host_value(name: String, rights: i64, chain: Value, ports: Vec<i64>) -> Value {
+/// `connect` and `listen` are the ports each right admits; an empty list admits every port.
+fn host_value(
+    name: String,
+    rights: i64,
+    chain: Value,
+    connect: Vec<i64>,
+    listen: Vec<i64>,
+) -> Value {
+    let list =
+        |ports: Vec<i64>| Value::List(WzList::new(ports.into_iter().map(Value::Int).collect()));
     structure(
         HOST,
         vec![
             Value::str(name),
             Value::Int(rights),
             chain,
-            Value::List(WzList::new(ports.into_iter().map(Value::Int).collect())),
+            Value::Tuple(Heap::new(vec![list(connect), list(listen)])),
         ],
     )
 }
 
-fn host_ports(host: &Value) -> Vec<i64> {
-    items(field(host, 3)).iter().map(int).collect()
+fn host_ports(host: &Value, right: i64) -> Vec<i64> {
+    let Value::Tuple(ports) = field(host, 3) else {
+        unreachable!("a net.Host holds its ports by right")
+    };
+    items(&ports[usize::from(right == LISTEN)])
+        .iter()
+        .map(int)
+        .collect()
+}
+
+fn admits(ports: &[i64], port: i64) -> bool {
+    ports.is_empty() || ports.contains(&port)
 }
 
 impl dyn Host + '_ {
@@ -123,8 +144,8 @@ impl dyn Host + '_ {
                 granted: rights_text(rights),
             });
         }
-        let ports = host_ports(host);
-        (!ports.is_empty() && !ports.contains(&port)).then(|| GrantDenied {
+        let ports = host_ports(host, needs);
+        (!admits(&ports, port)).then(|| GrantDenied {
             required: format!("port {port}"),
             granted: format!("ports {ports:?}"),
         })
@@ -175,33 +196,17 @@ impl dyn Host + '_ {
         if !network::valid_host(&name) {
             return self.net_invalid(format!("{name:?} is not a host name"));
         }
-        let granted: Vec<&str> = items(field(&args[0], 0)).iter().map(text).collect();
-        let bounds: Vec<(&str, &str)> = items(field(&args[0], 1))
-            .iter()
-            .filter_map(|entry| {
-                let Value::Tuple(pair) = entry else {
-                    return None;
-                };
-                Some((text(&pair[0]), text(&pair[1])))
-            })
-            .collect();
+        let granted: Vec<&str> = root_grants(&args[0]).collect();
         let (mut held, mut rights) = (0, 0);
-        let mut ports: Option<Vec<i64>> = None;
+        let mut ports = [Vec::new(), Vec::new()];
         let mut limits = Vec::new();
-        for right in [CONNECT, LISTEN] {
+        for (at, right) in [CONNECT, LISTEN].into_iter().enumerate() {
             let effect = right_effect(right);
-            if !granted
-                .iter()
-                .any(|grant| *grant == effect || *grant == "net")
-            {
+            if !granted.iter().any(|grant| covers(grant, effect)) {
                 continue;
             }
             held |= right;
-            let scoped: Vec<&str> = bounds
-                .iter()
-                .filter(|(bound, _)| *bound == effect || *bound == "net")
-                .map(|(_, target)| *target)
-                .collect();
+            let scoped: Vec<&str> = root_bounds(&args[0], effect).collect();
             if scoped.is_empty() {
                 rights |= right;
                 continue;
@@ -218,17 +223,10 @@ impl dyn Host + '_ {
             }
             rights |= right;
             if !matching.contains(&None) {
-                let listed: Vec<i64> = matching.into_iter().flatten().map(i64::from).collect();
-                ports = Some(match ports {
-                    None => listed,
-                    Some(earlier) => earlier
-                        .into_iter()
-                        .filter(|port| listed.contains(port))
-                        .collect(),
-                });
+                ports[at] = matching.into_iter().flatten().map(i64::from).collect();
             }
         }
-        if rights == 0 || ports.as_ref().is_some_and(Vec::is_empty) {
+        if rights == 0 {
             return self.net_denied(Denial {
                 capability: "net.Host",
                 operation: format!("net.host {name:?}"),
@@ -241,17 +239,19 @@ impl dyn Host + '_ {
                 enforcer: Enforcer::HostEnforcement,
             });
         }
-        self.minted_from_root(
+        self.narrowed_from_root(
             "net.Host",
             &rights_text(rights),
             Some(name.clone()),
             "net.host",
         );
+        let [connect, listen] = ports;
         self.ok_value(host_value(
             name,
             rights,
             Value::List(WzList::new(Vec::new())),
-            ports.unwrap_or_default(),
+            connect,
+            listen,
         ))
     }
 
@@ -260,7 +260,27 @@ impl dyn Host + '_ {
         if port_of(port).is_none() {
             return self.net_invalid(format!("{port} is not a port"));
         }
-        if let Some(GrantDenied { required, granted }) = self.net_refusal(host, 0, port) {
+        let held = int(field(host, 1));
+        let chain = items(field(host, 2)).to_vec();
+        let admitted: Vec<i64> = [CONNECT, LISTEN]
+            .into_iter()
+            .filter(|right| held & right != 0 && admits(&host_ports(host, *right), port))
+            .collect();
+        let refusal = if self.capability_state().revoked(&chain) {
+            Some((rights_text(0), "nothing: it was revoked".to_string()))
+        } else if admitted.is_empty() {
+            let mut ports: Vec<i64> = [CONNECT, LISTEN]
+                .into_iter()
+                .filter(|right| held & right != 0)
+                .flat_map(|right| host_ports(host, right))
+                .collect();
+            ports.sort_unstable();
+            ports.dedup();
+            Some((format!("port {port}"), format!("ports {ports:?}")))
+        } else {
+            None
+        };
+        if let Some((required, granted)) = refusal {
             return self.net_denied(Denial {
                 capability: "net.Host",
                 operation: format!("net.host {name:?} port {port}"),
@@ -269,20 +289,30 @@ impl dyn Host + '_ {
                 enforcer: Enforcer::HostEnforcement,
             });
         }
+        let rights: i64 = admitted.iter().fold(0, |rights, right| rights | *right);
         self.audit(CapabilityEvent {
             kind: EventKind::Attenuated,
-            effect: rights_text(int(field(host, 1))),
+            effect: rights_text(rights),
             capability: "net.Host",
             from: Some("net.Host"),
             target: Some(format!("{name}:{port}")),
             operation: "net.host".to_string(),
             enforcer: Enforcer::HostEnforcement,
+            boundary: None,
         });
+        let narrowed = |right: i64| {
+            if rights & right == 0 {
+                Vec::new()
+            } else {
+                vec![port]
+            }
+        };
         self.ok_value(host_value(
             name,
-            int(field(host, 1)),
+            rights,
             field(host, 2).clone(),
-            vec![port],
+            narrowed(CONNECT),
+            narrowed(LISTEN),
         ))
     }
 
@@ -317,9 +347,7 @@ impl dyn Host + '_ {
             }
             CapOp::NetListen => {
                 let (host, requested) = (field(&args[1], 0), int(field(&args[1], 1)));
-                let rooted = items(field(&args[0], 0))
-                    .iter()
-                    .any(|grant| matches!(text(grant), "net" | "net.listen"));
+                let rooted = root_grants(&args[0]).any(|grant| covers(grant, "net.listen"));
                 let refusal = if rooted {
                     self.net_refusal(host, LISTEN, requested)
                 } else {

@@ -11,10 +11,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, checked_capacity, checked_sum, request_size,
-    scalar_retirement_work,
-};
+use crate::compiler::{checked_capacity, checked_sum, request_size};
 use crate::queries::{
     ParamKind, ParamRule, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
     request_error,
@@ -257,9 +254,7 @@ impl Workspaces {
         mut fill: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
     ) -> Result<String, QueryError> {
         for _ in 0..4 {
-            let candidate_retirement = scalar_retirement_work(request)?;
-            request.work(candidate_retirement)?;
-            request.work(1)?;
+            request.work(3)?;
             let mut bytes = [0_u8; 16];
             fill(&mut bytes)?;
             let handle = encode_handle(request, bytes)?;
@@ -284,7 +279,10 @@ impl Workspaces {
         match name {
             "open" => self.open(request, arguments, prepare),
             CLOSE_WORKSPACE => self.close(request, arguments, prepare),
-            "explain" | "explained" => {
+            _ if QUERIES
+                .iter()
+                .any(|query| query.name == name && !query.needs_program()) =>
+            {
                 Service::new().call_prepared_with_request(request, name, arguments, &[], prepare)
             }
             _ => self.in_workspace(request, name, arguments, prepare),
@@ -524,9 +522,9 @@ fn prepare_opened_workspace<'request, R>(
     let mut copied_capacity = 0;
     for file in files {
         if copied.is_empty() {
-            admit_scalar_collection_owner(request)?;
+            request.work(1)?;
         }
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         let file = request.copy_prepaid_text(file)?;
         request.push_vec(&mut copied, &mut copied_capacity, file)?;
     }
@@ -547,7 +545,6 @@ fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, C
     let mut encoded = [b'0'; HANDLE_BYTES];
     encoded[..3].copy_from_slice(b"ws_");
     for (index, byte) in bytes.into_iter().enumerate() {
-        request.work(1)?;
         encoded[3 + index * 2] = HEX[usize::from(byte >> 4)];
         encoded[4 + index * 2] = HEX[usize::from(byte & 0x0f)];
     }
@@ -746,9 +743,9 @@ fn parse_incoming(message: &Value) -> Result<Incoming<'_>, &'static str> {
 
 fn tool_description(query: &Query, modern: bool) -> String {
     let mut description = query.summary.to_string();
-    if modern && query_needs_workspace(query) {
+    if modern && query.needs_program() {
         description.push_str(" Pass the `workspace` returned by `open`.");
-    } else if !modern && query_needs_workspace(query) {
+    } else if !modern && query.needs_program() {
         description.push_str(" Call `open` first.");
     }
     if query.name == "open" {
@@ -790,7 +787,7 @@ fn input_schema(query: &Query, modern: bool) -> Value {
             }
         }
     }
-    if modern && query_needs_workspace(query) {
+    if modern && query.needs_program() {
         properties.insert("workspace".to_string(), workspace_property());
         required.push("workspace");
     }
@@ -841,10 +838,6 @@ fn tool_invocation(
 
 fn valid_id(id: &Value) -> bool {
     id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
-}
-
-fn query_needs_workspace(query: &Query) -> bool {
-    !matches!(query.name, "open" | "explain" | "explained")
 }
 
 fn workspace_property() -> Value {

@@ -1,3 +1,0 @@
-pub fn square(side: Int) -> Int {
-    side
-}

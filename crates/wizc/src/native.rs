@@ -35,9 +35,7 @@ use cranelift::jit::{JITBuilder, JITModule};
 use cranelift::module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift::prelude::{AbiParam, Configurable, settings};
 
-use crate::execution::{
-    CallDepth, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
-};
+use crate::execution::{CallableIdentity, ResourceLimit};
 use crate::interp::value::Value as GuestValue;
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 use crate::vm::Program;
@@ -298,13 +296,6 @@ pub struct NativeTrap {
     pub kind: NativeTrapKind,
 }
 
-#[derive(Clone, PartialEq, Debug)]
-pub enum NativeOutcome {
-    Returned(NativeValue),
-    Trapped(NativeTrap),
-    ResourceLimit(ResourceLimit),
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum NativeValue {
     Int(i64),
@@ -415,7 +406,20 @@ pub struct NativeProgram {
 
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
-        Self::compile_observed(program, &mut |_, _| {})
+        program
+            .validate_enum_variant_arities()
+            .map_err(|error| error.to_string())?;
+        let mut excluded = vec![false; program.bodies.len()];
+        loop {
+            match Self::compile_excluding(program, &excluded)? {
+                Ok(native) => return Ok(native),
+                Err(oversized) => {
+                    for body in oversized {
+                        excluded[body] = true;
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn belongs_to(&self, program: &Program) -> bool {
@@ -557,66 +561,10 @@ impl NativeProgram {
             .flatten()
     }
 
-    pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
-        self.run_scalar_with_profile(body, args, ExecutionProfile::default())
-    }
-
-    pub fn run_scalar_with_profile(
-        &self,
-        body: BodyId,
-        args: &[NativeValue],
-        profile: ExecutionProfile,
-    ) -> Result<NativeOutcome, String> {
-        let mut state = self.start(body, args)?;
-        let mut depth = CallDepth::new(profile);
-        let root = match depth.admit() {
-            Ok(owner) => owner,
-            Err(refusal) => {
-                return Ok(NativeOutcome::ResourceLimit(refusal.at(
-                    TaskKey::ROOT,
-                    FailureSite::HostEntry,
-                    self.identities[body.0 as usize].clone(),
-                )));
-            }
-        };
-        let mut fuel = u32::MAX - 1;
-        let result = loop {
-            match self.run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel) {
-                Ok((NativeChunk::Returned(value), _)) => break Ok(NativeOutcome::Returned(value)),
-                Ok((NativeChunk::Trapped(trap), _)) => break Ok(NativeOutcome::Trapped(trap)),
-                Ok((NativeChunk::ResourceLimit(limit), _)) => {
-                    break Ok(NativeOutcome::ResourceLimit(limit));
-                }
-                Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
-                Ok((
-                    NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. },
-                    _,
-                )) => {
-                    break Err(format!(
-                        "body {} exited an allegedly complete native lowering",
-                        body.0
-                    ));
-                }
-                Err(error) => break Err(error),
-            }
-        };
-        state.retire_calls(&mut depth);
-        depth.retire(root);
-        result
-    }
-
     pub(super) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
         count_transition(|count| count.region_starts += 1);
         Ok(self.fresh_state(body, compiled.registers))
-    }
-
-    /// `observe` sees each body's generated function before Cranelift optimizes it.
-    fn compile_observed(
-        program: &Program,
-        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
-    ) -> Result<Self, String> {
-        Self::compile_bounded(program, observe, NATIVE_MAX_DIRECT_FRAME)
     }
 
     fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
@@ -634,41 +582,6 @@ impl NativeProgram {
         Ok(self.fresh_state(body, compiled.registers))
     }
 
-    fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.complete {
-            return Err(format!("body {} has no complete native lowering", body.0));
-        }
-        if args.len() != compiled.params.len() {
-            return Err(format!(
-                "body {} takes {} arguments, got {}",
-                body.0,
-                compiled.params.len(),
-                args.len()
-            ));
-        }
-        if let Some((index, (expected, actual))) = compiled
-            .params
-            .iter()
-            .copied()
-            .zip(args.iter().copied().map(NativeValue::kind))
-            .enumerate()
-            .find(|(_, (expected, actual))| expected != actual)
-        {
-            return Err(format!(
-                "body {} argument {index} expects {}, got {}",
-                body.0,
-                expected.name(),
-                actual.name()
-            ));
-        }
-        let mut state = self.fresh_state(body, compiled.registers);
-        for (reg, value) in args.iter().copied().enumerate() {
-            state.write(reg as Reg, value);
-        }
-        Ok(state)
-    }
-
     fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
         NativeState::new(
             body,
@@ -680,33 +593,10 @@ impl NativeProgram {
         )
     }
 
-    fn compile_bounded(
-        program: &Program,
-        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
-        max_direct_frame: usize,
-    ) -> Result<Self, String> {
-        program
-            .validate_enum_variant_arities()
-            .map_err(|error| error.to_string())?;
-        let mut excluded = vec![false; program.bodies.len()];
-        loop {
-            match Self::compile_excluding(program, observe, &excluded, max_direct_frame)? {
-                Ok(native) => return Ok(native),
-                Err(oversized) => {
-                    for body in oversized {
-                        excluded[body] = true;
-                    }
-                }
-            }
-        }
-    }
-
     /// The compiled program, or the bodies whose direct-entry frames are too large to be direct.
     fn compile_excluding(
         program: &Program,
-        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
         excluded: &[bool],
-        max_direct_frame: usize,
     ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
@@ -731,19 +621,11 @@ impl NativeProgram {
         let CompiledFrames {
             direct_frames,
             guard_regions,
-        } = compile_prepared_bodies(
-            &mut module,
-            &helpers,
-            observe,
-            program,
-            &facts,
-            &prepared,
-            &declared,
-        )?;
+        } = compile_prepared_bodies(&mut module, &helpers, program, &facts, &prepared, &declared)?;
         let oversized: Vec<_> = direct_frames
             .iter()
             .enumerate()
-            .filter(|(_, frame)| **frame > max_direct_frame)
+            .filter(|(_, frame)| **frame > NATIVE_MAX_DIRECT_FRAME)
             .map(|(index, _)| index)
             .collect();
         if !oversized.is_empty() {
@@ -875,17 +757,6 @@ impl ScalarType {
                 }
             }
         })
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Int => "Int",
-            Self::Float => "Float",
-            Self::Fixed(kind) => kind.name(),
-            Self::Raw(kind) => kind.name(),
-            Self::Bool => "Bool",
-            Self::Unit => "Unit",
-        }
     }
 
     fn decode(self, value: i64) -> NativeValue {
@@ -1127,7 +998,6 @@ fn declare_body_functions(
 fn compile_prepared_bodies(
     module: &mut JITModule,
     helpers: &NativeHelpers,
-    observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     program: &Program,
     facts: &ProgramFacts,
     prepared: &[Option<PreparedBody>],
@@ -1158,7 +1028,6 @@ fn compile_prepared_bodies(
             let compiled = compile_body(
                 module,
                 helpers,
-                observe,
                 &BodyCompile {
                     id: BodyId(index as u32),
                     function,
@@ -1201,15 +1070,6 @@ fn finished_body(
     body: &Body,
     guard_regions: Vec<Option<u32>>,
 ) -> CompiledBody {
-    let params = if prepared.complete {
-        prepared.kinds[..body.param_count() as usize]
-            .iter()
-            .copied()
-            .collect::<Option<Vec<_>>>()
-            .expect("complete native parameters have exact scalar types")
-    } else {
-        Vec::new()
-    };
     CompiledBody {
         // SAFETY: JIT-only. `compile_body` declared and
         // emitted this finalized code with the exact
@@ -1221,7 +1081,6 @@ fn finished_body(
                 module.get_finalized_function(function.expect("compiled body has a function")),
             )
         },
-        params,
         registers: body.registers,
         result: result_kind(body, &prepared.kinds),
         complete: prepared.complete,

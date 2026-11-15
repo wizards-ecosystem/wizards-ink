@@ -1,7 +1,0 @@
-pub interface Describe {
-    fn describe(value: Self) -> String
-}
-
-pub struct Point {
-    x: Int
-}

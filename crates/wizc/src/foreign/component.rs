@@ -7,7 +7,7 @@ pub mod values;
 pub mod world;
 
 use std::collections::BTreeMap;
-use std::path::{Component as PathPart, Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use wasmtime::component::{Instance, ResourceAny, Val};
@@ -15,39 +15,13 @@ use wasmtime::{Engine, Store};
 
 use crate::execution::ComponentFault;
 use crate::foreign::declaration::Declaration;
+use crate::foreign::sources::{Digest32, Sources, hex};
 use crate::interp::Panic;
 use crate::interp::value::Value;
 
 use link::{Driven, Link, Prepared, Serve, drive};
 use resources::Resources;
 use world::{Refusal, Slot};
-
-pub type Digest32 = [u8; 32];
-
-/// Where artifacts are read from and the digest each must have, which a launcher takes from the lock.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Sources {
-    pub root: PathBuf,
-    pub digests: BTreeMap<String, Digest32>,
-    /// Project-relative places of artifacts the lock holds beyond the project's own files, by artifact name.
-    pub locations: BTreeMap<String, String>,
-    pub libraries: Vec<LockedLibrary>,
-}
-
-/// A native library as the lock holds it for one target: the file to open and the digest it must have.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct LockedLibrary {
-    pub library: String,
-    pub triple: String,
-    pub sha256: Digest32,
-    pub path: PathBuf,
-}
-
-impl Sources {
-    pub fn digest_of(bytes: &[u8]) -> Digest32 {
-        crate::sha256::sha256(bytes)
-    }
-}
 
 /// Why a component call did not return a value.
 #[derive(Debug)]
@@ -117,7 +91,11 @@ impl Components {
     }
 
     /// Reads the artifact, checks its digest against the lock and only then compiles it.
-    pub fn prepare(&mut self, declaration: &Arc<Declaration>) -> Result<Arc<Prepared>, Failure> {
+    pub fn prepare(
+        &mut self,
+        package: &str,
+        declaration: &Arc<Declaration>,
+    ) -> Result<Arc<Prepared>, Failure> {
         let unlocked = |message: String| Failure::Artifact {
             code: "component-unlocked",
             message,
@@ -128,36 +106,38 @@ impl Components {
                 declaration.name, declaration.artifact
             ))
         })?;
-        let locked = sources.digests.get(&declaration.artifact).ok_or_else(|| {
-            unlocked(format!(
-                "the lock has no digest for `{}`, the artifact of component `{}`",
-                declaration.artifact, declaration.name
-            ))
-        })?;
-        let relative = sources
-            .locations
-            .get(&declaration.artifact)
-            .unwrap_or(&declaration.artifact);
-        let path = confined(&sources.root, relative).ok_or_else(|| Failure::Artifact {
-            code: "component-invalid",
-            message: format!(
-                "`{}` is not a path inside the project",
-                declaration.artifact
-            ),
-        })?;
+        let locked = sources
+            .component(package, &declaration.artifact)
+            .ok_or_else(|| {
+                unlocked(format!(
+                    "the lock has no digest for `{}`, the artifact of component `{}`",
+                    declaration.artifact, declaration.name
+                ))
+            })?;
+        // The declaration's own spelling may not leave its package; where the package sits is the lock's to say.
+        if sources.confined(Path::new(&declaration.artifact)).is_none() {
+            return Err(Failure::Artifact {
+                code: "component-invalid",
+                message: format!(
+                    "`{}` is not a path inside the project",
+                    declaration.artifact
+                ),
+            });
+        }
+        let path = sources.root.join(&locked.path);
         let bytes = std::fs::read(&path).map_err(|error| Failure::Artifact {
             code: "component-invalid",
             message: format!("cannot read `{}`: {error}", declaration.artifact),
         })?;
-        let found = Sources::digest_of(&bytes);
-        if &found != locked {
+        let found = crate::sha256::sha256(&bytes);
+        if found != locked.sha256 {
             return Err(Failure::Artifact {
                 code: "component-digest-mismatch",
                 message: format!(
                     "`{}` is sha256:{} and the lock says sha256:{}",
                     declaration.artifact,
                     hex(&found),
-                    hex(locked)
+                    hex(&locked.sha256)
                 ),
             });
         }
@@ -206,7 +186,7 @@ pub fn instantiate(
     prepared: &Arc<Prepared>,
     serve: &mut Serve<'_>,
 ) -> Driven<Live> {
-    let mut store = Store::new(engine, Link::default());
+    let mut store = link::store(engine);
     let linked = Arc::clone(prepared);
     let outcome = drive(&mut store, serve, move |store| {
         linked.linker.instantiate(store, &linked.component)
@@ -247,20 +227,4 @@ impl Live {
             resource.resource_drop(store)
         })
     }
-}
-
-fn confined(root: &Path, artifact: &str) -> Option<PathBuf> {
-    let relative = Path::new(artifact);
-    relative
-        .components()
-        .all(|part| matches!(part, PathPart::Normal(_)))
-        .then(|| root.join(relative))
-}
-
-pub(crate) fn hex(digest: &Digest32) -> String {
-    use std::fmt::Write as _;
-    digest.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }

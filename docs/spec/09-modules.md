@@ -313,6 +313,9 @@ incremental `Sha256`, whose published vectors are `test` blocks in the module
 `std.json` is, with no effect of its own: it carries the `net.connect` of `http.get` and `http.post_text` and
 the `net.listen` of `http.serve` that the `net` primitives it calls carry.
 
+`std.date` is a standard module written in Wizzy with no effect: UTC civil dates, `from_unix` and
+`to_unix`, `weekday`, and RFC 3339 `format` and `parse` ([ADR-0201](../decisions/0201-std-date-is-civil-utc-arithmetic.md)).
+
 ## Testing
 
 Test blocks are first-class declarations, allowed in any module:

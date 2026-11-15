@@ -11,13 +11,11 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, SocketFlags, SocketType, connect, socket_with};
 use rustix::pipe::{PipeFlags, pipe_with};
 
-use super::resolve::{Resolved, Waker, resolve};
-use super::{Completion, HostOp, OpId, READ_CHUNK, Reply};
+use super::resolve::{CONNECT_LIMIT, Resolved, Waker, admit_all, resolve, timed_out};
+use super::{Completion, HostOp, OpId, Reply};
 use crate::runtime::files::Handle;
 use crate::runtime::network::{self, NetRequest};
-
-/// How long a connect may take, resolution included.
-const CONNECT_LIMIT: Duration = Duration::from_secs(30);
+use crate::runtime::{READ_CHUNK, gone};
 
 /// Sockets and listeners; the platform's `Os` polls them beside its pipes and children.
 #[derive(Default)]
@@ -94,10 +92,6 @@ impl Pending {
 enum Step {
     Done(io::Result<Reply>),
     Wait(Pending),
-}
-
-fn gone(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
 }
 
 fn waiting(error: &io::Error) -> bool {
@@ -277,10 +271,8 @@ impl Net {
         addresses: Vec<SocketAddr>,
         deadline: Instant,
     ) -> Step {
-        for address in &addresses {
-            if let Err(error) = network::admit(&host, address.ip()) {
-                return Step::Done(Err(error));
-            }
+        if let Err(error) = admit_all(&host, &addresses) {
+            return Step::Done(Err(error));
         }
         self.next_candidate(op, host, addresses.into(), deadline, None)
     }
@@ -362,12 +354,9 @@ impl Net {
                     deadline,
                 } => match answer.try_recv() {
                     Ok(Ok(addresses)) => match purpose {
-                        Purpose::Connect { host } => self.dial(
-                            op,
-                            host,
-                            addresses,
-                            deadline.expect("a connect has a limit"),
-                        ),
+                        Purpose::Connect { host } => {
+                            self.dial(op, host, addresses, deadline.unwrap_or(now))
+                        }
                         Purpose::Listen { host } => Step::Done(self.listen_on(&host, &addresses)),
                     },
                     Ok(Err(error)) => Step::Done(Err(error)),
@@ -455,8 +444,4 @@ impl Net {
         self.sockets.clear();
         self.listeners.clear();
     }
-}
-
-fn timed_out() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, "the connect took too long")
 }

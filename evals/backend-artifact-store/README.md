@@ -6,8 +6,10 @@ Wizzy resources, scoped tasks, channels, an interface, a resource moved between 
 errors and file operations. Dependencies and
 releases are read and written as text; each artifact is encoded to `Bytes` and written,
 read back and compared with `fs.write_bytes` and `fs.read_bytes`. The ordinary CLI
-and finite VM fault scenarios are tested in the
+and finite VM fault scenarios were last run for the
 [implementation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/backend-artifact-store-2026-10-11.md).
+Nothing in the tree runs this program or its `test` blocks at the moment; `wzi test`
+on `main.wzi` runs the blocks by hand.
 
 Each request has a caller-supplied immutable key. An existing artifact with exactly the
 expected contents is a cache hit. Different contents under the same key reject the

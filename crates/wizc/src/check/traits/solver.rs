@@ -1,8 +1,6 @@
 use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::{
-    CHILD, DELEGATED, EnumInfo, FILE, LISTENER, PIPE, SECRET, SOCKET, StructInfo, World,
-};
+use crate::check::world::{EnumInfo, StructInfo, World};
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
@@ -45,12 +43,7 @@ impl Table {
             let mut changed = false;
             for index in 0..table.structs.len() {
                 meter.work(1)?;
-                let next = table.struct_formula(
-                    index,
-                    &world.structs[index],
-                    index == world.fault.0 as usize,
-                    meter,
-                )?;
+                let next = table.struct_formula(&world.structs[index], meter)?;
                 changed |= replace(&mut table.structs[index], next, meter)?;
             }
             for index in 0..table.enums.len() {
@@ -91,32 +84,19 @@ impl Table {
 
     fn struct_formula<M: Producer>(
         &self,
-        index: usize,
         info: &StructInfo,
-        is_fault: bool,
         meter: &M,
     ) -> Result<Formula, M::Error> {
-        if is_fault && self.wanted == Trait::Transfer {
-            return Formula::new(false, meter);
-        }
         if info.opaque && info.module != self.from {
-            let (file, delegated) = (FILE.0 as usize, DELEGATED.0 as usize);
-            if (self.wanted == Trait::Transfer
-                && [PIPE, CHILD, LISTENER, SOCKET]
-                    .iter()
-                    .any(|resource| index == resource.0 as usize))
-                || (index == SECRET.0 as usize
-                    && matches!(self.wanted, Trait::Transfer | Trait::Show))
-            {
+            let held = match self.wanted {
+                Trait::Transfer => info.sealed.transfer,
+                Trait::Show => info.sealed.show,
+                _ => false,
+            };
+            if held {
                 return Formula::new(false, meter);
             }
-            if self.wanted == Trait::Transfer && (index == file || index == delegated) {
-                return Formula::new(false, meter);
-            }
-            if self.wanted == Trait::Copy && index == delegated {
-                return Formula::new(true, meter);
-            }
-            if self.wanted == Trait::Copy && !info.resource {
+            if self.wanted == Trait::Copy && !info.resource && !info.sealed.affine {
                 return every_param(info.generics, meter);
             }
             return Formula::new(true, meter);

@@ -1,5 +1,0 @@
-import shapes.nope
-
-fn main() uses io {
-    print("x")
-}

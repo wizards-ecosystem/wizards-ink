@@ -41,7 +41,7 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match op {
             C::SecretsSource => {
-                self.minted_from_root("secrets.Source", "secrets", None, "secrets.source");
+                self.narrowed_from_root("secrets.Source", "secrets", None, "secrets.source");
                 plain(Value::Struct {
                     id: SECRETS_SOURCE,
                     fields: Heap::new(Vec::new()),
@@ -65,9 +65,10 @@ impl dyn Host + '_ {
                 plain(Value::secret(text.as_bytes().to_vec()))
             }
             C::SecretWrapBytes => plain(Value::secret(args.bytes(0).as_slice().to_vec())),
-            C::SecretEqual => plain(Value::Bool(
-                compare_secrets(contents(&args[0]), contents(&args[1])).0,
-            )),
+            C::SecretEqual => plain(Value::Bool(compare_secrets(
+                contents(&args[0]),
+                contents(&args[1]),
+            ))),
             C::SecretExpose => match std::str::from_utf8(contents(&args[0])) {
                 Ok(text) => {
                     self.capability_state().remember_text(text);

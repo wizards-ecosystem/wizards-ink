@@ -1,7 +1,0 @@
-pub fn one() -> Int {
-    1
-}
-
-test "one is one" {
-    assert one() == 1
-}

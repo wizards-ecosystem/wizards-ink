@@ -17,7 +17,7 @@ use crate::syntax::token::{Token, TokenKind};
 
 use super::load::CandidateModule;
 use super::{
-    At, FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
+    FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
     projection,
 };
 
@@ -272,27 +272,6 @@ impl Session {
             scope,
             profile,
         }))
-    }
-
-    /// The same question at an editor's zero-based line and UTF-16 column.
-    pub fn prefix_typability_utf16_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        at: At,
-        expected_revision: u64,
-    ) -> Result<Option<PrefixTypability>, CompilerError> {
-        let Some(positions) = self.view().positions_with_request(request, file)? else {
-            return Ok(None);
-        };
-        let offset = positions.utf16_offset(at.line, at.column);
-        positions.retire_with_request(request)?;
-        match offset? {
-            Some(offset) => {
-                self.prefix_typability_with_request(request, file, offset, expected_revision)
-            }
-            None => Ok(None),
-        }
     }
 
     fn decide(

@@ -1,5 +1,0 @@
-import lib.cfg
-
-fn main() uses ambient, fs.read, io {
-    print("{cfg.present()}")
-}

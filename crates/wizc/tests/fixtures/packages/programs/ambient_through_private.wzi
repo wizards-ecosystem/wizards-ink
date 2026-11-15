@@ -1,9 +1,0 @@
-import std.fs
-
-fn probe() -> Bool uses fs.read {
-    fs.exists("config.txt")
-}
-
-pub fn present() -> Bool uses fs.read {
-    probe()
-}

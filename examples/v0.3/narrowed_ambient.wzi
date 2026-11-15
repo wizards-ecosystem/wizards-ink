@@ -1,0 +1,38 @@
+// run
+// The ambient capabilities are values too: main narrows the environment, the clock, the
+// random source and the console from its root, and each helper holds exactly what it was
+// given. A helper that names one without the effect is refused before the program runs.
+//
+//   wzi run examples/v0.3/narrowed_ambient.wzi --allow env --allow io --allow random --allow time
+
+import std.env
+import std.io
+import std.random
+import std.time
+
+fn read_environment(vars: env.Vars) -> String uses env {
+    let kept = env.only(vars, ["WZ_KEPT"])
+    "{env.names(kept)} {env.get(kept, "WZ_HIDDEN").unwrap_or("absent")}"
+}
+
+fn reads_forward(clock: time.Clock) -> Bool uses time {
+    time.monotonic_ms(clock) >= 0
+}
+
+fn lands_on_a_face(source: random.Source) -> Bool uses random {
+    let face = random.int(source, 1, 6)
+    face >= 1 && face <= 6
+}
+
+fn say(console: io.Console, line: String) uses io {
+    io.print(console, line)
+}
+
+fn main(caps: Caps) uses env, io, random, time {
+    let console = io.console(caps)
+    say(console, read_environment(env.vars(caps)))
+    say(console, "the clock reads forward: {reads_forward(time.clock(caps))}")
+    let source = random.source(caps)
+    say(console, "the die lands on a face: {lands_on_a_face(source)}")
+    say(console, "{random.int(source, 4, 4)} is the only value in 4..4")
+}

@@ -1,3 +1,0 @@
-pub fn one() -> Int {
-    2
-}

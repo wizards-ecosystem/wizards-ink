@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use crate::check::effects::Effects;
 use crate::check::traits;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
-use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId};
+use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::numeric::{Family, IntOp};
@@ -56,16 +56,16 @@ use super::{
 };
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
-const RANGE: StructId = StructId(0);
-const CAPS: StructId = StructId(1);
-const UTF8_ERROR: StructId = StructId(2);
-const FAULT: StructId = StructId(3);
-const FAULT_KIND: EnumId = EnumId(5);
-const OPTION: EnumId = EnumId(0);
-const RESULT: EnumId = EnumId(1);
-const PARSE_ERROR: EnumId = EnumId(2);
+pub(super) const RANGE: StructId = StructId(0);
+pub(super) const CAPS: StructId = StructId(1);
+pub(super) const UTF8_ERROR: StructId = StructId(2);
+pub(super) const FAULT: StructId = StructId(3);
+pub(super) const FAULT_KIND: EnumId = EnumId(5);
+pub(super) const OPTION: EnumId = EnumId(0);
+pub(super) const RESULT: EnumId = EnumId(1);
+pub(super) const PARSE_ERROR: EnumId = EnumId(2);
 const FS_ERROR: EnumId = EnumId(3);
-const DESC: EnumId = EnumId(4);
+pub(super) const DESC: EnumId = EnumId(4);
 
 const PRELUDE_BUILTINS: &[&str] = &[
     "%test_root",
@@ -291,6 +291,33 @@ impl World {
         self.publish_prelude_entries_with(meter, published)?;
         meter.poll()?;
         self.prelude_module = Some(module_id);
+        self.bind_prelude_names_with(meter, module_id)
+    }
+
+    fn bind_prelude_names_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        prelude: ModuleId,
+    ) -> Result<(), M::Error> {
+        let declared = |name: &str| match self.declared_type(prelude, name) {
+            Some(TypeDef::Struct(id)) => Some(id),
+            _ => None,
+        };
+        let stride = declared("Stride");
+        let restart = declared("Restart");
+        let mut reversal = None;
+        for (index, info) in self.fns.iter().enumerate() {
+            meter.work(1)?;
+            if info.module == prelude
+                && info.name == "reversed"
+                && matches!(&info.params[..], [param] if matches!(param.ty, Ty::Struct(range, _) if range == self.range))
+            {
+                reversal = Some(FnId(meter.index(index)?));
+            }
+        }
+        self.stride = stride;
+        self.restart = restart;
+        self.range_reversal = reversal;
         Ok(())
     }
 }
@@ -373,9 +400,11 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_values,
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
+        standard_modules: [None; crate::standard::MODULE_COUNT],
         json_module: None,
-        crypto_module: None,
-        http_module: None,
+        stride: None,
+        restart: None,
+        range_reversal: None,
         packages: None,
         range: RANGE,
         caps: CAPS,

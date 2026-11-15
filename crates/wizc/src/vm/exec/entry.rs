@@ -2,10 +2,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use crate::authority::{Allowance, Launch};
+use crate::authority::Launch;
 use crate::check::Checked;
 use crate::check::types::FnId;
 use crate::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
+#[cfg(not(target_family = "wasm"))]
+use crate::foreign::native::libraries::Refusal;
 use crate::interp::StackEntry;
 use crate::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use crate::interp::value::{Heap, TaskKey, TaskResult, Value};
@@ -260,9 +262,13 @@ impl<'program> Vm<'program> {
             .expect("a resumed main returns its logical locals"))
     }
 
-    pub fn call_test(&mut self, index: usize) -> Trap<()> {
-        let launch = Launch::for_test(self.checked, index, &Allowance::default());
-        self.call_test_launched(index, &launch)
+    /// Takes the launch's component sources and opens the libraries of its bindings.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn link(&mut self, launch: &Launch) -> Result<(), Refusal> {
+        if let Some(sources) = launch.components() {
+            self.set_components(sources.clone());
+        }
+        self.link_bindings(launch.components())
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Trap<()> {
@@ -270,17 +276,12 @@ impl<'program> Vm<'program> {
         let info = &self.checked.world.tests[index];
         let (module, span) = (info.module, info.span);
         #[cfg(not(target_family = "wasm"))]
-        {
-            if let Some(sources) = launch.components() {
-                self.set_components(sources.clone());
-            }
-            if let Err(refusal) = self.link_bindings(launch.components()) {
-                return Err(self.raise_boxed(
-                    module,
-                    span,
-                    format!("error[{}]: {}", refusal.code, refusal.message),
-                ));
-            }
+        if let Err(refusal) = self.link(launch) {
+            return Err(self.raise_boxed(
+                module,
+                span,
+                format!("error[{}]: {}", refusal.code, refusal.message),
+            ));
         }
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];

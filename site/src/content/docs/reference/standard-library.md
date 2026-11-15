@@ -1,11 +1,11 @@
 ---
 title: Standard library
-description: The prelude, the host modules and the effect each one carries, std.json, std.crypto, std.http, and what the library does not contain yet.
+description: The prelude, the host modules and the effect each one carries, std.json, std.crypto, std.date, std.http, and what the library does not contain yet.
 sidebar:
   order: 4
 ---
 
-The standard library today is a prelude, the host modules, the numeric modules `std.num` and `std.bytes`, `std.json`, `std.crypto`, and `std.http`. The prelude is available
+The standard library today is a prelude, the host modules, the numeric modules `std.num` and `std.bytes`, `std.json`, `std.crypto`, `std.date`, and `std.http`. The prelude is available
 without an import: collections (`List`, `Map`, `Set`, `Deque`, `Heap`), `Option` and
 `Result`, strings, binary data (`Bytes`), numeric operations, ranges, channels, and the
 common helpers. The numeric operations cover `Int`, `Float`, the fixed-width integers
@@ -87,6 +87,20 @@ specification](../spec/13-effects/#secrets) has the whole surface.
 `crypto.sha256(data)` and `crypto.hmac_sha256(key, data)` answer 32 bytes, and an incremental
 `crypto.Sha256` from `crypto.sha256_start()` takes `update(&hash, data)` and `finish(hash)`.
 The published SHA-256 and HMAC-SHA256 vectors are `test` blocks in the module.
+
+`std.date` is written in Wizzy, needs no effect, and is imported with `import std.date`. It does arithmetic
+on timestamps the program already holds; the clock stays `std.time`. A `date.Date` is a `year`, `month` and
+`day` of the proleptic Gregorian calendar, and a `date.DateTime` adds `hour`, `minute` and `second` of UTC under
+the field `civil`. `date.from_unix(seconds)` and `date.to_unix(moment)` convert to and from seconds since
+1970-01-01T00:00:00Z, and negative seconds and years before 1 work. `date.is_leap(year)`,
+`date.days_in_month(year, month)` and `date.weekday(civil)` (1 for Monday to 7 for Sunday) answer calendar
+questions. `date.format(moment)` writes RFC 3339 text such as `2026-11-14T07:05:09Z`, which fits years 0 to 9999.
+`date.parse(text)` reads RFC 3339 with `Z` or a numeric offset, normalizes it to UTC, and returns
+`Result<date.DateTime, date.Error>`: `Shape` for text that is not a timestamp, `OutOfRange(field)` for a field
+such as the month or the second, and `Trailing` for text after the timestamp. It reads and drops a fraction of
+a second, refuses a second of 60 because there are no leap seconds, and refuses a result whose UTC year is
+outside 0 to 9999. There are no time zones, locales or durations;
+[ADR-0201](../../design/decisions/0201-std-date-is-civil-utc-arithmetic/) records why.
 
 `std.net` opens TCP connections and listeners. `net.host(caps, "example.com")` names a host and never resolves it,
 `net.connect(host, port)` carries `net.connect`, and `net.listen(caps, net.Bind(host: host, port: 8080))`

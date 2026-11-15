@@ -4,8 +4,7 @@ use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, checked_capacity, checked_sum, request_size,
+    charge_collection_retirement_walk, charge_lookup, checked_capacity, checked_sum, request_size,
 };
 
 use super::answers::{QueryError, request_error};
@@ -370,7 +369,7 @@ impl Service {
         file: &str,
         closing: bool,
     ) -> Result<Vec<usize>, CompilerError> {
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
         let mut affected = Vec::new();
         let mut capacity = 0;
         for (index, program) in self.programs.iter().enumerate() {
@@ -378,7 +377,7 @@ impl Service {
             let anchored_by_closing =
                 closing && target_is_document_with_request(request, &program.target, file)?;
             if !anchored_by_closing && program_affects_with_request(request, program, file)? {
-                admit_scalar_owner(request)?;
+                request.work(1)?;
                 request.push_vec(&mut affected, &mut capacity, index)?;
             }
         }
@@ -417,14 +416,14 @@ impl Service {
         file: &str,
         closing: bool,
     ) -> Result<Vec<bool>, CompilerError> {
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
         let mut retained = Vec::new();
         let mut capacity = 0;
         for program in &self.programs {
             request.work(1)?;
             let keep =
                 !closing || !target_is_document_with_request(request, &program.target, file)?;
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.push_vec(&mut retained, &mut capacity, keep)?;
         }
         charge_collection_retirement_walk(request, retained.len())?;
@@ -535,13 +534,13 @@ fn plan_edits(
     document: &EditedDocument<'_>,
     closing: bool,
 ) -> Result<Vec<(usize, bool)>, CompilerError> {
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut plans = Vec::new();
     let mut capacity = 0;
     for &index in affected {
         request.work(1)?;
         let reload = edit_reloads(request, &programs[index], document, closing)?;
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         request.push_vec(&mut plans, &mut capacity, (index, reload))?;
     }
     charge_collection_retirement_walk(request, plans.len())?;
@@ -557,7 +556,7 @@ fn prepare_programs<'session>(
     document: &EditedDocument<'_>,
     mut admit: impl FnMut(usize) -> Result<(), QueryError>,
 ) -> Result<Vec<PreparedProgram<'session>>, QueryError> {
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut prepared = Vec::new();
     let mut capacity = 0;
     request.reserve_vec(&mut prepared, &mut capacity, retained_count)?;
@@ -565,7 +564,7 @@ fn prepare_programs<'session>(
     for (index, program) in programs.iter_mut().enumerate() {
         request.work(1)?;
         if let Some((_, reload)) = plans.next_if(|(next, _)| *next == index) {
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             if let Err(error) = admit(index) {
                 return Err(refuse_preparation(request, prepared.len(), error));
             }
@@ -580,7 +579,7 @@ fn prepare_programs<'session>(
                 PreparedProgram::Edited(Some(edit)),
             )?;
         } else if retained[index] {
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.push_vec(
                 &mut prepared,
                 &mut capacity,

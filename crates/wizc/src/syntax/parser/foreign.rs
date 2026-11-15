@@ -14,7 +14,8 @@ pub(super) enum Boundary {
     Component,
 }
 
-const FN_CLAUSES: [&str; 6] = [
+/// The clauses of a binding function, which the contract requires one each of.
+pub(crate) const FN_CLAUSES: [&str; 6] = [
     "symbol",
     "returns",
     "blocking",

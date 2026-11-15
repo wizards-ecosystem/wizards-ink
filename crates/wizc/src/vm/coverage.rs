@@ -6,6 +6,47 @@ use super::code::{
     Body, BodyId, FailureDeclaration, FailureProbePhase, FailureSiteKind, Op, Program,
 };
 
+/// Where in a failure site's life a probe is consulted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Phase {
+    Attempt,
+    Signal,
+    Boundary,
+    CleanupFailed,
+}
+
+impl Phase {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Attempt => "attempt",
+            Self::Signal => "signal",
+            Self::Boundary => "boundary",
+            Self::CleanupFailed => "cleanupFailed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Outcome {
+    Clear,
+    Failed,
+    Deferred,
+    Aborted,
+    Queued,
+}
+
+impl Outcome {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Failed => "failed",
+            Self::Deferred => "deferred",
+            Self::Aborted => "aborted",
+            Self::Queued => "queued",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Counts {
@@ -287,11 +328,11 @@ impl Collector {
                         pc: Some(pc as u32),
                     },
                     category,
-                    "attempt",
+                    Phase::Attempt,
                     if taken == failure_when_taken {
-                        "failed"
+                        Outcome::Failed
                     } else {
-                        "clear"
+                        Outcome::Clear
                     },
                 );
             }
@@ -302,8 +343,8 @@ impl Collector {
         &mut self,
         anchor: CodeAnchor,
         category: FailureSiteKind,
-        phase: &str,
-        outcome: &str,
+        phase: Phase,
+        outcome: Outcome,
     ) {
         self.observe_details(anchor, category, phase, outcome, None);
     }
@@ -311,15 +352,15 @@ impl Collector {
     pub(super) fn observe_panic(
         &mut self,
         anchor: CodeAnchor,
-        phase: &str,
+        phase: Phase,
         cause: Option<&crate::execution::FailureCause>,
     ) {
         let outcome = match cause {
-            None => "clear",
+            None => Outcome::Clear,
             Some(
                 crate::execution::FailureCause::Panic | crate::execution::FailureCause::Deadlock,
-            ) => "failed",
-            Some(_) => "aborted",
+            ) => Outcome::Failed,
+            Some(_) => Outcome::Aborted,
         };
         self.observe_details(
             anchor,
@@ -334,11 +375,11 @@ impl Collector {
         self.observe(
             observation.anchor,
             FailureSiteKind::HostError,
-            "boundary",
+            Phase::Boundary,
             if matches!(observation.result, HostResult::Error { .. }) {
-                "failed"
+                Outcome::Failed
             } else {
-                "clear"
+                Outcome::Clear
             },
         );
         self.host_outcomes.push(observation);
@@ -363,7 +404,12 @@ impl Collector {
                 anchor.body, anchor.pc
             ));
         }
-        self.observe(anchor, FailureSiteKind::Cleanup, "boundary", "queued");
+        self.observe(
+            anchor,
+            FailureSiteKind::Cleanup,
+            Phase::Boundary,
+            Outcome::Queued,
+        );
         self.cleanups.push(CleanupObservation {
             id,
             anchor,
@@ -391,7 +437,12 @@ impl Collector {
         }
         cleanup.failed = Some(message);
         let anchor = cleanup.anchor;
-        self.observe(anchor, FailureSiteKind::Cleanup, "cleanupFailed", "failed");
+        self.observe(
+            anchor,
+            FailureSiteKind::Cleanup,
+            Phase::CleanupFailed,
+            Outcome::Failed,
+        );
     }
 
     pub(super) fn report(self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
@@ -447,8 +498,8 @@ impl Collector {
         &mut self,
         anchor: CodeAnchor,
         category: FailureSiteKind,
-        phase: &str,
-        outcome: &str,
+        phase: Phase,
+        outcome: Outcome,
         failure_kind: Option<&'static str>,
     ) {
         let (entry, instructions) = &self.bindings[anchor.body as usize];
@@ -460,39 +511,38 @@ impl Collector {
             if site.kind != kind(category) {
                 continue;
             }
-            if phase == "signal" && probe.phase != FailureProbePhase::Signal {
-                continue;
-            }
-            if phase == "boundary" && probe.phase != FailureProbePhase::Boundary {
-                continue;
-            }
-            if phase == "attempt" && !matches!(probe.phase, FailureProbePhase::OutcomeBranch { .. })
-            {
+            let consulted = match phase {
+                Phase::Attempt => matches!(probe.phase, FailureProbePhase::OutcomeBranch { .. }),
+                Phase::Signal => probe.phase == FailureProbePhase::Signal,
+                Phase::Boundary => probe.phase == FailureProbePhase::Boundary,
+                Phase::CleanupFailed => true,
+            };
+            if !consulted {
                 continue;
             }
             match phase {
-                "attempt" => {
+                Phase::Attempt => {
                     site.counts.attempts = site.counts.attempts.saturating_add(1);
                 }
-                "signal" => {
+                Phase::Signal => {
                     site.counts.signals = site.counts.signals.saturating_add(1);
                 }
-                "boundary" => {
+                Phase::Boundary => {
                     site.counts.consultations = site.counts.consultations.saturating_add(1);
                 }
-                _ => {}
+                Phase::CleanupFailed => {}
             }
             match (phase, outcome) {
-                ("attempt", "failed") => {
+                (Phase::Attempt, Outcome::Failed) => {
                     site.counts.failed_attempts = site.counts.failed_attempts.saturating_add(1);
                 }
-                ("attempt", "clear") => {
+                (Phase::Attempt, Outcome::Clear) => {
                     site.counts.clear_attempts = site.counts.clear_attempts.saturating_add(1);
                 }
-                ("boundary" | "cleanupFailed", "failed") => {
+                (Phase::Boundary | Phase::CleanupFailed, Outcome::Failed) => {
                     site.counts.failed_boundaries = site.counts.failed_boundaries.saturating_add(1);
                 }
-                ("boundary", "clear") => {
+                (Phase::Boundary, Outcome::Clear) => {
                     site.counts.clear_boundaries = site.counts.clear_boundaries.saturating_add(1);
                 }
                 _ => {}
@@ -501,8 +551,8 @@ impl Collector {
                 sequence: self.observations.len() as u64,
                 anchor,
                 site: site.site,
-                phase: phase.to_string(),
-                outcome: outcome.to_string(),
+                phase: phase.name().to_string(),
+                outcome: outcome.name().to_string(),
                 failure_kind,
             });
         }
@@ -621,7 +671,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn native(
         &mut self,
         call: &str,
-        digest: &str,
+        digest: &dyn Fn() -> String,
     ) -> std::io::Result<crate::runtime::NativeAnswer> {
         self.inner.native(call, digest)
     }

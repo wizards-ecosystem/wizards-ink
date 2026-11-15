@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Format, exit_code, fail, output, same_path};
+use super::{Format, edit, exit_code, fail};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| {
@@ -18,8 +18,7 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
         }
     };
     let target = out.unwrap_or(ours);
-    let target_is_ours =
-        same_path(target, ours) || same_file::is_same_file(target, ours).is_ok_and(|same| same);
+    let target_is_ours = same_file::is_same_file(target, ours).is_ok_and(|same| same);
     let expected = target_is_ours.then_some(ours_text.as_bytes());
     match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
         Ok(wizc::merge::Outcome::Merged(text)) => {
@@ -43,11 +42,8 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
 }
 
 fn publish_merge(target: &Path, text: &[u8], expected: Option<&[u8]>) -> bool {
-    match output::publish(target, text, expected) {
-        Ok(publication) => {
-            publication.report();
-            true
-        }
+    match edit::publish(target, text, expected) {
+        Ok(()) => true,
         Err(failure) => {
             eprintln!("error: {}", failure.message());
             false

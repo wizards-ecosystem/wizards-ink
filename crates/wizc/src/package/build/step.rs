@@ -56,63 +56,6 @@ impl Drop for Stage {
     }
 }
 
-/// Every file under `dir` by relative path, sorted; anything that is not a file or a directory is refused.
-pub(super) fn read_all(
-    request: &CompilerRequest,
-    dir: &Dir,
-    label: &str,
-) -> Result<Files, CompilerError> {
-    let mut files: Files = Vec::new();
-    let mut bytes = 0usize;
-    let mut pending = vec![(
-        String::new(),
-        dir.try_clone()
-            .map_err(|error| store::unreadable(Path::new(label), &error))?,
-    )];
-    while let Some((prefix, directory)) = pending.pop() {
-        request.poll()?;
-        let entries = directory
-            .entries()
-            .map_err(|error| store::unreadable(Path::new(label), &error))?;
-        for entry in entries {
-            request.work(1)?;
-            let entry = entry.map_err(|error| store::unreadable(Path::new(label), &error))?;
-            let name = entry.file_name().into_string().map_err(|_| {
-                refuse(
-                    "invalid-output",
-                    label,
-                    None,
-                    format_args!("a file name in `{prefix}` is not valid Unicode"),
-                )
-            })?;
-            let path = format!("{prefix}{name}");
-            let kind = entry
-                .file_type()
-                .map_err(|error| store::unreadable(Path::new(label), &error))?;
-            if kind.is_dir() {
-                let child = entry
-                    .open_dir()
-                    .map_err(|error| store::unreadable(Path::new(label), &error))?;
-                pending.push((format!("{path}/"), child));
-            } else if kind.is_file() {
-                let content = store::read_bounded(&directory, &name, files.len(), bytes, label)?;
-                bytes += content.len();
-                request.work(content.len() as u64 / 64 + 1)?;
-                files.push((path, content));
-            } else {
-                return Err(refuse(
-                    "invalid-output",
-                    label,
-                    None,
-                    format_args!("`{path}` is neither a file nor a directory"),
-                ));
-            }
-        }
-    }
-    files.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    Ok(files)
-}
-
 fn launch_refused(step: &BuildStep, what: &str, why: &str) -> CompilerError {
     refuse(
         "undeclared-effect",
@@ -125,13 +68,14 @@ fn launch_refused(step: &BuildStep, what: &str, why: &str) -> CompilerError {
     )
 }
 
-/// Runs the plugin once on the VM in a fresh stage and returns the files it wrote, which are exactly the step's outputs.
+/// Runs the plugin once on the VM in a fresh stage and returns the files it wrote, which are exactly the step's outputs; `sources` are the plugin's `src/` files as its tree digest covered them, named under `root`.
 pub(super) fn run(
     request: &CompilerRequest,
     project: &Project,
     step: &BuildStep,
     decl: &PluginDecl,
-    plugin_root: &Path,
+    root: &Path,
+    sources: &[(String, String)],
     inputs: &Files,
 ) -> Result<Files, CompilerError> {
     let stage = Stage::create(project)?;
@@ -146,7 +90,7 @@ pub(super) fn run(
             .map_err(|error| store::cannot_write(STAGES, &error))?;
     }
     drop(dir);
-    let session = Session::open_project_with_request(request, plugin_root)?;
+    let session = Session::open_project_hashed_with_request(request, root, sources)?;
     if let Some(error) = session
         .diagnostics_with_request(request)?
         .iter()
@@ -235,7 +179,7 @@ fn outputs(
         .map(|(path, content)| (path.as_str(), content.as_slice()))
         .collect();
     let mut written = Files::new();
-    for (path, content) in read_all(request, &stage.dir()?, STAGES)? {
+    for (path, content) in store::read_all(request, &stage.dir()?, STAGES)? {
         if given.get(path.as_str()) == Some(&content.as_slice()) {
             continue;
         }

@@ -2,8 +2,7 @@ use wizc::api::Session;
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    checked_capacity, checked_sum, request_size, scalar_retirement_work,
+    charge_collection_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 
 use super::OpenProgram;
@@ -13,14 +12,14 @@ pub(super) fn collect_program_membership_with_request(
     count: usize,
     mut keep: impl FnMut(usize) -> Result<bool, CompilerError>,
 ) -> Result<Vec<bool>, CompilerError> {
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut retained = Vec::new();
     let mut capacity = 0;
     let collected = (|| -> Result<(), CompilerError> {
         for index in 0..count {
             request.work(1)?;
             let keep = keep(index)?;
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.push_vec(&mut retained, &mut capacity, keep)?;
         }
         Ok(())
@@ -61,7 +60,7 @@ pub(super) fn append_transferred_values<T>(
     values: Vec<T>,
 ) -> Result<(), CompilerError> {
     if target.is_empty() && !values.is_empty() {
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
     }
     let required = checked_capacity(request, target.len(), values.len())?;
     request.reserve_vec(target, capacity, required)?;
@@ -78,7 +77,7 @@ pub(super) fn charge_option_scalar_retirement(
 ) -> Result<(), CompilerError> {
     request.work(1)?;
     if present {
-        scalar_retirement_work(request)?;
+        request.work(1)?;
     }
     Ok(())
 }

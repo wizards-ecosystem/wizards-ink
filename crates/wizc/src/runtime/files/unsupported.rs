@@ -8,14 +8,6 @@ impl HostFiles {
         0
     }
 
-    pub fn open_directories(&self) -> usize {
-        0
-    }
-
-    pub fn peak_directories(&self) -> usize {
-        0
-    }
-
     pub fn release_directory(&mut self, _handle: Handle) {}
 
     pub fn release_directories(&mut self) {}

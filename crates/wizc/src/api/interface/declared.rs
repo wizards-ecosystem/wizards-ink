@@ -354,6 +354,16 @@ pub(super) fn read(
             .or_default()
             .push(ConformanceId(position as u32));
     }
+    let mut spans: HashMap<ModuleId, Vec<(Span, u32)>> = HashMap::new();
+    for (position, info) in world.fns.iter().enumerate() {
+        spans
+            .entry(info.module)
+            .or_default()
+            .push((info.span, position as u32));
+    }
+    for module_spans in spans.values_mut() {
+        module_spans.sort_unstable_by_key(|(span, _)| span.start);
+    }
     let mut declared = Vec::new();
     for (index, data) in session.modules.iter().enumerate() {
         request.poll()?;
@@ -361,7 +371,8 @@ pub(super) fn read(
         if world.is_standard_module(id) {
             continue;
         }
-        let resolved = reader.resolved_by_function(id);
+        let module_spans = spans.get(&id).map_or(&[][..], Vec::as_slice);
+        let resolved = reader.resolved_by_function(id, module_spans)?;
         for entry in documented.remove(&data.name).unwrap_or_default() {
             let resolved = match entry.origin {
                 Origin::Fn(function) => resolved.get(&function.0).cloned().unwrap_or_default(),
@@ -781,17 +792,18 @@ impl Reader<'_> {
         }))
     }
 
-    fn resolved_by_function(&self, module: ModuleId) -> HashMap<u32, Vec<Nominal>> {
-        let world = self.world;
+    /// What each function of `module` resolves to, given that module's function spans in source order.
+    fn resolved_by_function(
+        &self,
+        module: ModuleId,
+        spans: &[(Span, u32)],
+    ) -> Result<HashMap<u32, Vec<Nominal>>, CompilerError> {
         let data = &self.session.modules[module.0 as usize - STD_MODULES];
-        let mut spans: Vec<(Span, u32)> = world
-            .fns
-            .iter()
-            .enumerate()
-            .filter(|(_, info)| info.module == module)
-            .map(|(position, info)| (info.span, position as u32))
-            .collect();
-        spans.sort_unstable_by_key(|(span, _)| span.start);
+        let tables = self.session.checked.tables(module);
+        self.request.control().work(
+            (spans.len() + tables.call_resolutions.len() + tables.name_resolutions.len()) as u64
+                + 1,
+        )?;
         let owner = |expr: ast::ExprId| {
             let at = data.ast().expr(expr).span;
             let after = spans.partition_point(|(span, _)| span.start <= at.start);
@@ -800,7 +812,6 @@ impl Reader<'_> {
                 .filter(|(span, _)| at.end <= span.end)
                 .map(|(_, position)| *position)
         };
-        let tables = self.session.checked.tables(module);
         let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
         let mut note = |expr: ast::ExprId, target: Option<Nominal>| {
             if let (Some(position), Some(target)) = (owner(expr), target) {
@@ -813,10 +824,10 @@ impl Reader<'_> {
         for (&expr, resolution) in &tables.name_resolutions {
             note(expr, self.name_target(*resolution));
         }
-        found
+        Ok(found
             .into_iter()
             .map(|(position, targets)| (position, targets.into_iter().collect()))
-            .collect()
+            .collect())
     }
 
     fn call_target(&self, target: crate::check::CallTarget) -> Option<Nominal> {

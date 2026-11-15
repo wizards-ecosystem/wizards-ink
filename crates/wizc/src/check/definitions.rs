@@ -181,23 +181,13 @@ impl WorldReuse<'_> {
             || self
                 .checked
                 .world
-                .json_module
-                .map(|module| module.0 as usize)
-                != standard.json.map(|json| json + super::world::STD_MODULES)
-            || self
-                .checked
-                .world
-                .crypto_module
-                .map(|module| module.0 as usize)
-                != standard
-                    .crypto
-                    .map(|crypto| crypto + super::world::STD_MODULES)
-            || self
-                .checked
-                .world
-                .http_module
-                .map(|module| module.0 as usize)
-                != standard.http.map(|http| http + super::world::STD_MODULES)
+                .standard_modules
+                .iter()
+                .zip(standard.modules)
+                .any(|(held, at)| {
+                    held.map(|module| module.0 as usize)
+                        != at.map(|at| at + super::world::STD_MODULES)
+                })
             || self.checked.world.packages.as_ref() != standard.packages
         {
             return Ok(None);

@@ -1,26 +1,13 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Failure, Format, exit_code, fail, open_session, report_diagnostics};
+use super::{Failure, Format, exit_code, fail};
 
-pub(super) fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
-    let session = match open_session(file, Format::of(json)) {
-        Ok(session) => session,
+pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
+    let (session, _) = match super::open_clean_session(file, Format::of(json), offline) {
+        Ok(opened) => opened,
         Err(code) => return code,
     };
-    let found = match session.diagnostics() {
-        Ok(found) => found,
-        Err(error) => return fail(Format::of(json), error),
-    };
-    if found
-        .iter()
-        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error)
-    {
-        if let Err(error) = report_diagnostics(&session, &found, Format::of(json)) {
-            return fail(Format::of(json), error);
-        }
-        return ExitCode::FAILURE;
-    }
     let explained = match wizc::memory::explain(&session) {
         Ok(explained) => explained,
         Err(wizc::memory::ExplainError::Compiler(error)) => {

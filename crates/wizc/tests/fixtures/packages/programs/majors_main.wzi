@@ -1,6 +1,0 @@
-import old.run as before
-import fresh.run as after
-
-fn main() uses io {
-    print("{before.go() + after.go()}")
-}

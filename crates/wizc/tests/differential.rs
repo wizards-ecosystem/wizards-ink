@@ -5,9 +5,6 @@
 mod generated;
 mod shrink;
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project::{self, ModuleData};
@@ -16,8 +13,7 @@ use wizc::span::Span;
 #[cfg(not(target_family = "wasm"))]
 use generated::native_outcome;
 use generated::{
-    PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, panic_message, per_seed,
-    per_seed_on, program,
+    PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, per_seed, program,
 };
 
 const SAMPLE_CASES: usize = 3;
@@ -112,61 +108,6 @@ fn work_needed(modules: &[ModuleData]) -> u64 {
         }
     }
     low
-}
-
-#[test]
-fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
-    let seeds: Vec<u64> = (0..40).collect();
-    let doubled = per_seed(&seeds, |seed| seed * 2);
-    assert_eq!(
-        doubled,
-        seeds.iter().map(|seed| seed * 2).collect::<Vec<_>>()
-    );
-
-    // Seed 5 waits until seed 30 has failed, so the later seed fails first in time on any machine.
-    let started: Vec<AtomicBool> = seeds.iter().map(|_| AtomicBool::new(false)).collect();
-    let thirty_failed = AtomicBool::new(false);
-    let failure = catch_unwind(AssertUnwindSafe(|| {
-        per_seed_on(2, &seeds, |seed| {
-            started[seed as usize].store(true, Ordering::SeqCst);
-            match seed {
-                5 => {
-                    while !thirty_failed.load(Ordering::SeqCst) {
-                        std::thread::yield_now();
-                    }
-                    panic!("seed 5 failed")
-                }
-                30 => {
-                    thirty_failed.store(true, Ordering::SeqCst);
-                    panic!("seed 30 failed")
-                }
-                _ => seed,
-            }
-        })
-    }))
-    .expect_err("a failing seed fails the run");
-    assert_eq!(panic_message(&*failure).as_deref(), Some("seed 5 failed"));
-    let ran: Vec<u64> = seeds
-        .iter()
-        .copied()
-        .filter(|seed| started[*seed as usize].load(Ordering::SeqCst))
-        .collect();
-    assert_eq!(
-        ran,
-        (0..=30).collect::<Vec<_>>(),
-        "no seed after 30 started"
-    );
-
-    let failure = catch_unwind(|| {
-        per_seed_on(3, &seeds, |seed| {
-            if seed == 3 {
-                std::panic::panic_any(7u8)
-            }
-            seed
-        })
-    })
-    .expect_err("a failing seed fails the run");
-    assert_eq!(failure.downcast_ref::<u8>(), Some(&7));
 }
 
 #[test]

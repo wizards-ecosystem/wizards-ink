@@ -268,7 +268,10 @@ pub(crate) const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::VersionCheck,
         name: "versionCheck",
-        summary: "Whether a proposed version over the previous release is large enough for the                   interface diff from one open program to another: the diff when it is, a                   `mislabelled-version` refusal naming the changed items, the version required                   and the diff certificate when it is not.",
+        summary: "Whether a proposed version over the previous release is large enough for the \
+                  interface diff from one open program to another: the diff when it is, a \
+                  `mislabelled-version` refusal naming the changed items, the version required \
+                  and the diff certificate when it is not.",
         params: &[
             text(
                 "base",
@@ -388,6 +391,15 @@ pub(crate) struct Query {
     pub name: &'static str,
     pub summary: &'static str,
     pub params: &'static [Param],
+}
+
+impl Query {
+    pub(crate) fn needs_program(&self) -> bool {
+        !matches!(
+            self.kind,
+            QueryKind::Open | QueryKind::Explain | QueryKind::Explained
+        )
+    }
 }
 
 struct ExclusiveNames<'query> {

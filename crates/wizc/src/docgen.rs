@@ -221,27 +221,8 @@ fn evidence_notes(session: &Session, effects: &FnEffects) -> Vec<String> {
             else {
                 return None;
             };
-            let member = def.members.get(entry.via.member as usize);
-            let what = match member {
-                Some(member) => member.name.text.clone(),
-                None => def
-                    .clauses
-                    .iter()
-                    .filter(|clause| clause.key.text == "resource")
-                    .nth((entry.via.member as usize).checked_sub(def.members.len())?)?
-                    .words
-                    .first()
-                    .map(|word| format!("{}.close", word.text))?,
-            };
-            let kind = match def.kind {
-                crate::ast::ForeignKind::Binding => "binding",
-                crate::ast::ForeignKind::Component => "component",
-            };
-            Some(format!(
-                "{} ({kind} {}.{what})",
-                entry.class.name(),
-                def.name.text
-            ))
+            let reach = crate::foreign::evidence::reach(def, entry.via)?;
+            Some(format!("{} ({reach})", entry.class.name()))
         })
         .collect()
 }

@@ -45,7 +45,6 @@ use super::{
 
 pub(super) struct CompiledBody {
     pub(super) entry: NativeFn,
-    pub(super) params: Vec<ScalarType>,
     pub(super) registers: u32,
     pub(super) result: Option<ScalarType>,
     pub(super) complete: bool,
@@ -241,7 +240,6 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
 pub(super) fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
-    observe: &mut dyn FnMut(BodyId, &Function),
     plan: &BodyCompile<'_>,
 ) -> Result<CompiledFunction, String> {
     let BodyCompile {
@@ -271,7 +269,6 @@ pub(super) fn compile_body(
     let builder = FunctionBuilder::new(&mut context.func, &mut function_context);
     let handoffs = emit_function(builder, module, helpers, plan, analysis, &field_paths)?;
     simplify_block_graph(&mut context.func);
-    observe(body_id, &context.func);
     module
         .define_function(function, &mut context)
         .map_err(|error| format!("{error:?}"))?;

@@ -16,6 +16,25 @@ use super::materialize::record;
 use super::policy::DeclarationPolicy;
 use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
+/// Every module `import std.<module>` can name: the built-in ones, then the ones written in Wizzy.
+struct StdModuleNames<'world>(&'world [ModuleInfo]);
+
+impl fmt::Display for StdModuleNames<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let built_in = self.0.iter().map(|module| module.name.as_str());
+        let written = crate::standard::MODULES
+            .iter()
+            .map(|source| source.imported_name());
+        for (index, name) in built_in.chain(written).enumerate() {
+            if index > 0 {
+                formatter.write_str(", ")?;
+            }
+            formatter.write_str(name)?;
+        }
+        Ok(())
+    }
+}
+
 /// The module names an import can reach: the importing module's package and the program's modules by name.
 struct Modules<'names> {
     owner: &'names str,
@@ -354,31 +373,23 @@ impl World {
                 if let Some(id) = self.std_module_id_with(meter, name)? {
                     return Ok(Some(id));
                 }
-                if let Some(json) = self.json_module
-                    && meter.text_eq(name, "json")?
-                {
-                    return Ok(Some(json));
+                let mut written = false;
+                for (source, loaded) in crate::standard::MODULES.iter().zip(self.standard_modules) {
+                    if meter.text_eq(name, source.imported_name())? {
+                        if loaded.is_some() {
+                            return Ok(loaded);
+                        }
+                        written = true;
+                    }
                 }
-                if let Some(crypto) = self.crypto_module
-                    && meter.text_eq(name, "crypto")?
-                {
-                    return Ok(Some(crypto));
-                }
-                if let Some(http) = self.http_module
-                    && meter.text_eq(name, "http")?
-                {
-                    return Ok(Some(http));
-                }
-                if meter.text_eq(name, "json")?
-                    || meter.text_eq(name, "crypto")?
-                    || meter.text_eq(name, "http")?
-                {
+                if written {
                     report(format_args!(
                         "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
                     ))?;
                 } else {
                     report(format_args!(
-                        "`std.{name}` does not exist yet: std has fs, env, io, time, random, secrets, net, process, bytes, num, json, crypto, http"
+                        "`std.{name}` does not exist: std has {}",
+                        StdModuleNames(&self.modules[1..STD_MODULES])
                     ))?;
                 }
                 Ok(None)

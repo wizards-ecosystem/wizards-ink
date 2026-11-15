@@ -97,15 +97,6 @@ impl Session {
         Ok(true)
     }
 
-    /// Replaces a rebuilt program while retaining per-file revision stamps.
-    pub fn refresh_from(&mut self, next: Self) -> Result<(), CompilerError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = self.prepare_refresh_with_request(&request, next)?;
-        request.try_publish()?;
-        prepared.commit();
-        Ok(())
-    }
-
     /// Actual query work, including preparations that were later discarded.
     pub fn query_counts(&self) -> QueryCounts {
         self.db.query_counts()
@@ -191,14 +182,6 @@ impl Session {
     }
 
     /// The imports an edit would name, without changing this coherent revision.
-    pub fn local_imports_after_edit(
-        &self,
-        file: &str,
-        source: &str,
-    ) -> Result<Option<Vec<String>>, CompilerError> {
-        publish_default(|request| self.local_imports_after_edit_with_request(request, file, source))
-    }
-
     pub fn local_imports_after_edit_with_request(
         &self,
         request: &CompilerRequest,
@@ -327,26 +310,10 @@ impl Session {
             .with_positions(file, |positions| positions.scalar_offset(line, column))
     }
 
-    /// The byte offset of a line and a column counted in UTF-16 code units, as LSP does.
-    pub fn offset_of_utf16(
-        &self,
-        file: &str,
-        line: u32,
-        column: u32,
-    ) -> Result<Option<u32>, CompilerError> {
-        self.view()
-            .with_positions(file, |positions| positions.utf16_offset(line, column))
-    }
-
     /// The reverse of [`Session::offset_of`].
     pub fn at(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
         self.view()
             .with_positions(file, |positions| positions.scalar_at(offset))
-    }
-
-    /// The reverse of [`Session::offset_of_utf16`].
-    pub fn at_utf16(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
-        self.view().at_utf16(file, offset)
     }
 
     /// The type of the expression at a position.
@@ -465,14 +432,6 @@ impl Session {
     }
 
     /// What filling a `???` here needs: types, scope, and the declarations that bear on it.
-    pub fn context_for(
-        &self,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<HoleContext>, CompilerError> {
-        publish_default(|request| self.context_for_with_request(request, file, offset))
-    }
-
     pub fn context_for_with_request(
         &self,
         request: &CompilerRequest,
@@ -966,14 +925,6 @@ pub fn diagnostics_of(
     checked: &Checked,
 ) -> Result<Vec<FileDiagnostic>, CompilerError> {
     ProgramView::new(modules, checked).diagnostics()
-}
-
-pub fn diagnostics_of_with_request(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-    checked: &Checked,
-) -> Result<Vec<FileDiagnostic>, CompilerError> {
-    ProgramView::new(modules, checked).diagnostics_with_request(request)
 }
 
 // `{error}` and a bare `_` say nothing about a position; a type with an unknown part does.

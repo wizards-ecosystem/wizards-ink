@@ -300,6 +300,7 @@ impl World {
                 resource: def.resource,
                 task_bound: module.is_wrapped_span(def.name.span)
                     && !module.transfers(&def.name.text, def.name.span),
+                sealed: super::Sealed::NONE,
                 close: None,
                 span: def.span,
             })

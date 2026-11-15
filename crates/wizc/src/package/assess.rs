@@ -4,7 +4,7 @@ use crate::api::{RetireWithRequest as _, Session};
 use crate::ast::{ForeignDef, ForeignKind, Item};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::foreign::evidence::EvidenceClass;
+use crate::foreign::evidence::{EvidenceClass, binding_class};
 
 use super::activation::{self, Reach};
 use super::operations::finish;
@@ -18,21 +18,15 @@ pub(super) struct Facts {
     pub declared: Vec<String>,
     pub inferred: Vec<String>,
     pub native: Vec<String>,
+    /// The artifact each `component` declaration loads, sorted.
+    pub components: Vec<String>,
 }
 
 /// A foreign declaration as fact 3 states it: the evidence class its contract claims, then what it is and the artifact it loads.
 fn foreign_fact(def: &ForeignDef) -> String {
     let (class, kind) = match def.kind {
         ForeignKind::Component => (EvidenceClass::ComponentEnforced, "component"),
-        ForeignKind::Binding => {
-            let trust = def
-                .clauses
-                .iter()
-                .find(|clause| clause.key.text == "trust")
-                .and_then(|clause| clause.words.first())
-                .and_then(|word| EvidenceClass::parse(&word.text));
-            (trust.unwrap_or(EvidenceClass::OpaqueNative), "binding")
-        }
+        ForeignKind::Binding => (binding_class(def), "binding"),
     };
     format!(
         "{} {kind} {} {}",
@@ -62,6 +56,7 @@ pub(super) fn assess(
             let mut declared = BTreeSet::new();
             let mut inferred = BTreeSet::new();
             let mut native = BTreeSet::new();
+            let mut components = BTreeSet::new();
             for declaration in &manifest.package.declarations {
                 if owner_of(&declaration.module) != member.scope.label {
                     continue;
@@ -86,15 +81,21 @@ pub(super) fn assess(
                 if owner_of(&module.name) != member.scope.label {
                     continue;
                 }
-                native.extend(module.ast().items.iter().filter_map(|item| match item {
-                    Item::Foreign(def) => Some(foreign_fact(def)),
-                    _ => None,
-                }));
+                for item in &module.ast().items {
+                    let Item::Foreign(def) = item else {
+                        continue;
+                    };
+                    native.insert(foreign_fact(def));
+                    if def.kind == ForeignKind::Component {
+                        components.insert(def.origin.text.clone());
+                    }
+                }
             }
             facts[active.member] = Facts {
                 declared: declared.into_iter().collect(),
                 inferred: inferred.into_iter().collect(),
                 native: native.into_iter().collect(),
+                components: components.into_iter().collect(),
             };
         }
         Ok(facts)

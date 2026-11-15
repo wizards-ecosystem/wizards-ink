@@ -288,6 +288,7 @@ pub fn render(outcome: &FsOutcome) -> String {
     }
 }
 
+/// cap-std reports a path that left its directory as a `PermissionDenied` it made itself, with no OS code.
 fn is_escape(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied && error.raw_os_error().is_none()
 }

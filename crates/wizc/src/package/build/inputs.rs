@@ -8,28 +8,6 @@ use super::super::refuse;
 use super::super::store::{self, Files, Project};
 use super::BuildStep;
 
-/// A `*` in a pattern's name matches any run of characters of that name.
-fn matches(pattern: &str, name: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let Some(first) = parts.next() else {
-        return false;
-    };
-    let Some(mut rest) = name.strip_prefix(first) else {
-        return false;
-    };
-    let mut parts: Vec<&str> = parts.collect();
-    let Some(last) = parts.pop() else {
-        return rest.is_empty();
-    };
-    for part in parts {
-        let Some(at) = rest.find(part) else {
-            return false;
-        };
-        rest = &rest[at + part.len()..];
-    }
-    rest.ends_with(last)
-}
-
 /// The files the step's input patterns name, by project-relative path, sorted; a pattern that names none is `missing-input`.
 pub(super) fn gather(
     request: &CompilerRequest,
@@ -58,7 +36,7 @@ pub(super) fn gather(
                 let Ok(file) = entry.file_name().into_string() else {
                     continue;
                 };
-                if !matches(name, &file) {
+                if !super::name_matches(name, &file) {
                     continue;
                 }
                 let path = if directory.is_empty() {
@@ -106,19 +84,18 @@ pub(super) fn gather(
     Ok(files)
 }
 
-/// The sha256 of each declared tool as the host's `PATH` resolves it now, as `name:sha256`, sorted.
+/// The sha256 of each declared tool as `process.spawn` resolves it now, as `name:sha256`, sorted.
 pub(super) fn tools(
     request: &CompilerRequest,
     names: &[String],
 ) -> Result<Vec<String>, CompilerError> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    use std::io::Read as _;
+    const MAX_TOOL_BYTES: u64 = 256 << 20;
     let mut pinned = Vec::with_capacity(names.len());
     for name in names {
         request.poll()?;
-        let found = std::env::split_paths(&path)
-            .flat_map(|directory| [directory.join(name), directory.join(format!("{name}.exe"))])
-            .find(|candidate| candidate.is_file())
-            .ok_or_else(|| {
+        let found = crate::runtime::host::resolve_executable(name, None).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
                 refuse(
                     "tool-not-found",
                     name,
@@ -127,8 +104,31 @@ pub(super) fn tools(
                         "the plugin declares the tool `{name}` and no `PATH` directory holds it"
                     ),
                 )
-            })?;
-        let content = std::fs::read(&found).map_err(|error| store::unreadable(&found, &error))?;
+            } else {
+                refuse(
+                    "tool-not-found",
+                    name,
+                    None,
+                    format_args!(
+                        "the plugin declares the tool `{name}`, which cannot run: {error}"
+                    ),
+                )
+            }
+        })?;
+        let mut content = Vec::new();
+        std::fs::File::open(&found)
+            .and_then(|file| file.take(MAX_TOOL_BYTES + 1).read_to_end(&mut content))
+            .map_err(|error| store::unreadable(&found, &error))?;
+        if content.len() as u64 > MAX_TOOL_BYTES {
+            return Err(refuse(
+                "tool-too-large",
+                name,
+                None,
+                format_args!(
+                    "the tool `{name}` is larger than the {MAX_TOOL_BYTES} bytes a build pins"
+                ),
+            ));
+        }
         request.work(content.len() as u64 / 64 + 1)?;
         pinned.push(format!("{name}:{}", sha256_hex(&content)));
     }

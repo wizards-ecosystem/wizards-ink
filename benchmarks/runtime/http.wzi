@@ -1,0 +1,54 @@
+import std.http
+import std.net
+import std.time
+
+fn item(request: http.Request) -> http.Response {
+    if request.path() != "/item" {
+        return http.not_found()
+    }
+    let n = request.param("n").unwrap_or("0").parse_int().unwrap_or(0)
+    http.ok("{n * 7919 % 1009}")
+}
+
+fn fetch(endpoint: http.Endpoint, target: String) -> String uses net.connect {
+    match http.get(endpoint, target) {
+        Ok(body) => body
+        Err(error) => panic("GET {target}: {http.message(error)}")
+    }
+}
+
+fn number(text: String) -> Int {
+    match text.parse_int() {
+        Ok(value) => value
+        Err(_) => panic("the body {text} is not a number")
+    }
+}
+
+fn main(caps: Caps) uses io, net.connect, net.listen, proc, time {
+    let requests = 300
+    let host = net.host(caps, "127.0.0.1").unwrap()
+    let listener = net.listen(caps, net.Bind(host: host, port: 0)).unwrap()
+    let endpoint = http.Endpoint(
+        scheme: "http",
+        host: host,
+        port: net.local_port(listener),
+        path_prefix: "",
+    )
+    scope {
+        let _ = spawn http.serve(listener, item)
+        var total = 0
+        var latencies: List<Int> = []
+        for n in 0..requests {
+            let started = time.monotonic_ms()
+            let body = fetch(endpoint, "/item?n={n}")
+            latencies.push(time.monotonic_ms() - started)
+            total += number(body) + body.len()
+        }
+        let ordered = latencies.sorted()
+        let median = ordered[ordered.len() / 2]
+        let slowest = ordered[ordered.len() * 99 / 100]
+        print("latency min_ms={ordered[0]} median_ms={median} p99_ms={slowest}")
+        print("checksum {total}")
+        exit(0)
+    }
+}

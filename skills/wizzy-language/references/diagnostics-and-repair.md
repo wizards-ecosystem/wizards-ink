@@ -3,7 +3,7 @@
 Start with the compiler, not a speculative edit:
 
 ```sh
-wzi check --json
+wzi check --format json
 wzi fix --check
 ```
 

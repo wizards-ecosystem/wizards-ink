@@ -19,8 +19,6 @@ pub(super) struct FrozenBodyResult {
     tables: ModuleTables,
 }
 
-impl FrozenBodyResult {}
-
 pub(in crate::check) struct BodyResult {
     tables: Transferred<ModuleTables>,
     storage: Transferred<TableStorage>,

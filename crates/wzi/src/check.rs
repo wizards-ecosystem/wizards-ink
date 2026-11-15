@@ -24,8 +24,12 @@ impl Analyzed {
     }
 }
 
-pub(super) fn analyze(file: Option<&Path>, format: Format) -> Result<Analyzed, ExitCode> {
-    let session = open_session(file, format)?;
+pub(super) fn analyze(
+    file: Option<&Path>,
+    format: Format,
+    offline: bool,
+) -> Result<Analyzed, ExitCode> {
+    let session = open_session(file, format, offline)?;
     Ok(Analyzed {
         modules: session.modules,
         checked: session.checked,
@@ -36,8 +40,9 @@ pub(super) fn analyze(file: Option<&Path>, format: Format) -> Result<Analyzed, E
 pub(super) fn analyze_with_manifest(
     file: Option<&Path>,
     format: Format,
+    offline: bool,
 ) -> Result<(Analyzed, wizc::authority::Manifest), ExitCode> {
-    let session = open_session(file, format)?;
+    let session = open_session(file, format, offline)?;
     let manifest = wizc::authority::manifest(&session).map_err(|error| fail(format, error))?;
     Ok((
         Analyzed {
@@ -57,9 +62,10 @@ pub(super) fn check(
     file: Option<&Path>,
     format: Format,
     deny_warnings: bool,
+    offline: bool,
 ) -> ExitCode {
     let request = CompilerRequest::new(profile);
-    let session = match open_session_with_request(&request, file) {
+    let session = match open_session_with_request(&request, file, offline) {
         Ok(session) => session,
         Err(error) => return fail_request(format, &request, error),
     };
@@ -104,16 +110,6 @@ pub(super) fn check(
     }
     output.print();
     exit_code(clean)
-}
-
-/// Whether the program is clean, after printing every diagnostic to stderr.
-pub(super) fn report_clean(analyzed: &Analyzed) -> Result<bool, CompilerError> {
-    let found = analyzed.session_diagnostics()?;
-    // `run` and `build` produce output of their own, so diagnostics stay off stdout.
-    eprint!("{}", rendered_diagnostics(&analyzed.modules, &found)?);
-    Ok(found
-        .iter()
-        .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error))
 }
 
 // One prepared source per file: preparing one costs the length of the file, and diagnostics arrive grouped by file.

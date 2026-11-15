@@ -11,6 +11,7 @@ use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::host::{Completion, OpId};
 use crate::runtime::observations::CrossingSite;
 use crate::vm::code::{BodyId, OwnershipClass, Reg};
+use crate::vm::coverage::{Outcome, Phase};
 
 use super::unwind::{Unwind, attach_failure};
 use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
@@ -362,11 +363,11 @@ impl Vm<'_> {
             collector.observe(
                 anchor,
                 crate::vm::code::FailureSiteKind::ResourceLimit,
-                "boundary",
+                Phase::Boundary,
                 if admission.is_err() {
-                    "failed"
+                    Outcome::Failed
                 } else {
-                    "clear"
+                    Outcome::Clear
                 },
             );
         }
@@ -589,8 +590,8 @@ impl Vm<'_> {
                 collector.observe(
                     anchor,
                     crate::vm::code::FailureSiteKind::ChildTaskFailure,
-                    "boundary",
-                    "clear",
+                    Phase::Boundary,
+                    Outcome::Clear,
                 );
             }
             return None;
@@ -620,8 +621,12 @@ impl Vm<'_> {
             collector.observe(
                 anchor,
                 crate::vm::code::FailureSiteKind::ChildTaskFailure,
-                "boundary",
-                if deferred { "deferred" } else { "failed" },
+                Phase::Boundary,
+                if deferred {
+                    Outcome::Deferred
+                } else {
+                    Outcome::Failed
+                },
             );
         }
         if deferred {
@@ -703,7 +708,9 @@ impl Vm<'_> {
             self.task_by_key_mut(key)
                 .expect("the task stays live")
                 .cancelling = true;
-            self.abandon_wait(key);
+            if !self.host_wait_holds(key, None) {
+                self.abandon_wait(key);
+            }
             for scope in scopes.into_iter().rev() {
                 let children = self.scope(scope).living_children();
                 pending.extend(children.into_iter().rev());
@@ -921,7 +928,33 @@ impl Vm<'_> {
         }
     }
 
+    /// Whether `key` keeps its host wait: nothing can be raised where it is parked, so it waits for the completion.
+    fn host_wait_holds(&self, key: TaskKey, scope: Option<usize>) -> bool {
+        let Some(task) = self.task_by_key(key) else {
+            return false;
+        };
+        let TaskState::Blocked(saved, WaitReason::Host(_)) = &task.state else {
+            return false;
+        };
+        let floor = shield_floor(saved.unwind.as_ref(), &saved.frames);
+        match scope {
+            None => floor.is_some(),
+            Some(scope) => {
+                !self.scope(scope).raises_failure()
+                    || floor.is_some_and(|floor| {
+                        task.open
+                            .iter()
+                            .position(|open| *open == scope)
+                            .is_none_or(|at| at < floor)
+                    })
+            }
+        }
+    }
+
     fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
+        if self.host_wait_holds(key, Some(scope)) {
+            return;
+        }
         let Some(task) = self.task_by_key_mut(key) else {
             return;
         };

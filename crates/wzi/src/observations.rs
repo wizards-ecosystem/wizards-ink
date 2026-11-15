@@ -28,9 +28,9 @@ pub(super) struct Destination {
 
 impl Destination {
     pub(super) fn prepare(path: &Path) -> Result<Self, Error> {
-        let directory = path_with_name(path, "")?;
-        let json = path_with_name(path, "observations.json")?;
-        let summary = path_with_name(path, "summary.txt")?;
+        let directory = path.to_path_buf();
+        let json = path.join("observations.json");
+        let summary = path.join("summary.txt");
         match std::fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
                 return Err(Error::Destination(
@@ -71,9 +71,7 @@ impl Destination {
             if collector.drew_secrets() {
                 wizc::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
             } else {
-                super::output::publish_new(path, &contents)
-                    .map_err(Error::Publication)?
-                    .report();
+                super::edit::publish_new(path, &contents).map_err(Error::Publication)?;
             }
         }
         Ok(())
@@ -88,22 +86,4 @@ impl Destination {
             Err(Error::Destination("observation directory changed identity"))
         }
     }
-}
-
-fn path_with_name(path: &Path, name: &str) -> Result<PathBuf, Error> {
-    let bytes = path.as_os_str().as_encoded_bytes().len();
-    if bytes > 16_384 {
-        return Err(Error::Destination(
-            "observation destination exceeds path capacity",
-        ));
-    }
-    let mut joined = PathBuf::new();
-    joined
-        .try_reserve_exact(bytes + name.len() + 1)
-        .map_err(|_| Error::Destination("observation path allocation refused"))?;
-    joined.push(path);
-    if !name.is_empty() {
-        joined.push(name);
-    }
-    Ok(joined)
 }

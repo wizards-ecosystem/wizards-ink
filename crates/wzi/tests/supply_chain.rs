@@ -4,9 +4,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
+use wizc::package::{Keys, Signer};
+
 const SAY: &str = "pub fn say(text: String) uses io {\n    print(text)\n}\n";
 const SAY_TWICE: &str = "pub fn say(text: String) uses io {\n    print(text)\n    print(text)\n}\n";
 const ROOT: &str = "fn main() uses io {\n    print(\"inventory\")\n}\n";
+const PUBLISHER: &str = "ed25519-seed:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+const SUCCESSOR: &str = "ed25519-seed:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
+const REGISTRY: &str = "ed25519-seed:AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=";
 
 struct World {
     parent: PathBuf,
@@ -213,4 +219,295 @@ fn a_mirror_that_serves_other_bytes_is_an_artifact_mismatch() {
     std::fs::write(&cached, SAY).unwrap();
     assert!(wzi(&world.app, &["audit"]).status.success());
     assert_eq!(lock_text(&world), lock, "no refusal rewrote the lock");
+}
+
+fn seed(world: &World, name: &str, contents: &str) -> Seed {
+    let file = world.parent.join(format!("{name}.key"));
+    std::fs::write(&file, contents).expect("seed");
+    Seed { file }
+}
+
+fn public(seed: &Seed) -> String {
+    let contents = std::fs::read_to_string(&seed.file).expect("seed");
+    Signer::parse(&contents).expect("a seed").public()
+}
+
+struct Seeds {
+    publisher: Seed,
+    successor: Seed,
+    operator: Seed,
+}
+
+fn configure(world: &World, registry_key: Option<&str>, policy: &str) {
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        package_file(registry_key, policy),
+    )
+    .expect("policy");
+    let _ = std::fs::remove_file(world.app.join("wzi.lock"));
+    let _ = std::fs::remove_dir_all(world.app.join(".wzi"));
+}
+
+fn signed_world(label: &str, policy: &str) -> (World, Seeds) {
+    let world = world(label, None, policy);
+    let seeds = Seeds {
+        publisher: seed(&world, "publisher", PUBLISHER),
+        successor: seed(&world, "successor", SUCCESSOR),
+        operator: seed(&world, "operator", REGISTRY),
+    };
+    configure(&world, Some(&public(&seeds.operator)), policy);
+    (world, seeds)
+}
+
+fn accept(world: &World, refused: &Output) {
+    let shown = text(refused);
+    let line = shown
+        .lines()
+        .find(|line| line.trim_start().starts_with("wzi audit --acknowledge"))
+        .unwrap_or_else(|| panic!("no accept command in:\n{shown}"));
+    let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let accepted = wzi(&world.app, &args);
+    assert!(accepted.status.success(), "{}", text(&accepted));
+}
+
+#[test]
+fn a_yank_never_introduces_and_a_locked_version_still_builds() {
+    let world = world("yank", None, "");
+    published(&world, "kit", "1.0.0", SAY, None, None);
+    published(&world, "kit", "1.0.1", SAY, None, None);
+    let added = wzi(&world.app, &["add", "kit", "--version", "1.0.0"]);
+    assert!(added.status.success(), "{}", text(&added));
+
+    let registry = path_text(&world.registry);
+    let yanked = wzi(
+        &world.app,
+        &["yank", "kit", "1.0.0", "--registry", &registry],
+    );
+    assert!(yanked.status.success(), "{}", text(&yanked));
+    let updated = wzi(&world.app, &["update"]);
+    assert!(updated.status.success(), "{}", text(&updated));
+    assert!(text(&wzi(&world.app, &["audit"])).contains("yanked kit@1.0.0"));
+
+    configure(&world, None, "");
+    refused_with(
+        &wzi(&world.app, &["add", "kit", "--version", "1.0.0"]),
+        "yanked-version",
+    );
+    let latest = wzi(&world.app, &["add", "kit"]);
+    assert!(latest.status.success(), "{}", text(&latest));
+    assert!(lock_text(&world).unwrap().contains("version = \"1.0.1\""));
+}
+
+#[test]
+fn a_pinned_registry_refuses_a_missing_or_altered_signature() {
+    let (world, seeds) = signed_world("unverified", "");
+    published(&world, "plain", "1.0.0", SAY, None, None);
+    refused_with(&wzi(&world.app, &["add", "plain"]), "owners-missing");
+
+    published(
+        &world,
+        "kit",
+        "1.0.0",
+        SAY,
+        Some(&seeds.publisher),
+        Some(&seeds.operator),
+    );
+    let index = world.registry.join("index/kit/versions.toml");
+    let rows = std::fs::read_to_string(&index).unwrap();
+    let signature = rows
+        .lines()
+        .find_map(|line| line.strip_prefix("signature = \""))
+        .unwrap()
+        .trim_end_matches('"')
+        .to_string();
+    let mut flipped = signature.clone().into_bytes();
+    flipped[10] = if flipped[10] == b'A' { b'B' } else { b'A' };
+    std::fs::write(
+        &index,
+        rows.replace(&signature, &String::from_utf8(flipped).unwrap()),
+    )
+    .unwrap();
+    refused_with(&wzi(&world.app, &["add", "kit"]), "signature-invalid");
+    std::fs::write(&index, &rows).unwrap();
+    let added = wzi(&world.app, &["add", "kit"]);
+    assert!(added.status.success(), "{}", text(&added));
+    assert!(
+        lock_text(&world).unwrap().contains(&format!(
+            "provenance = {{ registry = \"{}\", publisher = \"{}\"",
+            public(&seeds.operator),
+            public(&seeds.publisher)
+        )),
+        "{:?}",
+        lock_text(&world)
+    );
+}
+
+#[test]
+fn a_namespace_transfer_is_a_provenance_change_that_needs_an_acknowledgment() {
+    let (world, seeds) = signed_world("transfer", "provenance = \"deny\"\n");
+    published(
+        &world,
+        "kit",
+        "1.0.0",
+        SAY,
+        Some(&seeds.publisher),
+        Some(&seeds.operator),
+    );
+    let first = wzi(&world.app, &["add", "kit"]);
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first));
+    accept(&world, &first);
+    let added = wzi(&world.app, &["add", "kit"]);
+    assert!(added.status.success(), "{}", text(&added));
+
+    published(
+        &world,
+        "kit",
+        "1.1.0",
+        SAY,
+        Some(&seeds.successor),
+        Some(&seeds.operator),
+    );
+    let before = lock_text(&world);
+    let transfer = wzi(&world.app, &["update", "kit"]);
+    assert_eq!(transfer.status.code(), Some(1), "{}", text(&transfer));
+    let shown = text(&transfer);
+    assert!(
+        shown.contains(&format!("+publisher {}", public(&seeds.successor))),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("-publisher {}", public(&seeds.publisher))),
+        "{shown}"
+    );
+    assert_eq!(lock_text(&world), before, "a refused update writes nothing");
+    accept(&world, &transfer);
+    let updated = wzi(&world.app, &["update", "kit"]);
+    assert!(updated.status.success(), "{}", text(&updated));
+    assert!(
+        lock_text(&world)
+            .unwrap()
+            .contains(&public(&seeds.successor))
+    );
+}
+
+#[test]
+fn a_name_one_edit_from_a_held_one_is_refused_at_publish() {
+    let world = world("typosquat", None, "");
+    published(&world, "mailer", "1.0.0", SAY, None, None);
+    for squat in ["mailar", "mai1er"] {
+        refused_with(
+            &publish(&world, squat, "1.0.0", SAY, None, None),
+            "confusable-name",
+        );
+        assert!(!world.registry.join("index").join(squat).exists());
+    }
+    published(&world, "mailxx", "1.0.0", SAY, None, None);
+}
+
+#[test]
+fn a_malicious_update_with_unchanged_authority_still_changes_the_artifact_fact() {
+    let (world, seeds) = signed_world("malicious", "artifacts = \"deny\"\n");
+    published(
+        &world,
+        "kit",
+        "1.0.0",
+        SAY,
+        Some(&seeds.publisher),
+        Some(&seeds.operator),
+    );
+    let first = wzi(&world.app, &["add", "kit"]);
+    assert_eq!(first.status.code(), Some(1), "{}", text(&first));
+    accept(&world, &first);
+    assert!(wzi(&world.app, &["add", "kit"]).status.success());
+
+    published(
+        &world,
+        "kit",
+        "1.0.1",
+        SAY_TWICE,
+        Some(&seeds.publisher),
+        None,
+    );
+    let before = lock_text(&world);
+    let update = wzi(&world.app, &["update", "kit"]);
+    assert_eq!(update.status.code(), Some(1), "{}", text(&update));
+    let shown = text(&update);
+    assert!(shown.contains("  artifacts  +tree "), "{shown}");
+    for unchanged in ["declared", "inferred", "native", "provenance"] {
+        assert!(
+            !shown.contains(&format!("  {unchanged:<10} ")),
+            "{unchanged} in:\n{shown}"
+        );
+    }
+    assert_eq!(lock_text(&world), before, "a refused update writes nothing");
+
+    accept(&world, &update);
+    let accepted = wzi(&world.app, &["update", "kit"]);
+    assert!(accepted.status.success(), "{}", text(&accepted));
+    assert!(lock_text(&world).unwrap().contains("version = \"1.0.1\""));
+}
+
+#[test]
+fn an_interrupted_publish_leaves_an_index_that_never_names_a_missing_tree() {
+    let world = world("interrupted", None, "");
+    let publisher = Signer::parse(PUBLISHER).expect("a seed");
+    let operator = Signer::parse(REGISTRY).expect("a seed");
+    let keys = Keys {
+        publisher: &publisher,
+        registry: Some(&operator),
+    };
+    let dir = package_dir(&world, "kit", "1.0.0", SAY);
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    let registry = world.parent.join("registry-cancelled");
+    let error = wizc::package::publish(&cancelled, &dir, &registry, Some(&keys))
+        .expect_err("a cancelled publish writes no index");
+    assert_eq!(error.code(), "compiler-cancelled");
+    assert!(!registry.join("index/kit/versions.toml").exists());
+
+    let mut stopped = 0;
+    for work in (0..160).step_by(4) {
+        let registry = world.parent.join(format!("registry-{work}"));
+        let limits = CompilerLimits {
+            work,
+            ..CompilerLimits::V1
+        };
+        let request = CompilerRequest::new(limits.validate().expect("profile"));
+        let outcome = wizc::package::publish(&request, &dir, &registry, Some(&keys));
+        let index = registry.join("index/kit/versions.toml");
+        if outcome.is_err() {
+            stopped += 1;
+            assert!(
+                !index.exists(),
+                "the index named a version whose publish stopped (work {work})"
+            );
+        }
+        let retry = CompilerRequest::new(CompilerProfile::default());
+        wizc::package::publish(&retry, &dir, &registry, Some(&keys)).expect("a retry finishes");
+        let rows = std::fs::read_to_string(&index).unwrap();
+        let tree = rows
+            .lines()
+            .find_map(|line| line.strip_prefix("tree = \""))
+            .unwrap()
+            .trim_end_matches('"');
+        assert!(registry.join("artifacts").join(tree).is_dir());
+        assert!(registry.join("index/kit/owners.toml").is_file());
+    }
+    assert!(stopped > 0);
+}
+
+#[test]
+fn a_policy_that_builds_from_source_refuses_a_prebuilt_artifact() {
+    let world = world("from-source", None, "build_from_source = true\n");
+    published(&world, "kit", "1.0.0", SAY, None, None);
+    let blob = package_dir(&world, "bin", "1.0.0", SAY);
+    std::fs::write(blob.join("src/native.bin"), [0u8, 1, 2]).unwrap();
+    assert!(
+        publish_to(&world.registry, &blob, None, None)
+            .status
+            .success()
+    );
+    assert!(wzi(&world.app, &["add", "kit"]).status.success());
+    refused_with(&wzi(&world.app, &["add", "bin"]), "prebuilt-artifact");
 }

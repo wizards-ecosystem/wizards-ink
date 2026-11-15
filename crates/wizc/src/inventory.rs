@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use crate::check::effects::{BehaviorFacet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{BuiltinId, FnId, TypeNames, WithParams, with_display_in};
+use crate::check::types::{
+    BuiltinId, EnumId, FnId, StructId, TypeNames, WithParams, with_display_in,
+};
 use crate::check::world::{
     self, InterfaceInfo, RequirementNames, ValueDef, builtin_behavior, builtin_cleanup_params,
     builtin_effects, builtin_normal_cleanup_params,
@@ -257,7 +259,7 @@ fn collect_entries(
 ) -> Result<(), CompilerError> {
     let world = &checked.world;
     collect_builtin_scopes(budget, world, builtin_scopes)?;
-    push_type_entries(budget, rows)?;
+    push_type_entries(budget, world, rows)?;
     push_builtin_entries(budget, world, &builtin_scopes.values, rows)?;
     push_variant_entries(budget, world, rows)?;
     push_function_entries(budget, checked, rows)?;
@@ -331,35 +333,93 @@ fn collect_builtin_scopes(
 
 fn push_type_entries(
     budget: &dyn Budget,
+    world: &world::World,
     rows: &mut CollectedEntries<'_>,
 ) -> Result<(), CompilerError> {
     for name in world::PRELUDE_TYPE_NAMES {
         budget.work(1)?;
-        let entry = effect_free_entry(
-            budget,
-            "prelude",
-            name,
-            Cow::Borrowed(type_signature(name)),
-            "type",
-        )?;
+        let signature = if let Some(id) = world.prelude_struct(name) {
+            Cow::Owned(struct_signature(budget, world.struct_info(id))?)
+        } else if let Some(id) = world.prelude_enum(name) {
+            Cow::Owned(enum_signature(budget, world.enum_info(id))?)
+        } else {
+            Cow::Borrowed(type_signature(name))
+        };
+        let entry = effect_free_entry(budget, "prelude", name, signature, "type")?;
         rows.push(budget, entry)?;
     }
-    for (scope, name, signature) in [
-        ("std.fs", "Error", "type Error"),
-        ("std.fs", "Dir", "pub opaque type Dir"),
-        ("std.fs", "File", "pub opaque resource type File"),
-        ("std.fs", "Metadata", "type Metadata"),
-        ("std.env", "Vars", "pub opaque type Vars"),
-        ("std.time", "Clock", "pub opaque type Clock"),
-        ("std.random", "Source", "pub opaque type Source"),
-        ("std.secrets", "Source", "pub opaque type Source"),
-        ("std.io", "Console", "pub opaque type Console"),
-    ] {
+    for (index, info) in world.structs.iter().enumerate() {
         budget.work(1)?;
-        let entry = effect_free_entry(budget, scope, name, Cow::Borrowed(signature), "type")?;
+        let id = StructId(
+            u32::try_from(index).map_err(|_| budget.stop_error(CompilerError::Invalidated))?,
+        );
+        let Some(module) =
+            std_module_naming(world, info.module, &info.name, world::TypeDef::Struct(id))
+        else {
+            continue;
+        };
+        let scope = format_prepaid_text(budget, format_args!("std.{module}"))?;
+        let signature = struct_signature(budget, info)?;
+        let entry = entry_without_effects(budget, scope, &info.name, signature, "type")?;
+        rows.push(budget, entry)?;
+    }
+    for (index, info) in world.enums.iter().enumerate() {
+        budget.work(1)?;
+        let id = EnumId(
+            u32::try_from(index).map_err(|_| budget.stop_error(CompilerError::Invalidated))?,
+        );
+        let Some(module) =
+            std_module_naming(world, info.module, &info.name, world::TypeDef::Enum(id))
+        else {
+            continue;
+        };
+        let scope = format_prepaid_text(budget, format_args!("std.{module}"))?;
+        let signature = enum_signature(budget, info)?;
+        let entry = entry_without_effects(budget, scope, &info.name, signature, "type")?;
         rows.push(budget, entry)?;
     }
     Ok(())
+}
+
+/// The name of the std module that names `def` as `name`, when one does.
+fn std_module_naming<'world>(
+    world: &'world world::World,
+    module: crate::check::types::ModuleId,
+    name: &str,
+    def: world::TypeDef,
+) -> Option<&'world str> {
+    let at = module.0 as usize;
+    if !(1..world::STD_MODULES).contains(&at) {
+        return None;
+    }
+    let info = &world.modules[at];
+    (info.types.get(name) == Some(&def)).then_some(info.name.as_str())
+}
+
+fn struct_signature(
+    budget: &dyn Budget,
+    info: &world::StructInfo,
+) -> Result<String, CompilerError> {
+    let mut signature = PrepaidTextBuffer::default();
+    if info.opaque {
+        signature.append(budget, "pub opaque ")?;
+    }
+    if info.resource {
+        signature.append(budget, "resource ")?;
+    }
+    signature.append_format(budget, format_args!("type {}", info.name))?;
+    append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
+    Ok(signature.into_inner())
+}
+
+fn enum_signature(budget: &dyn Budget, info: &world::EnumInfo) -> Result<String, CompilerError> {
+    let mut signature = PrepaidTextBuffer::default();
+    if info.opaque {
+        signature.append(budget, "pub opaque ")?;
+    }
+    signature.append_format(budget, format_args!("type {}", info.name))?;
+    append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
+    Ok(signature.into_inner())
 }
 
 fn push_builtin_entries(
@@ -447,16 +507,9 @@ fn push_declared_type_entries(
         if !world.is_prelude(info.module) || !info.public {
             continue;
         }
-        let mut signature = PrepaidTextBuffer::default();
-        signature.append_format(budget, format_args!("type {}", info.name))?;
-        append_generics(budget, &mut signature, &info.generic_names, &info.bounds)?;
-        let entry = effect_free_entry(
-            budget,
-            "prelude",
-            &info.name,
-            Cow::Owned(signature.into_inner()),
-            "type",
-        )?;
+        let signature = struct_signature(budget, info)?;
+        let entry =
+            effect_free_entry(budget, "prelude", &info.name, Cow::Owned(signature), "type")?;
         rows.push(budget, entry)?;
     }
     Ok(())
@@ -522,14 +575,26 @@ fn effect_free_entry(
     signature: Cow<'_, str>,
     implementation: &'static str,
 ) -> Result<InventoryEntry, CompilerError> {
+    let scope = copy_prepaid_text(budget, scope)?;
+    let signature = match signature {
+        Cow::Borrowed(text) => copy_prepaid_text(budget, text)?,
+        Cow::Owned(text) => text,
+    };
+    entry_without_effects(budget, scope, name, signature, implementation)
+}
+
+fn entry_without_effects(
+    budget: &dyn Budget,
+    scope: String,
+    name: &str,
+    signature: String,
+    implementation: &'static str,
+) -> Result<InventoryEntry, CompilerError> {
     admit_inventory_entry(budget)?;
     Ok(InventoryEntry {
-        scope: copy_prepaid_text(budget, scope)?,
+        scope,
         name: copy_prepaid_text(budget, name)?,
-        signature: match signature {
-            Cow::Borrowed(text) => copy_prepaid_text(budget, text)?,
-            Cow::Owned(text) => text,
-        },
+        signature,
         implementation,
         authority: copy_prepaid_text(budget, "none")?,
         behavior: copy_prepaid_text(budget, "none")?,
@@ -556,28 +621,14 @@ fn type_signature(name: &str) -> &'static str {
         "Bool" => "type Bool",
         "String" => "type String",
         "Bytes" => "type Bytes",
-        "Range" => "type Range",
         "List" => "type List<T>",
         "Map" => "type Map<K: Hash, V>",
         "Set" => "type Set<T: Hash>",
         "Deque" => "type Deque<T>",
         "Heap" => "type Heap<T: Ord>",
-        "Option" => "type Option<T>",
-        "Result" => "type Result<T, E>",
-        "ParseError" => "type ParseError",
-        "Utf8Error" => "type Utf8Error",
-        "Desc" => "type Desc<T>",
-        "FaultKind" => "type FaultKind",
         "Task" => "type Task<T: Transfer>",
         "Channel" => "type Channel<T: Transfer>",
-        "Caps" => "pub opaque type Caps",
-        "Fault" => "pub opaque type Fault",
-        "Denial" => "type Denial",
-        "Delegated" => "pub opaque type Delegated<C>",
-        "Revoker" => "pub opaque resource type Revoker",
-        "Enforcer" => "type Enforcer",
-        "Secret" => "pub opaque type Secret",
-        _ => unreachable!("the prelude type inventory is closed"),
+        _ => unreachable!("a prelude type that is no nominal is listed here"),
     }
 }
 

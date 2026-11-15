@@ -21,12 +21,12 @@ pub(super) fn fix(
     profile: CompilerProfile,
     file: Option<&Path>,
     check_only: bool,
-    json: bool,
+    format: Format,
+    offline: bool,
 ) -> ExitCode {
-    let format = Format::of(json);
     let request = CompilerRequest::new(profile);
     let db = wizc::RootDatabase::default();
-    let (changes, output) = match plan_fixes(&request, &db, file, check_only, json) {
+    let (changes, output) = match plan_fixes(&request, &db, file, check_only, format, offline) {
         Ok(plan) => plan,
         Err(failure) => return fail_request(format, &request, failure),
     };
@@ -45,9 +45,11 @@ fn plan_fixes(
     db: &wizc::RootDatabase,
     file: Option<&Path>,
     check_only: bool,
-    json: bool,
+    format: Format,
+    offline: bool,
 ) -> Result<(Vec<CommitChange>, compiler::PreparedOutput), Failure> {
-    let (mut session, complete_project) = open_session_classified_with_request(request, file)?;
+    let (mut session, complete_project) =
+        open_session_classified_with_request(request, file, offline)?;
     let originals = original_modules(request, &session)?;
     settle_machine_fixes(request, db, &mut session)?;
     let mut session = apply_canonical_names(request, db, session, complete_project)?;
@@ -56,7 +58,12 @@ fn plan_fixes(
     apply_pending_edits(request, &mut session, formatted)?;
     refuse_reintroduced_fixes(request, &session)?;
     let (changes, shown_paths) = changed_modules(request, &session, &originals)?;
-    let output = fix_report(request, &shown_paths.items, check_only, json)?;
+    let output = fix_report(
+        request,
+        &shown_paths.items,
+        check_only,
+        matches!(format, Format::Json),
+    )?;
     Ok((changes.items, output))
 }
 
@@ -222,8 +229,8 @@ fn changed_modules(
             CommitChange {
                 old_path,
                 new_path,
-                original,
-                source,
+                original: original.into_bytes(),
+                source: source.into_bytes(),
             },
         )?;
         shown_paths.push(request, shown)?;

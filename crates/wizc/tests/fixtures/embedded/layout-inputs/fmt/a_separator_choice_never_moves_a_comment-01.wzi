@@ -1,4 +1,0 @@
-struct P {
-    x: Int, // c
-    y: Int
-}

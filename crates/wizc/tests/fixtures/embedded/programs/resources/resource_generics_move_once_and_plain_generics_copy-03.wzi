@@ -1,5 +1,0 @@
-fn sink<resource T>(_value: T) {}
-
-fn main() uses io {
-    sink(Ledger(name: "generic"))
-}

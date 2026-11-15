@@ -13,8 +13,7 @@ pub use code::Program;
 pub use compile::compile;
 pub use exec::Vm;
 pub use testing::{
-    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed,
-    run_tests_observed_launched, run_tests_with_profile,
+    ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
 };
 
 use std::io::Write;
@@ -118,33 +117,19 @@ pub fn run_main_on(
         Some(tier) => Vm::new_native_with_profile(program, checked, driver, tier.native, profile),
         _ => Vm::new_with_profile(program, checked, driver, profile),
     };
-    #[cfg(not(target_family = "wasm"))]
-    let mut refused = None;
-    let prepared = machine.map(|mut vm| {
+    let prepared = machine.map(|mut vm| -> Result<_, String> {
         #[cfg(not(target_family = "wasm"))]
-        {
-            if let Some(sources) = launch.components() {
-                vm.set_components(sources.clone());
-            }
-            if let Err(refusal) = vm.link_bindings(launch.components()) {
-                refused = Some(refusal);
-                return None;
-            }
-        }
+        vm.link(launch)
+            .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
         let args = crate::interp::entry_args(checked, main, launch);
-        Some(vm.call_named_fn_with(main.function, args))
+        Ok(vm.call_named_fn_with(main.function, args))
     });
-    #[cfg(not(target_family = "wasm"))]
-    if let Some(refusal) = refused {
-        driver.finish();
-        return crate::interp::RunOutcome::failed(format!(
-            "error[{}]: {}",
-            refusal.code, refusal.message
-        ));
-    }
     match prepared {
-        Ok(Some(result)) => crate::interp::main_outcome(result, checked, units, driver),
-        Ok(None) => unreachable!("a refused launch returned above"),
+        Ok(Ok(result)) => crate::interp::main_outcome(result, checked, units, driver),
+        Ok(Err(refusal)) => {
+            driver.finish();
+            crate::interp::RunOutcome::failed(refusal)
+        }
         Err(error) => {
             driver.finish();
             match error {

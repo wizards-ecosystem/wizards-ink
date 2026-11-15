@@ -21,7 +21,11 @@ fn unsupported() -> io::Error {
 }
 
 impl Os {
-    pub(super) fn spawn(&mut self, _: &SpawnSpec) -> io::Result<Spawned> {
+    pub(super) fn spawn(
+        &mut self,
+        _: &SpawnSpec,
+        _: Option<&std::path::Path>,
+    ) -> io::Result<Spawned> {
         Err(unsupported())
     }
 

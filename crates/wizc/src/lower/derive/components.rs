@@ -1,6 +1,8 @@
 //! The wrappers of every `component` declaration, as Wizzy source: the instance and each resource are linear, and each call is one primitive ([ADR-0196]).
 
-use crate::ast::{ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param, TypeRefKind};
+use crate::ast::{
+    EffectPath, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param, TypeRefKind,
+};
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::contract::{describe, param_name};
@@ -29,14 +31,6 @@ pub(super) fn source(
             continue;
         }
         let Some(declaration) = Declaration::read(def, module) else {
-            diagnostics.push(Diagnostic::error(
-                "unsupported-boundary",
-                def.span,
-                format!(
-                    "component `{}` has a shape the boundary cannot reach (reason `shape`): a resource crosses only as a whole parameter or result of an export, and an import takes and returns plain values",
-                    def.name.text
-                ),
-            ));
             continue;
         };
         if let Some(finding) = misplaced_self(def, &declaration) {
@@ -50,6 +44,7 @@ pub(super) fn source(
     Ok(blocks)
 }
 
+/// Whether every name the wrappers of `def` are written from is a plain word.
 pub(super) fn plain(def: &ForeignDef) -> bool {
     let word = |text: &str| {
         text.chars()
@@ -60,6 +55,7 @@ pub(super) fn plain(def: &ForeignDef) -> bool {
         && def.members.iter().all(|member| {
             word(&member.name.text) && member.methods.iter().all(|m| word(&m.name.text))
         })
+        && def.resources().all(|resource| word(resource.name))
 }
 
 fn misplaced_self(def: &ForeignDef, declaration: &Declaration) -> Option<Diagnostic> {
@@ -193,17 +189,7 @@ fn callable(module: &Module, import: &ForeignMember) -> String {
         let _ = write!(text, " -> {}", describe(module, ty));
     }
     if let Some(uses) = &import.uses {
-        let paths: Vec<String> = uses
-            .effects
-            .iter()
-            .map(|path| {
-                path.segments
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".")
-            })
-            .collect();
+        let paths: Vec<String> = uses.effects.iter().map(EffectPath::text).collect();
         let _ = write!(text, " uses {}", paths.join(", "));
     } else {
         text.push_str(" uses ()");

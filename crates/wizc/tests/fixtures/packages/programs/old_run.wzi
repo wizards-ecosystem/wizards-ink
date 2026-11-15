@@ -1,5 +1,0 @@
-import mathx.arith
-
-pub fn go() -> Int {
-    arith.double(21)
-}

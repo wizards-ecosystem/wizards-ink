@@ -349,25 +349,6 @@ impl NativeState {
         true
     }
 
-    pub(super) fn retire_calls(&mut self, depth: &mut CallDepth) {
-        loop {
-            for reg in 0..self.register_count() as Reg {
-                self.clear_register(reg);
-            }
-            if let Some(ownership) = self.ownership.take() {
-                ownership.retire(depth);
-            }
-            let Some(frame) = self.call_frames.pop() else {
-                break;
-            };
-            let child = std::mem::replace(&mut self.registers, frame.registers);
-            self.register_pool.push(child);
-            self.body = frame.body;
-            self.ownership = frame.ownership;
-        }
-        self.summary = None;
-    }
-
     pub(crate) fn has_started_tasks(&self) -> bool {
         !self.started.is_empty()
     }

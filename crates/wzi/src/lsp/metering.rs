@@ -4,10 +4,7 @@ use serde_json::Value;
 use wizc::api::SourcePositions;
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
-use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup,
-};
+use crate::compiler::{charge_collection_retirement_walk, charge_lookup};
 
 pub(super) fn retire_source_positions(
     request: &CompilerRequest,
@@ -32,13 +29,11 @@ pub(super) fn checked_product(
 pub(super) fn admit_temporary_lsp_collection(
     request: &CompilerRequest,
 ) -> Result<(), CompilerError> {
-    admit_scalar_collection_owner(request)?;
-    request.work(1)
+    request.work(2)
 }
 
 pub(super) fn admit_temporary_lsp_scalar(request: &CompilerRequest) -> Result<(), CompilerError> {
-    admit_scalar_owner(request)?;
-    request.work(1)
+    request.work(2)
 }
 
 pub(super) fn json_path_with_request<'value>(

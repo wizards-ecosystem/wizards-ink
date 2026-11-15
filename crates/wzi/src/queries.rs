@@ -22,8 +22,7 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::span::At;
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    checked_capacity, checked_sum, request_size,
+    charge_collection_retirement_walk, checked_capacity, checked_sum, request_size,
 };
 
 use catalogue::{QueryKind, position_number, validate_query, value_text};
@@ -704,11 +703,11 @@ impl Service {
             append_transferred_values(request, &mut found, &mut found_capacity, diagnostics)?;
             let required = checked_capacity(request, sources.len(), session.modules.len())?;
             if sources.is_empty() && required != 0 {
-                admit_scalar_collection_owner(request)?;
+                request.work(1)?;
             }
             request.reserve_vec(&mut sources, &mut source_capacity, required)?;
             for module in &session.modules {
-                admit_scalar_owner(request)?;
+                request.work(1)?;
                 request.push_vec(
                     &mut sources,
                     &mut source_capacity,
@@ -974,7 +973,7 @@ fn explain_query<'request>(
     params: &Value,
 ) -> Result<QueryAnswer<'request>, QueryError> {
     let code = value_text(request, &params["code"], "code")?;
-    admit_scalar_owner(request)?;
+    request.work(1)?;
     Ok(QueryAnswer::Explain {
         code: request.copy_text(code)?,
         explanation: wizc::explain::explain_with_request(request, code)?,

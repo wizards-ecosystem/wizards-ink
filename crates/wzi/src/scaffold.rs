@@ -1,15 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use super::output::{exact_contents, parent_directory};
+use super::edit::{exact_contents, parent_directory};
 use super::{Failure, Format, fail};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Point {
-    RootClaimed,
-    DirectoriesClaimed,
-    SourceWritten,
-}
 
 struct ClaimedPath {
     path: PathBuf,
@@ -255,19 +248,7 @@ fn project_name(name: &str) -> Result<(), Failure> {
             ),
         })
     };
-    let mut chars = name.chars();
-    match chars.next() {
-        None => refuse("it is empty"),
-        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
-        Some(_) if !chars.all(|letter| letter.is_ascii_alphanumeric() || letter == '_') => {
-            refuse("it may only contain letters, digits and `_`")
-        }
-        Some(_) => wizc::package::valid_name(name).or_else(refuse),
-    }
-}
-
-fn project(root: &Path, name: &str) -> Result<(), Failure> {
-    project_with(root, name, |_| {})
+    wizc::package::valid_name(name).or_else(refuse)
 }
 
 #[cfg(unix)]
@@ -281,7 +262,7 @@ fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs:
     Ok(None)
 }
 
-fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {
+fn project(root: &Path, name: &str) -> Result<(), Failure> {
     let mut scaffold = match Scaffold::claim(root) {
         Ok(scaffold) => scaffold,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -292,7 +273,6 @@ fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<()
         }
         Err(error) => return Err(failure(name, &error, &[])),
     };
-    at(Point::RootClaimed);
 
     let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
     let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
@@ -319,15 +299,9 @@ version = \"0.1.0\"
         .and_then(|()| scaffold.file(root.join("wzi.toml"), package_file.as_bytes()))
         .and_then(|()| scaffold.directory(root.join("src")))
         .and_then(|()| scaffold.directory(root.join("tests")));
-    if progress.is_ok() {
-        at(Point::DirectoriesClaimed);
-    }
     let progress = progress
         .and_then(|()| scaffold.verify_all())
         .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()));
-    if progress.is_ok() {
-        at(Point::SourceWritten);
-    }
     let progress = progress
         .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
         .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))

@@ -22,14 +22,14 @@ single-package project of [chapter 9](09-modules.md) and keeps working as it did
 ## The package file
 
 The file is a strict subset of TOML read by an in-tree parser: `key = value` lines, `[table]`
-and `[[table]]` headers, comments, and the values below. A multi-line value, a dotted key, a dotted header other than `[build.<step>]`, a date, a float, and a signed or underscored integer are `invalid-package-file`, with
-the line and column. A file is at most 1 MiB, a string 4,096 bytes, and an array or inline
-table 256 elements.
+and `[[table]]` headers, comments, and the values below. A multi-line value, a dotted key, a date and a
+number are `invalid-package-file`, with the line and column. A header may be dotted, and the only dotted
+table the schema holds is `[build.<step>]`. A file is at most 1 MiB, a string 4,096 bytes, and an array or
+inline table 256 elements.
 
 | Value | Spelling |
 | --- | --- |
 | string | `"text"` with `\"`, `\\`, `\n`, `\t`, `\r` and `\uXXXX`, or `'literal'` |
-| integer | decimal digits, no leading zero |
 | boolean | `true` or `false` |
 | array | `["a", "b"]` of scalars |
 | inline table | `{ key = "value", list = ["x"] }` |
@@ -71,7 +71,8 @@ inferred = "deny"
   `two-majors-in-one-importer` when its versions differ in major.
 - `[registries]` maps a registry name to `{ path = "<directory>" }`, relative to the root package, and
   optionally `key = "ed25519:<base64>"`, the registry key its releases must verify under
-  ([Integrity and provenance](#integrity-and-provenance)).
+  ([Integrity and provenance](#integrity-and-provenance)). A registry name, like a build step's, is a letter,
+  then letters, digits or `_`, at most 64 bytes.
 - `[policy]` holds up to eight keys. `declared`, `inferred`, `native`, `provenance` and `artifacts` are each
   `"allow"`, `"warn"` or `"deny"` ([The install diff](#the-install-diff)); `require_provenance`,
   `max_evidence` and `build_from_source` bound the graph ([Integrity and provenance](#integrity-and-provenance)).
@@ -114,10 +115,13 @@ determinism = "reproducible"
 `root-only-table`, a `[plugin]` that no step of the root names is `unnamed-plugin`, and a step that names a
 package without a `[plugin]`, with dependencies, or without `src/main.wzi` is `not-a-plugin`. Both tables are closed.
 A step's `plugin` is a key of `[dependencies]`. `inputs` are relative paths whose last name may hold `*`, and
-`outputs` are relative paths without it. Neither names `.wzi/`, an output is never also an input, `wzi.toml` and
-`wzi.lock` are never outputs, and two steps never share an output (`duplicate-output`). A step that builds
+`outputs` are relative paths without it. Neither names `.wzi/`, no input pattern of a step matches one of its
+outputs, `wzi.toml` and `wzi.lock` are never outputs (the three names are compared without regard to ASCII case),
+two steps never share an output (`duplicate-output`), and no step's input pattern matches another step's output
+(`output-is-input`): a step reads files the project holds. A step that builds
 native libraries adds `libraries = { libzstd = "native/libzstd.so" }`: each key names a library a
-[binding](15-foreign-boundaries.md) loads, and each value is one of the step's `outputs`. `entry`, `reads` and
+[binding](15-foreign-boundaries.md) loads, each value is one of the step's `outputs`, and its plugin declares
+`native_compiler = true` or the step is `undeclared-native-compiler`. `entry`, `reads` and
 `writes` take the one value shown: a plugin runs the `main` module and reads and writes only what its step
 declares. `environment` lists variable names, `tools` bare executable names, `network` and `native_compiler` are
 booleans, and `determinism` is `reproducible` or `tool_dependent`. A plugin has no dependencies of its own and
@@ -140,7 +144,9 @@ sha256s, environment values, toolchain, declared outputs)`. `wzi audit --trust` 
 step's outputs at their declared paths, and records one `[[trust]]` row per step in `wzi.lock`, replacing the file
 whole. A `reproducible` plugin runs twice and the output digests must match, or the step is
 `error[nonreproducible-plugin]`; a `tool_dependent` plugin runs once, and its tools' digests are in the row. A step
-whose cache entry exists runs nothing.
+runs nothing when the lock already holds a row for the same plugin, inputs and tools and the cache entry hashes
+to that row's `outputs`; any other entry is replaced by a run. A declared tool `PATH` does not hold is
+`tool-not-found`, and one larger than 256 MiB is `tool-too-large`.
 
 ```toml
 [[trust]]
@@ -384,6 +390,8 @@ A release is identified by its tree digest and, when signed, attested by an Ed25
   The publisher must already own the version in `owners.toml`; otherwise the registry key lists it with
   `--registry-key <file>`, which signs the new owner row after verifying the old list (`owner-not-listed`,
   `registry-key-mismatch`, `owner-order`). A key file that does not read is `invalid-key`, and its text is never printed.
+  A package that has an `owners.toml` takes signed releases only: `wzi publish` without `--key` is `unsigned-release`
+  and writes nothing.
 
 The root `[policy]` keys bound a graph. Each is checked wherever a lock is made or loaded:
 
@@ -399,7 +407,8 @@ the library from sources in its own tree with a [build plugin](#build-plugins).
 
 `wzi add` of a name not yet required warns, on standard error, of each name its registry holds that reads like it or is
 one edit from it (`warning[near-name]`). An edit is an insertion, a deletion, a substitution or a swap of neighbouring
-letters. A yank never introduces a version and a locked version still builds; a tree that does not hash to the lock is
+letters, and counts only between names of at least four letters; this is the rule `wzi publish` refuses under too. When
+the policy refuses the install, the warnings are printed with the diff. A yank never introduces a version and a locked version still builds; a tree that does not hash to the lock is
 `artifact-mismatch` wherever it is served from.
 
 ## Tree digests and the cache

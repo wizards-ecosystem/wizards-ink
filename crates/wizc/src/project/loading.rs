@@ -721,6 +721,30 @@ pub(crate) fn load_project_staged_with_analyzer(
     lookup.load_project(root, analyze)
 }
 
+/// A project whose `src/` is `files` held in memory, by file name: nothing is listed or read from the disk.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_project_hashed_with_analyzer(
+    request: &CompilerRequest,
+    root: &Path,
+    files: &[(String, String)],
+    analyze: &mut ModuleAnalyzer<'_>,
+) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+    let source_directory = join_path_with_request(request, root, Path::new("src"))?;
+    let mut sources = Vec::with_capacity(files.len());
+    for (name, text) in files {
+        request.control().charge_work(1)?;
+        let file = join_path_with_request(request, &source_directory, Path::new(name))?;
+        sources.push((path_text_with_request(request, &file)?, text.clone()));
+    }
+    let lookup = SourceLookup {
+        request,
+        sources: &sources,
+        access: &access::HashedSources,
+        failure: LoadFailureMode::Stop,
+    };
+    lookup.load_project(root, analyze)
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn load_project_confined_with_analyzer(
     request: &CompilerRequest,
@@ -1159,7 +1183,7 @@ pub(crate) fn load_project_with_analyzer(
 }
 
 /// The directory a program's package file sits in: the entry's directory, or the one above `src/` and `tests/`.
-fn project_root(request: &CompilerRequest, entry: &Path) -> Result<PathBuf, CompilerError> {
+pub fn project_root(request: &CompilerRequest, entry: &Path) -> Result<PathBuf, CompilerError> {
     let directory = entry
         .parent()
         .filter(|directory| !directory.as_os_str().is_empty())

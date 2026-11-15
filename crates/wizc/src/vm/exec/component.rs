@@ -9,15 +9,17 @@ use crate::execution::FailureCause;
 use crate::foreign::component::link::Driven;
 use crate::foreign::component::resources::Resources;
 use crate::foreign::component::values::{Crossing, Enums, lift, lower};
-use crate::foreign::component::world::Slot;
-use crate::foreign::component::{Failure, Live, Sources, instantiate};
+use crate::foreign::component::world::{Refusal, Slot};
+use crate::foreign::component::{Failure, Live, instantiate};
 use crate::foreign::declaration::{Declaration, Wit};
+use crate::foreign::sources::Sources;
 use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
 use crate::runtime::RuntimeDriver as _;
 use crate::runtime::observations::{Boundary, ForeignOutcome, Kind};
 
+use super::binding::operand;
 use super::{Site, Vm};
 
 type Raised<T> = Result<T, Box<Panic>>;
@@ -98,9 +100,10 @@ impl Vm<'_> {
                 "an import is satisfied by a Wizzy function or closure, one for each declared import",
             ));
         }
+        let package = crate::package::owner_of(&self.checked.world.module(site.module).name);
         let prepared = self
             .components
-            .prepare(declaration)
+            .prepare(package, declaration)
             .map_err(|failure| self.component_failure(failure, declaration, site))?;
         let engine = self
             .components
@@ -124,7 +127,12 @@ impl Vm<'_> {
         });
         match driven {
             Driven::Done(mut live) => {
-                self.audit_component(declaration, "instantiate", false);
+                self.audit_component(
+                    declaration,
+                    "instantiate",
+                    EventKind::Exercised,
+                    Enforcer::ComponentIsolation,
+                );
                 live.imports = imports;
                 self.components.put(id, live);
                 Ok(Value::Int(id as i64))
@@ -213,7 +221,12 @@ impl Vm<'_> {
             return Err(self.component_ended(driven, declaration, instance, site));
         };
         self.components.put(instance, live);
-        self.audit_component(declaration, &function.name, false);
+        self.audit_component(
+            declaration,
+            &function.name,
+            EventKind::Exercised,
+            Enforcer::ComponentIsolation,
+        );
         let mut cx = Crossing {
             enums,
             instance,
@@ -365,24 +378,22 @@ impl Vm<'_> {
     }
 
     /// The component boundary held (or refused) an operation: an event for an auditor.
-    fn audit_component(&mut self, declaration: &Declaration, operation: &str, refused: bool) {
-        let enforcer = if operation == "unsupported-boundary" {
-            Enforcer::Unsupported
-        } else {
-            Enforcer::ComponentIsolation
-        };
+    fn audit_component(
+        &mut self,
+        declaration: &Declaration,
+        operation: &str,
+        kind: EventKind,
+        enforcer: Enforcer,
+    ) {
         self.driver.capability(CapabilityEvent {
-            kind: if refused {
-                EventKind::Denied
-            } else {
-                EventKind::Exercised
-            },
+            kind,
             effect: "component".to_string(),
             capability: "Component",
             from: None,
             target: Some(declaration.name.clone()),
             operation: format!("{}.{operation}", declaration.name),
             enforcer,
+            boundary: Some(crate::authority::audit::Boundary::Component),
         });
     }
 
@@ -392,11 +403,17 @@ impl Vm<'_> {
         declaration: &Declaration,
         site: Site,
     ) -> Box<Panic> {
-        match &failure {
-            Failure::Refused(refusal) => self.audit_component(declaration, refusal.code(), true),
-            Failure::Artifact { code, .. } => self.audit_component(declaration, code, true),
-            Failure::Trap(_) => self.audit_component(declaration, "trap", true),
-            Failure::Contract(_) | Failure::Raised(_) => {}
+        let denied = match &failure {
+            Failure::Refused(refusal @ Refusal::Unsupported(..)) => {
+                Some((refusal.code(), Enforcer::Unsupported))
+            }
+            Failure::Refused(refusal) => Some((refusal.code(), Enforcer::ComponentIsolation)),
+            Failure::Artifact { code, .. } => Some((*code, Enforcer::ComponentIsolation)),
+            Failure::Trap(_) => Some(("trap", Enforcer::ComponentIsolation)),
+            Failure::Contract(_) | Failure::Raised(_) => None,
+        };
+        if let Some((operation, enforcer)) = denied {
+            self.audit_component(declaration, operation, EventKind::Denied, enforcer);
         }
         match failure {
             Failure::Refused(refusal) => self.raise_boxed(
@@ -431,13 +448,6 @@ impl Vm<'_> {
             site.span,
             format!("component contract violated: {message}"),
         )
-    }
-}
-
-fn operand(fields: &[Value], at: usize) -> Option<i64> {
-    match fields.get(at) {
-        Some(Value::Int(number)) => Some(*number),
-        _ => None,
     }
 }
 

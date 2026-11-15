@@ -6,8 +6,7 @@ use wizc::authority::{AuditLog, Launch};
 use wizc::interp::RunOutcome;
 
 use super::{
-    Analyzed, ExecutionArgs, Format, analyze, analyze_with_manifest, audit, fail, observations,
-    output, report_clean, units,
+    Analyzed, ExecutionArgs, Format, audit, edit, fail, observations, open_clean_session, units,
 };
 
 pub(super) struct RunSettings<'directory> {
@@ -15,6 +14,7 @@ pub(super) struct RunSettings<'directory> {
     pub(super) execution: ExecutionArgs,
     pub(super) observation_directory: Option<&'directory Path>,
     pub(super) audit: Option<&'directory Path>,
+    pub(super) offline: bool,
 }
 
 #[expect(clippy::too_many_lines, reason = "one launch sequence")]
@@ -30,6 +30,7 @@ pub(super) fn run(
         execution,
         observation_directory,
         audit: audit_path,
+        offline,
     } = settings;
     let profile = match execution.profile() {
         Ok(profile) => profile,
@@ -37,29 +38,23 @@ pub(super) fn run(
     };
     // Every run has a seed ([ADR-0030]).
     let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
-    let (analyzed, manifest) = if audit_path.is_some() {
-        match analyze_with_manifest(file, Format::Human) {
-            Ok((analyzed, manifest)) => (analyzed, Some(manifest)),
-            Err(code) => return code,
-        }
-    } else {
-        match analyze(file, Format::Human) {
-            Ok(analyzed) => (analyzed, None),
-            Err(code) => return code,
-        }
+    let session = match open_clean_session(file, Format::Human, offline) {
+        Ok((session, _)) => session,
+        Err(code) => return code,
     };
-    match report_clean(&analyzed) {
-        Ok(true) => {}
-        Ok(false) => return ExitCode::FAILURE,
+    let manifest = match audit_path
+        .map(|_| wizc::authority::manifest(&session))
+        .transpose()
+    {
+        Ok(manifest) => manifest,
         Err(error) => return fail(Format::Human, error),
-    }
+    };
+    let analyzed = Analyzed {
+        modules: session.modules,
+        checked: session.checked,
+    };
     let (launch, mode) = match permitted(&analyzed, allow, deny_all) {
-        Ok((launch, mode)) => {
-            if mode == Mode::Restricted && launch.grants("process") {
-                eprintln!("{UNCONFINED_CHILD}");
-            }
-            (launch, mode)
-        }
+        Ok(permitted) => permitted,
         Err(message) => {
             eprintln!("{message}");
             return ExitCode::FAILURE;
@@ -140,44 +135,31 @@ pub(super) fn run(
 /// The native libraries and component artifacts the project's lock holds, which a launch loads bindings and components from.
 pub(super) fn locked_sources(
     file: Option<&Path>,
-) -> Result<Option<wizc::foreign::component::Sources>, wizc::compiler_control::CompilerError> {
-    let root = match file {
-        None => Path::new("."),
-        Some(path) if path.is_dir() => path,
-        Some(_) => return Ok(None),
-    };
+) -> Result<Option<wizc::foreign::sources::Sources>, wizc::compiler_control::CompilerError> {
     let request = wizc::compiler_control::CompilerRequest::new(
         wizc::compiler_control::CompilerProfile::default(),
     );
-    wizc::package::launch_sources(&request, root)
+    let root = super::package::project_directory(&request, file)?;
+    wizc::package::launch_sources(&request, &root)
 }
 
-pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
-    let analyzed = match analyze(file, Format::Human) {
-        Ok(analyzed) => analyzed,
+pub(super) fn build(file: Option<&Path>, output: &Path, offline: bool) -> ExitCode {
+    let session = match open_clean_session(file, Format::Human, offline) {
+        Ok((session, _)) => session,
         Err(code) => return code,
     };
-    match report_clean(&analyzed) {
-        Ok(true) => {}
-        Ok(false) => return ExitCode::FAILURE,
-        Err(error) => return fail(Format::Human, error),
-    }
-    let units = units(&analyzed.modules);
-    let bytes = match wizc::artifact::build(&analyzed.checked, &units) {
+    let units = units(&session.modules);
+    let bytes = match wizc::artifact::build(&session.checked, &units) {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let publication = match output::publish_new(output, &bytes) {
-        Ok(publication) => publication,
-        Err(failure) => {
-            eprintln!("error: {}", failure.message());
-            return ExitCode::FAILURE;
-        }
-    };
-    publication.report();
+    if let Err(failure) = edit::publish_new(output, &bytes) {
+        eprintln!("error: {}", failure.message());
+        return ExitCode::FAILURE;
+    }
     println!("wrote {} bytes to {}", bytes.len(), output.display());
     ExitCode::SUCCESS
 }
@@ -186,10 +168,10 @@ pub(super) fn build(file: Option<&Path>, output: &Path) -> ExitCode {
 pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
     use wizc::authority::AllowanceError;
     match error {
-        AllowanceError::Unknown(grant) => format!(
-            "error: no effect named `{grant}`: `wzi effects` lists what this program declares"
-        ),
-        AllowanceError::NoTarget(_) | AllowanceError::Target { .. } => format!("error: {error}"),
+        AllowanceError::Unknown(grant) => {
+            format!("no effect named `{grant}`: `wzi effects` lists what this program declares")
+        }
+        AllowanceError::NoTarget(_) | AllowanceError::Target { .. } => error.to_string(),
     }
 }
 
@@ -201,14 +183,27 @@ fn permitted(
 ) -> Result<(Launch, Mode), String> {
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
-        .map_err(|error| allowance_error(&error))?;
+        .map_err(|error| format!("error: {}", allowance_error(&error)))?;
     match Launch::authorize(&analyzed.checked, &allowance) {
-        Ok(launch) => Ok((launch, allowance.mode())),
+        Ok(launch) => {
+            warn_unconfined_child(
+                allowance.mode(),
+                allowance.permits(analyzed.checked.world(), "process"),
+            );
+            Ok((launch, allowance.mode()))
+        }
         Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
     }
 }
 
-const UNCONFINED_CHILD: &str = "warning[unconfined-child]: this launch grants `process`, and a child process runs with this host's authority; none of the other grants confine it";
+/// A restricted launch that grants `process` says so before anything runs ([ADR-0186]).
+pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) {
+    if mode == Mode::Restricted && grants_process {
+        eprintln!(
+            "warning[unconfined-child]: this launch grants `process`, and a child process runs with this host's authority; none of the other grants confine it"
+        );
+    }
+}
 
 fn report_outcome(
     analyzed: &Analyzed,

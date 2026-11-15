@@ -43,14 +43,13 @@ impl HeapPayload for ZeroedBytes {
     }
 }
 
-/// Whether the operands are equal and how many positions were read: every one of the longer, whatever the first difference.
-pub(crate) fn compare(left: &[u8], right: &[u8]) -> (bool, usize) {
-    let inspected = left.len().max(right.len());
+/// Whether the operands are equal, reading every position of the longer whatever the first difference.
+pub(crate) fn compare(left: &[u8], right: &[u8]) -> bool {
     let mut difference = left.len() ^ right.len();
-    for index in 0..inspected {
+    for index in 0..left.len().max(right.len()) {
         let a = left.get(index).copied().unwrap_or(0);
         let b = right.get(index).copied().unwrap_or(0);
         difference |= usize::from(std::hint::black_box(a ^ b));
     }
-    (std::hint::black_box(difference) == 0, inspected)
+    std::hint::black_box(difference) == 0
 }

@@ -1,5 +1,4 @@
 //! The running thread's stack bounds, which the direct-call stack floor stays above.
-//! Outside the Miri scope's gate: it asks the platform through calls Miri cannot make.
 
 use std::cell::OnceCell;
 

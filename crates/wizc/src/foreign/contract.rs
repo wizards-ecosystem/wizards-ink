@@ -11,32 +11,18 @@ use crate::span::Span;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reason {
     Shape,
-    Variadic,
     AggregateByValue,
     CallbackContext,
-    CallbackDuration,
     AsyncCanonicalAbi,
     ImportKind,
 }
 
 impl Reason {
-    pub const ALL: [Self; 7] = [
-        Self::Shape,
-        Self::Variadic,
-        Self::AggregateByValue,
-        Self::CallbackContext,
-        Self::CallbackDuration,
-        Self::AsyncCanonicalAbi,
-        Self::ImportKind,
-    ];
-
     pub const fn name(self) -> &'static str {
         match self {
             Self::Shape => "shape",
-            Self::Variadic => "variadic",
             Self::AggregateByValue => "aggregate-by-value",
             Self::CallbackContext => "callback-context",
-            Self::CallbackDuration => "callback-duration",
             Self::AsyncCanonicalAbi => "async-canonical-abi",
             Self::ImportKind => "import-kind",
         }
@@ -46,7 +32,6 @@ impl Reason {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding {
     pub code: &'static str,
-    pub reason: Option<Reason>,
     pub span: Span,
     pub message: String,
 }
@@ -55,7 +40,6 @@ impl Finding {
     fn new(code: &'static str, span: Span, message: String) -> Self {
         Self {
             code,
-            reason: None,
             span,
             message,
         }
@@ -64,7 +48,6 @@ impl Finding {
     fn unsupported(reason: Reason, span: Span, detail: &str) -> Self {
         Self {
             code: "unsupported-boundary",
-            reason: Some(reason),
             span,
             message: format!("unsupported boundary, reason `{}`: {detail}", reason.name()),
         }
@@ -88,14 +71,7 @@ const RETURNS: &[&str] = &[
 const BLOCKING: &[&str] = &["none", "bounded", "unbounded"];
 const REENTRANCY: &[&str] = &["none"];
 const HEADER: &[&str] = &["abi", "trust", "affinity", "twin", "error", "resource"];
-const FUNCTION: &[&str] = &[
-    "symbol",
-    "returns",
-    "blocking",
-    "callbacks",
-    "reentrancy",
-    "cleanup",
-];
+const FUNCTION: &[&str] = &crate::syntax::parser::FN_CLAUSES;
 const SCALARS: &[&str] = &[
     "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "Uint8", "Uint16", "Uint32", "Uint64",
 ];
@@ -694,23 +670,44 @@ fn component_member(
     resources: &[&str],
     found: &mut Vec<Finding>,
 ) {
+    // An import takes and returns plain values, so no resource is one of its types.
+    let whole: &[&str] = if member.kind == MemberKind::Import {
+        &[]
+    } else {
+        resources
+    };
     for param in &member.params {
-        canonical(module, param.ty, resources, found);
+        canonical(module, param.ty, whole, resources, found);
     }
     if let Some(ty) = member.return_type {
-        canonical(module, ty, resources, found);
+        canonical(module, ty, whole, resources, found);
     }
 }
 
-fn canonical(module: &Module, ty: TypeId, resources: &[&str], found: &mut Vec<Finding>) {
+/// `whole` holds the resources this position may name; inside another type it is empty, because a handle crosses only as a whole parameter or result.
+fn canonical(
+    module: &Module,
+    ty: TypeId,
+    whole: &[&str],
+    resources: &[&str],
+    found: &mut Vec<Finding>,
+) {
     let reference = module.ty(ty);
     match &reference.kind {
         TypeRefKind::Path { segments, args } => {
             let name = segments.last().map_or("", |name| name.text.as_str());
+            if args.is_empty() && resources.contains(&name) && !whole.contains(&name) {
+                found.push(Finding::unsupported(
+                    Reason::Shape,
+                    reference.span,
+                    &format!("resource `{name}` crosses only as a whole parameter or result of an export"),
+                ));
+                return;
+            }
             let known = SCALARS.contains(&name)
                 || FLOATS.contains(&name)
                 || matches!(name, "String" | "Bytes")
-                || resources.contains(&name);
+                || whole.contains(&name);
             let generic = match name {
                 "List" | "Option" => args.len() == 1,
                 "Result" => args.len() == 2,
@@ -725,15 +722,15 @@ fn canonical(module: &Module, ty: TypeId, resources: &[&str], found: &mut Vec<Fi
                 return;
             }
             for &arg in args {
-                canonical(module, arg, resources, found);
+                canonical(module, arg, &[], resources, found);
             }
         }
         TypeRefKind::Tuple(items) => {
             for &item in items {
-                canonical(module, item, resources, found);
+                canonical(module, item, &[], resources, found);
             }
         }
-        TypeRefKind::Optional(inner) => canonical(module, *inner, resources, found),
+        TypeRefKind::Optional(inner) => canonical(module, *inner, &[], resources, found),
         TypeRefKind::Fn { .. } => found.push(Finding::unsupported(
             Reason::ImportKind,
             reference.span,

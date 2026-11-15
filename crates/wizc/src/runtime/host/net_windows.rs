@@ -22,18 +22,13 @@ use windows_sys::Win32::System::IO::{
 };
 use windows_sys::core::GUID;
 
-use super::resolve::{Resolved, Waker, resolve};
-use super::{Completion, HostOp, OpId, READ_CHUNK, Reply};
+use super::resolve::{CONNECT_LIMIT, Resolved, Waker, admit_all, resolve, timed_out};
+use super::windows::{NET_KEY, WAKE_KEY};
+use super::{Completion, HostOp, OpId, Reply};
 use crate::runtime::files::Handle;
 use crate::runtime::network::{self, NetRequest};
+use crate::runtime::{READ_CHUNK, gone};
 
-/// The completion key of a socket's packets.
-pub(super) const NET_KEY: usize = 1 << 61;
-/// The completion key of the packet a finished lookup posts.
-pub(super) const WAKE_KEY: usize = 1 << 60;
-
-/// How long a connect may take, resolution included.
-const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 const ADDRESS_ROOM: usize = size_of::<SOCKADDR_STORAGE>() + 16;
 
 /// Sockets and listeners on the process's completion port: every wake is a packet, and nothing polls.
@@ -103,14 +98,6 @@ fn wsa_error() -> io::Error {
 fn pending_error() -> bool {
     // SAFETY: as above.
     unsafe { WSAGetLastError() == ERROR_IO_PENDING as i32 }
-}
-
-fn gone(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
-}
-
-fn timed_out() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, "the connect took too long")
 }
 
 /// A `sockaddr_in` or `sockaddr_in6` for `address`, and the length of the part that is set.
@@ -317,8 +304,7 @@ impl Net {
                 let mut received = 0u32;
                 let target = accepted.as_raw_socket() as SOCKET;
                 let overlapped: *mut OVERLAPPED = &raw mut flight.overlapped;
-                // SAFETY: the buffer and the OVERLAPPED live in the boxed flight, which stays in `flights`
-                // until the system reports the operation complete.
+                // SAFETY: the buffer and the OVERLAPPED live in the boxed flight, which `flights` keeps until the packet.
                 let started = unsafe {
                     accept(
                         flight.socket as SOCKET,
@@ -377,8 +363,7 @@ impl Net {
         };
         let mut flags = 0u32;
         let overlapped: *mut OVERLAPPED = &raw mut flight.overlapped;
-        // SAFETY: the buffer and the OVERLAPPED live in the boxed flight, which stays in `flights` until the
-        // system reports the operation complete.
+        // SAFETY: the buffer and the OVERLAPPED live in the boxed flight, which `flights` keeps until the packet.
         let started = unsafe {
             if writing {
                 WSASend(
@@ -555,10 +540,8 @@ impl Net {
         addresses: Vec<SocketAddr>,
         deadline: Instant,
     ) -> Option<io::Result<Reply>> {
-        for address in &addresses {
-            if let Err(error) = network::admit(host, address.ip()) {
-                return Some(Err(error));
-            }
+        if let Err(error) = admit_all(host, &addresses) {
+            return Some(Err(error));
         }
         self.next_candidate(port, op, host, addresses.into(), deadline, None)
     }
@@ -619,8 +602,7 @@ impl Net {
             Vec::new(),
         );
         let overlapped: *mut OVERLAPPED = &raw mut flight.overlapped;
-        // SAFETY: the OVERLAPPED lives in the boxed flight, which stays in `flights` until the system reports
-        // the operation complete, and the target bytes are only read during the call.
+        // SAFETY: the OVERLAPPED lives in the boxed flight, which `flights` keeps until the packet; the target is read only during the call.
         let started = unsafe {
             connect(
                 raw,

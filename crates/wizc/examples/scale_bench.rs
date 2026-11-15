@@ -1183,7 +1183,3 @@ fn owner_identity_comparison<R, T: PartialEq>(
         "unmatched_after": present_after - retained,
     })
 }
-
-#[cfg(test)]
-#[path = "scale_bench/tests.rs"]
-mod tests;

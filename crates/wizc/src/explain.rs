@@ -202,8 +202,8 @@ exactly that reason.
 Two things make it go away, and neither is a new rule. A `pub` function may reserve the
 effect already, because a public clause is a promise about the future
 (docs/decisions/0034-effect-versioning.md), so this is silent on a
-`pub` signature. And when capability values arrive, a capability is a value that
-performs an effect, which is the primitive that has been missing.
+`pub` signature. And a `binding` or `component` declaration whose `uses` row names
+the effect performs it for every function that calls it.
 
 See docs/spec/13-effects.md.",
     ),
@@ -521,6 +521,22 @@ so a second run would have nothing to start from.
 
 Open the resource inside the body, or drop the policy so the body runs once and
 takes the resource the way a spawned task does.
+
+See docs/spec/07-errors.md.",
+    ),
+    (
+        "supervise-needs-prelude",
+        "\
+`supervise` was checked in a program that has no prelude.
+
+A `supervise` policy is the prelude's `Restart`, the value `restart(limit: n)` makes,
+and the result is `Result<T, Fault>`. A check that was handed no prelude, which only
+a tool that assembles its own module set can do, has no `Restart` to give the policy
+and refuses the expression.
+
+    let outcome = supervise restart(limit: 2) { step() }
+
+Load the program through the ordinary loader, which always adds the prelude.
 
 See docs/spec/07-errors.md.",
     ),
@@ -1226,6 +1242,32 @@ See docs/spec/15-foreign-boundaries.md.",
         "A clause of a `binding` or `component` declaration has the wrong number or kind of words.
 
 `symbol` takes one string, `callbacks` takes `none` or `<parameter> via <n> abort <integer>`, and the closed words take exactly one word each.
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "expected-foreign-clause",
+        "A line of a `binding` or `component` declaration is not a clause or a member.
+
+The body holds one clause per line, a word followed by words, numbers and plain strings, and the declaration's members: `fn` in a binding, `fn`, `import` and `resource` in a component. A component resource holds only `fn` signatures.
+
+    binding clock from \"libclock\" {
+        abi c
+        fn now() -> Int
+            symbol \"clock_now\"
+    }
+
+See docs/spec/15-foreign-boundaries.md.",
+    ),
+    (
+        "foreign-string-hole",
+        "A string of a `binding` or `component` declaration has a `{}` hole.
+
+The library, the artifact, a `symbol` and a `world` are read before the program runs, so each is a plain string with nothing to interpolate.
+
+    component plugin from \"plugin-{version}.wasm\" {    // error
+
+Write the text out.
 
 See docs/spec/15-foreign-boundaries.md.",
     ),
@@ -2221,6 +2263,24 @@ exits with code 1; `main` returns no integer.
 See docs/spec/09-modules.md.",
     ),
     (
+        "test-signature",
+        "\
+A test took something other than the one parameter a test may take.
+
+A test takes nothing, or the root capability of its run:
+
+    test \"an empty directory lists nothing\" (caps: Caps) {
+        let dir = fs.read_only(caps, \".\").unwrap()
+        ...
+    }
+
+The parameter is one name of type `Caps`, with no `read`, no `inout` and no default.
+The test runner mints it for the run, under the allowances the run was given. Anything
+else a test needs it builds in its body.
+
+See docs/spec/09-modules.md.",
+    ),
+    (
         "hole",
         "\
 `???` is a typed hole: a piece of program you have not written yet.
@@ -2500,7 +2560,8 @@ A declaration or a type import used a built-in type's name.
 `Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
 `Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
 `Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `FaultKind`,
-`Task`, `Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
+`Task`, `Channel`, `Range`, `Caps`, `Denial`, `Delegated`, `Revoker`, `Enforcer`, and
+`Never` are the language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do. Give the
 import its own name with `as`.
 

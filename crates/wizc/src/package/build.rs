@@ -105,10 +105,39 @@ pub(super) fn path_problem(path: &str, glob: bool) -> Option<String> {
             return Some(format!("`{part}`: {why}"));
         }
     }
-    if parts[0] == ".wzi" {
+    if parts[0].eq_ignore_ascii_case(".wzi") {
         return Some("`.wzi` belongs to the toolchain".to_string());
     }
     None
+}
+
+/// A `*` in a pattern's name matches any run of characters of that name.
+fn name_matches(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else {
+        return rest.is_empty();
+    };
+    for part in parts {
+        let Some(at) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+/// Whether the input pattern `pattern` names the project-relative `path`.
+fn names(pattern: &str, path: &str) -> bool {
+    let (directory, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+    let (held, file) = path.rsplit_once('/').unwrap_or(("", path));
+    directory == held && name_matches(name, file)
 }
 
 fn list<'doc>(
@@ -176,16 +205,18 @@ pub(super) fn read_step(
     };
     let inputs = paths("inputs", true)?;
     let outputs = paths("outputs", false)?;
-    if let Some(shared) = outputs.iter().find(|output| inputs.contains(output)) {
+    if let Some(shared) = outputs
+        .iter()
+        .find(|output| inputs.iter().any(|input| names(input, output)))
+    {
         return Err(fields.invalid(
             section.pos,
             format_args!("`{shared}` is both an input and an output"),
         ));
     }
-    if let Some(guarded) = outputs
-        .iter()
-        .find(|output| matches!(output.as_str(), "wzi.toml" | "wzi.lock"))
-    {
+    if let Some(guarded) = outputs.iter().find(|output| {
+        output.eq_ignore_ascii_case(PACKAGE_FILE) || output.eq_ignore_ascii_case(super::LOCK_FILE)
+    }) {
         return Err(fields.invalid(
             section.pos,
             format_args!("`{guarded}` is written by the toolchain, not by a plugin"),

@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 
 use wizc::authority::Launch;
 use wizc::execution::{ExecutionProfile, FailureCause};
-use wizc::foreign::component::{LockedLibrary, Sources};
 use wizc::foreign::native::libraries::host_triple;
+use wizc::foreign::sources::{LockedLibrary, Sources};
 use wizc::interp::RunOutcome;
 use wizc::project;
 use wizc::runtime::{ProductionDriver, SimulationDriver};
@@ -61,20 +61,35 @@ fn cb_export() -> &'static Path {
     })
 }
 
+fn sqlite() -> &'static Path {
+    static LIB: OnceLock<PathBuf> = OnceLock::new();
+    LIB.get_or_init(|| {
+        let dir = Path::new(FIXTURES).join("sqlite");
+        let flags = [
+            "-O1",
+            "-DSQLITE_THREADSAFE=0",
+            "-DSQLITE_OMIT_LOAD_EXTENSION",
+        ]
+        .map(String::from)
+        .into_iter()
+        .chain([format!("-I{}", dir.display())])
+        .collect::<Vec<_>>();
+        build("sqlite", &c_files(&dir), &flags)
+    })
+}
 fn locked(library: &str, path: &Path) -> LockedLibrary {
     LockedLibrary {
         library: library.to_string(),
         triple: host_triple(),
-        sha256: Sources::digest_of(&std::fs::read(path).unwrap()),
-        path: path.to_path_buf(),
+        sha256: wizc::sha256::sha256(&std::fs::read(path).unwrap()),
+        path: path.strip_prefix(scratch()).unwrap().to_path_buf(),
     }
 }
 
 fn sources(libraries: Vec<LockedLibrary>) -> Sources {
     Sources {
         root: scratch().to_path_buf(),
-        digests: std::collections::BTreeMap::default(),
-        locations: std::collections::BTreeMap::new(),
+        components: Vec::new(),
         libraries,
     }
 }
@@ -359,8 +374,17 @@ fn main() uses io {
     );
     ok(&ran);
     assert_eq!(
-        ran.lines()[..5],
-        ["visit 0 0", "visit 1 1", "visit 2 4", "visit 3 9", "Ok(4)"]
+        ran.lines(),
+        [
+            "visit 0 0",
+            "visit 1 1",
+            "visit 2 4",
+            "visit 3 9",
+            "Ok(4)",
+            "6",
+            "2",
+            "3.0"
+        ]
     );
 }
 
@@ -399,4 +423,151 @@ fn a_callback_panic_is_raised_at_the_call_site_with_its_chain() {
         ["visit 0", "visit 1", "visit 2"],
         "C was told to stop and the callback never ran again"
     );
+}
+
+const SQLITE_ERRORS: &str = "
+pub enum SqliteError {
+    Failed(Int)
+}
+
+pub fn from_code(code: Int64) -> SqliteError {
+    Failed(code)
+}
+";
+
+const SQLITE: &str = "
+import sqlite_errors
+import sqlite_errors.SqliteError
+
+binding sqlite from \"libwzk_sqlite\" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error SqliteError
+    resource Db cleanup \"sqlite3_close_v2\"
+
+    fn version() -> Int32
+        symbol \"sqlite3_libversion_number\"
+        returns value
+        blocking none
+        callbacks none
+        reentrancy none
+        cleanup none
+
+    fn open(path: read String) -> Option<Db>
+        symbol \"wzk_open\"
+        returns nullable-handle
+        blocking bounded
+        callbacks none
+        reentrancy none
+        cleanup none
+
+    fn run(db: read Db, sql: read String) -> Result<(), SqliteError>
+        symbol \"wzk_exec\"
+        returns status
+        blocking bounded
+        callbacks none
+        reentrancy none
+        cleanup none
+
+    fn rows(db: read Db, sql: read String, on_row: fn(Int) -> Int uses io) -> Result<(), SqliteError>
+        symbol \"wzk_query_int\"
+        returns status
+        blocking bounded
+        callbacks on_row via 3 abort 1
+        reentrancy none
+        cleanup none
+}
+";
+
+fn sqlite_modules(main: &str) -> Vec<Module> {
+    vec![
+        ("main", format!("{SQLITE}\n{main}")),
+        ("sqlite_errors", SQLITE_ERRORS.to_string()),
+    ]
+}
+
+#[test]
+fn sqlite_opens_executes_with_a_row_callback_and_closes() {
+    let ran = run(
+        &sqlite_modules(
+            r#"
+fn main() uses io {
+    print("{sqlite.version() >= 3000000}")
+    match sqlite.open(":memory:") {
+        Some(db) => {
+            print("{sqlite.run(db, "create table t(x integer)")}")
+            print("{sqlite.run(db, "insert into t values (3), (1), (2)")}")
+            let result = sqlite.rows(db, "select x from t order by x", fn(value: Int) -> Int {
+                print("row {value}")
+                0
+            })
+            print("{result}")
+            print("{sqlite.run(db, "bogus")}")
+            let stopped = sqlite.rows(db, "select x from t order by x", fn(value: Int) -> Int {
+                print("first {value}")
+                1
+            })
+            print("{stopped}")
+            db.close()
+        }
+        None => print("no database")
+    }
+}
+"#,
+        ),
+        vec![locked("libwzk_sqlite", sqlite())],
+    );
+    ok(&ran);
+    assert_eq!(
+        ran.lines(),
+        [
+            "true",
+            "Ok(())",
+            "Ok(())",
+            "row 1",
+            "row 2",
+            "row 3",
+            "Ok(())",
+            "Err(Failed(1))",
+            "first 1",
+            "Err(Failed(4))"
+        ]
+    );
+}
+#[test]
+fn a_foreign_resource_handle_is_closed_exactly_once() {
+    let ran = run(
+        &main_of(
+            r#"
+    print("{cb.live()}")
+    match cb.open(41) {
+        Some(cell) => {
+            print("{cb.value(cell)}")
+            print("{cb.live()}")
+            cell.close()
+        }
+        None => print("none")
+    }
+    print("{cb.live()}")
+"#,
+        ),
+        cb_lock(),
+    );
+    ok(&ran);
+    assert_eq!(ran.lines(), ["0", "41", "1", "0"]);
+}
+
+#[test]
+fn the_parity_operations_give_their_results_through_the_native_boundary() {
+    let ran = run(
+        &main_of(
+            "    print(\"{cbt.half(9).unwrap()}\")
+    print(\"{cbt.add(4000000000, 6)}\")",
+        ),
+        cb_lock(),
+    );
+    ok(&ran);
+    assert_eq!(ran.lines(), ["4", "4000000006"]);
 }

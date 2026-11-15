@@ -24,6 +24,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{SyntaxTree, is_trivia};
 
+pub(crate) use foreign::FN_CLAUSES;
 use materialize::materialize_tree;
 
 /// Shared budget for nested constructs and left-associated expression chains.
@@ -91,11 +92,11 @@ const DECIDED_WORDS: [(&str, &str); 9] = [
     ),
     (
         "shared",
-        "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135, landing at M6",
+        "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135",
     ),
     (
         "actor",
-        "actors are the ordinary shared-service model, ADR-0135, landing at M6",
+        "actors are the ordinary shared-service model, ADR-0135",
     ),
     (
         "extern",
@@ -446,8 +447,8 @@ impl<'source> Parser<'source, '_, '_> {
                 "keyword-name",
                 self.current_span()?,
                 format_args!(
-                    "`{text}` is a keyword and cannot be used as a name: ADR-0133 \
-                     took it for interfaces at M1"
+                    "`{text}` is a keyword and cannot be used as a name: it declares interfaces \
+                     and their conformances"
                 ),
             );
         }

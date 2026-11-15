@@ -3,7 +3,7 @@
 
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;
-use wizc::interp::{self, ModuleUnit};
+use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 
@@ -106,49 +106,4 @@ fn a_seed_is_the_whole_of_a_run() {
         first,
         "a different seed really is a different run"
     );
-}
-
-#[test]
-fn the_corpus_runs_the_same_way_twice() {
-    for entry in std::fs::read_dir("../../examples/v0.1").expect("examples") {
-        let path = entry.expect("entry").path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("wzi") {
-            continue;
-        }
-        let name = path.display().to_string();
-        // Programs that read stdin or the clock are not comparable this way.
-        let source = std::fs::read_to_string(&path).expect("read");
-        if source.contains("std.io") || source.contains("std.time") {
-            continue;
-        }
-        let modules = project::load_program(&path).expect("load");
-        let checked = project::check_modules(&modules, 0).unwrap();
-        if checked.main_fn().is_none() {
-            continue;
-        }
-        let units = units(&modules);
-        let mut first = Vec::new();
-        if wizc::vm::run_main(
-            &checked,
-            &units,
-            vec![name.clone()],
-            interp::eval::TEST_SEED,
-            &mut first,
-        )
-        .is_err()
-        {
-            continue;
-        }
-        for _ in 0..3 {
-            let mut again = Vec::new();
-            let _ = wizc::vm::run_main(
-                &checked,
-                &units,
-                vec![name.clone()],
-                interp::eval::TEST_SEED,
-                &mut again,
-            );
-            assert_eq!(again, first, "{name} did not repeat");
-        }
-    }
 }

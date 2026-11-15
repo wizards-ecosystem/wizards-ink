@@ -122,8 +122,7 @@ pub struct PackageFile {
     pub plugin: Option<PluginDecl>,
 }
 
-/// Why `name` cannot name a package: the scaffold identifier rule, never `std`.
-pub fn valid_name(name: &str) -> Result<(), &'static str> {
+fn identifier(name: &str) -> Result<(), &'static str> {
     let mut chars = name.chars();
     match chars.next() {
         None => Err("it is empty"),
@@ -132,9 +131,19 @@ pub fn valid_name(name: &str) -> Result<(), &'static str> {
             Err("it may only contain letters, digits and `_`")
         }
         Some(_) if name.len() > MAX_NAME_BYTES => Err("it is longer than 64 bytes"),
-        Some(_) if crate::syntax::token::keyword(name).is_some() => Err("it is a Wizzy keyword"),
-        Some(_) if name == "std" => Err("`std` is reserved for the standard library"),
         Some(_) => Ok(()),
+    }
+}
+
+/// Why `name` cannot name a package: the scaffold identifier rule, never a keyword or `std`.
+pub fn valid_name(name: &str) -> Result<(), &'static str> {
+    identifier(name)?;
+    if crate::syntax::token::keyword(name).is_some() {
+        Err("it is a Wizzy keyword")
+    } else if name == "std" {
+        Err("`std` is reserved for the standard library")
+    } else {
+        Ok(())
     }
 }
 
@@ -267,8 +276,8 @@ pub fn parse_package_file(
     let mut build = Vec::with_capacity(steps.len());
     for section in steps {
         request.work(1)?;
-        let step = section.name.trim_start_matches("build.");
-        check_name(path, step, section.pos, "build step name")?;
+        let step = section.name.strip_prefix("build.").unwrap_or(&section.name);
+        check_identifier(path, step, section.pos, "build step name")?;
         build.push(read_step(request, step, section, &dependencies)?);
     }
     Ok(PackageFile {
@@ -327,6 +336,17 @@ fn check_name(path: &str, name: &str, at: Pos, what: &str) -> Result<(), Compile
             ))
         }
     }
+}
+
+fn check_identifier(path: &str, name: &str, at: Pos, what: &str) -> Result<(), CompilerError> {
+    identifier(name).map_err(|reason| {
+        refuse(
+            PACKAGE_FILE_CODES.invalid,
+            path,
+            Some(at),
+            format_args!("`{name}` is not a {what}: {reason}"),
+        )
+    })
 }
 
 fn read_dependencies(
@@ -473,7 +493,7 @@ fn read_requirement(
     })?;
     let registry = match reader.string("registry")? {
         Some((name, at)) => {
-            check_name(path, name, at, "registry name")?;
+            check_identifier(path, name, at, "registry name")?;
             name.to_string()
         }
         None => DEFAULT_REGISTRY.to_string(),
@@ -522,7 +542,7 @@ fn read_registries(
     let mut registries = Vec::with_capacity(entries.len());
     for entry in entries {
         request.work(1)?;
-        check_name(path, &entry.key, entry.pos, "registry name")?;
+        check_identifier(path, &entry.key, entry.pos, "registry name")?;
         let Some((fields, pos)) = table.inline(&entry.key)? else {
             continue;
         };

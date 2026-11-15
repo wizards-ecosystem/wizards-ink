@@ -338,15 +338,6 @@ impl Session {
         Projection::run(self, request, Projection::authority_manifest)
     }
 
-    pub(crate) fn authority_unsoundness_with_request(
-        &self,
-        request: &CompilerRequest,
-    ) -> Result<Option<String>, CompilerError> {
-        Projection::run(self, request, |projection| {
-            projection.authority_unsoundness()
-        })
-    }
-
     pub fn type_at_with_request(
         &self,
         request: &CompilerRequest,

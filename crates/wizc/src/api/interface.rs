@@ -7,6 +7,7 @@ use crate::compiler_control::materialize::{
     retire_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::package::Version;
 
 use super::{NominalAuthority, ProgramView, RetireWithRequest, Session};
 use declared::{Declared, body_text};
@@ -428,8 +429,8 @@ pub fn check_version_bump_with_request(
     let unreadable = |version: &str| VersionRefusal::Unreadable {
         version: version.to_string(),
     };
-    let old = parse_version(previous).ok_or_else(|| unreadable(previous))?;
-    let new = parse_version(proposed).ok_or_else(|| unreadable(proposed))?;
+    let old = Version::parse(previous).ok_or_else(|| unreadable(previous))?;
+    let new = Version::parse(proposed).ok_or_else(|| unreadable(proposed))?;
     if new <= old {
         return Err(VersionRefusal::NotNewer {
             previous: previous.to_string(),
@@ -447,23 +448,46 @@ fn judge(
     sides: &Sides,
     previous: &str,
     proposed: &str,
-    old: (u64, u64, u64),
-    new: (u64, u64, u64),
+    old: Version,
+    new: Version,
 ) -> Result<InterfaceDiff, VersionRefusal> {
     let diff = diff(request, &sides.before, &sides.after)?;
     let required = diff.verdict.required_bump();
     let satisfied = match required {
-        Bump::Major => new.0 > old.0,
-        Bump::Minor => new.0 > old.0 || new.1 > old.1,
+        Bump::Major => new.major > old.major,
+        Bump::Minor => new.major > old.major || new.minor > old.minor,
         Bump::Patch => true,
     };
     if satisfied {
         return Ok(diff);
     }
     let (kind, next) = match required {
-        Bump::Major => ("a new major version", (old.0 + 1, 0, 0)),
-        Bump::Minor => ("a new minor version", (old.0, old.1 + 1, 0)),
-        Bump::Patch => ("a patch version or more", (old.0, old.1, old.2 + 1)),
+        Bump::Major => (
+            "a new major version",
+            old.major.checked_add(1).map(|major| Version {
+                major,
+                minor: 0,
+                patch: 0,
+            }),
+        ),
+        Bump::Minor => (
+            "a new minor version",
+            old.minor.checked_add(1).map(|minor| Version {
+                minor,
+                patch: 0,
+                ..old
+            }),
+        ),
+        Bump::Patch => (
+            "a patch version or more",
+            old.patch
+                .checked_add(1)
+                .map(|patch| Version { patch, ..old }),
+        ),
+    };
+    let required_text = match next {
+        Some(next) => format!("{kind} ({next})"),
+        None => kind.to_string(),
     };
     let certificate = certificate(request, sides, &diff)?;
     certificate.effects.retire_with_request(request)?;
@@ -478,22 +502,10 @@ fn judge(
         previous: previous.to_string(),
         proposed: proposed.to_string(),
         verdict,
-        required: format!("{kind} ({}.{}.{})", next.0, next.1, next.2),
+        required: required_text,
         changes: shown,
         certificate: certificate.sentence,
     })))
-}
-
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = text.split('.');
-    let mut number = || {
-        let part = parts.next()?;
-        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    let version = (number()?, number()?, number()?);
-    parts.next().is_none().then_some(version)
 }
 
 fn index<'declared>(
@@ -673,7 +685,10 @@ fn certificate(
     let signatures_changed = diff
         .changes
         .iter()
-        .filter(|change| change.verdict.is_some() && change.direction != Direction::Added)
+        .filter(|change| {
+            change.verdict.is_some()
+                && !(change.clause == Moved::Item && change.direction == Direction::Added)
+        })
         .map(|change| (&change.module, change.kind, &change.name))
         .collect::<HashSet<_>>()
         .len();

@@ -74,8 +74,6 @@ where
     }
 }
 
-impl<R> StoredAnalysis<R> {}
-
 impl<R> Retirement for StoredAnalysis<R> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::frozen_work(budget, self.retirement_work)

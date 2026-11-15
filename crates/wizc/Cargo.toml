@@ -21,20 +21,12 @@ name = "stack_profile"
 path = "examples/stack_profile.rs"
 required-features = ["stack-profile"]
 
-[[example]]
-name = "memory_bench"
-path = "examples/memory_bench.rs"
-
-[[example]]
-name = "prelude_inventory"
-path = "examples/prelude_inventory.rs"
-
-[[example]]
-name = "text_bench"
-path = "examples/text_bench.rs"
-
 [[test]]
 name = "host_process"
+harness = false
+
+[[test]]
+name = "host_matrix"
 harness = false
 
 [dependencies]

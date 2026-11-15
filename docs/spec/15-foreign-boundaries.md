@@ -20,7 +20,8 @@ declaration produces its wrappers and calls the library through the closed shape
 bytecode VM (`implemented`, `tested` by `crates/wizc/tests/native_binding.rs` against vendored
 SQLite, zstd and a callback fixture). `wzi run` and `wzi test` pass the libraries and the component digests `wzi.lock` holds to the launch as `Sources`
 ([chapter 14](14-packages.md#build-plugins)). A component artifact the lock covers is one a locked package ships under
-`src/`; a component built into the root project has no row yet. A launch
+`src/`, held by that package's name and the artifact's, so two packages may ship the same file name; a registry package's
+is read from the cache and a path dependency's from its own directory. A component built into the root project has no row yet. A launch
 that holds no lock for a component's artifact or a binding's library refuses to run
 (`component-unlocked`, `native-unlocked`).
 
@@ -68,7 +69,7 @@ clause is `foreign-missing-clause`.
 | `blocking` | function | `none`, `bounded`, `unbounded` |
 | `callbacks` | function | `none`, or `<parameter> via <n> abort <integer>` |
 | `reentrancy` | function | `none` |
-| `cleanup` | function | `none`, or a C symbol as a string |
+| `cleanup` | function | `none`, or a C symbol as a string, which launch resolves in the library |
 | `uses` | function, optional | an effect row of declared effects; a name no module declares is `unknown-effect` |
 
 A function's clauses follow its signature, one per line. `read T` is borrowed for the call
@@ -147,15 +148,22 @@ binding call returns.
 
 **Lock and launch.** The launch holds, for each library, its target, sha256 and path
 (`LockedLibrary` in `Sources`, the same carrier as a component's digest). A target is written
-`<architecture>-<os>`, such as `x86_64-linux`. Before `main` runs the launcher opens each declared
-binding's file once and hashes the bytes through that handle (`error[native-digest-mismatch]` names
-the library, target and both digests), then loads those same bytes: on Linux `dlopen(RTLD_NOW |
-RTLD_LOCAL)` of `/proc/self/fd/<n>` for the descriptor it hashed, on Windows `LoadLibraryExW` with
-the handle still held open without write or delete sharing, searching only the library's own
-directory and System32. It then looks up every `symbol` and `cleanup` (`error[native-symbol-missing]`).
-A library is never unloaded, one load serves every launch of the same digest, and its file stays
-open. A binding with no lock entry is `error[native-unlocked]`. The lock pins the named library
-only: a library it links against is resolved by the operating system's loader and is not hashed.
+`<architecture>-<os>`, such as `x86_64-linux`. A library is named once per target and its path is
+relative to the project and may not leave it; either failing is `error[native-library-invalid]`.
+The shape table's premise holds on 64-bit x86-64 and AArch64, and a launch on any other target
+refuses every binding with `error[unsupported-boundary]`, reason `shape`. Before `main` runs the
+launcher opens each declared binding's file once and hashes the bytes through that handle
+(`error[native-digest-mismatch]` names the library, target and both digests), then loads the file
+that handle is open on: on Linux `dlopen(RTLD_NOW | RTLD_LOCAL)` of `/proc/self/fd/<n>` for the
+descriptor it hashed, on Windows `LoadLibraryExW` with the handle still held open without write or
+delete sharing, searching only the library's own directory and System32. On Windows nothing can
+rewrite the file between the hash and the load; on Unix the descriptor pins the file but not its
+contents, so a process that can write the library in place can still change what is mapped. The
+launcher then looks up every `symbol`, every resource's `cleanup` and every function's own `cleanup`
+(`error[native-symbol-missing]`). A library is never unloaded, one load serves every launch of the
+same digest, and its file stays open. A binding with no lock entry is `error[native-unlocked]`. The
+lock pins the named library only: a library it links against is resolved by the operating system's
+loader and is not hashed.
 
 **Simulation.** Under `SimulationDriver` no library is opened. Each call asks the driver, which
 records the driver request `native(binding.fn, args-digest)` (a resource's cleanup is
@@ -236,7 +244,7 @@ refusals, and the digest check below, panic at the `instantiate` call.
 
 **Task-bound.** An instance and a resource are not `Transfer` ([ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)):
 the checker marks the nominals a declaration generates as task-bound, so a channel send or a `spawn` capture of one is
-`missing-bound` with the reason "a component's instance or resource stays on the task that created it (ADR-0196)". A public
+`missing-bound` with the reason "a component's instance or resource stays on the task that created it". A public
 component also declares them `opaque`, so no other module can build one. A later record may give them `Transfer`.
 
 **Authority.** Calling into a component can run any callable it was handed, so every wrapper
@@ -244,12 +252,17 @@ exercises the union of the declared imports' rows: a function that calls `sessio
 `uses` that `log` declares. A callable handed to `instantiate` is held to its import's row (an import that writes no `uses` has an empty ceiling, so only an authority-free callable fits), and a
 closure or named function that may suspend is `error[callback-suspends]` where it is handed over
 ([the dirty entry](#the-dirty-entry-and-the-failure-cause)). The class is `component-enforced`:
-every wrapper of an export carries that evidence, and it joins into its callers.
+every wrapper that runs guest code carries that evidence, and it joins into its callers. A call of an
+export or a method names it (`component formatter.open`, `component formatter.Session.feed`), closing a
+resource names its destructor (`component formatter.Session.close`), and `instantiate` and the
+instance's `close` name the instance (`component formatter`).
 
 **Lock.** The launch holds the sha256 of each artifact, and the artifact is read, hashed and
 checked against it before it is compiled: a different file is `error[component-digest-mismatch]`,
-and a launch with no digest for it is `error[component-unlocked]`. The artifact path is relative
-to the project and may not leave it.
+and a launch with no digest for it is `error[component-unlocked]`. A digest is held for the package
+that declares the component and the artifact it names, so another package's file of the same name is
+never the one read. The artifact path is relative to its package and may not leave it
+(`error[component-invalid]`).
 
 **Values.** A call crosses by the canonical ABI through wasmtime's dynamic `Val` API:
 
@@ -275,8 +288,11 @@ canonical ABI is admitted: an asynchronous option is `error[unsupported-boundary
 `async-canonical-abi`, and an import that is not a function is the reason `import-kind`.
 
 **Calls.** A component call is dirty: it is not a cancellation point, and a cancellation requested
-during it is delivered at the next checkpoint after it returns. It is bounded only by the guest;
-M2 sets no fuel or epoch budget. A call may not re-enter the instance it is running in. The
+during it is delivered at the next checkpoint after it returns. Its running time is bounded only by
+the guest; M2 sets no fuel or epoch budget. Its memory is bounded by the boundary: an instance holds
+at most four linear memories of at most 1 GiB each, sixteen tables of at most 2^20 elements and
+sixty-four core instances, and a guest that grows past a limit traps and is contained as any trap
+is. A call may not re-enter the instance it is running in. The
 observation stream records `foreignBegin` and `foreignEnd` for the call and for every dirty entry
 under it.
 

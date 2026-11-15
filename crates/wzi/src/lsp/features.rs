@@ -12,8 +12,8 @@ use wizc::diagnostics::FixIt;
 use wizc::span::Span;
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
+    charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
+    checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{QueryError, Service, request_error};
 
@@ -207,8 +207,7 @@ pub(super) fn completion_items<'symbols>(
     ranked: &[Fit],
     capabilities: ClientCapabilities,
 ) -> Result<Vec<CompletionItem<'symbols>>, QueryError> {
-    request.work(1)?;
-    admit_scalar_collection_owner(request)?;
+    request.work(2)?;
     let mut ranks = HashMap::new();
     let mut ranks_capacity = 0;
     request.reserve_map(&mut ranks, &mut ranks_capacity, ranked.len())?;
@@ -225,7 +224,7 @@ pub(super) fn completion_items<'symbols>(
         let name = &fit.text[..end];
         charge_lookup(request, name.len())?;
         if let std::collections::hash_map::Entry::Vacant(entry) = ranks.entry(name) {
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.nodes(1)?;
             entry.insert(rank);
         }

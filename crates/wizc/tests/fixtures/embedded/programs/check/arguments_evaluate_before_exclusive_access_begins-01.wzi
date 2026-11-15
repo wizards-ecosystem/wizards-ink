@@ -1,9 +1,0 @@
-fn main() uses io {
-    var xs = [1, 2, 3]
-    xs.push(xs.len())
-    var counts = [0, 1]
-    let index = 1
-    counts.push(counts[index] + 1)
-    xs.swap(0, xs.len() - 1)
-    print("{xs} {counts}")
-}

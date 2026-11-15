@@ -1,5 +1,0 @@
-import mathx.arith
-
-fn main() uses io {
-    print("{arith.double(2)}")
-}

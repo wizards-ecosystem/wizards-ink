@@ -17,34 +17,7 @@ use wizc::runtime::ProductionDriver;
 use wizc::vm;
 
 #[cfg(not(target_family = "wasm"))]
-const USAGE: &str = "usage: text_bench <program.wzi|project-dir> <tree|vm>";
-
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy)]
-enum Backend {
-    Tree,
-    Vm,
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl Backend {
-    fn parse(value: &str) -> Result<Self, String> {
-        match value {
-            "tree" => Ok(Self::Tree),
-            "vm" => Ok(Self::Vm),
-            _ => Err(format!(
-                "unknown backend `{value}`; expected `tree` or `vm`"
-            )),
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Tree => "tree-walker",
-            Self::Vm => "bytecode-vm",
-        }
-    }
-}
+const USAGE: &str = "usage: text_bench <program.wzi|project-dir>";
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(serde::Serialize)]
@@ -60,7 +33,7 @@ struct Report {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
-    let (path, backend) = arguments()?;
+    let path = argument()?;
     let (modules, entry) = load(&path)?;
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
     let diagnostics: Vec<_> = checked
@@ -77,10 +50,7 @@ fn main() -> Result<(), String> {
     let main = checked
         .main_fn()
         .ok_or_else(|| "benchmark has no main".to_string())?;
-    let run = || match backend {
-        Backend::Tree => run_tree(&checked, &units),
-        Backend::Vm => run_vm(&program, &checked, main),
-    };
+    let run = || run_vm(&program, &checked, main);
 
     let expected = run()?;
     wizc::memory::stop_runtime_counters();
@@ -107,7 +77,7 @@ fn main() -> Result<(), String> {
         "{}",
         serde_json::to_string(&Report {
             program: path.to_string_lossy().into_owned(),
-            implementation: backend.name(),
+            implementation: "bytecode-vm",
             value_bytes: std::mem::size_of::<wizc::interp::value::Value>(),
             elapsed_ns,
             iterations,
@@ -125,22 +95,16 @@ fn main() -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn arguments() -> Result<(PathBuf, Backend), String> {
+fn argument() -> Result<PathBuf, String> {
     let mut args = std::env::args_os().skip(1);
     let path = args
         .next()
         .map(PathBuf::from)
         .ok_or_else(|| USAGE.to_string())?;
-    let backend = args
-        .next()
-        .ok_or_else(|| USAGE.to_string())?
-        .into_string()
-        .map_err(|_| "backend is not Unicode".to_string())?;
-    let backend = Backend::parse(&backend)?;
     if args.next().is_some() {
         return Err(USAGE.to_string());
     }
-    Ok((path, backend))
+    Ok(path)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -158,19 +122,6 @@ fn load(path: &Path) -> Result<(Vec<ModuleData>, usize), String> {
             0,
         ))
     }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn run_tree(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<String, String> {
-    let mut stdout = Vec::new();
-    wizc::interp::run_main(
-        checked,
-        units,
-        vec!["text_bench".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut stdout,
-    )?;
-    String::from_utf8(stdout).map_err(|error| error.to_string())
 }
 
 #[cfg(not(target_family = "wasm"))]

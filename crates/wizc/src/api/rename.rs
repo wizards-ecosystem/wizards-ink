@@ -423,11 +423,6 @@ impl Session {
         finish_owned(meter, occurrences, renamed, retire_occurrences)
     }
 
-    pub fn canonical_name_change(&self) -> Result<WorkspaceChange, RenameError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        publish_rename_result(&request, self.canonical_name_change_with_request(&request))
-    }
-
     pub fn canonical_name_change_with_request(
         &self,
         request: &CompilerRequest,

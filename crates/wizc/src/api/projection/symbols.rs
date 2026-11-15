@@ -257,10 +257,7 @@ impl Projection<'_, '_> {
         }
         for name in crate::check::world::RESERVED_TYPE_NAMES {
             meter.work(1)?;
-            let kind = if matches!(
-                *name,
-                "Option" | "Result" | "ParseError" | "Desc" | "FaultKind"
-            ) {
+            let kind = if self.view.checked.world.prelude_enum(name).is_some() {
                 SymbolKind::Enum
             } else {
                 SymbolKind::Struct

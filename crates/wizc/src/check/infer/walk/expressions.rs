@@ -528,7 +528,7 @@ impl<'input> Walk<'input> {
         thunk: ExprId,
         span: Span,
     ) -> CheckResult<()> {
-        let Some(restart) = checker.prelude_struct_type("Restart")? else {
+        let Some(restart) = checker.restart_type()? else {
             checker.error(
                 "supervise-needs-prelude",
                 span,

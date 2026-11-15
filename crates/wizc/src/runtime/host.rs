@@ -27,8 +27,6 @@ use unsupported as os;
 #[cfg(windows)]
 use windows as os;
 
-#[cfg(not(target_family = "wasm"))]
-pub(super) const READ_CHUNK: u64 = 1 << 20;
 /// The token of an identity whose host cannot tell when a process started.
 #[cfg(not(target_family = "wasm"))]
 pub(super) const UNAVAILABLE: &str = "unavailable";
@@ -254,9 +252,18 @@ impl HostIo {
         id
     }
 
+    /// A finished connect or listen nobody will take still holds its handle, so abandoning it closes that.
     pub fn abandon(&mut self, op: OpId) {
         self.timers.retain(|(_, timer)| *timer != op);
-        self.ready.retain(|completion| completion.op != op);
+        for completion in std::mem::take(&mut self.ready) {
+            if completion.op != op {
+                self.ready.push_back(completion);
+            } else if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) =
+                completion.result
+            {
+                let _ = self.os.network(&NetRequest::Close { handle });
+            }
+        }
         self.os.abandon(op);
     }
 
@@ -292,13 +299,24 @@ impl HostIo {
     pub fn process(&mut self, request: &ProcRequest) -> ProcOutcome {
         match request {
             ProcRequest::Spawn(spec) => {
+                let malformed = spec.env.iter().any(|(name, value)| {
+                    name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
+                });
+                if malformed {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "an environment entry needs a name without `=` and no NUL",
+                    ));
+                }
                 let mut placed = spec.clone();
                 if let Some(base) = &self.base
                     && std::path::Path::new(&spec.cwd).is_relative()
                 {
                     placed.cwd = base.join(&spec.cwd).to_string_lossy().into_owned();
                 }
-                self.os.spawn(&placed).map(ProcReply::Spawned)
+                self.os
+                    .spawn(&placed, self.base.as_deref())
+                    .map(ProcReply::Spawned)
             }
             ProcRequest::Close { handle } => {
                 self.os.close(*handle);
@@ -306,25 +324,19 @@ impl HostIo {
             }
             ProcRequest::Identity { child } => self.os.identity(*child).map(ProcReply::Identity),
             ProcRequest::Liveness { id } => Ok(ProcReply::Liveness(os::Os::liveness(id))),
-            ProcRequest::Terminate { id } => {
-                if os::Os::liveness(id) == Liveness::Live {
-                    os::Os::terminate(id)?;
-                }
-                Ok(ProcReply::Done)
-            }
+            ProcRequest::Terminate { id } => match os::Os::liveness(id) {
+                Liveness::Live => os::Os::terminate(id).map(|()| ProcReply::Done),
+                Liveness::Gone | Liveness::Mismatched => Ok(ProcReply::Done),
+                Liveness::Unavailable => Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this host cannot tell whether the process is the one named",
+                )),
+            },
         }
     }
 
     pub fn network(&mut self, request: &NetRequest) -> NetOutcome {
         self.os.network(request)
-    }
-
-    pub fn outstanding(&self) -> usize {
-        self.timers.len() + self.ready.len() + self.os.pending()
-    }
-
-    pub fn open_handles(&self) -> usize {
-        self.os.open_handles()
     }
 
     /// Ends every child and pipe still open, and says how many handles that was.
@@ -337,9 +349,12 @@ impl HostIo {
     }
 }
 
-/// The absolute file `exe` names: a path resolves against the working directory, a bare name against `PATH`.
+/// The absolute file `exe` names: a relative path resolves against `base` or else the working directory, a bare name against `PATH`.
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn resolve_executable(exe: &str) -> io::Result<std::path::PathBuf> {
+pub(crate) fn resolve_executable(
+    exe: &str,
+    base: Option<&std::path::Path>,
+) -> io::Result<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
     let not_found = || io::Error::new(io::ErrorKind::NotFound, format!("{exe}: not found"));
     if exe.is_empty() || exe.contains('\0') {
@@ -356,13 +371,33 @@ pub(super) fn resolve_executable(exe: &str) -> io::Result<std::path::PathBuf> {
         };
         extended.is_file().then_some(extended)
     };
-    if exe.contains(['/', std::path::MAIN_SEPARATOR]) {
-        return candidate(std::path::absolute(Path::new(exe))?).ok_or_else(not_found);
+    let found = if exe.contains(['/', std::path::MAIN_SEPARATOR]) {
+        let named = Path::new(exe);
+        let placed = match base {
+            Some(base) if named.is_relative() => base.join(named),
+            _ => named.to_path_buf(),
+        };
+        candidate(std::path::absolute(placed)?)
+    } else {
+        let path = std::env::var_os("PATH").ok_or_else(not_found)?;
+        std::env::split_paths(&path)
+            .find_map(|directory| candidate(directory.join(exe)))
+            .map(std::path::absolute)
+            .transpose()?
+    };
+    let found = found.ok_or_else(not_found)?;
+    let batch = cfg!(windows)
+        && found
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("bat") || kind.eq_ignore_ascii_case("cmd")
+            });
+    if batch {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{exe}: a batch file runs through a shell, which a spawn never starts"),
+        ));
     }
-    let path = std::env::var_os("PATH").ok_or_else(not_found)?;
-    std::env::split_paths(&path)
-        .find_map(|directory| candidate(directory.join(exe)))
-        .map(std::path::absolute)
-        .transpose()?
-        .ok_or_else(not_found)
+    Ok(found)
 }

@@ -761,7 +761,7 @@ impl Context<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`{blamed}` is a component's instance or resource, which stays on the task that created it (ADR-0196)"
+                                "`{blamed}` is a component's instance or resource, which stays on the task that created it"
                             ),
                         )?
                     }

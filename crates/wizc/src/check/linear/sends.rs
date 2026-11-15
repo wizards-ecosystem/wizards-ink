@@ -4,7 +4,7 @@ use crate::ast::{ExprId, ExprKind};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{Row, Ty, with_display_in};
-use crate::check::world::{Builtin, DELEGATED};
+use crate::check::world::{Builtin, DELEGATED, holds_authority};
 use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
@@ -59,7 +59,7 @@ pub(super) enum Question {
     Unbounded,
     /// Whether a value holds a capability outside `Delegated`.
     Capability,
-    /// Whether a value holds a function value that may exercise authority, and so may hold a capability.
+    /// Whether a value holds a function value that may exercise authority or whose signature names a capability, and so may hold one or hand one over.
     Function,
 }
 
@@ -257,7 +257,7 @@ impl<'budget> Walk<'budget> {
 
     fn scan_for(&self, scan: &mut TypeScan<'budget>, question: Question) -> Result<bool> {
         let unbounded = question == Question::Unbounded;
-        let capability = question == Question::Capability;
+        let capability = question != Question::Unbounded;
         while let Some((ty, frame)) = pop_scalar(self.budget, &mut scan.pending)? {
             self.budget.work(1)?;
             match ty {
@@ -271,6 +271,12 @@ impl<'budget> Walk<'budget> {
                         && !matches!(row, Row::Uses(row) if row.effects().is_empty()) =>
                 {
                     return Ok(true);
+                }
+                Ty::Fn(params, result, _) if question == Question::Function => {
+                    for param in params {
+                        scan.queue(param, frame)?;
+                    }
+                    scan.queue(result, frame)?;
                 }
                 Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
                     scan.queue(inner, frame)?;
@@ -295,7 +301,7 @@ impl<'budget> Walk<'budget> {
                         if *id == DELEGATED {
                             continue;
                         }
-                        if self.holds_authority(*id) {
+                        if holds_authority(*id) {
                             return Ok(true);
                         }
                     }

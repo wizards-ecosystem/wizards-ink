@@ -1,11 +1,47 @@
-use crate::ast::{ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind};
+use crate::ast::{
+    ClauseWord, ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind,
+};
 use crate::foreign::contract::{param_name, validate};
 use crate::numeric::IntKind;
 
+/// A `resource Name cleanup "symbol"` header clause, optionally ending `transfer yes`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Trust {
-    Trusted,
-    Opaque,
+pub struct ResourceClause<'def> {
+    pub name: &'def str,
+    pub cleanup: &'def str,
+    pub transfer: bool,
+}
+
+impl ForeignDef {
+    /// The first word of the header clause `key`.
+    pub fn header(&self, key: &str) -> Option<&str> {
+        self.clauses
+            .iter()
+            .find(|clause| clause.key.text == key)
+            .and_then(|clause| clause.words.first())
+            .map(|word| word.text.as_str())
+    }
+
+    /// The binding's resources in clause order; the nth is the member `members.len() + n` of a wrapper call.
+    pub fn resources(&self) -> impl Iterator<Item = ResourceClause<'_>> {
+        self.clauses
+            .iter()
+            .filter(|clause| clause.key.text == "resource")
+            .map(|clause| {
+                let words = clause.words.as_slice();
+                ResourceClause {
+                    name: word(words, 0),
+                    cleanup: word(words, 2),
+                    transfer: words.len() == 5
+                        && word(words, 3) == "transfer"
+                        && word(words, 4) == "yes",
+                }
+            })
+    }
+}
+
+fn word(words: &[ClauseWord], at: usize) -> &str {
+    words.get(at).map_or("", |word| word.text.as_str())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,12 +91,15 @@ pub struct Function {
     pub symbol: String,
     pub params: Vec<Cross>,
     pub returns: Returns,
+    /// The symbol of the function's own `cleanup` clause, which launch resolves.
+    pub cleanup: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Resource {
     pub name: String,
     pub cleanup: String,
+    pub transfer: bool,
 }
 
 /// What a `binding` item declares, in the form the runtime calls through.
@@ -68,7 +107,6 @@ pub struct Resource {
 pub struct Binding {
     pub name: String,
     pub library: String,
-    pub trust: Trust,
     pub affinity: Affinity,
     pub twin: Option<String>,
     pub resources: Vec<Resource>,
@@ -88,20 +126,12 @@ impl Binding {
         {
             return None;
         }
-        let word = |key: &str| {
-            def.clauses
-                .iter()
-                .find(|clause| clause.key.text == key)
-                .and_then(|clause| clause.words.first())
-                .map(|word| word.text.as_str())
-        };
         let resources: Vec<Resource> = def
-            .clauses
-            .iter()
-            .filter(|clause| clause.key.text == "resource")
+            .resources()
             .map(|clause| Resource {
-                name: clause.words[0].text.clone(),
-                cleanup: clause.words[2].text.clone(),
+                name: clause.name.to_string(),
+                cleanup: clause.cleanup.to_string(),
+                transfer: clause.transfer,
             })
             .collect();
         let names: Vec<&str> = resources.iter().map(|r| r.name.as_str()).collect();
@@ -113,15 +143,11 @@ impl Binding {
         Some(Self {
             name: def.name.text.clone(),
             library: def.origin.text.clone(),
-            trust: match word("trust")? {
-                "trusted-native" => Trust::Trusted,
-                _ => Trust::Opaque,
-            },
-            affinity: match word("affinity")? {
+            affinity: match def.header("affinity")? {
                 "loader" => Affinity::Loader,
                 _ => Affinity::Any,
             },
-            twin: Some(word("twin")?)
+            twin: Some(def.header("twin")?)
                 .filter(|twin| *twin != "none")
                 .map(str::to_string),
             resources,
@@ -166,11 +192,16 @@ fn function(
             None => None,
         }),
     };
+    let cleanup = clause("cleanup")
+        .and_then(|clause| clause.words.first())
+        .filter(|word| word.string)
+        .map(|word| word.text.clone());
     Some(Function {
         name: member.name.text.clone(),
         symbol,
         params,
         returns,
+        cleanup,
     })
 }
 

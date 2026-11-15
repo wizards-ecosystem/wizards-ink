@@ -42,6 +42,7 @@ use crate::vm::code::{
     BodyId, Callee, CleanupDrop, Op, PlanKind, Program, Proj, Reg, Root, Writeback,
 };
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::coverage::{Outcome, Phase};
 
 use tasks::{Scope, Task};
 use unwind::{Cleanup, CleanupAfter, Unwind};
@@ -1307,7 +1308,7 @@ impl Vm<'_> {
             if !pending_call && !matches!(op, Op::Return(..)) {
                 self.coverage.as_mut().expect("collector").observe_panic(
                     anchor,
-                    "boundary",
+                    Phase::Boundary,
                     result.as_ref().err().map(|failure| &failure.cause),
                 );
             }
@@ -1320,12 +1321,12 @@ impl Vm<'_> {
                 self.coverage.as_mut().expect("collector").observe(
                     anchor,
                     super::code::FailureSiteKind::Assertion,
-                    "signal",
-                    "failed",
+                    Phase::Signal,
+                    Outcome::Failed,
                 );
                 self.coverage.as_mut().expect("collector").observe_panic(
                     anchor,
-                    "signal",
+                    Phase::Signal,
                     result.as_ref().err().map(|failure| &failure.cause),
                 );
             }

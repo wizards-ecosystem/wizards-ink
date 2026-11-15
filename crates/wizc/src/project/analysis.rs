@@ -268,11 +268,13 @@ fn check_loaded_with(
         (prelude_index, Some(prelude))
     };
     let packages = loaded_packages(budget, modules)?;
+    let mut standard_modules = [None; crate::standard::MODULE_COUNT];
+    for (at, source) in standard_modules.iter_mut().zip(crate::standard::MODULES) {
+        *at = standard_position(budget, modules, source.name)?;
+    }
     let standard = check::StandardModules {
         prelude,
-        json: standard_position(budget, modules, crate::standard::JSON.name)?,
-        crypto: standard_position(budget, modules, crate::standard::CRYPTO.name)?,
-        http: standard_position(budget, modules, crate::standard::HTTP.name)?,
+        modules: standard_modules,
         packages: packages.as_ref(),
     };
     let result = match inference {

@@ -8,8 +8,6 @@ use wizc::api::{
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Diagnostic;
 
-use crate::compiler::retire_scalar_owner;
-
 pub(crate) const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -135,7 +133,7 @@ impl QueryAnswer<'_> {
                 code,
                 explanation: _,
             } => {
-                retire_scalar_owner(request)?;
+                request.work(1)?;
                 code.retire_with_request(request)
             }
             Self::Explained(codes) => codes.retire_with_request(request),

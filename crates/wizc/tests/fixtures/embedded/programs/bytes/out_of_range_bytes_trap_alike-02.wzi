@@ -1,8 +1,0 @@
-import std.bytes
-
-fn main() uses io {
-    var data = Bytes()
-    bytes.push_uint32_le(&data, 7)
-    bytes.write_uint16_be(&data, 3, 9)
-    print("{data}")
-}

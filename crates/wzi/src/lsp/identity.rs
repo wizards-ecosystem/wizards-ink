@@ -5,8 +5,8 @@ use wizc::api::RetireWithRequest;
 use wizc::compiler_control::CompilerRequest;
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
+    charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
+    checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{QueryError, request_error};
 
@@ -68,7 +68,7 @@ pub(super) fn version_key_with_request(
     request: &CompilerRequest,
     path: &str,
 ) -> Result<String, QueryError> {
-    admit_scalar_owner(request)?;
+    request.work(1)?;
     let key = wizc::project::file_key_with_request(request, path)?;
     charge_owned_text_retirement_walk(request, &key)?;
     Ok(key)
@@ -139,13 +139,12 @@ pub(super) fn to_uri_with_request(
         return request.copy_prepaid_text(path).map_err(QueryError::from);
     }
     let normalized = if cfg!(windows) {
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
         let mut bytes = Vec::new();
         let mut capacity = 0;
         request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
+        request.work(request_size(request, path.len())?)?;
         for byte in path.bytes() {
-            request.work(1)?;
-            admit_scalar_owner(request)?;
             request.push_vec(
                 &mut bytes,
                 &mut capacity,
@@ -279,14 +278,14 @@ pub(super) fn percent_decode_path_with_request(
     request: &CompilerRequest,
     path: &str,
 ) -> Result<String, QueryError> {
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut bytes = Vec::new();
     let mut capacity = 0;
     request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
     for (index, segment) in path.split('/').enumerate() {
         request.work(1)?;
         if index > 0 {
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.push_vec(&mut bytes, &mut capacity, b'/')?;
         }
         let segment = match percent_decode_with_request(request, segment) {
@@ -308,7 +307,7 @@ pub(super) fn percent_decode_path_with_request(
                     format_args!("file URI has an encoded path separator"),
                 ));
             }
-            admit_scalar_owner(request)?;
+            request.work(1)?;
             request.push_vec(&mut bytes, &mut capacity, byte)?;
         }
     }
@@ -330,7 +329,7 @@ pub(super) fn percent_decode_with_request(
     text: &str,
 ) -> Result<String, QueryError> {
     let bytes = text.as_bytes();
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut decoded = Vec::new();
     let mut capacity = 0;
     request.reserve_vec(&mut decoded, &mut capacity, bytes.len())?;
@@ -373,7 +372,7 @@ pub(super) fn percent_decode_with_request(
             index += 1;
             byte
         };
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         request.push_vec(&mut decoded, &mut capacity, byte)?;
     }
     match String::from_utf8(decoded) {
@@ -394,23 +393,19 @@ pub(super) fn percent_encode_with_request(
     text: &str,
 ) -> Result<String, QueryError> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    admit_scalar_collection_owner(request)?;
+    request.work(1)?;
     let mut encoded = Vec::new();
     let mut capacity = 0;
     request.reserve_vec(&mut encoded, &mut capacity, text.len())?;
+    request.work(request_size(request, text.len())?)?;
     for byte in text.bytes() {
-        request.work(1)?;
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
-                admit_scalar_owner(request)?;
                 request.push_vec(&mut encoded, &mut capacity, byte)?;
             }
             _ => {
-                admit_scalar_owner(request)?;
                 request.push_vec(&mut encoded, &mut capacity, b'%')?;
-                admit_scalar_owner(request)?;
                 request.push_vec(&mut encoded, &mut capacity, HEX[(byte >> 4) as usize])?;
-                admit_scalar_owner(request)?;
                 request.push_vec(&mut encoded, &mut capacity, HEX[(byte & 0x0f) as usize])?;
             }
         }

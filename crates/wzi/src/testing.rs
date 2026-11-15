@@ -23,6 +23,7 @@ pub(super) struct TestRun {
     seed: Option<u64>,
     #[command(flatten)]
     execution: ExecutionArgs,
+    /// Entry file, or a whole project when omitted
     file: Option<PathBuf>,
     /// Shrink what the tests may do, exactly as for `run`: a test that
     /// needs more than the grant stops the run before any test starts
@@ -74,14 +75,14 @@ pub(super) struct TestRun {
     matrix_report_bytes: Option<usize>,
 }
 
-pub(super) fn test(run: &TestRun) -> ExitCode {
-    match run_selected_tests(run) {
+pub(super) fn test(run: &TestRun, offline: bool) -> ExitCode {
+    match run_selected_tests(run, offline) {
         Ok(code) => code,
         Err(failure) => fail(Format::of(run.json), failure),
     }
 }
 
-fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
+fn run_selected_tests(run: &TestRun, offline: bool) -> Result<ExitCode, Failure> {
     let matrix_options = matrix_options(run)?;
     let world = simulation_world(run)?;
     let profile = run.execution.profile()?;
@@ -89,12 +90,12 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let format = Format::of(run.json);
     let (analyzed, manifest) = if run.audit.is_some() {
-        match analyze_with_manifest(run.file.as_deref(), format) {
+        match analyze_with_manifest(run.file.as_deref(), format, offline) {
             Ok((analyzed, manifest)) => (analyzed, Some(manifest)),
             Err(code) => return Ok(code),
         }
     } else {
-        match analyze(run.file.as_deref(), format) {
+        match analyze(run.file.as_deref(), format, offline) {
             Ok(analyzed) => (analyzed, None),
             Err(code) => return Ok(code),
         }
@@ -128,55 +129,61 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
         .audit
         .as_ref()
         .map(|_| AuditLog::new(allowance.mode(), &units));
-    let observations = if run.coverage || run.fault_matrix {
-        let matrix = run.fault_matrix.then_some((&world, matrix_options));
-        let observed = wizc::vm::run_tests_observed_launched(
-            &analyzed.checked,
-            &units,
-            seed,
-            filter,
-            profile,
-            matrix,
-            &allowance,
-            log.as_mut(),
-        )
-        .map_err(execution_preparation)?;
-        Some(observed)
-    } else {
-        None
-    };
-    let outcome = match &observations {
-        Some(observed) => &observed.outcome,
-        None => &wizc::vm::run_tests_launched(
-            &analyzed.checked,
-            &units,
-            seed,
-            filter,
-            profile,
-            &allowance,
-            log.as_mut(),
-        )
-        .map_err(|error| execution_preparation(error.to_string()))?,
-    };
-    let complete = observations.as_ref().is_none_or(observations_complete);
-    if run.json {
-        print_results_json(outcome, observations.as_ref(), seed, profile);
-    } else {
-        let printed_later = observations.is_some();
-        print_results(
-            outcome,
-            run.nocapture,
-            filter.map(|_| total - running),
-            (!printed_later).then_some(seed),
-        );
-        if let Some(observed) = &observations {
-            print_observations(observed, &analyzed.checked, &units, seed);
+    let passed = (|| -> Result<bool, Failure> {
+        let observations = if run.coverage || run.fault_matrix {
+            let matrix = run.fault_matrix.then_some((&world, matrix_options));
+            let observed = wizc::vm::run_tests_observed_launched(
+                &analyzed.checked,
+                &units,
+                seed,
+                filter,
+                profile,
+                matrix,
+                &allowance,
+                log.as_mut(),
+            )
+            .map_err(execution_preparation)?;
+            Some(observed)
+        } else {
+            None
+        };
+        let outcome = match &observations {
+            Some(observed) => &observed.outcome,
+            None => &wizc::vm::run_tests_launched(
+                &analyzed.checked,
+                &units,
+                seed,
+                filter,
+                profile,
+                &allowance,
+                log.as_mut(),
+            )
+            .map_err(|error| execution_preparation(error.to_string()))?,
+        };
+        let complete = observations.as_ref().is_none_or(observations_complete);
+        if run.json {
+            print_results_json(outcome, observations.as_ref(), seed, profile);
+        } else {
+            let printed_later = observations.is_some();
+            print_results(
+                outcome,
+                run.nocapture,
+                filter.map(|_| total - running),
+                (!printed_later).then_some(seed),
+            );
+            if let Some(observed) = &observations {
+                print_observations(observed, &analyzed.checked, &units, seed);
+            }
         }
-    }
-    if let (Some(path), Some(log), Some(manifest)) = (&run.audit, log, manifest) {
-        audit::write(path, &log.report(manifest))?;
-    }
-    Ok(exit_code(outcome.failed() == 0 && complete))
+        Ok(outcome.failed() == 0 && complete)
+    })();
+    let written = match (&run.audit, log, manifest) {
+        (Some(path), Some(log), Some(manifest)) => audit::write(path, &log.report(manifest)),
+        _ => Ok(()),
+    };
+    let passed = passed?;
+    written?;
+    Ok(exit_code(passed))
 }
 
 fn matrix_options(run: &TestRun) -> Result<MatrixOptions, Failure> {
@@ -229,7 +236,8 @@ fn report_refusing_diagnostics(analyzed: &Analyzed, json: bool) -> Result<bool, 
     } else if refusing {
         println!(
             "{}",
-            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
+            serde_json::to_string_pretty(&serde_json::json!({ "diagnostics": found }))
+                .expect("diagnostics serialize")
         );
     }
     Ok(refusing)
@@ -245,15 +253,14 @@ fn tests_permitted(
     let world = analyzed.checked.world();
     let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
         code: "bad-allowance",
-        message: allowance_error(&error)
-            .trim_start_matches("error: ")
-            .to_string(),
+        message: allowance_error(&error),
     })?;
     let mut withheld = wizc::authority::Withheld::default();
     for index in selected {
         withheld.absorb(allowance.missing(world, &analyzed.checked.effects().tests[*index]));
     }
     if withheld.is_empty() {
+        super::run::warn_unconfined_child(allowance.mode(), allowance.permits(world, "process"));
         return Ok(allowance);
     }
     Err(Failure::Message {

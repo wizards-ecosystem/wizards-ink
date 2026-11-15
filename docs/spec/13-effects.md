@@ -271,7 +271,9 @@ changed signature, rows included, as `breaking`, and the authority-transition qu
 
 `std.process` declares the top-level effect `process`: `process.spawn`, and the parking calls
 `process.read`, `process.write` and `process.wait`, carry it, and so do `liveness` and
-`terminate`. `proc` stays termination only and is carried by `exit`; `--allow process` does not grant
+`terminate`. `terminate` acts only on a process whose identity the host confirms: it answers success
+for one that is gone, does nothing to one whose identity does not match, and is an error on a host that cannot
+read a start time at all. `proc` stays termination only and is carried by `exit`; `--allow process` does not grant
 `proc` or the reverse. `process` is full-authority equivalent in a manifest, `exit` is not. The
 scoped grant `--allow process:<executable>` bounds the executable `process.runner` lets
 `process.spawn` start, compared as written; any other executable is `Denied`. A child runs with

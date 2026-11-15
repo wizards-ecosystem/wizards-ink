@@ -812,18 +812,7 @@ impl dyn Host + '_ {
             }
             B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
             B::TimeMonotonicMs => plain(Value::Int(self.driver().monotonic_ms())),
-            B::TimeSleepMs => {
-                let millis = args.int(0);
-                if millis < 0 {
-                    return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
-                }
-                crate::runtime::block_on(
-                    self.driver(),
-                    crate::runtime::host::HostOp::Sleep { ms: millis as u64 },
-                )
-                .map_err(|error| self.panic_at(module, span, format!("sleep failed: {error}")))?;
-                plain(Value::unit())
-            }
+            B::TimeSleepMs => self.sleep_blocking(args.int(0), module, span),
             B::RandomInt => self.random_int(args, module, span),
             // Only the VM can park the caller.
             B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {

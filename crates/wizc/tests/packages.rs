@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
-use wizc::package::{self, Project, Version};
+use wizc::package::{self, Project, Target, Version};
 use wizc::project;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/packages");
@@ -69,7 +69,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 struct World {
-    _scratch: Scratch,
+    scratch: Scratch,
     app: PathBuf,
 }
 
@@ -79,10 +79,7 @@ fn world(label: &str) -> World {
     let app = scratch.path("app");
     copy_tree(&Path::new(FIXTURES).join("registry"), &registry);
     copy_tree(&Path::new(FIXTURES).join("app"), &app);
-    World {
-        _scratch: scratch,
-        app,
-    }
+    World { scratch, app }
 }
 
 fn load(root: &Path) -> Result<Vec<project::ModuleData>, CompilerError> {
@@ -100,7 +97,7 @@ fn module_names(modules: &[project::ModuleData]) -> Vec<String> {
 #[test]
 fn the_parser_and_emitter_meet_at_a_fixpoint() {
     let request = request();
-    let text = "# a comment\nlock = \"x\"\nflag = true\nn = 12\n\n[[row]]\nname = 'literal \\ path'\nlist = [\"a\", \"b\\n\"]\ninline = { k = \"v\", more = [\"1\"] }\n\n[[row]]\nname = \"second\"\n";
+    let text = "# a comment\nlock = \"x\"\nflag = true\nn = \"12\"\n\n[[row]]\nname = 'literal \\ path'\nlist = [\"a\", \"b\\n\"]\ninline = { k = \"v\", more = [\"1\"] }\n\n[[row]]\nname = \"second\"\n";
     let doc = package::parse_doc(&request, "test.toml", text).expect("parses");
     let emitted = package::emit(&doc);
     let again =
@@ -235,4 +232,110 @@ fn a_resolution_stopped_midway_leaves_no_cache_entry() {
     assert!(stopped_at_least_once);
     update(&request(), &world.app, false).expect("an unbounded request finishes");
     load(&world.app).expect("loads");
+}
+
+#[test]
+fn an_unknown_key_is_refused_where_it_is_written() {
+    let text = "[package]
+name = \"inventory\"
+version = \"0.3.0\"
+license = \"MIT\"
+";
+    let error =
+        package::parse_package_file(&request(), "wzi.toml", text, true).expect_err("refused");
+    assert_eq!(code(&error), "unknown-package-field");
+    assert!(
+        error.to_string().contains("wzi.toml:4:1: unknown"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_dependency_cycle_is_refused() {
+    let world = world("cycle");
+    let registry = world.scratch.path("registry");
+    for (name, other) in [("left", "right"), ("right", "left")] {
+        let dir = world.scratch.path(&format!("source-{name}"));
+        std::fs::create_dir_all(dir.join("src")).expect("src");
+        std::fs::write(
+            dir.join("wzi.toml"),
+            format!(
+                "[package]
+name = \"{name}\"
+version = \"1.0.0\"
+
+[dependencies]
+{other} = {{ version = \"1.0.0\" }}
+"
+            ),
+        )
+        .expect("package file");
+        std::fs::write(
+            dir.join("src/one.wzi"),
+            "pub fn one() -> Int {
+    1
+}
+",
+        )
+        .expect("module");
+        package::publish(&request(), &dir, &registry, None).expect("published");
+    }
+    std::fs::write(
+        world.app.join("wzi.toml"),
+        "[package]
+name = \"inventory\"
+version = \"0.3.0\"
+
+[registries]
+main = { path = \"../registry\" }
+
+[dependencies]
+left = { version = \"1.0.0\" }
+",
+    )
+    .expect("package file");
+    std::fs::remove_file(world.app.join("wzi.lock")).expect("remove");
+    let error = update(&request(), &world.app, false).expect_err("cycle");
+    assert_eq!(code(&error), "dependency-cycle");
+}
+
+#[test]
+fn a_targets_dependency_is_active_only_on_a_matching_host() {
+    let host = Target::host().expect("a supported host");
+    let other = Target::ALL
+        .into_iter()
+        .find(|target| *target != host)
+        .expect("another target");
+    let main = "import mathx.arith
+import shapes.area
+import textutil.banner
+
+fn main() uses io {
+    let total = area.perimeter(4) + banner.tripled(2) + arith.double(1)
+    print(\"total {total}\")
+}
+";
+    let builds_clean = |target: Target| {
+        let world = world("targets");
+        let file = std::fs::read_to_string(world.app.join("wzi.toml")).expect("file");
+        let narrowed = file.replace(
+            "targets = [\"windows\", \"linux\", \"macos\"]",
+            &format!("targets = [\"{}\"]", target.name()),
+        );
+        assert_ne!(file, narrowed);
+        std::fs::write(world.app.join("wzi.toml"), narrowed).expect("write");
+        std::fs::write(world.app.join("src/main.wzi"), main).expect("main");
+        package::prepare(&request(), &Project::ambient(&world.app).expect("project"))
+            .expect("cache");
+        load(&world.app)
+            .and_then(|modules| project::check_modules(&modules, 0))
+            .is_ok_and(|checked| {
+                checked
+                    .module_tables()
+                    .iter()
+                    .all(|table| table.diagnostics.is_empty())
+            })
+    };
+    assert!(builds_clean(host), "the host's own target activates it");
+    assert!(!builds_clean(other), "another host's target leaves it out");
 }

@@ -123,11 +123,9 @@ impl Module {
         self.items.iter().any(|item| {
             matches!(item, Item::Foreign(def)
                 if def.name.span == *declaration
-                    && def.clauses.iter().any(|clause| {
-                        clause.key.text == "resource"
-                            && clause.words.first().is_some_and(|word| word.text == name)
-                            && matches!(clause.words.get(3..), Some([transfer, yes]) if transfer.text == "transfer" && yes.text == "yes")
-                    }))
+                    && def
+                        .resources()
+                        .any(|resource| resource.name == name && resource.transfer))
         })
     }
 

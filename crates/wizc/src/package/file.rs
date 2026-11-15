@@ -16,7 +16,6 @@ pub struct Pos {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Value {
     Str(String),
-    Int(u64),
     Bool(bool),
     Array(Vec<(Pos, Self)>),
     Inline(Vec<Entry>),
@@ -26,7 +25,6 @@ impl Value {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Str(_) => "a string",
-            Self::Int(_) => "an integer",
             Self::Bool(_) => "a boolean",
             Self::Array(_) => "an array",
             Self::Inline(_) => "an inline table",
@@ -266,7 +264,6 @@ impl<'text> Cursor<'text> {
             Some('\'') => self.literal().map(Value::Str),
             Some('[') if depth < 2 => self.array(),
             Some('{') if depth == 0 => self.inline(),
-            Some(c) if c.is_ascii_digit() => self.integer(),
             Some('t' | 'f') => self.boolean(),
             Some('[' | '{') => Err(syntax(
                 self.pos(),
@@ -274,22 +271,6 @@ impl<'text> Cursor<'text> {
             )),
             _ => Err(syntax(self.pos(), format_args!("expected a value"))),
         }
-    }
-
-    fn integer(&mut self) -> Result<Value, Failure> {
-        let pos = self.pos();
-        let start = self.at;
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-            self.at += 1;
-        }
-        let digits = &self.text[start..self.at];
-        if digits.len() > 1 && digits.starts_with('0') {
-            return Err(syntax(pos, format_args!("integers have no leading zeros")));
-        }
-        digits
-            .parse()
-            .map(Value::Int)
-            .map_err(|_| syntax(pos, format_args!("integer is too large")))
     }
 
     fn boolean(&mut self) -> Result<Value, Failure> {
@@ -489,9 +470,6 @@ fn key_text(key: &str) -> String {
 fn value_text(out: &mut String, value: &Value) {
     match value {
         Value::Str(text) => string_text(out, text),
-        Value::Int(number) => {
-            let _ = write!(out, "{number}");
-        }
         Value::Bool(flag) => {
             let _ = write!(out, "{flag}");
         }

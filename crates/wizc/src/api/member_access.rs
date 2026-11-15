@@ -606,34 +606,16 @@ impl ProgramView<'_> {
             if info.imports.contains_key(&qualifier.name) {
                 return Ok(None);
             }
-            self.prelude_enum(meter, &qualifier.name)?
+            meter.work(crate::check::world::PRELUDE_ENUMS as u64)?;
+            self.checked
+                .world
+                .prelude_enum(&qualifier.name)
+                .map(TypeDef::Enum)
         };
         Ok(match definition {
             Some(TypeDef::Enum(id)) => Some(id),
             Some(TypeDef::Struct(_)) | None => None,
         })
-    }
-
-    fn prelude_enum(
-        &self,
-        meter: &CompilerControl,
-        name: &str,
-    ) -> Result<Option<TypeDef>, CompilerError> {
-        for (enum_index, info) in self
-            .checked
-            .world
-            .enums
-            .iter()
-            .take(crate::check::world::PRELUDE_ENUMS)
-            .enumerate()
-        {
-            meter.work(1)?;
-            if info.module == ModuleId(0) && text_eq(meter, &info.name, name)? {
-                let enum_index = u32::try_from(enum_index).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(TypeDef::Enum(EnumId(enum_index))));
-            }
-        }
-        Ok(None)
     }
 
     fn aliased_enum(

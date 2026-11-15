@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let xs = [1, 2, 3, 4]
+    print("{xs[(0..2).reversed()]}") //~ ERROR type-mismatch
+}

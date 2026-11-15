@@ -7,7 +7,7 @@ use crate::sha256::sha256_hex;
 use super::super::activation::member_of;
 use super::super::digest::tree_digest;
 use super::super::lock::{Lock, Trust, TrustedLibrary};
-use super::super::operations::TOOLCHAIN;
+use super::super::operations::{TOOLCHAIN, sources_of};
 use super::super::resolution::{Member, Resolution};
 use super::super::store::{self, Files, Project};
 use super::super::{LOCK_FILE, PACKAGE_FILE, refuse};
@@ -42,8 +42,38 @@ pub(in super::super) fn check_plugins(
                 ));
             }
         }
-        let (at, ..) = plugin_of(resolution, step)?;
+        let (at, _, decl) = plugin_of(resolution, step)?;
+        if !step.libraries.is_empty() && !decl.native_compiler {
+            return Err(refuse(
+                "undeclared-native-compiler",
+                PACKAGE_FILE,
+                None,
+                format_args!(
+                    "step `{}` declares `libraries` and its plugin `{}` declares `native_compiler = false`: a plugin that builds a native library declares `native_compiler = true`",
+                    step.name, step.plugin
+                ),
+            ));
+        }
         named.insert(at);
+        for other in &resolution.root.build {
+            request.work(1)?;
+            if other.name != step.name
+                && let Some(output) = other
+                    .outputs
+                    .iter()
+                    .find(|output| step.inputs.iter().any(|input| super::names(input, output)))
+            {
+                return Err(refuse(
+                    "output-is-input",
+                    PACKAGE_FILE,
+                    None,
+                    format_args!(
+                        "`{output}` is an output of step `{}` and an input of step `{}`: a step reads files the project holds, never another step's output",
+                        other.name, step.name
+                    ),
+                ));
+            }
+        }
     }
     for (at, member) in resolution.members.iter().enumerate() {
         request.work(1)?;
@@ -103,15 +133,6 @@ fn plugin_of<'graph>(
 
 fn plugin_label(member: &Member) -> String {
     format!("{}@{}", member.identity.name, member.version)
-}
-
-fn plugin_root(project: &Project, member: &Member) -> std::path::PathBuf {
-    project.root.join(
-        member
-            .path
-            .clone()
-            .unwrap_or_else(|| Project::cache_path(&member.tree)),
-    )
 }
 
 /// The declared output files as the project holds them, or `None` while any is absent.
@@ -251,18 +272,30 @@ pub(in super::super) fn verify_trust(
     Ok(())
 }
 
-/// Runs every step that has no verified cache entry, twice when the plugin is `reproducible`, and returns what each is to be trusted with.
+/// Runs every step whose cache entry the lock does not vouch for, twice when the plugin is `reproducible`, and returns what each is to be trusted with.
 pub(in super::super) fn trust(
     request: &CompilerRequest,
     project: &Project,
     resolution: &Resolution,
+    lock: Option<&Lock>,
 ) -> Result<Vec<Trusted>, CompilerError> {
     let mut trusted = Vec::with_capacity(resolution.root.build.len());
     for build in &resolution.root.build {
         request.poll()?;
         let (_, member, decl) = plugin_of(resolution, build)?;
         let found = facts(request, project, build, member, decl)?;
-        let (outputs, runs) = match cached(request, project, &found.key, build)? {
+        let vouched = lock
+            .and_then(|lock| lock.trust.iter().find(|row| row.step == build.name))
+            .filter(|row| {
+                row.artifact == member.tree
+                    && row.inputs == found.inputs_digest
+                    && row.tools == found.tools
+            });
+        let held = match vouched {
+            Some(row) => cached(request, project, &found.key, &row.outputs)?,
+            None => None,
+        };
+        let (outputs, runs) = match held {
             Some(outputs) => (outputs, 0),
             None => produce(request, project, resolution, build, &found)?,
         };
@@ -294,13 +327,20 @@ fn produce(
     found: &Facts,
 ) -> Result<(Files, u32), CompilerError> {
     let (_, member, decl) = plugin_of(resolution, build)?;
+    let directory = member
+        .path
+        .clone()
+        .unwrap_or_else(|| Project::cache_path(&member.tree));
+    let sources = sources_of(member, &directory)?;
+    let root = project.root.join(&directory);
     let run = || {
         step::run(
             request,
             project,
             build,
             decl,
-            &plugin_root(project, member),
+            &root,
+            &sources,
             &found.inputs,
         )
     };
@@ -311,6 +351,11 @@ fn produce(
         .create_dir_all(BUILD_CACHE)
         .and_then(|()| project.dir.open_dir(BUILD_CACHE))
         .map_err(|error| store::cannot_write(BUILD_CACHE, &error))?;
+    if cache.is_dir(&found.key) {
+        cache
+            .remove_dir_all(&found.key)
+            .map_err(|error| store::cannot_write(BUILD_CACHE, &error))?;
+    }
     store::place_tree(request, &cache, &found.key, BUILD_CACHE, &first)?;
     Ok((first, runs))
 }
@@ -338,20 +383,20 @@ fn verified(
     Ok((first, 2))
 }
 
-/// The verified output set for `key`, or `None` after removing an entry that does not hold the step's declared outputs.
+/// The output set for `key` when it hashes to `outputs`, the digest a trust row recorded for it; any other entry is removed.
 fn cached(
     request: &CompilerRequest,
     project: &Project,
     key: &str,
-    build: &BuildStep,
+    outputs: &str,
 ) -> Result<Option<Files>, CompilerError> {
     let path = format!("{BUILD_CACHE}/{key}");
     let Ok(dir) = project.dir.open_dir(&path) else {
         return Ok(None);
     };
-    let files = step::read_all(request, &dir, &path)?;
+    let files = store::read_all(request, &dir, &path)?;
     drop(dir);
-    if files.iter().map(|(path, _)| path).eq(build.outputs.iter()) {
+    if tree_digest(&files) == outputs {
         return Ok(Some(files));
     }
     project

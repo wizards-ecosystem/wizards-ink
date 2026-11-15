@@ -13,5 +13,4 @@ against a release build:
     cargo build --release -p wzi
     python evals/large-file/run.py --wzi target/release/wzi
 
-`crates/wizc/tests/host_files.rs` checks the same exactness on a small input on both
-backends.
+Nothing in the tree runs `run.py` or this program at the moment.

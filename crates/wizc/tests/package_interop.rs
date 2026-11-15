@@ -13,7 +13,7 @@ use wizc::authority::audit::{AuditLog, EventKind, Mode, audited};
 use wizc::authority::{Enforcer, Launch};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::execution::ExecutionProfile;
-use wizc::foreign::component::Sources;
+use wizc::foreign::sources::Sources;
 use wizc::interp::RunOutcome;
 use wizc::package::{self, Project};
 use wizc::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
@@ -189,11 +189,14 @@ fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
         .unwrap()
         .expect("the lock holds the libraries and the component");
     let artifact = variant.map_or_else(shipped, <[u8]>::to_vec);
-    let at = world.app.join(&held.locations["formatter.wasm"]);
-    std::fs::write(at, &artifact).unwrap();
+    let row = held
+        .components
+        .iter_mut()
+        .find(|row| row.artifact == "formatter.wasm")
+        .expect("the lock holds the formatter");
+    std::fs::write(world.app.join(&row.path), &artifact).unwrap();
     if variant.is_some() {
-        held.digests
-            .insert("formatter.wasm".to_string(), Sources::digest_of(&artifact));
+        row.sha256 = wizc::sha256::sha256(&artifact);
     }
     held
 }
@@ -472,6 +475,30 @@ fn each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins
         let world = world("stops");
         let session = open(&world);
         run_stops(&world, &session, || Host::Simulated(None));
+    });
+}
+
+#[test]
+fn an_effect_the_declaration_omits_is_stopped_by_the_language_check() {
+    on_thread(|| {
+        let world = world("check");
+        let main = world.app.join("src/main.wzi");
+        let source = std::fs::read_to_string(&main).unwrap();
+        let narrowed = source.replace(
+            "fn store(database: String, body: String) -> Result<String, String> uses ambient, fs, io",
+            "fn store(database: String, body: String) -> Result<String, String> uses ambient, io",
+        );
+        assert_ne!(source, narrowed);
+        std::fs::write(&main, narrowed).unwrap();
+        package::prepare(&request(), &Project::ambient(&world.app).unwrap()).unwrap();
+        let session = Session::open_project(&world.app).unwrap();
+        assert!(
+            diagnostics(&session)
+                .iter()
+                .any(|(code, message)| code == "missing-effect" && message.contains("fs")),
+            "{:?}",
+            diagnostics(&session)
+        );
     });
 }
 

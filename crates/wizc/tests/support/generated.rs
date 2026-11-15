@@ -1353,25 +1353,17 @@ pub(super) fn first_line(panic: &str) -> &str {
 }
 
 /// A panic payload's message, when it is text.
-pub(super) fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
+fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
     payload
         .downcast_ref::<&str>()
         .map(std::string::ToString::to_string)
         .or_else(|| payload.downcast_ref::<String>().cloned())
 }
 
-/// `check` for every seed on every available thread, in seed order; a failure is the one a sequential run reports.
+/// `check` for every seed on every available thread, in seed order; a failure is the one a sequential run reports,
+/// and no seed after a known failure starts.
 pub(super) fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
     let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    per_seed_on(workers, seeds, check)
-}
-
-/// The earliest failing seed is raised again last; no seed after a known failure starts.
-pub(super) fn per_seed_on<T: Send>(
-    workers: usize,
-    seeds: &[u64],
-    check: impl Fn(u64) -> T + Sync,
-) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let first_failure = AtomicUsize::new(usize::MAX);
     let slots: Vec<Mutex<Option<std::thread::Result<T>>>> =

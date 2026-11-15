@@ -30,7 +30,16 @@ pub(super) static HTTP: StandardSource = StandardSource {
     text: include_str!("standard/http.wzi"),
 };
 
-static SOURCES: [&StandardSource; 4] = [&PRELUDE_SOURCE, &JSON, &CRYPTO, &HTTP];
+pub(super) static DATE: StandardSource = StandardSource {
+    name: "std.date",
+    path: "<std.date>",
+    text: include_str!("standard/date.wzi"),
+};
+
+pub(super) const MODULE_COUNT: usize = 4;
+
+/// The standard modules written in Wizzy, in the order every per-module table follows.
+pub(super) static MODULES: [&StandardSource; MODULE_COUNT] = [&JSON, &CRYPTO, &HTTP, &DATE];
 
 #[derive(Debug)]
 pub(super) struct StandardSource {
@@ -41,11 +50,18 @@ pub(super) struct StandardSource {
     pub(super) text: &'static str,
 }
 
+impl StandardSource {
+    /// What an import writes after `std.` to name the module.
+    pub(super) fn imported_name(&self) -> &'static str {
+        self.name.strip_prefix("std.").unwrap_or(self.name)
+    }
+}
+
 pub(super) fn named(
     budget: &(impl Budget + ?Sized),
     name: &str,
 ) -> Result<Option<&'static StandardSource>, CompilerError> {
-    for source in &SOURCES {
+    for source in std::iter::once(&PRELUDE_SOURCE).chain(MODULES) {
         if text_eq(budget, source.name, name)? {
             return Ok(Some(source));
         }
@@ -58,11 +74,8 @@ pub(super) fn imported(
     budget: &(impl Budget + ?Sized),
     module: &str,
 ) -> Result<Option<&'static StandardSource>, CompilerError> {
-    for source in &SOURCES {
-        let Some(own) = source.name.strip_prefix("std.") else {
-            continue;
-        };
-        if text_eq(budget, own, module)? {
+    for source in MODULES {
+        if text_eq(budget, source.imported_name(), module)? {
             return Ok(Some(source));
         }
     }

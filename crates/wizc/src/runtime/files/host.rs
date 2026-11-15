@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
+use super::bound_remainder;
 use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode};
-use super::{bound_remainder, is_escape};
+use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
 mod owner_only;
@@ -16,7 +17,6 @@ pub struct HostFiles {
     next: Handle,
     dirs: BTreeMap<Handle, Dir>,
     files: BTreeMap<Handle, std::fs::File>,
-    peak_dirs: usize,
     base: Option<PathBuf>,
     bound_roots: BTreeMap<String, Dir>,
 }
@@ -42,14 +42,6 @@ impl HostFiles {
 
     pub fn open_files(&self) -> usize {
         self.files.len()
-    }
-
-    pub fn open_directories(&self) -> usize {
-        self.dirs.len()
-    }
-
-    pub fn peak_directories(&self) -> usize {
-        self.peak_dirs
     }
 
     pub fn release_directory(&mut self, handle: Handle) {
@@ -118,8 +110,7 @@ impl HostFiles {
                 Ok(FsReply::Handle(self.adopt_file(file)))
             }
             FsRequest::Read { file, max } => {
-                let mut buffer =
-                    vec![0; usize::try_from(*max).unwrap_or(usize::MAX).min(READ_CHUNK)];
+                let mut buffer = vec![0; (*max).min(READ_CHUNK) as usize];
                 let count = self.file(*file)?.read(&mut buffer)?;
                 buffer.truncate(count);
                 Ok(FsReply::Bytes(buffer))
@@ -134,21 +125,9 @@ impl HostFiles {
             FsRequest::Stat { dir, path } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
-                match dir.open_dir(path) {
-                    Ok(inner) => {
-                        let found = inner.dir_metadata()?;
-                        Ok(FsReply::Metadata(measure(
-                            &found,
-                            identity(&inner, &found)?,
-                        )))
-                    }
-                    Err(error) if is_escape(&error) => Err(error.into()),
-                    Err(_) => {
-                        let file = dir.open(path)?;
-                        let found = file.metadata()?;
-                        Ok(FsReply::Metadata(measure(&found, identity(&file, &found)?)))
-                    }
-                }
+                let found = dir.metadata(path)?;
+                let identity = identity(dir, path, &found)?;
+                Ok(FsReply::Metadata(measure(&found, identity)))
             }
             FsRequest::Mkdir { dir, path } => {
                 self.dir(*dir)?.create_dir_all(path.to_path()?)?;
@@ -185,7 +164,6 @@ impl HostFiles {
     fn adopt_dir(&mut self, dir: Dir) -> Handle {
         self.next += 1;
         self.dirs.insert(self.next, dir);
-        self.peak_dirs = self.peak_dirs.max(self.dirs.len());
         self.next
     }
 
@@ -196,18 +174,12 @@ impl HostFiles {
     }
 
     fn dir(&self, handle: Handle) -> io::Result<&Dir> {
-        self.dirs.get(&handle).ok_or_else(|| unknown(handle))
+        self.dirs.get(&handle).ok_or_else(|| gone(handle))
     }
 
     fn file(&mut self, handle: Handle) -> io::Result<&mut std::fs::File> {
-        self.files.get_mut(&handle).ok_or_else(|| unknown(handle))
+        self.files.get_mut(&handle).ok_or_else(|| gone(handle))
     }
-}
-
-const READ_CHUNK: usize = 1 << 20;
-
-fn unknown(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
 }
 
 impl HostFiles {
@@ -277,19 +249,35 @@ fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
 }
 
 #[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature the Windows half shares"
+)]
 fn identity(
-    opened: &impl std::os::fd::AsFd,
-    _found: &cap_std::fs::Metadata,
+    _dir: &Dir,
+    _path: &std::path::Path,
+    found: &cap_std::fs::Metadata,
 ) -> Result<String, FsFailure> {
-    let stat = rustix::fs::fstat(opened).map_err(io::Error::from)?;
-    Ok(format!("{}:{}", stat.st_dev, stat.st_ino))
+    use cap_std::fs::MetadataExt as _;
+    Ok(format!("{}:{}", found.dev(), found.ino()))
+}
+
+/// Windows names a file only through an open handle, and opening one there never waits on a peer.
+#[cfg(windows)]
+fn identity(
+    dir: &Dir,
+    path: &std::path::Path,
+    found: &cap_std::fs::Metadata,
+) -> Result<String, FsFailure> {
+    if found.is_dir() {
+        handle_identity(&dir.open_dir(path)?)
+    } else {
+        handle_identity(&dir.open(path)?)
+    }
 }
 
 #[cfg(windows)]
-fn identity(
-    opened: &impl std::os::windows::io::AsHandle,
-    _found: &cap_std::fs::Metadata,
-) -> Result<String, FsFailure> {
+fn handle_identity(opened: &impl std::os::windows::io::AsHandle) -> Result<String, FsFailure> {
     use std::os::windows::io::AsRawHandle as _;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,

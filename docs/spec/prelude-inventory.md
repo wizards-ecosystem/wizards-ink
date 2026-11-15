@@ -118,14 +118,14 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `Option` | `type Option<T>` | type | none | none |
 | `prelude` | `ParseError` | `type ParseError` | type | none | none |
 | `prelude` | `Range` | `type Range` | type | none | none |
-| `prelude` | `Restart` | `type Restart` | type | none | none |
+| `prelude` | `Restart` | `pub opaque type Restart` | type | none | none |
 | `prelude` | `Result` | `type Result<T, E>` | type | none | none |
 | `prelude` | `Revoker` | `pub opaque resource type Revoker` | type | none | none |
 | `prelude` | `Secret` | `pub opaque type Secret` | type | none | none |
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
-| `prelude` | `Stride` | `type Stride` | type | none | none |
+| `prelude` | `Stride` | `pub opaque type Stride` | type | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
 | `prelude` | `Task` | `type Task<T: Transfer>` | type | none | none |
 | `prelude` | `Uint128` | `fn Uint128(Float) -> Uint128` | primitive | none | none |
@@ -670,6 +670,11 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
+| `std.net` | `Bind` | `type Bind` | type | none | none |
+| `std.net` | `Error` | `type Error` | type | none | none |
+| `std.net` | `Host` | `pub opaque type Host` | type | none | none |
+| `std.net` | `Listener` | `pub opaque resource type Listener` | type | none | none |
+| `std.net` | `Socket` | `pub opaque resource type Socket` | type | none | none |
 | `std.net` | `accept` | `fn accept(inout Listener) -> Result<Socket, Error>` | primitive | net.listen | state, suspend |
 | `std.net` | `connect` | `fn connect(Host, Int) -> Result<Socket, Error>` | primitive | net.connect | state, suspend |
 | `std.net` | `host` | `fn host(Caps, String) -> Result<Host, Error>` | primitive | none | state, nonportable |
@@ -778,6 +783,15 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint32, Uint32) -> Uint32` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint64, Uint64) -> Uint64` | primitive | none | none |
 | `std.num` | `wrapping_sub` | `fn wrapping_sub(Uint8, Uint8) -> Uint8` | primitive | none | none |
+| `std.process` | `Child` | `pub opaque resource type Child` | type | none | none |
+| `std.process` | `Command` | `type Command` | type | none | none |
+| `std.process` | `Error` | `type Error` | type | none | none |
+| `std.process` | `Identity` | `type Identity` | type | none | none |
+| `std.process` | `Liveness` | `type Liveness` | type | none | none |
+| `std.process` | `Pipe` | `pub opaque resource type Pipe` | type | none | none |
+| `std.process` | `Runner` | `pub opaque type Runner` | type | none | none |
+| `std.process` | `Status` | `type Status` | type | none | none |
+| `std.process` | `Stdio` | `type Stdio` | type | none | none |
 | `std.process` | `identity` | `fn identity(read Child) -> Identity` | primitive | none | none |
 | `std.process` | `liveness` | `fn liveness(Runner, Identity) -> Liveness` | primitive | process | state, nonportable |
 | `std.process` | `read` | `fn read(inout Pipe, Int) -> Result<Bytes, Error>` | primitive | process | state, suspend |

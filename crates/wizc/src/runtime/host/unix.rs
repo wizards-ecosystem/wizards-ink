@@ -1,23 +1,26 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid,
+};
 use rustix::time::Timespec;
 
 use super::net::Net;
 use super::{
-    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, READ_CHUNK, Reply, SpawnSpec,
-    Spawned, Stdio, TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
+    Completion, ExitStatus, HostOp, Identity, Liveness, OpId, Reply, SpawnSpec, Spawned, Stdio,
+    TERMINATE_GRACE, UNAVAILABLE, resolve_executable,
 };
 use crate::runtime::files::Handle;
 use crate::runtime::network::{NetOutcome, NetRequest};
+use crate::runtime::{READ_CHUNK, gone};
 
 const TICK: Duration = Duration::from_millis(5);
 
@@ -82,21 +85,28 @@ fn nonblocking(fd: OwnedFd) -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
-fn exit_status(status: std::process::ExitStatus) -> ExitStatus {
-    match (status.code(), status.signal()) {
-        (Some(code), _) => ExitStatus::Exited(i64::from(code)),
-        (None, Some(signal)) => ExitStatus::Signaled(i64::from(signal)),
-        (None, None) => ExitStatus::Exited(-1),
-    }
-}
-
-fn gone(handle: Handle) -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+/// The child's status once it has ended, read without reaping: the zombie keeps its process id, and so its group's, from reuse until `reap`.
+fn exited(pid: Pid) -> io::Result<Option<ExitStatus>> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let Some(status) = waitid(WaitId::Pid(pid), options)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        match (status.exit_status(), status.terminating_signal()) {
+            (Some(code), _) => ExitStatus::Exited(i64::from(code)),
+            (None, Some(signal)) => ExitStatus::Signaled(i64::from(signal)),
+            (None, None) => ExitStatus::Exited(-1),
+        },
+    ))
 }
 
 impl Os {
-    pub(super) fn spawn(&mut self, spec: &SpawnSpec) -> io::Result<Spawned> {
-        let mut command = Command::new(resolve_executable(&spec.exe)?);
+    pub(super) fn spawn(
+        &mut self,
+        spec: &SpawnSpec,
+        base: Option<&std::path::Path>,
+    ) -> io::Result<Spawned> {
+        let mut command = Command::new(resolve_executable(&spec.exe, base)?);
         if let Some((name, rest)) = spec.argv.split_first() {
             command.arg0(name).args(rest);
         }
@@ -140,7 +150,7 @@ impl Os {
             for handle in handles.into_iter().flatten() {
                 self.pipes.remove(&handle);
             }
-            reap(child, pid);
+            end(child, pid);
             return Err(error);
         }
         let mut spawned = Spawned {
@@ -172,7 +182,7 @@ impl Os {
         self.pending.retain(|pending| pending.handle() != handle);
         self.pipes.remove(&handle);
         if let Some(process) = self.children.remove(&handle) {
-            reap(process.child, process.pid);
+            end(process.child, process.pid);
         }
     }
 
@@ -303,10 +313,10 @@ impl Os {
                         Err(error) => Some(Err(error.into())),
                     },
                 },
-                Pending::Wait { child, .. } => match self.children.get_mut(child) {
+                Pending::Wait { child, .. } => match self.children.get(child) {
                     None => Some(Err(gone(*child))),
-                    Some(process) => match process.child.try_wait() {
-                        Ok(Some(found)) => Some(Ok(Reply::Exit(exit_status(found)))),
+                    Some(process) => match exited(process.pid) {
+                        Ok(Some(found)) => Some(Ok(Reply::Exit(found))),
                         Ok(None) => None,
                         Err(error) => Some(Err(error)),
                     },
@@ -362,8 +372,13 @@ impl Os {
         self.pending.clear();
         self.net.finish();
         self.pipes.clear();
-        for (_, process) in std::mem::take(&mut self.children) {
-            reap(process.child, process.pid);
+        let children = std::mem::take(&mut self.children);
+        for process in children.values() {
+            let _ = kill_process_group(process.pid, Signal::TERM);
+        }
+        let deadline = Instant::now() + TERMINATE_GRACE;
+        for (_, process) in children {
+            reap(process.child, process.pid, deadline);
         }
     }
 }
@@ -403,10 +418,14 @@ fn start_of(_: i32) -> Option<Identity> {
 }
 
 /// Terminates the child's process group, escalates to a kill after the grace, and reaps the leader.
-fn reap(mut child: Child, pid: Pid) {
+fn end(child: Child, pid: Pid) {
     let _ = kill_process_group(pid, Signal::TERM);
-    let deadline = Instant::now() + TERMINATE_GRACE;
-    while Instant::now() < deadline && !matches!(child.try_wait(), Ok(Some(_))) {
+    reap(child, pid, Instant::now() + TERMINATE_GRACE);
+}
+
+/// Kills a terminated group once its leader has ended or `deadline` passes, and reaps the leader last, so the group's id is its own until then.
+fn reap(mut child: Child, pid: Pid, deadline: Instant) {
+    while Instant::now() < deadline && matches!(exited(pid), Ok(None)) {
         std::thread::sleep(Duration::from_millis(5));
     }
     let _ = kill_process_group(pid, Signal::KILL);

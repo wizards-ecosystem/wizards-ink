@@ -6,8 +6,8 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Severity;
 
 use crate::compiler::{
-    admit_scalar_collection_owner, admit_scalar_owner, charge_collection_retirement_walk,
-    charge_lookup, charge_owned_text_retirement_walk, checked_capacity, checked_sum, request_size,
+    charge_collection_retirement_walk, charge_lookup, charge_owned_text_retirement_walk,
+    checked_capacity, checked_sum, request_size,
 };
 use crate::queries::{
     QueryError, Service, WorkspaceView, prepare_json, publish_when_prepared, request_error,
@@ -284,7 +284,7 @@ pub(super) fn prepare_publications(
         )?;
         let next_uris = next_published_uris(request, &publications)?;
         let stale_uris = sorted_stale_uris(request, &current.published_uris, &next_uris)?;
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
         let mut bodies = Vec::new();
         let mut capacity = 0;
         let body_count = checked_capacity(request, stale_uris.len(), publications.len())?;
@@ -304,7 +304,7 @@ pub(super) fn prepare_publications(
             push_diagnostics_notification(request, &mut bodies, &mut capacity, &publication)?;
         }
         request.nodes(1)?;
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         Ok(PreparedDocuments {
             maps: DocumentMaps {
                 document_uris,
@@ -358,7 +358,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         workspace.add_session(request, session)?;
     }
     if !workspace.files.is_empty() {
-        admit_scalar_collection_owner(request)?;
+        request.work(1)?;
     }
     let mut publications = Vec::new();
     let mut publications_capacity = 0;
@@ -374,7 +374,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         let file_diagnostics = if let Some((file_diagnostics, _)) = by_file.remove(&key) {
             file_diagnostics
         } else {
-            admit_scalar_collection_owner(request)?;
+            request.work(1)?;
             Vec::new()
         };
         charge_lookup(request, key.len())?;
@@ -384,7 +384,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         };
         charge_lookup(request, key.len())?;
         let version = versions.get(&key).copied();
-        admit_scalar_owner(request)?;
+        request.work(1)?;
         request.nodes(2)?;
         request.push_vec(
             &mut publications,
@@ -532,8 +532,7 @@ fn push_diagnostics_notification<T: serde::Serialize + ?Sized>(
     capacity: &mut u64,
     params: &T,
 ) -> Result<(), QueryError> {
-    request.work(1)?;
-    admit_scalar_owner(request)?;
+    request.work(2)?;
     let body = prepare_json(
         request,
         &Notification {
@@ -542,7 +541,7 @@ fn push_diagnostics_notification<T: serde::Serialize + ?Sized>(
             params,
         },
     )?;
-    admit_scalar_owner(request)?;
+    request.work(1)?;
     request.push_vec(bodies, capacity, body)?;
     Ok(())
 }

@@ -244,8 +244,8 @@ registry's signed list names for that version, and that the registry key is the 
 verify that the publisher published the right thing: a stolen publisher key signs a malicious release as validly
 as an honest one, and the diff then shows an unchanged publisher, unchanged authority and a new tree. Read the
 `artifacts` line, set `artifacts = "deny"` for packages that matter, and review the diff. A yank stops new
-installs of a version and leaves a locked one building, and `wzi publish` refuses a name that is one edit from,
-or reads like, a name the registry holds. No SLSA, OIDC or transparency-log claim is made.
+installs of a version and leaves a locked one building, and `wzi publish` refuses a name that reads like a name
+the registry holds, or is one edit from one when both have at least four letters. No SLSA, OIDC or transparency-log claim is made.
 
 ## Program identity
 
@@ -308,7 +308,7 @@ in the registry. `--undo` allows the version again.
 | `two-majors-in-one-importer`                                                                                 | One package names a dependency at two major versions                                              |
 | `invalid-package-path`                                                                                       | A file of a package has a name some host cannot hold, or two names that differ only in case       |
 | `registry-busy`                                                                                              | Another publish or yank holds the package's index entry                                           |
-| `reserved-package-name`, `confusable-name`                                                                   | A name is `std`, or reads like another package's or is one edit from it                           |
+| `reserved-package-name`, `confusable-name`                                                                   | A name is `std`, or reads like another package's or, at four letters or more, is one edit from it |
 | `owners-missing`, `owners-signature-invalid`, `unsigned-release`, `publisher-not-owner`, `signature-invalid` | A pinned registry serves a release it cannot show was signed by the owner it lists                |
 | `owner-not-listed`, `registry-key-mismatch`, `owner-order`                                                   | A publish would sign as an unlisted owner, or with another registry key                           |
 | `provenance-required`, `evidence-exceeds-policy`, `prebuilt-artifact`                                        | The graph breaks `require_provenance`, `max_evidence` or `build_from_source`                      |
@@ -317,6 +317,8 @@ in the registry. `--undo` allows the version again.
 | `missing-trust`                                                                                              | A build step has no trust row, or its plugin, inputs, tools or outputs changed since it was given |
 | `undeclared-output`, `undeclared-effect`                                                                     | A plugin wrote a file its step does not declare, or uses an effect its `[plugin]` does not imply  |
 | `nonreproducible-plugin`                                                                                     | A plugin that declares `reproducible` wrote different outputs on a second run                     |
+| `output-is-input`, `undeclared-native-compiler`                                                              | A step reads another step's output, or builds `libraries` with a plugin that declares no compiler |
+| `tool-not-found`, `tool-too-large`                                                                           | A declared tool is not on `PATH`, or is larger than the 256 MiB a build pins                      |
 | `unassessable-authority`                                                                                     | A dependency's public function reaches code that does not resolve, so its authority is unknown    |
 
 The [package chapter](../../reference/spec/14-packages/) states each rule, and the

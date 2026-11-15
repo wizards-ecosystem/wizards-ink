@@ -513,6 +513,14 @@ pub(super) fn request_method(method: &str) -> bool {
     )
 }
 
+pub(super) fn client_response(message: &Value) -> bool {
+    message.as_object().is_some_and(|object| {
+        object.contains_key("id")
+            && !object.contains_key("method")
+            && (object.contains_key("result") || object.contains_key("error"))
+    })
+}
+
 pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError> {
     let Value::Object(mut object) = message else {
         return Err(MessageError {

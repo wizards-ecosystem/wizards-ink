@@ -1,0 +1,8 @@
+aa a false
+aa a* true
+ab .* true
+aab c*a*b true
+mississippi mis*is*p*. false
+[24, 12, 8, 6]
+[0, 0, 9, 0, 0]
+[3, 2]

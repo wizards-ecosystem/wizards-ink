@@ -73,7 +73,9 @@ fn reason(status: Int) -> String {
         405 => "Method Not Allowed"
         413 => "Content Too Large"
         429 => "Too Many Requests"
+        431 => "Request Header Fields Too Large"
         500 => "Internal Server Error"
+        501 => "Not Implemented"
         _ => "Status"
     }
 }
@@ -162,6 +164,43 @@ pub fn text(request: Request) -> Result<String, Error> {
     }
 }
 
+/// Whether the text can sit on one line of a head.
+fn one_line(text: String) -> Bool {
+    !text.contains("\r") && !text.contains("\n")
+}
+
+/// Whether the text is one word of a head: not empty, with no space and no line break.
+fn word(text: String) -> Bool {
+    text.len() > 0 && one_line(text) && !text.contains(" ")
+}
+
+/// Whether the target's path lies under the prefix on a segment boundary, with no `..` segment.
+fn inside(prefix: String, target: String) -> Bool {
+    let (path, _) = split_target(target)
+    for segment in path.split("/") {
+        if decode(segment) == ".." {
+            return false
+        }
+    }
+    if prefix.len() == 0 || path == prefix {
+        return true
+    }
+    if prefix.ends_with("/") {
+        return path.starts_with(prefix)
+    }
+    path.starts_with("{prefix}/")
+}
+
+/// Whether every header of the response can be written as one line.
+fn writable(response: Response) -> Bool {
+    for held in response.headers {
+        if !word(held.name) || held.name.contains(":") || !one_line(held.value) {
+            return false
+        }
+    }
+    true
+}
+
 fn split_target(target: String) -> (String, String) {
     let parts = target.split("?")
     if parts.len() == 1 {
@@ -243,64 +282,93 @@ fn write_all(socket: inout net.Socket, data: Bytes) -> Result<(), Error> {
     Ok(())
 }
 
+/// Why a message could not be read, and the status a server answers it with.
+struct Unread {
+    status: Int
+    error: Error
+}
+
 /// Reads until the head is complete, then until the body the head announces is complete.
 /// A message with no length runs to the end of the stream when `to_end` says so.
 fn read_message(
     socket: inout net.Socket,
     to_end: Bool,
-) -> Result<(String, Bytes), Error> {
+) -> Result<(String, Bytes), Unread> {
     var buffer = Bytes()
     var end = head_end(buffer)
+    let long_head = Unread(status: 431, error: Invalid("the head is larger than {max_head} bytes"))
+    let long_body = Unread(status: 413, error: Invalid("the body is larger than {max_body} bytes"))
     while end.is_none() {
         if buffer.len() > max_head {
-            return Err(Invalid("the head is larger than {max_head} bytes"))
+            return Err(long_head)
         }
         match net.read(&socket, 4096) {
             Ok(chunk) => {
                 if chunk.len() == 0 {
-                    return Err(Decode("the stream ended inside the head"))
+                    return Err(
+                        Unread(status: 400, error: Decode("the stream ended inside the head")),
+                    )
                 }
                 buffer = buffer.concat(chunk)
                 end = head_end(buffer)
             }
             Err(error) => {
-                return Err(from_net(error))
+                return Err(Unread(status: 400, error: from_net(error)))
             }
         }
     }
     let split = end.unwrap()
     if split > max_head {
-        return Err(Invalid("the head is larger than {max_head} bytes"))
+        return Err(long_head)
     }
     let head = match buffer[0..split].decode_utf8() {
         Ok(text) => text
-        Err(_) => return Err(Decode("the head is not UTF-8"))
+        Err(_) => return Err(Unread(status: 400, error: Decode("the head is not UTF-8")))
     }
     var body = buffer[split + 4..buffer.len()]
     var wanted = -1
+    var announced = false
     for line in head.split("\r\n") {
         let parts = line.split(":")
         if parts.len() > 1 && parts[0].trim().to_lower() == "content-length" {
+            if announced {
+                return Err(
+                    Unread(status: 400, error: Invalid("more than one content-length")),
+                )
+            }
+            announced = true
             match parts[1].trim().parse_int() {
                 Ok(length) => {
                     wanted = length
                 }
-                Err(_) => return Err(Invalid("a content-length that is not a number"))
+                Err(_) => {
+                    return Err(
+                        Unread(
+                            status: 400,
+                            error: Invalid("a content-length that is not a number"),
+                        ),
+                    )
+                }
+            }
+            if wanted < 0 {
+                return Err(Unread(status: 400, error: Invalid("a negative content-length")))
             }
         }
         if parts.len() > 1 && parts[0].trim().to_lower() == "transfer-encoding" {
-            return Err(Invalid("transfer-encoding is not supported"))
+            return Err(
+                Unread(status: 501, error: Invalid("transfer-encoding is not supported")),
+            )
         }
     }
     if wanted > max_body {
-        return Err(Invalid("the body is larger than {max_body} bytes"))
+        return Err(long_body)
     }
     if wanted < 0 && !to_end {
         wanted = 0
     }
     while wanted < 0 || body.len() < wanted {
         if body.len() > max_body {
-            return Err(Invalid("the body is larger than {max_body} bytes"))
+            return Err(long_body)
         }
         match net.read(&socket, 4096) {
             Ok(chunk) => {
@@ -308,12 +376,14 @@ fn read_message(
                     if wanted < 0 {
                         break
                     }
-                    return Err(Decode("the stream ended inside the body"))
+                    return Err(
+                        Unread(status: 400, error: Decode("the stream ended inside the body")),
+                    )
                 }
                 body = body.concat(chunk)
             }
             Err(error) => {
-                return Err(from_net(error))
+                return Err(Unread(status: 400, error: from_net(error)))
             }
         }
     }
@@ -392,15 +462,23 @@ fn exchange(connection: net.Socket, handler: fn(Request) -> Response uses ()) {
                     handler(request)
                 }
                 match outcome {
-                    Ok(answered) => answered
+                    Ok(answered) => {
+                        if writable(answered) {
+                            answered
+                        } else {
+                            respond(500, "the handler set a header that is not one line")
+                        }
+                    }
                     Err(_) => respond(500, "the handler failed")
                 }
             }
             Err(Invalid(why)) => respond(400, why)
             Err(_) => respond(400, "bad request")
         }
-        Err(Invalid(why)) => respond(413, why)
-        Err(_) => respond(400, "bad request")
+        Err(unread) => match unread.error {
+            Invalid(why) => respond(unread.status, why)
+            _ => respond(unread.status, "bad request")
+        }
     }
     let _ = write_all(&socket, render(response))
     let _ = net.shutdown_write(&socket)
@@ -489,7 +567,10 @@ fn single(
             "{head}content-type: text/plain; charset=utf-8\r\ncontent-length: {body.len()}\r\n"
     }
     let received = match write_all(&socket, "{head}\r\n".encode_utf8().concat(body)) {
-        Ok(_) => read_message(&socket, true)
+        Ok(_) => match read_message(&socket, true) {
+            Ok(message) => Ok(message)
+            Err(unread) => Err(unread.error)
+        }
         Err(error) => Err(error)
     }
     close(socket)
@@ -510,18 +591,30 @@ fn call(
             Invalid("the scheme {endpoint.scheme} needs TLS, and std.http has none"),
         )
     }
+    if !word(method) {
+        return Err(Invalid("a method that is not one word"))
+    }
     var target = first
     var port = endpoint.port
+    var verb = method
+    var payload = body
     var redirects = 0
     while redirects <= max_redirects {
-        if !target.starts_with(endpoint.path_prefix) {
+        if !word(target) {
+            return Err(Invalid("a request target that is empty or holds a space or a line break"))
+        }
+        if !inside(endpoint.path_prefix, target) {
             return Err(Invalid("{target} is outside {endpoint.path_prefix}"))
         }
-        let response = try single(endpoint, port, method, target, body)
+        let response = try single(endpoint, port, verb, target, payload)
         if !is_redirect(response.status) {
             return Ok(response)
         }
         redirects += 1
+        if response.status != 307 && response.status != 308 {
+            verb = "GET"
+            payload = Bytes()
+        }
         match response_header(response, "location") {
             Some(location) => {
                 let (next, path) = try follow(endpoint, location)

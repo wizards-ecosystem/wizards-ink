@@ -52,10 +52,12 @@ impl Vm<'_> {
         mut owned: Vec<Value>,
         panic: Box<Panic>,
     ) -> Trap<Option<Value>> {
-        match self.task_mut(self.current).resume.take() {
+        let resume = self.task_mut(self.current).resume.take();
+        match resume {
             Some(TaskResume::ChannelSent(_)) => owned.clear(),
             Some(TaskResume::ChannelReceived(_, Some(value))) => owned.push(value),
-            Some(TaskResume::ChannelReceived(_, None) | TaskResume::Host(_)) | None => {}
+            Some(TaskResume::Host(completion)) => self.release_reply(&completion),
+            Some(TaskResume::ChannelReceived(_, None)) | None => {}
         }
         self.task_mut(self.current).pending_op = None;
         self.finish_delivery(target, owned, None, Some(panic), CallOwnership::Synthetic)

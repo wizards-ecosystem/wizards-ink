@@ -28,6 +28,8 @@ WORKLOADS = [
     ("interfaces", ["interfaces.wzi"], "interfaces", False),
     ("channels", ["channels.wzi"], "channels", False),
     ("graph", ["graph.wzi"], "graph", False),
+    ("http", ["http.wzi"], None, False),
+    ("crawl", ["crawl.wzi"], None, False),
     ("zstd_control", ["zstd_control.wzi"], "zstd_control", False),
     ("zstd_pure", ["zstd_pure.wzi"], "zstd_pure", False),
     ("zstd_binding", ["zstd_binding.wzi", "zstd_errors.wzi"], None, True),
@@ -82,6 +84,11 @@ def summarize(runs: list[dict]) -> dict:
         ),
         "checksums": sorted({run["checksum"] for run in runs}),
         "detail": runs[0]["detail"],
+        "latency_ms": [
+            {key: int(value) for key, value in (part.split("=") for part in line.split())}
+            for run in runs
+            for line in run["latency"]
+        ],
     }
 
 
@@ -124,6 +131,9 @@ def describe(row: dict) -> str:
     text = f"{row['workload']:<14} vm {vm['median_ns'] / 1e6:10.2f} ms  noise {vm['between_process_noise']:6.1%}"
     if "rust" in row:
         text += f"  rust {row['rust']['median_ns'] / 1e6:9.3f} ms  vm/rust {row['vm_over_rust']:8.1f}x"
+    if vm["latency_ms"]:
+        median = statistics.median(sample["median_ms"] for sample in vm["latency_ms"])
+        text += f"  latency median {median} ms p99 {max(sample['p99_ms'] for sample in vm['latency_ms'])} ms"
     if vm["peak_rss"] is not None:
         text += f"  rss {vm['peak_rss'] / 2**20:7.1f} MiB"
     if not row["checksums_match"]:

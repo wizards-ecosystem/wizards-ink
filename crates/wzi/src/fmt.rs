@@ -8,8 +8,7 @@ use wizc::project;
 use wizc::project::{FormatSource, LoadError};
 
 use crate::compiler::{
-    MeteredVec, charge_owned_path_retirement_walk, charge_owned_text_retirement_walk,
-    charge_scalar_collection_retirement_walk,
+    MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
 };
 
 use super::{
@@ -93,7 +92,7 @@ impl<'request> FormatRun<'request> {
                     for text in [&formatted, &source, &name] {
                         charge_owned_text_retirement_walk(request, text)?;
                     }
-                    charge_owned_path_retirement_walk(request)
+                    request.work(1)
                 } else {
                     self.record_change(name, target, source, formatted)
                 }
@@ -140,8 +139,8 @@ impl<'request> FormatRun<'request> {
             CommitChange {
                 old_path,
                 new_path: target,
-                original: source,
-                source: formatted,
+                original: source.into_bytes(),
+                source: formatted.into_bytes(),
             },
         )?;
         self.changed.push(request, name)
@@ -192,7 +191,7 @@ impl<'request> FormatRun<'request> {
         for text in [source, name] {
             charge_owned_text_retirement_walk(request, text)?;
         }
-        charge_owned_path_retirement_walk(request)
+        request.work(1)
     }
 
     fn finish(mut self, check_only: bool) -> Result<FormatPlan, CompilerError> {

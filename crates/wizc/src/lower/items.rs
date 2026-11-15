@@ -5,7 +5,7 @@ use crate::ast::{
     Block, ClauseWord, ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, ExprKind, Field,
     FnDef, ForeignClause, ForeignDef, ForeignKind, ForeignMember, GenericParam, Import,
     InterfaceDef, Item, ItemId, MemberKind, Name, Param, Requirement, Stmt, StmtKind, StrPart,
-    StructDef, TestDef, UsesClause, Variant,
+    StructDef, TestDef, TypeId, TypeRefKind, UsesClause, Variant,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
@@ -316,11 +316,18 @@ impl Lowerer<'_, '_, '_> {
         }
         let mut body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
         let mut params = self.params_of(node)?;
-        if params.len() > 1
-            || params
-                .iter()
-                .any(|param| param.inout || param.read || param.default.is_some())
-        {
+        let caps = |ty: TypeId| {
+            matches!(
+                &self.module.ty(ty).kind,
+                TypeRefKind::Path { segments, args }
+                    if args.is_empty() && matches!(&segments[..], [name] if name.text == "Caps")
+            )
+        };
+        let refused = params.len() > 1
+            || params.iter().any(|param| {
+                param.inout || param.read || param.default.is_some() || !caps(param.ty)
+            });
+        if refused {
             self.error(
                 "test-signature",
                 span,

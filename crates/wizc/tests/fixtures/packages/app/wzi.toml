@@ -8,3 +8,4 @@ main = { path = "../registry" }
 [dependencies]
 shapes = { version = "1.0.0" }
 textutil = { version = "1.2.0" }
+mathx = { version = "1.1.0", targets = ["windows", "linux", "macos"] }

@@ -6,7 +6,7 @@ use super::host::{
     Completion, ExitStatus, HostOp, Identity, Liveness, OpId, ProcOutcome, ProcReply, ProcRequest,
     Reply, SpawnSpec, Spawned, Stdio,
 };
-use super::{Fault, SimulationDriver};
+use super::{Fault, MAX_DELAY_MS, SimulationDriver};
 
 const TOKEN: &str = "sim";
 const FIRST_PID: i64 = 1000;
@@ -66,8 +66,6 @@ impl ScriptedProcess {
     }
 }
 
-const MAX_DELAY_MS: u64 = 86_400_000;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stream {
     Stdout,
@@ -113,10 +111,6 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn open_handles(&self) -> usize {
-        self.children.len() + self.pipes.len()
-    }
-
     pub(super) fn outstanding(&self) -> usize {
         self.outstanding.len()
     }
@@ -323,7 +317,14 @@ impl SimulationDriver {
             }
             ProcRequest::Liveness { id } => Ok(ProcReply::Liveness(self.sim_liveness(id))),
             ProcRequest::Terminate { id } => {
-                if self.sim_liveness(id) == Liveness::Live
+                let liveness = self.sim_liveness(id);
+                if liveness == Liveness::Unavailable {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "this host cannot tell whether the process is the one named",
+                    ));
+                }
+                if liveness == Liveness::Live
                     && let Some(child) = self
                         .scripted
                         .children

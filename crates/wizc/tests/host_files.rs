@@ -33,6 +33,7 @@ fn checked(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
 struct Run {
     stdout: String,
     failure: Option<String>,
+    code: u8,
     closes: usize,
     open: usize,
 }
@@ -67,7 +68,7 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
         let launch = Launch::unflagged(&checked);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut driver = ProductionDriver::new(args, 7, &mut stdout, &mut stderr);
+        let mut driver = ProductionDriver::new(args, 7, &mut stdout, &mut stderr).traced();
         let outcome = if use_vm {
             vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
         } else {
@@ -78,6 +79,7 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
         Run {
             stdout: String::from_utf8(stdout).unwrap(),
             failure: outcome.failure,
+            code: outcome.code,
             closes,
             open,
         }
@@ -179,20 +181,89 @@ fn closed_once(run: &Run, name: &str) {
     assert_eq!((run.closes, run.open), (1, 0), "{name}");
 }
 
+type Ending = fn(&Run) -> bool;
+
+fn failed_with(run: &Run, text: &str) -> bool {
+    run.failure
+        .as_deref()
+        .is_some_and(|failure| failure.contains(text))
+}
+
 #[test]
-fn a_live_file_closes_once_on_a_panic() {
-    let run = lifetime(
-        "panic",
-        include_str!(
-            "fixtures/embedded/programs/host_files/a_live_file_closes_once_on_a_panic-01.wzi"
+fn a_live_file_closes_once_however_the_function_ends() {
+    let limited = wizc::execution::ExecutionOptions { max_call_depth: 8 }
+        .validate()
+        .unwrap();
+    let default = ExecutionProfile::default();
+    let cases: [(&str, &str, ExecutionProfile, bool, Ending); 6] = [
+        (
+            "normal",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_the_function_returns-01.wzi"
+            ),
+            default,
+            false,
+            |run| {
+                run.failure.is_none()
+                    && run.stdout
+                        == "4
+"
+            },
         ),
-        ExecutionProfile::default(),
-        false,
-    );
-    assert!(
-        run.failure
-            .as_deref()
-            .is_some_and(|failure| failure.contains("boom"))
-    );
-    closed_once(&run, "panic");
+        (
+            "try",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_try_fails-01.wzi"
+            ),
+            default,
+            false,
+            |run| {
+                run.failure.is_none()
+                    && run.stdout
+                        == "true
+"
+            },
+        ),
+        (
+            "panic",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_on_a_panic-01.wzi"
+            ),
+            default,
+            false,
+            |run| failed_with(run, "boom"),
+        ),
+        (
+            "exit",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_the_program_exits-01.wzi"
+            ),
+            default,
+            false,
+            |run| run.code == 3,
+        ),
+        (
+            "limit",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_at_the_resource_limit-01.wzi"
+            ),
+            limited,
+            false,
+            |run| run.failure.is_some(),
+        ),
+        (
+            "cancel",
+            include_str!(
+                "fixtures/embedded/programs/host_files/a_live_file_closes_once_when_its_task_is_cancelled-01.wzi"
+            ),
+            default,
+            true,
+            |run| failed_with(run, "sibling failed"),
+        ),
+    ];
+    for (name, body, profile, vm_only, ended) in cases {
+        let run = lifetime(name, body, profile, vm_only);
+        assert!(ended(&run), "{name}: {:?} {}", run.failure, run.stdout);
+        closed_once(&run, name);
+    }
 }

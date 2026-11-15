@@ -15,7 +15,6 @@ mod lsp;
 mod mcp;
 mod merge;
 mod observations;
-mod output;
 mod package;
 mod queries;
 mod repl;
@@ -35,9 +34,7 @@ use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::project;
 
 use authority::{authority_transition, capabilities, effects};
-use check::{
-    Analyzed, analyze, analyze_with_manifest, check, rendered_diagnostics, report_clean, units,
-};
+use check::{Analyzed, analyze, analyze_with_manifest, check, rendered_diagnostics, units};
 use compiler::CompilerArgs;
 use doc::doc;
 use edit::{CommitChange, commit_changes};
@@ -219,11 +216,9 @@ enum Command {
         compiler: CompilerArgs,
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
-        #[arg(long)]
-        json: bool,
-        /// How to render the diagnostics [default: human]
-        #[arg(long, value_enum)]
-        format: Option<Format>,
+        /// How to render the diagnostics
+        #[arg(long, value_enum, default_value = "human")]
+        format: Format,
         /// Fail on warnings too: a `???` left in the code is not done
         #[arg(long)]
         deny_warnings: bool,
@@ -436,22 +431,22 @@ enum Command {
     },
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm for each command")]
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    package::set_offline(cli.offline);
+    let offline = cli.offline;
     match cli.command {
         Command::Check {
             compiler,
             file,
-            json,
             format,
             deny_warnings,
         } => check(
             compiler.profile(),
             file.as_deref(),
-            // An explicit `--format` beats `--json`, so `--format` has no clap default.
-            format.unwrap_or(Format::of(json)),
+            format,
             deny_warnings,
+            offline,
         ),
         Command::Run {
             file,
@@ -472,17 +467,21 @@ fn main() -> ExitCode {
                 execution,
                 observation_directory: observations.as_deref(),
                 audit: audit.as_deref(),
+                offline,
             },
         ),
-        Command::Build { file, output } => build(file.as_deref(), &output),
+        Command::Build { file, output } => build(file.as_deref(), &output, offline),
         Command::Capabilities {
-            file,
-            json,
-            explain_evidence,
-        } => capabilities(file.as_deref(), json, explain_evidence),
-        Command::Test { run } => test(&run),
+            explain_evidence: true,
+            ..
+        } => {
+            println!("{}", wizc::foreign::evidence::explain());
+            ExitCode::SUCCESS
+        }
+        Command::Capabilities { file, json, .. } => capabilities(file.as_deref(), json, offline),
+        Command::Test { run } => test(&run, offline),
         Command::New { name } => new_project(&name),
-        Command::Package(command) => command.run(),
+        Command::Package(command) => command.run(offline),
         Command::Fmt {
             compiler,
             paths,
@@ -494,20 +493,34 @@ fn main() -> ExitCode {
             file,
             check,
             json,
-        } => fix(compiler.profile(), file.as_deref(), check, json),
-        Command::Effects { file, json } => effects(file.as_deref(), json),
-        Command::AuthorityTransition { transition } => authority_transition(&transition),
-        Command::Interface { file, json } => interface(file.as_deref(), json),
-        Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json),
-        Command::DiffCertificate { base, file, json } => diff_certificate(&base, &file, json),
-        Command::DefHash { file, json } => def_hash(file.as_deref(), json),
+        } => fix(
+            compiler.profile(),
+            file.as_deref(),
+            check,
+            Format::of(json),
+            offline,
+        ),
+        Command::Effects { file, json } => effects(file.as_deref(), json, offline),
+        Command::AuthorityTransition { transition } => authority_transition(&transition, offline),
+        Command::Interface { file, json } => interface(file.as_deref(), json, offline),
+        Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json, offline),
+        Command::DiffCertificate { base, file, json } => {
+            diff_certificate(&base, &file, json, offline)
+        }
+        Command::DefHash { file, json } => def_hash(file.as_deref(), json, offline),
         Command::Doc {
             file,
             out,
             private,
             json,
-        } => doc(file.as_deref(), out.as_deref(), private, json),
-        Command::ExplainMemory { file, json } => explain_memory(file.as_deref(), json),
+        } => doc(
+            file.as_deref(),
+            out.as_deref(),
+            private,
+            Format::of(json),
+            offline,
+        ),
+        Command::ExplainMemory { file, json } => explain_memory(file.as_deref(), json, offline),
         Command::Merge {
             base,
             ours,
@@ -581,12 +594,32 @@ fn stdio(
     }
 }
 
-fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
+fn open_session(file: Option<&Path>, format: Format, offline: bool) -> Result<Session, ExitCode> {
     let request = CompilerRequest::new(CompilerProfile::default());
-    let session = open_session_with_request(&request, file)
+    let session = open_session_with_request(&request, file, offline)
         .map_err(|error| fail_request(format, &request, error))?;
     request.try_publish().map_err(|error| fail(format, error))?;
     Ok(session)
+}
+
+/// A session with no error diagnostic, and what it found; an error is reported and fails the command.
+fn open_clean_session(
+    file: Option<&Path>,
+    format: Format,
+    offline: bool,
+) -> Result<(Session, Vec<wizc::api::FileDiagnostic>), ExitCode> {
+    let session = open_session(file, format, offline)?;
+    let found = session.diagnostics().map_err(|error| fail(format, error))?;
+    let refused = found
+        .iter()
+        .any(|entry| entry.diagnostic.severity == wizc::diagnostics::Severity::Error);
+    if refused || format == Format::Human {
+        report_diagnostics(&session, &found, format).map_err(|error| fail(format, error))?;
+    }
+    if refused {
+        return Err(ExitCode::FAILURE);
+    }
+    Ok((session, found))
 }
 
 fn report_diagnostics(
@@ -597,7 +630,8 @@ fn report_diagnostics(
     if format != Format::Human {
         println!(
             "{}",
-            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
+            serde_json::to_string_pretty(&serde_json::json!({ "diagnostics": found }))
+                .expect("diagnostics serialize")
         );
         return Ok(());
     }
@@ -609,8 +643,9 @@ fn report_diagnostics(
 fn open_session_with_request(
     request: &CompilerRequest,
     file: Option<&Path>,
+    offline: bool,
 ) -> Result<Session, CompilerError> {
-    open_session_classified_with_request(request, file).map(|(session, _)| session)
+    open_session_classified_with_request(request, file, offline).map(|(session, _)| session)
 }
 
 fn fail_request(
@@ -630,8 +665,9 @@ fn fail_request(
 fn open_session_classified_with_request(
     request: &CompilerRequest,
     file: Option<&Path>,
+    offline: bool,
 ) -> Result<(Session, bool), CompilerError> {
-    package::prepare(request, file)?;
+    package::prepare(request, file, offline)?;
     match file {
         Some(path) if project::path_is_directory_with_request(request, path)? => {
             Session::open_project_with_request(request, path).map(|session| (session, true))
@@ -707,14 +743,4 @@ fn exit_code(succeeded: bool) -> ExitCode {
 
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    let left = left.to_string_lossy().replace('\\', "/");
-    let right = right.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(&right)
-    } else {
-        left == right
-    }
 }

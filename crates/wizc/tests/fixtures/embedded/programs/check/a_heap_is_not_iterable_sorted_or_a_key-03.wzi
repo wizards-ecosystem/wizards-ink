@@ -1,5 +1,0 @@
-fn main() uses io {
-    var xs = List<Heap<Int>>()
-    xs.sort()
-    print("{xs.len()}")
-}

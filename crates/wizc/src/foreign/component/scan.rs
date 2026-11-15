@@ -30,7 +30,7 @@ pub(super) fn refuse_async(bytes: &[u8]) -> Result<(), Refusal> {
             };
             if asynchronous {
                 return Err(Refusal::Unsupported(
-                    "async-canonical-abi",
+                    crate::foreign::contract::Reason::AsyncCanonicalAbi,
                     "it uses the asynchronous canonical ABI".to_string(),
                 ));
             }

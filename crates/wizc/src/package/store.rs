@@ -82,6 +82,18 @@ pub(super) fn unique(stem: &str) -> String {
     )
 }
 
+/// Writes `content` to `path` through a sibling, so `path` never names a partial file.
+pub(super) fn write_atomic(dir: &Dir, path: &str, content: &[u8]) -> io::Result<()> {
+    let partial = unique(&format!("{path}.partial"));
+    let written = dir
+        .write(&partial, content)
+        .and_then(|()| dir.rename(&partial, dir, path));
+    if written.is_err() {
+        let _ = dir.remove_file(&partial);
+    }
+    written
+}
+
 pub(super) fn unreadable(path: &Path, error: &io::Error) -> CompilerError {
     refuse(
         "cannot-read",
@@ -106,6 +118,43 @@ pub(super) fn read_tree(
     dir: &Dir,
     label: &str,
 ) -> Result<Files, CompilerError> {
+    let files = read_files(request, dir, label, true)?;
+    request.work(files.len() as u64)?;
+    check_names(&files).map_err(|(path, why)| {
+        refuse(
+            "invalid-package-path",
+            label,
+            None,
+            format_args!(
+                "`{}` is not a portable file name: {why}",
+                path.escape_debug()
+            ),
+        )
+    })?;
+    Ok(files)
+}
+
+/// Every file under `dir` by relative path, sorted; anything that is not a file or a directory is `invalid-output`.
+pub(super) fn read_all(
+    request: &CompilerRequest,
+    dir: &Dir,
+    label: &str,
+) -> Result<Files, CompilerError> {
+    read_files(request, dir, label, false)
+}
+
+/// The files under `dir`, sorted by path: all of them, or for a package `tree` only `wzi.toml` and `src/`, with symlinks refused.
+fn read_files(
+    request: &CompilerRequest,
+    dir: &Dir,
+    label: &str,
+    tree: bool,
+) -> Result<Files, CompilerError> {
+    let (path_code, kind_code) = if tree {
+        ("invalid-package-path", "symlink-in-package")
+    } else {
+        ("invalid-output", "invalid-output")
+    };
     let mut files = Vec::new();
     let mut bytes = 0usize;
     let mut pending = vec![(
@@ -120,20 +169,21 @@ pub(super) fn read_tree(
             let entry = entry.map_err(|error| io_at(label, &error))?;
             let name = entry.file_name().into_string().map_err(|_| {
                 refuse(
-                    "invalid-package-path",
+                    path_code,
                     label,
                     None,
                     format_args!("a file name in `{prefix}` is not valid Unicode"),
                 )
             })?;
-            if prefix.is_empty() && name != PACKAGE_FILE && name != SOURCE_DIR {
+            let top = tree && prefix.is_empty();
+            if top && name != PACKAGE_FILE && name != SOURCE_DIR {
                 continue;
             }
             let path = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(|error| io_at(label, &error))?;
-            if kind.is_symlink() {
+            if tree && kind.is_symlink() {
                 return Err(refuse(
-                    "symlink-in-package",
+                    kind_code,
                     label,
                     None,
                     format_args!(
@@ -141,9 +191,9 @@ pub(super) fn read_tree(
                     ),
                 ));
             }
-            if prefix.is_empty() && kind.is_dir() == (name == PACKAGE_FILE) {
+            if top && kind.is_dir() == (name == PACKAGE_FILE) {
                 return Err(refuse(
-                    "invalid-package-path",
+                    path_code,
                     label,
                     None,
                     format_args!(
@@ -163,11 +213,13 @@ pub(super) fn read_tree(
                 let content = read_bounded(&directory, &name, files.len(), bytes, label)?;
                 bytes += content.len();
                 request.work(content.len() as u64 / 64 + 1)?;
-                request.nodes(1)?;
+                if tree {
+                    request.nodes(1)?;
+                }
                 files.push((path, content));
             } else {
                 return Err(refuse(
-                    "symlink-in-package",
+                    kind_code,
                     label,
                     None,
                     format_args!("`{path}` is neither a file nor a directory"),
@@ -176,18 +228,6 @@ pub(super) fn read_tree(
         }
     }
     files.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    request.work(files.len() as u64)?;
-    check_names(&files).map_err(|(path, why)| {
-        refuse(
-            "invalid-package-path",
-            label,
-            None,
-            format_args!(
-                "`{}` is not a portable file name: {why}",
-                path.escape_debug()
-            ),
-        )
-    })?;
     Ok(files)
 }
 

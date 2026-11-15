@@ -5,6 +5,7 @@ use crate::execution::{CallAdmission, CallOwnership, FailureCause};
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred};
 use crate::interp::{Panic, heap};
 use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
+use crate::vm::coverage::{Outcome, Phase};
 
 use super::supervise::is_contained;
 use super::tasks::WaitReason;
@@ -299,8 +300,7 @@ impl Vm<'_> {
         self.resume_plan(index);
     }
 
-    /// A task's last frame closes what it retires before it goes; the program's last frame first
-    /// drains every drop left, a budget at a time, as teardown would; a dirty entry's is not the program's. `Err` is the step's result.
+    /// Only the program's last frame drains every deferred drop before it goes; `Err` is the step's result.
     pub(super) fn retire_last_frame(
         &mut self,
         index: usize,
@@ -601,7 +601,7 @@ impl Vm<'_> {
                 |observed| (&observed.cause, observed.message.as_str()),
             );
             if let Some(anchor) = frame.observed_call {
-                collector.observe_panic(anchor, "boundary", Some(cause));
+                collector.observe_panic(anchor, Phase::Boundary, Some(cause));
             }
             if let Some(id) = frame.cleanup_observation {
                 collector.cleanup_failed(id, message.to_string());
@@ -702,7 +702,7 @@ impl Vm<'_> {
         if let Some(anchor) = cleanup.pending_call {
             collector.observe_panic(
                 anchor,
-                "boundary",
+                Phase::Boundary,
                 self.frames[index]
                     .deferred
                     .as_ref()
@@ -713,8 +713,8 @@ impl Vm<'_> {
             collector.observe(
                 anchor,
                 crate::vm::code::FailureSiteKind::TryPropagation,
-                "signal",
-                "failed",
+                Phase::Signal,
+                Outcome::Failed,
             );
         }
     }
@@ -940,7 +940,7 @@ impl Vm<'_> {
                 },
                 |failure| &failure.cause,
             );
-            collector.observe_panic(anchor, "boundary", Some(cause));
+            collector.observe_panic(anchor, Phase::Boundary, Some(cause));
         }
         if let Some(failure) = deferred {
             self.suppress_above(*failure, target_depth);

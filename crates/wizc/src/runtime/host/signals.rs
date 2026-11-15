@@ -46,7 +46,7 @@ pub fn install() -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub(super) use os::{WAKE_KEY, clear_wake_port, set_wake_port};
+pub(super) use os::{clear_wake_port, set_wake_port};
 #[cfg(all(unix, not(target_family = "wasm")))]
 pub(super) use os::{drain, wake_fd};
 
@@ -152,8 +152,8 @@ mod os {
     use windows_sys::Win32::System::IO::PostQueuedCompletionStatus;
 
     use super::{HostSignal, deliver};
+    use crate::runtime::host::windows::WAKE_KEY;
 
-    pub(in crate::runtime::host) const WAKE_KEY: usize = 1 << 61;
     static WAKE_PORT: AtomicIsize = AtomicIsize::new(0);
 
     /// The completion port a blocked wait dequeues from; a delivered signal posts a packet to it.

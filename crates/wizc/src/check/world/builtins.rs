@@ -264,6 +264,20 @@ pub enum Builtin {
     Cap(CapOp),
 }
 
+impl Builtin {
+    /// Whether only a declaration's generated wrappers may call this.
+    pub fn is_wrapper_primitive(self) -> bool {
+        matches!(
+            self,
+            Self::ComponentInstantiate
+                | Self::ComponentCall
+                | Self::ComponentClose
+                | Self::NativeCall
+                | Self::NativeTwin
+        )
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct BuiltinBehavior {
     pub state: bool,
@@ -472,7 +486,7 @@ pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
     builtin_metadata(kind).behavior
 }
 
-/// Whether a call may build a heap value or grow storage; the runtime counters in `tests/effects.rs` hold each row to what the machine does.
+/// Whether a call may build a heap value or grow storage.
 #[expect(
     clippy::too_many_lines,
     reason = "one table over the closed Builtin, listing every kind so a new one must choose"
