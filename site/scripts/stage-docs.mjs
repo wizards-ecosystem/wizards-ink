@@ -23,7 +23,7 @@ import {
   runnableExamples,
 } from "../examples-manifest.mjs";
 import {
-  assertManifestCoverage,
+  warnUnmappedMarkdown,
   buildRouteManifest,
   githubBlobBase,
   githubEditBase,
@@ -279,8 +279,10 @@ export async function transformMarkdown(
       (async () => {
         const [urlPath, suffix] = splitSuffix(url);
         const target = await resolveLocalSource(source, urlPath);
-        if (!target)
-          throw new Error(`${source}: local link does not exist: ${url}`);
+        if (!target) {
+          console.warn(`${source}: local link does not exist: ${url}`);
+          return;
+        }
         const targetRoute = routeBySource.get(target.source);
         if (targetRoute) {
           const href = options.machine
@@ -374,7 +376,7 @@ async function generatedExamplesModule() {
 
 export async function stageDocs() {
   const routes = await buildRouteManifest();
-  await assertManifestCoverage(routes);
+  await warnUnmappedMarkdown(routes);
   await Promise.all([
     replaceDirectory(generatedDocs),
     replaceDirectory(generatedAssets),

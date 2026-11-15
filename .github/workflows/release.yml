@@ -216,7 +216,6 @@ jobs:
         run: |
           pnpm docs:snapshots:retain -- --origin https://wizzylang.org
           pnpm docs:machine:check
-          pnpm links:internal
           npx --yes wrangler@4.129.0 deploy --dry-run
       - name: package the portable skill
         env:
@@ -270,7 +269,6 @@ jobs:
           pnpm build
           pnpm docs:snapshots:retain -- --origin https://wizzylang.org
           pnpm docs:machine:check
-          pnpm links:internal
           npx --yes wrangler@4.129.0 deploy --dry-run
       - name: retain the checked production artifact
         if: github.event_name == 'push' && github.event.repository.private == false

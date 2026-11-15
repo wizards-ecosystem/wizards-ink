@@ -106,16 +106,9 @@ jobs:
       - name: Build the static production site
         working-directory: site
         run: pnpm build
-      - name: Validate internal links and static accessibility invariants
-        working-directory: site
-        run: pnpm links:internal
       - name: Validate the Worker static asset bundle
         working-directory: site
         run: npx --yes wrangler@4.129.0 deploy --dry-run
-      - name: Probe external links without blocking the build
-        continue-on-error: true
-        working-directory: site
-        run: pnpm links:external
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

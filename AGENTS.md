@@ -45,7 +45,6 @@ contributor, human or AI. Design docs are law:
   `cargo check` and the changed module's tests while writing; `python scripts/check.py`
   (format, Clippy, the workspace tests) before a commit; `python scripts/check.py --tier merge`
   once, before a lane merges to `main`.
-- Tests are a minimal data-driven suite (see CONTRIBUTING.md); a change adds at most one focused test, and only when it fixes a real bug.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
@@ -76,19 +75,19 @@ contributor, human or AI. Design docs are law:
   `scripts/check_change_contract.py` reports every changed path against the declared
   scope. The workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
 
-## Documentation
+## Tests
 
-- Read [docs/writing.md](docs/writing.md) before changing any reader-facing page.
-- Write for the page's reader and purpose: answer first, terms defined where they first
-  matter, one form per page (tutorial, how-to, reference, concept, project).
-- Preserve semantics, evidence boundaries, and canonical ownership: normative words stay,
-  a guarantee keeps its evidence class, a caveat stays beside its claim, and a fact is
-  edited in the file that owns it.
-- Update the affected documentation in the same change that makes it necessary.
-- Verify examples against a real run and regenerate the views. Docs are reviewed against
-  the code after a milestone or release (links, CLI reference, regenerated views), not
-  checked per change.
-- Review the prose for clarity and specificity before calling the task done.
+- The suite is minimal. Keep a test only if it pins a contract a user could hit or a fixed real bug with non-trivial logic.
+- A change adds at most one focused test, and only when it fixes a real bug. Prefer extending an existing test to adding a file.
+- Never test prose, constants, tables, layouts, wiring or source text; what must hold of the source is a lint, a deny or a type.
+- A flaky or slow check is deleted, not fixed.
+- Builds and test tiers run on the laptop, never on the desktop.
+
+## Docs
+
+- Docs never fail a build: no test, script or CI step checks prose against code.
+- Update the docs a change makes false in the same change; at a release, read the docs against the code and fix what drifted.
+- Read [docs/writing.md](docs/writing.md) before changing a reader-facing page.
 
 ## Wizzy code (`.wzi`)
 

@@ -24,7 +24,7 @@ Use links for shared background. The root files serve these different needs:
 
 | Files | Purpose and retention |
 | --- | --- |
-| [README.md](../README.md) | Repository introduction and first run; its thesis and status blocks are checked copies |
+| [README.md](../README.md) | Repository introduction and first run; its thesis block is a copy of the vision's, and its status paragraph points at STATUS.md |
 | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | The two license choices; keep both full texts unchanged |
 | [NOTICE](../NOTICE) | Distribution attribution; ADR-0141 requires it and both license texts in every crate, byte-identical to the root copies |
 | [TRADEMARK.md](../TRADEMARK.md) | Permissions for names and logo, separate from copyright licensing |
@@ -58,7 +58,7 @@ to it, or teaches around it without restating it.
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
 | The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
-| What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The README and the site stage its status block; no other page restates a status |
+| What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The site stages its status block; no other page restates a status |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
 | Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
 | What a milestone declaration bound | The record the milestone's page in [declarations/](declarations/m1.md) links at its tag | The roadmap row's `Status` column carries the held marker and its Acceptance links the page, which binds nothing itself |

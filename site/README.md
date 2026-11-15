@@ -42,8 +42,9 @@ node scripts/generate_agent_reference.mjs --check
 
 On Windows, pass `../target/release/wzi.exe` to the example verifier. It checks
 formatting, diagnostics, test results, stdout,
-and stored authority and typed-hole output. Finish with the unpublished build below,
-which checks the rendered links and generated Markdown.
+and stored authority and typed-hole output. Finish with the unpublished build below.
+No build checks links; at a release, run `pnpm --dir site links:internal` by hand after a
+build and fix what it reports.
 
 ## Production build
 
@@ -74,10 +75,7 @@ A promoted build sets `SITE_PUBLIC=1` and requires all of:
 - `WIZZY_SOURCE_COMMIT`, the full 40-character source commit.
 
 The build stages documents, runs Node tests and Astro checks with warnings treated as
-failures, emits static files, and builds search and machine documentation. It rejects
-broken internal links and anchors, base-path escapes, missing metadata or required
-routes, missing or repeated page-level H1s, duplicate IDs, unnamed links, invalid sitemap
-origins, and indexing that disagrees with `SITE_PUBLIC`.
+failures, emits static files, and builds search and machine documentation.
 
 After dependency installation, builds use local dependencies without network access.
 The skill-installation test runs the locked `skills` CLI on this checkout with

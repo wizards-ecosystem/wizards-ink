@@ -18,10 +18,25 @@ You need five things:
 - Git.
 - [rustup](https://rustup.rs/). The checked-in
   [rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler, components and
-  targets used by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor;
-  CI checks the complete target set on that version separately.
-- A system linker, which rustup does not install except on the Windows GNU host;
-  [getting started](README.md#getting-started) gives each system's route and its failure.
+  targets used by CI and releases. Cargo metadata declares Rust 1.97, that release's line,
+  as the floor.
+- A system linker, which rustup does not install except on the Windows GNU host. Read your
+  system's line before you run the rustup installer, because on Windows it asks about the linker:
+  - **Linux:** `cc` from your distribution's `build-essential` or `gcc` package. Without it,
+    `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
+    command again.
+  - **Windows:** the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
+    On a machine with no Visual Studio, `rustup-init` first offers the Visual C++ prerequisites:
+    choose option 3, "Don't install the prerequisites". At its next menu choose "Customize
+    installation" and give `x86_64-pc-windows-gnu` as the default host. If rustup is already
+    installed, run `rustup set default-host x86_64-pc-windows-gnu`. That host's toolchain ships
+    its own linker, so nothing else is needed. The MSVC host needs the build tools the rustup
+    installer offers, and it has not been run. Without them the failure should name `link.exe`; under Git Bash that
+    name is Git's own `link` command, so expect ``linking with `link.exe` failed``.
+  - **macOS:** `xcode-select --install`, which opens an installer that must finish before you
+    build. macOS has never been exercised. Without the Command Line Tools, expect
+    ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
+    install dialog.
 - Python 3.13, which CI pins at 3.13.7, for `scripts/check.py`.
 - Node 24.20.0 and pnpm 11.25.0 for the agent reference and the site build that
   the merge tier runs; [site/README.md](site/README.md#local-development) has the setup.
@@ -64,7 +79,7 @@ evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
 | Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py --seam-only`), and the site's install and build | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install and build | Minutes |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
@@ -312,8 +327,9 @@ outside the tree, and narrative goes to the commit or pull request.
 ## Doc style
 
 Read [docs/writing.md](docs/writing.md) before changing a reader-facing page. Preserve
-normative words and evidence limits. Every sample must follow the accepted ADRs; every
-`wzi` fence in the spec is syntax-checked. Use relative Markdown links.
+normative words and evidence limits. Every sample must follow the accepted ADRs. Use
+relative Markdown links. Docs never fail a build; they are read against the code at a
+release ([AGENTS.md](AGENTS.md#docs)).
 
 After editing the owner and regenerating views, review twice:
 

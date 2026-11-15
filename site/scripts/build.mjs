@@ -58,4 +58,3 @@ runNode(["scripts/check.mjs"]);
 runNode([astroCli, "build"]);
 runNode(["scripts/finalize-machine-docs.mjs"]);
 runNode(["scripts/check-machine-docs.mjs"]);
-runNode(["scripts/check-links.mjs"]);
