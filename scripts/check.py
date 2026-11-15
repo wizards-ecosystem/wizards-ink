@@ -42,7 +42,7 @@ MERGE = (
         "--", "-D", "warnings",
     ),
     ("cargo", "build", "--release", "--locked", "-p", "wzi"),
-    (sys.executable, "scripts/os_handoff_gate.py", "--seam-only"),
+    (sys.executable, "scripts/os_handoff_gate.py"),
     ("pnpm", "--dir", "site", "install", "--frozen-lockfile"),
     ("pnpm", "--dir", "site", "build"),
 )

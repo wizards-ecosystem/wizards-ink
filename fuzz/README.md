@@ -29,19 +29,10 @@ or package shape.
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,759 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
 
-[`corpus/inventory.json`](corpus/inventory.json) binds every seed to its exact encoding,
-source fixture or generator, semantic coverage shape, and SHA-256 digest. For each target,
-the runner rejects a missing or extra file, a digest or encoding mismatch, duplicate bytes
-or shapes, and fewer than three distinct shapes. After this validation it stages and
-replays every corpus and regression input twice through the matching target before AFL
-starts. Fuzz-workspace tests also check the exact backend selector choices and replay every package seed.
-
-These seeds were derived from existing fixtures, accepted examples, or the target harness
-named by the inventory. The tracked corpus is not the output of `cargo afl cmin`. The
-wrapper runs `cmin` for every target and retains its output for review. That output is a
-subset AFL selects to keep the corpus's coverage, so it can drop a seed that still
-carries a distinct semantic shape. `cargo afl tmin` reduces an individual retained
-crash, hang, or invariant failure; it does not minimize an ordinary corpus seed.
+Before AFL starts, the runner replays every corpus and regression input through the matching
+target; a seed that crashes fails the run. Fuzz-workspace tests also check the exact backend
+selector choices and replay every package seed. The tracked corpus is not the output of `cargo
+afl cmin`; `cargo afl tmin` reduces a retained crash or hang.
 
 On 2026-09-13, at commit `b12c8fe`, the one-second local qualification and a 300-second
 campaign both passed for all seven targets under Python 3.13.7. Every target ran `cmin`,
@@ -57,59 +48,25 @@ The source targets accept `&str`, so their raw bytes are deliberately normalized
 boundary, which no target covers: pulling filesystem input loading into a lexer, parser,
 or formatter target would mix a different boundary into that target's invariant.
 
-Install the pinned driver and run one target through the evidence-producing wrapper:
+Install the pinned driver and run one target:
 
 ```sh
 cd /path/to/wizards-ink
-mkdir -p target
-CARGO_HOME="$(mktemp -d "$PWD/target/fuzz-cargo-home.XXXXXX")"
-export CARGO_HOME
-export PATH="$CARGO_HOME/bin:$PATH"
 cargo install --locked --version 0.18.2 cargo-afl
 cargo fetch --manifest-path fuzz/Cargo.toml --locked
 python3 scripts/fuzz_matrix.py --target lexer --seconds-per-target 300
 ```
 
-A successful run exits with status zero and writes a passing
-`target/fuzz-matrix/execution.json`.
+Omit `--target` to run every target; repeat it to pick several. The script builds offline
+with `cargo afl build --locked`, replays the seeds, then fuzzes each target for
+`--seconds-per-target` under a wall-clock deadline that kills the whole process group. The run
+fails when a build or seed fails, a campaign does not run its full time, or AFL saves any crash
+or hang. It exits zero and writes `target/fuzz-matrix/execution.json` with status `pass` only
+when all of that holds. The report lists each target's requested and actual run seconds,
+executions, corpus count, crashes and hangs. AFL's output is under
+`target/fuzz-matrix/targets/<target>/afl-output/default/`.
 
-Omit `--target` to run every target. Reports, logs, staged inputs, AFL queues and
-findings are written under `target/fuzz-matrix/`. The runner refuses output outside the
-repository's `target/` directory, replays every tracked corpus and regression input twice,
-and never changes a tracked seed. AFL receives those combined inputs. Before fuzzing,
-`cargo afl cmin` runs on a separate content-addressed copy of the tracked corpus with no
-regression reproducers, under the same controlled environment and process-group
-ownership. Its deadline is `--cmin-timeout-seconds` (600 by default). A target fails
-before fuzzing when `cmin` exits nonzero, times out, changes its staged input, or writes
-anything but a nonempty subset of that input to `minimized-corpus/`. The runner builds
-offline after the explicit fetch, strips ambient
-compiler and AFL controls, and rejects Cargo configuration from its cache home or any
-checkout ancestor outside the source-bound repository. Repository-local `.cargo` files are
-hashed with the source; the complete Cargo configuration policy is recorded before and
-after the run. The runner requires AFL's crash and hang counters to be zero
-and to agree with both retained finding directories. The numeric `run_time` in each
-target's `fuzzer_stats` must be at least `--seconds-per-target`; a zero exit before that
-duration fails qualification. On Linux, the runner records `/proc/sys/kernel/core_pattern`
-and refuses a userspace crash-handler pipe because that configuration cannot support
-trustworthy AFL crash classification. After a command's leader exits, the wrapper waits a
-fixed 0.25 seconds for the rest of its process group to exit on its own, then terminates
-any remaining member and fails the command. Each command's `process_group_drain` record
-shows whether members remained and how long they took to drain. Process output has a
-bounded drain period after cleanup, so a descendant that escapes the owned process group
-cannot keep the wrapper waiting on an open pipe. After any successfully spawned AFL run, the wrapper inventories
-its output before finalizing the command result, so a nonzero exit or timeout cannot hide
-a retained finding or its `tmin` command.
-
-The report stores each executed replay's arguments, working directory, standard-input
-path, and complete controlled environment under `replay_records`. The executed `cmin`
-command, its exit status and log, and the input and output file counts and SHA-256
-digests are under `corpus_minimization`. An unrun `cargo afl tmin` command appears only
-for each finding AFL retained. Both commands preserve the fuzz run's no-memory limit and
-30-second execution timeout; a hang command also selects AFL's hang mode. Compare each
-target's `minimized-corpus/` with the shapes in the inventory. Remove a tracked seed only
-when it adds no distinct shape, and update the inventory in the same change.
-When a run finds a crash, hang, or invariant failure, first reproduce it from the retained
-evidence path, run its recorded `tmin` command, inspect the result, then add one stable
-reproducer to `fuzz/regressions/<target>/`. Run the wrapper again to prove the reproducer
-is deterministic before submitting the change. Keep a separate fixture only when it
-represents a distinct root cause or invariant.
+When a run finds a crash or hang, reproduce it from that directory, reduce it with `cargo afl
+tmin`, then add one stable reproducer to `fuzz/regressions/<target>/` and run the script again
+to prove it is deterministic. Keep a separate fixture only for a distinct root cause or
+invariant.
