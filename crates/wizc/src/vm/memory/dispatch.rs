@@ -173,6 +173,62 @@ impl ClosureSets<'_> {
         }
     }
 
+    fn visit(
+        &self,
+        index: usize,
+        pc: usize,
+        op: Op,
+        params: &mut [Vec<Reaching>],
+        returns: &mut [Reaching],
+        escaped: &mut BTreeSet<Form>,
+    ) -> bool {
+        let program = self.program;
+        let mut changed = false;
+        let mut tracked: Vec<Reg> = Vec::new();
+        match op {
+            Op::Assign(_, local_operand!(src, _))
+            | Op::Load(_, local_operand!(src, _))
+            | Op::Store(local_place!(_), local_operand!(src, _)) => tracked.push(src),
+            Op::Return(src) => {
+                let value = self.at(index, pc, src);
+                if self.external[index] {
+                    escaped.extend(value.forms.iter().copied());
+                }
+                changed |= returns[index].join(&value);
+                tracked.push(src);
+            }
+            Op::Release(_) => tracked.extend(self.flows[index][pc].uses.iter().copied()),
+            Op::Call(_, callee, start, count, wb) => {
+                if let Callee::Value(reg) = callee {
+                    tracked.push(reg);
+                }
+                let written: Vec<u32> = program.writebacks[wb as usize]
+                    .iter()
+                    .map(|writeback| writeback.param)
+                    .collect();
+                for target in self.targets(index, pc, callee).unwrap_or_default() {
+                    let slot = target.0 as usize;
+                    for param in 0..count.min(params[slot].len() as u32) {
+                        if written.contains(&param) {
+                            changed |= params[slot][param as usize].open();
+                        } else {
+                            let value = self.at(index, pc, start + param);
+                            changed |= params[slot][param as usize].join(&value);
+                            tracked.push(start + param);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for &reg in &self.flows[index][pc].uses {
+            if !tracked.contains(&reg) {
+                escaped.extend(self.at(index, pc, reg).forms);
+            }
+        }
+        changed
+    }
+
     fn targets(&self, body: usize, pc: usize, callee: Callee) -> Option<Vec<BodyId>> {
         match callee {
             Callee::Fn(_) | Callee::Dictionary(_) => {
@@ -248,48 +304,7 @@ pub(super) fn closure_sets<'program>(
                     let value = sets.produced(index, pc, reg, 0);
                     changed |= summary[index][reg as usize].join(&value);
                 }
-                let mut tracked: Vec<Reg> = Vec::new();
-                match op {
-                    Op::Assign(_, local_operand!(src, _))
-                    | Op::Load(_, local_operand!(src, _))
-                    | Op::Store(local_place!(_), local_operand!(src, _)) => tracked.push(src),
-                    Op::Return(src) => {
-                        let value = sets.at(index, pc, src);
-                        if sets.external[index] {
-                            escaped.extend(value.forms.iter().copied());
-                        }
-                        changed |= returns[index].join(&value);
-                        tracked.push(src);
-                    }
-                    Op::Release(_) => tracked.extend(sets.flows[index][pc].uses.iter().copied()),
-                    Op::Call(_, callee, start, count, wb) => {
-                        if let Callee::Value(reg) = callee {
-                            tracked.push(reg);
-                        }
-                        let written: Vec<u32> = program.writebacks[wb as usize]
-                            .iter()
-                            .map(|writeback| writeback.param)
-                            .collect();
-                        for target in sets.targets(index, pc, callee).unwrap_or_default() {
-                            let slot = target.0 as usize;
-                            for param in 0..count.min(params[slot].len() as u32) {
-                                if written.contains(&param) {
-                                    changed |= params[slot][param as usize].open();
-                                } else {
-                                    let value = sets.at(index, pc, start + param);
-                                    changed |= params[slot][param as usize].join(&value);
-                                    tracked.push(start + param);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                for &reg in &sets.flows[index][pc].uses {
-                    if !tracked.contains(&reg) {
-                        escaped.extend(sets.at(index, pc, reg).forms);
-                    }
-                }
+                changed |= sets.visit(index, pc, op, &mut params, &mut returns, &mut escaped);
             }
         }
         for form in &escaped {

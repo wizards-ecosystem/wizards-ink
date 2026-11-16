@@ -689,9 +689,10 @@ fn rewrites_only_value_calls(baseline: &Program, candidate: &Program) -> bool {
                             || matches!(
                                 (before, after),
                                 (
-                                    Op::Call(d, Callee::Value(r), s, c, w),
-                                    Op::Call(d2, Callee::Known(r2, _), s2, c2, w2)
-                                ) if (d, r, s, c, w) == (d2, r2, s2, c2, w2)
+                                    Op::Call(dst, Callee::Value(reg), start, count, writebacks),
+                                    Op::Call(dst_after, Callee::Known(reg_after, _), start_after, count_after, writebacks_after)
+                                ) if (dst, reg, start, count, writebacks)
+                                    == (dst_after, reg_after, start_after, count_after, writebacks_after)
                             )
                     })
             })
