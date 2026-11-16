@@ -19,10 +19,9 @@ pub(super) fn emit_jump(
     context: EmitContext<'_>,
     target: u32,
 ) -> Result<(), String> {
-    let EmitContext { regs, exit, .. } = context;
     let target_block = targets.branch(pc, target)?;
     if target as usize <= pc {
-        emit_backedge(builder, context, exit, target_block, target);
+        emit_backedge(builder, context, context.exit, target_block, target);
     } else {
         builder.ins().jump(target_block, &[]);
     }

@@ -123,7 +123,7 @@ struct Report {
 #[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: e7_bench <program.wzi> <off|a|b|guest> [samples]";
+    let usage = "usage: e7_bench <program.wzi> <off|a|b|guest> [samples, 0 to only compile]";
     let path = PathBuf::from(args.next().ok_or(usage)?);
     let name = args.next().ok_or(usage)?;
     let experiment = match name.as_str() {
@@ -156,7 +156,7 @@ fn main() -> Result<(), String> {
 
     let mut compile_ns = Vec::new();
     let mut native = None;
-    for _ in 0..samples {
+    for _ in 0..samples.max(1) {
         let started = Instant::now();
         let compiled = NativeProgram::compile_with(&program, experiment)?;
         compile_ns.push(started.elapsed().as_nanos());
@@ -169,6 +169,18 @@ fn main() -> Result<(), String> {
         .and_then(|main| program.fn_body(main))
         .ok_or_else(|| "program has no main body".to_string())
         .and_then(|main| native.require_native_hot_paths(&program, main));
+    if samples == 0 {
+        println!(
+            "{}",
+            serde_json::json!({
+                "program": path.to_string_lossy(),
+                "hot_paths": hot_paths,
+                "sites": format!("{:?}", native.region_sites()),
+                "code_bytes": native.code_size(),
+            })
+        );
+        return Ok(());
+    }
 
     let timed = || run_production(&session, &units, &program, &native);
     let baseline_output = timed();

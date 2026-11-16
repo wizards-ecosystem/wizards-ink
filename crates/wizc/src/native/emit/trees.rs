@@ -156,9 +156,13 @@ pub(super) fn emit_stack_use(
             for (offset, reg) in (construction.start..construction.start + fields).enumerate() {
                 let slot = context.stack_slots[pc].expect("a stack construction has its slot");
                 let value = regs.value(builder, reg);
-                builder
-                    .ins()
-                    .stack_store(value, slot, (offset * size_of::<i64>()) as i32);
+                let pointer = builder.func.dfg.value_type(context.state);
+                builder.ins().stack_store(
+                    pointer,
+                    value,
+                    slot,
+                    (offset * size_of::<i64>()) as i32,
+                );
                 regs.clear(builder, reg);
             }
             regs.clear(builder, construction.dst);
@@ -166,7 +170,9 @@ pub(super) fn emit_stack_use(
         }
         (StackUse::Project { site, field, tag }, Op::Load(target, _)) => {
             let slot = context.stack_slots[site].expect("a stack projection names its slot");
+            let pointer = builder.func.dfg.value_type(context.state);
             let value = builder.ins().stack_load(
+                pointer,
                 types::I64,
                 slot,
                 (field as usize * size_of::<i64>()) as i32,
