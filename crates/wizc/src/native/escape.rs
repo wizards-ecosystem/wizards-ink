@@ -80,9 +80,8 @@ fn loop_plan(body: &Body, program: &Program) -> Vec<bool> {
             continue;
         }
         let written = &written[regions[header]];
-        loops[header] = (0..registers).all(|reg| {
-            body.scalar[reg] || !written[reg] || !(owning[header][reg] || borrows[reg])
-        });
+        loops[header] = (0..registers)
+            .all(|reg| body.scalar[reg] || !written[reg] || !(owning[header][reg] || borrows[reg]));
     }
     loops
 }
@@ -122,9 +121,17 @@ pub(super) fn region_sites(
 pub(super) enum StackUse {
     None,
     /// The construction's scalar fields go to a stack slot; the register holds nothing.
-    Construct { fields: u32 },
-    Project { site: usize, field: u32, tag: i64 },
-    Variant { matches: bool },
+    Construct {
+        fields: u32,
+    },
+    Project {
+        site: usize,
+        field: u32,
+        tag: i64,
+    },
+    Variant {
+        matches: bool,
+    },
     Release,
 }
 
@@ -188,7 +195,11 @@ pub(super) fn stack_plan(
                 }
                 Op::Load(
                     target,
-                    operand!(Root::Local(source), path, OperandMode::Copy | OperandMode::Borrow),
+                    operand!(
+                        Root::Local(source),
+                        path,
+                        OperandMode::Copy | OperandMode::Borrow
+                    ),
                 ) if source == dst && target != dst => {
                     let Some(field) = selected_field(program, path) else {
                         break;

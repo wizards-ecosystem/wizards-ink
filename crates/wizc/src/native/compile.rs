@@ -37,12 +37,12 @@ use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
 use super::sign::{RangeGuards, SignFacts};
 use super::state::{STATE_TREE_VIEW, TREE_FIELDS};
 use super::{
-    AGGREGATE_PAIR_HELPER, CLONE_HELPER, CLOSURE_HELPER, ENUM_HELPER, EXIT_PC, EXIT_STATUS,
-    FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER, LIST_NEW_HELPER,
-    LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER, MAP_READ_HELPER,
-    COUNT_STACK_VALUE_HELPER, Experiment, MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, REGION_RESET_HELPER,
-    RELEASE_HELPER, SPAWN_HELPER, STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER,
-    STRUCT_PROJECT_HELPER, ScalarType, TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
+    AGGREGATE_PAIR_HELPER, CLONE_HELPER, CLOSURE_HELPER, COUNT_STACK_VALUE_HELPER, ENUM_HELPER,
+    EXIT_PC, EXIT_STATUS, Experiment, FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER,
+    ITER_LEN_HELPER, LIST_NEW_HELPER, LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER,
+    MAP_NEW_HELPER, MAP_READ_HELPER, MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn,
+    REGION_RESET_HELPER, RELEASE_HELPER, SPAWN_HELPER, STAGE_CALL_HELPER, STATUS_INVALID_PC,
+    STRUCT_HELPER, STRUCT_PROJECT_HELPER, ScalarType, TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
 };
 
 pub(super) struct CompiledBody {
@@ -568,8 +568,8 @@ fn experiment_storage(
     stack: &[StackUse],
     state: Value,
 ) -> (RegionMarks, Vec<Option<StackSlot>>) {
-    let regions = (plan.experiment == Experiment::ArenaRegions)
-        .then(|| region_plan(plan.body, plan.program));
+    let regions =
+        (plan.experiment == Experiment::ArenaRegions).then(|| region_plan(plan.body, plan.program));
     let marks = RegionMarks::declare(builder, regions, plan.body.code.len());
     marks.enter(builder, state, plan.direct_entry);
     let slots = stack

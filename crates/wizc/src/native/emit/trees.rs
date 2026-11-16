@@ -45,9 +45,7 @@ impl RegionMarks {
             };
         };
         Self {
-            body: plan
-                .at_return
-                .then(|| builder.declare_var(types::I64)),
+            body: plan.at_return.then(|| builder.declare_var(types::I64)),
             loops: plan
                 .loops
                 .into_iter()
@@ -157,12 +155,9 @@ pub(super) fn emit_stack_use(
                 let slot = context.stack_slots[pc].expect("a stack construction has its slot");
                 let value = regs.value(builder, reg);
                 let pointer = builder.func.dfg.value_type(context.state);
-                builder.ins().stack_store(
-                    pointer,
-                    value,
-                    slot,
-                    (offset * size_of::<i64>()) as i32,
-                );
+                builder
+                    .ins()
+                    .stack_store(pointer, value, slot, (offset * size_of::<i64>()) as i32);
                 regs.clear(builder, reg);
             }
             regs.clear(builder, construction.dst);
@@ -206,7 +201,9 @@ fn emit_stack_count(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>,
     builder.ins().brif(enabled, joined, &[], counted, &[]);
     builder.switch_to_block(counted);
     let delta = builder.ins().iconst(types::I64, delta);
-    builder.ins().call(context.helpers.count_stack_value, &[delta]);
+    builder
+        .ins()
+        .call(context.helpers.count_stack_value, &[delta]);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
 }
