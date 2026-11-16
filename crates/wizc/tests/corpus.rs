@@ -5,7 +5,8 @@
 //! and `.exit` beside it (an absent file means empty output and exit 0), and its native run must agree with the VM.
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
-//! `WIZZY_BLESS=1` rewrites the expected output files.
+//! `WIZZY_BLESS=1` rewrites the expected output files; `WIZZY_E7=a|b|guest` compiles the native run
+//! under that engine experiment.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,7 +20,7 @@ use wizc::check::Checked;
 use wizc::diagnostics::{Diagnostic, Severity};
 use wizc::execution::ExecutionProfile;
 use wizc::interp;
-use wizc::native::NativeProgram;
+use wizc::native::{Experiment, NativeProgram};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
@@ -428,6 +429,16 @@ fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observ
 
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
 
+fn experiment() -> Experiment {
+    match std::env::var("WIZZY_E7").as_deref() {
+        Err(_) => Experiment::Off,
+        Ok("a") => Experiment::ArenaRegions,
+        Ok("b") => Experiment::StackSlots,
+        Ok("guest") => Experiment::GuestLayout,
+        Ok(other) => panic!("WIZZY_E7 names no experiment: {other}"),
+    }
+}
+
 fn check_case(case: &Case, bless: bool) -> Vec<String> {
     let lexed = syntax::lex(&case.source).unwrap();
     let parsed = syntax::parse(&case.source).unwrap();
@@ -491,7 +502,7 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
     }
     let vm = observe(&built, case, None);
     failures.extend(compare(case, &vm, bless));
-    match NativeProgram::compile(&built.program) {
+    match NativeProgram::compile_with(&built.program, experiment()) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
             let native = observe(&built, case, Some(&native));

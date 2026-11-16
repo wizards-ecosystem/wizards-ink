@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use cranelift::codegen::cursor::{Cursor, FuncCursor};
 use cranelift::codegen::ir::{
     BlockArg, DataFlowGraph, FuncRef, Function, GlobalValue, GlobalValueData, Inst,
-    InstructionData, MemFlagsData, Opcode, UserFuncName, ValueDef,
+    InstructionData, MemFlagsData, Opcode, StackSlotData, StackSlotKind, UserFuncName, ValueDef,
 };
 use cranelift::frontend::Switch;
 use cranelift::jit::JITModule;
@@ -22,9 +22,10 @@ use super::dataflow::unique_reaching_assignment;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::eligibility::{DirectParameterKind, field_path, list_index};
 use super::emit::{
-    EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
-    store_exit,
+    EmitContext, RegionMarks, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op,
+    emit_vm_fallback, store_exit,
 };
+use super::escape::{StackUse, region_plan, region_sites, stack_plan};
 use super::fusion::{
     FusedAggregatePair, FusedStruct, FusedTreeWrapper, FusionRun, fused_aggregate_pairs,
     fused_struct_projects, fused_tree_wrappers,
@@ -38,9 +39,9 @@ use super::{
     AGGREGATE_PAIR_HELPER, CLONE_HELPER, CLOSURE_HELPER, ENUM_HELPER, EXIT_PC, EXIT_STATUS,
     FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER, LIST_NEW_HELPER,
     LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER, MAP_READ_HELPER,
-    MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, RELEASE_HELPER, SPAWN_HELPER,
-    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER, STRUCT_PROJECT_HELPER, ScalarType,
-    TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
+    COUNT_STACK_VALUE_HELPER, Experiment, MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, REGION_RESET_HELPER,
+    RELEASE_HELPER, SPAWN_HELPER, STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER,
+    STRUCT_PROJECT_HELPER, ScalarType, TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
 };
 
 pub(super) struct CompiledBody {
@@ -78,6 +79,8 @@ pub(super) struct NativeHelpers {
     tree_construct: cranelift::module::FuncId,
     stage_call: cranelift::module::FuncId,
     spawn: cranelift::module::FuncId,
+    region_reset: cranelift::module::FuncId,
+    count_stack_value: cranelift::module::FuncId,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +107,8 @@ pub(super) struct NativeHelperRefs {
     pub(super) tree_construct: FuncRef,
     pub(super) stage_call: FuncRef,
     pub(super) spawn: FuncRef,
+    pub(super) region_reset: FuncRef,
+    pub(super) count_stack_value: FuncRef,
 }
 
 pub(super) struct BodyCompile<'direct_functions> {
@@ -126,12 +131,15 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) entries: &'direct_functions [bool],
     pub(super) direct: bool,
     pub(super) tree_read_only: bool,
+    pub(super) experiment: Experiment,
 }
 
 pub(super) struct CompiledFunction {
     pub(super) handoffs: Vec<usize>,
     pub(super) frame: usize,
     pub(super) guard_regions: Vec<Option<u32>>,
+    pub(super) code_size: usize,
+    pub(super) sites: super::RegionSites,
 }
 
 struct FusedInstructions {
@@ -153,6 +161,7 @@ struct BodyAnalysis {
     initialized: Vec<Option<Vec<bool>>>,
     published: Vec<Vec<bool>>,
     unwind: Vec<Vec<bool>>,
+    stack: Vec<StackUse>,
 }
 
 struct BodyBlocks {
@@ -195,6 +204,13 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
     }
     tree_construct.returns.push(AbiParam::new(types::I32));
 
+    let mut region_reset = module.make_signature();
+    region_reset.params.push(AbiParam::new(pointer));
+    region_reset.params.push(AbiParam::new(types::I64));
+
+    let mut count_stack_value = module.make_signature();
+    count_stack_value.params.push(AbiParam::new(types::I64));
+
     let mut stage_call = module.make_signature();
     stage_call.params.push(AbiParam::new(pointer));
     stage_call.params.push(AbiParam::new(pointer));
@@ -234,6 +250,8 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
         tree_construct: import(TREE_CONSTRUCT_HELPER, &tree_construct)?,
         stage_call: import(STAGE_CALL_HELPER, &stage_call)?,
         spawn: import(SPAWN_HELPER, &three_operands)?,
+        region_reset: import(REGION_RESET_HELPER, &region_reset)?,
+        count_stack_value: import(COUNT_STACK_VALUE_HELPER, &count_stack_value)?,
     })
 }
 
@@ -250,6 +268,7 @@ pub(super) fn compile_body(
         ..
     } = *plan;
     let analysis = analyze_body(plan)?;
+    let sites = region_sites(plan.body, plan.program, plan.native, &analysis.stack);
     let guard_regions = guard_regions(&analysis.list_guards);
     let pointer = module.target_config().pointer_type();
     let signature = if direct_entry {
@@ -276,10 +295,15 @@ pub(super) fn compile_body(
         .compiled_code()
         .and_then(|code| code.buffer.frame_layout())
         .map_or(0, |layout| layout.frame_to_fp_offset as usize);
+    let code_size = context
+        .compiled_code()
+        .map_or(0, |code| code.code_buffer().len());
     Ok(CompiledFunction {
         handoffs,
         frame: frame + NATIVE_FRAME_SETUP,
         guard_regions,
+        code_size,
+        sites,
     })
 }
 
@@ -342,6 +366,20 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     }
     let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let fused = fused_instructions(plan);
+    let stack = if plan.experiment == Experiment::StackSlots {
+        let covered: Vec<_> = (0..body.code.len())
+            .map(|pc| {
+                fused.structs[pc].is_some()
+                    || fused.pairs[pc].is_some()
+                    || fused.tree_wrappers[pc].is_some()
+                    || fused.list_reads[pc]
+                    || fused.skipped[pc]
+            })
+            .collect();
+        stack_plan(body, program, plan.kinds, native, entries, &covered)
+    } else {
+        vec![StackUse::None; body.code.len()]
+    };
     let preserved = owning_registers(body, program);
     let initialized = initialized_registers(body, program);
     let unwind = abnormal_cleanup_publication(body, program, &preserved, &initialized)?;
@@ -357,6 +395,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
         initialized,
         published,
         unwind,
+        stack,
     })
 }
 
@@ -459,6 +498,22 @@ fn emit_function(
     );
     let helper_refs = declare_helper_refs(module, helpers, &mut builder);
     let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
+    let marks = RegionMarks::declare(
+        &mut builder,
+        (plan.experiment == Experiment::ArenaRegions).then(|| region_plan(body, plan.program)),
+        body.code.len(),
+    );
+    marks.enter(&mut builder, state, direct_entry);
+    let stack_slots: Vec<_> = analysis
+        .stack
+        .iter()
+        .map(|lowered| match *lowered {
+            StackUse::Construct { fields } if fields > 0 => Some(builder.create_sized_stack_slot(
+                StackSlotData::new(StackSlotKind::ExplicitSlot, fields * 8, 3),
+            )),
+            _ => None,
+        })
+        .collect();
     let context = EmitContext {
         state,
         regs: &regs,
@@ -488,6 +543,9 @@ fn emit_function(
         machine_stride: plan.machine_stride,
         entries: plan.entries,
         direct: plan.direct,
+        marks: &marks,
+        stack: &analysis.stack,
+        stack_slots: &stack_slots,
     };
     emit_entry_dispatch(
         &mut builder,
@@ -763,6 +821,8 @@ fn declare_helper_refs(
         tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
         stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
         spawn: module.declare_func_in_func(helpers.spawn, builder.func),
+        region_reset: module.declare_func_in_func(helpers.region_reset, builder.func),
+        count_stack_value: module.declare_func_in_func(helpers.count_stack_value, builder.func),
     }
 }
 
@@ -844,6 +904,7 @@ fn emit_resume_entries(
             continue;
         };
         builder.switch_to_block(block);
+        context.marks.resume(builder, context.state);
         for reg in 0..body.registers {
             if let Some(initialized) = &initialized[pc]
                 && initialized[reg as usize]
@@ -886,6 +947,7 @@ fn emit_instructions(
         if pc == 0 || blocks[pc - 1] != blocks[pc] {
             if let Some(preheader) = preheaders[pc] {
                 builder.switch_to_block(preheader);
+                context.marks.open_loop(builder, context.state, pc);
                 builder.ins().jump(blocks[pc], &[]);
             }
             builder.switch_to_block(blocks[pc]);

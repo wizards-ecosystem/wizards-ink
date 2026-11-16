@@ -9,7 +9,7 @@ use crate::native::{
 use crate::vm::code::Reg;
 
 use super::arithmetic::{CheckedOp, emit_checked};
-use super::trees::direct_scalar_kind_at;
+use super::trees::{direct_scalar_kind_at, emit_region_reset, reopen_region};
 use super::{EmitContext, Targets, store_exit, store_reg};
 
 pub(super) fn emit_jump(
@@ -22,14 +22,7 @@ pub(super) fn emit_jump(
     let EmitContext { regs, exit, .. } = context;
     let target_block = targets.branch(pc, target)?;
     if target as usize <= pc {
-        emit_backedge(
-            builder,
-            regs,
-            exit,
-            target_block,
-            target,
-            &context.regs.published[target as usize],
-        );
+        emit_backedge(builder, context, exit, target_block, target);
     } else {
         builder.ins().jump(target_block, &[]);
     }
@@ -94,14 +87,7 @@ pub(super) fn emit_increment(
         emit_checked(builder, context, pc, CheckedOp::Add, value, one)
     };
     store_reg(builder, regs, reg, value, ScalarType::Int);
-    emit_backedge(
-        builder,
-        regs,
-        exit,
-        targets.branch(pc, target)?,
-        target,
-        &context.regs.published[target as usize],
-    );
+    emit_backedge(builder, context, exit, targets.branch(pc, target)?, target);
     Ok(())
 }
 
@@ -222,12 +208,17 @@ pub(super) fn emit_direct_return(
 
 fn emit_backedge(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
     exit: Value,
     target: Block,
     target_pc: u32,
-    live: &[bool],
 ) {
+    let regs = context.regs;
+    let live = &regs.published[target_pc as usize];
+    if let Some(mark) = context.marks.loops[target_pc as usize] {
+        emit_region_reset(builder, context, mark);
+        reopen_region(builder, context.state, mark);
+    }
     let fuel = regs.fuel(builder);
     let remaining = builder.ins().iadd_imm_s(fuel, -1);
     regs.set_fuel(builder, remaining);

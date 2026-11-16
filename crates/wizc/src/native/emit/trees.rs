@@ -1,4 +1,5 @@
 use cranelift::codegen::ir::MemFlagsData;
+use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::check::types::EnumId;
@@ -6,6 +7,8 @@ use crate::native::aggregates::construction_tags;
 use crate::native::aggregates::{PackedKind, TreeAggregate, TreeSchema};
 use crate::native::dataflow::unique_reaching_assignment;
 use crate::native::eligibility::DirectParameterKind;
+use crate::native::escape::{RegionPlan, StackUse};
+use crate::native::fusion::aggregate_construction;
 use crate::native::guarded_returns::{DirectConstant, DirectGuardedReturn, DirectPredicate};
 use crate::native::preparation::scalar_kind_at;
 use crate::native::regions::guaranteed_tree_value;
@@ -22,6 +25,192 @@ use super::collections::resize_integer;
 use super::{
     EmitContext, emit_helper_call, emit_register_helper_call, emit_state_helper_call, store_reg,
 };
+
+/// E-7's arena marks: the tree arena's length where a region opened, or `u64::MAX` where it is unknown.
+pub(in crate::native) struct RegionMarks {
+    pub(in crate::native) body: Option<Variable>,
+    pub(in crate::native) loops: Vec<Option<Variable>>,
+}
+
+impl RegionMarks {
+    pub(in crate::native) fn declare(
+        builder: &mut FunctionBuilder<'_>,
+        plan: Option<RegionPlan>,
+        len: usize,
+    ) -> Self {
+        let Some(plan) = plan else {
+            return Self {
+                body: None,
+                loops: vec![None; len],
+            };
+        };
+        Self {
+            body: plan
+                .at_return
+                .then(|| builder.declare_var(types::I64)),
+            loops: plan
+                .loops
+                .into_iter()
+                .map(|header| header.then(|| builder.declare_var(types::I64)))
+                .collect(),
+        }
+    }
+
+    /// In the entry block: a direct entry opens its activation; a resumable one learns at its resume point.
+    pub(in crate::native) fn enter(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        state: Value,
+        direct_entry: bool,
+    ) {
+        let unknown = builder.ins().iconst(types::I64, -1);
+        for mark in self.loops.iter().flatten() {
+            builder.def_var(*mark, unknown);
+        }
+        if let Some(mark) = self.body {
+            let opened = if direct_entry {
+                tree_field_len(builder, state)
+            } else {
+                unknown
+            };
+            builder.def_var(mark, opened);
+        }
+    }
+
+    /// Any point of an activation bounds what the activation allocated after it.
+    pub(in crate::native) fn resume(&self, builder: &mut FunctionBuilder<'_>, state: Value) {
+        if let Some(mark) = self.body {
+            let opened = tree_field_len(builder, state);
+            builder.def_var(mark, opened);
+        }
+    }
+
+    pub(in crate::native) fn open_loop(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        state: Value,
+        header: usize,
+    ) {
+        if let Some(mark) = self.loops[header] {
+            reopen_region(builder, state, mark);
+        }
+    }
+}
+
+pub(super) fn reopen_region(builder: &mut FunctionBuilder<'_>, state: Value, mark: Variable) {
+    let opened = tree_field_len(builder, state);
+    builder.def_var(mark, opened);
+}
+
+/// Truncates the arena to `mark`; a counted run takes the helper so each discarded tree is one free.
+pub(super) fn emit_region_reset(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    mark: Variable,
+) {
+    let view = builder
+        .ins()
+        .iadd_imm_s(context.state, i64::from(STATE_TREE_VIEW));
+    let enabled = builder
+        .ins()
+        .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
+    let mark = builder.use_var(mark);
+    let inline = builder.create_block();
+    let counted = builder.create_block();
+    let joined = builder.create_block();
+    builder.set_cold_block(counted);
+    builder.ins().brif(enabled, inline, &[], counted, &[]);
+
+    builder.switch_to_block(inline);
+    let len = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), view, TREE_FIELD_LEN);
+    let truncated = builder.ins().umin(len, mark);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), truncated, view, TREE_FIELD_LEN);
+    builder.ins().jump(joined, &[]);
+
+    builder.switch_to_block(counted);
+    builder
+        .ins()
+        .call(context.helpers.region_reset, &[context.state, mark]);
+    builder.ins().jump(joined, &[]);
+
+    builder.switch_to_block(joined);
+}
+
+/// Candidate B: a projection-only construction lives in its stack slot and its register stays empty.
+pub(super) fn emit_stack_use(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    op: Op,
+    lowered: StackUse,
+) {
+    let regs = context.regs;
+    match (lowered, op) {
+        (StackUse::Construct { fields }, _) => {
+            let construction = aggregate_construction(op, context.program)
+                .expect("a stack slot holds a construction");
+            for (offset, reg) in (construction.start..construction.start + fields).enumerate() {
+                let slot = context.stack_slots[pc].expect("a stack construction has its slot");
+                let value = regs.value(builder, reg);
+                builder
+                    .ins()
+                    .stack_store(value, slot, (offset * size_of::<i64>()) as i32);
+                regs.clear(builder, reg);
+            }
+            regs.clear(builder, construction.dst);
+            emit_stack_count(builder, context, 1);
+        }
+        (StackUse::Project { site, field, tag }, Op::Load(target, _)) => {
+            let slot = context.stack_slots[site].expect("a stack projection names its slot");
+            let value = builder.ins().stack_load(
+                types::I64,
+                slot,
+                (field as usize * size_of::<i64>()) as i32,
+            );
+            let tag = builder.ins().iconst(types::I64, tag);
+            regs.set(builder, target, value, tag);
+        }
+        (StackUse::Variant { matches }, Op::IsVariant(target, ..)) => {
+            let matches = builder.ins().iconst(types::I64, i64::from(matches));
+            store_reg(builder, regs, target, matches, ScalarType::Bool);
+        }
+        (StackUse::Release, Op::Release(reg)) => {
+            regs.clear(builder, reg);
+            emit_stack_count(builder, context, -1);
+        }
+        _ => unreachable!("a stack lowering matches its instruction"),
+    }
+}
+
+/// Counting runs see a stack value as one allocation and one free (E-7, decision 2).
+fn emit_stack_count(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, delta: i64) {
+    let view = builder
+        .ins()
+        .iadd_imm_s(context.state, i64::from(STATE_TREE_VIEW));
+    let enabled = builder
+        .ins()
+        .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
+    let counted = builder.create_block();
+    let joined = builder.create_block();
+    builder.set_cold_block(counted);
+    builder.ins().brif(enabled, joined, &[], counted, &[]);
+    builder.switch_to_block(counted);
+    let delta = builder.ins().iconst(types::I64, delta);
+    builder.ins().call(context.helpers.count_stack_value, &[delta]);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
+}
+
+fn tree_field_len(builder: &mut FunctionBuilder<'_>, state: Value) -> Value {
+    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
+    builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), view, TREE_FIELD_LEN)
+}
 
 pub(in crate::native) fn direct_static_tree_body(
     body: BodyId,

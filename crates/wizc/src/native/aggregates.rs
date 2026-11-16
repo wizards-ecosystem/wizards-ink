@@ -514,6 +514,8 @@ impl TreeFieldPool {
 pub(super) struct TreeStorage {
     pub(super) fields: Vec<i64>,
     pool: Weak<RefCell<TreeFieldPool>>,
+    /// Counted trees in allocation order: field start shifted left, low bit set when fieldless.
+    counted: Vec<u64>,
 }
 
 impl TreeStorage {
@@ -522,16 +524,49 @@ impl TreeStorage {
         Self {
             fields,
             pool: Rc::downgrade(pool),
+            counted: Vec::new(),
         }
     }
 
     pub(super) fn can_append(&self, additional: usize) -> bool {
         count_fits_u32(self.fields.len(), additional)
     }
+
+    /// One guest allocation for a tree just appended at `root`, or fieldless at the current end.
+    pub(super) fn count_construction(&mut self, root: u32) {
+        self.counted.push(if root == u32::MAX {
+            (self.fields.len() as u64) << 1 | 1
+        } else {
+            u64::from(root) << 1
+        });
+        crate::interp::heap::record_region_allocation();
+    }
+
+    /// Frees the counted trees a reset to `mark` discards; a fieldless tree at the mark predates it.
+    pub(super) fn free_counted(&mut self, mark: usize) -> u64 {
+        let mark = mark as u64;
+        let mut freed = 0;
+        while let Some(&entry) = self.counted.last() {
+            let start = entry >> 1;
+            if start < mark || (start == mark && entry & 1 == 1) {
+                break;
+            }
+            self.counted.pop();
+            freed += 1;
+        }
+        crate::interp::heap::record_region_frees(freed);
+        freed
+    }
+
+    pub(super) fn free_all_counted(&mut self) {
+        crate::interp::heap::record_region_frees(self.counted.len() as u64);
+        self.counted.clear();
+    }
 }
 
 impl Drop for TreeStorage {
     fn drop(&mut self) {
+        self.free_all_counted();
         let Some(pool) = self.pool.upgrade() else {
             return;
         };

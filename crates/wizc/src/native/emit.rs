@@ -7,11 +7,13 @@ mod trees;
 
 pub(super) use arithmetic::{native_number, native_numeric};
 pub(super) use collections::emit_int_list_guard;
-pub(super) use trees::{direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate};
+pub(super) use trees::{
+    RegionMarks, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
+};
 
 use std::collections::HashMap;
 
-use cranelift::codegen::ir::{FuncRef, MemFlagsData};
+use cranelift::codegen::ir::{FuncRef, MemFlagsData, StackSlot};
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::vm::Program;
@@ -20,6 +22,7 @@ use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 use super::aggregates::TreeSchema;
 use super::compile::NativeHelperRefs;
 use super::eligibility::DirectParameterKind;
+use super::escape::StackUse;
 use super::fusion::{FusedAggregatePair, FusedStruct, FusedTreeWrapper};
 use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
@@ -36,7 +39,7 @@ use control::{
     emit_int_limit_branch, emit_jump, emit_spawn,
 };
 use places::emit_place_op;
-use trees::emit_is_variant;
+use trees::{emit_is_variant, emit_region_reset, emit_stack_use};
 
 #[derive(Clone, Copy)]
 pub(super) struct EmitContext<'regs> {
@@ -69,6 +72,9 @@ pub(super) struct EmitContext<'regs> {
     pub(super) machine_stride: usize,
     pub(super) entries: &'regs [bool],
     pub(super) direct: bool,
+    pub(super) marks: &'regs RegionMarks,
+    pub(super) stack: &'regs [StackUse],
+    pub(super) stack_slots: &'regs [Option<StackSlot>],
 }
 
 /// Every way into a loop except its back edges meets in the preheader, so the header carries only what the loop changes.
@@ -123,6 +129,10 @@ pub(super) fn emit_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let regs = context.regs;
+    if context.stack[pc] != StackUse::None {
+        emit_stack_use(builder, context, pc, op, context.stack[pc]);
+        return targets.next(builder, pc);
+    }
     if let Some(fused) = context.fused_tree_wrappers[pc] {
         return emit_fused_tree_wrapper(builder, pc, targets, context, fused);
     }
@@ -150,6 +160,9 @@ pub(super) fn emit_op(
         }
         Op::IncrementInt(reg, target) => emit_increment(builder, pc, targets, context, reg, target),
         Op::Return(reg) => {
+            if let Some(mark) = context.marks.body {
+                emit_region_reset(builder, context, mark);
+            }
             if regs.direct_entry {
                 emit_direct_return(builder, context, pc, reg);
             } else {

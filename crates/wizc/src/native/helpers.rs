@@ -63,7 +63,7 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     }
     if (start..end).zip(expected_tags).any(|(reg, expected)| {
         let actual = window[reg as usize * 2 + 1];
-        if state.materialize_elided_allocations && *expected == SLOT_TREE_OBJECT as u8 {
+        if state.materializes_trees() && *expected == SLOT_TREE_OBJECT as u8 {
             !matches!(
                 actual,
                 SLOT_OBJECT | SLOT_PACKED_OBJECT | SLOT_SHARED_PACKED_OBJECT | SLOT_TREE_OBJECT
@@ -74,7 +74,7 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     }) {
         return HELPER_FALLBACK;
     }
-    if state.materialize_elided_allocations {
+    if state.materializes_trees() {
         if !own_window {
             return HELPER_FALLBACK;
         }
@@ -97,7 +97,11 @@ pub(super) unsafe extern "C" fn construct_tree_at(
             let at = reg as usize * 2;
             tree.fields.push(window[at]);
         }
-        if count == 0 { u32::MAX } else { field_start }
+        let root = if count == 0 { u32::MAX } else { field_start };
+        if state.counted_regions {
+            tree.count_construction(root);
+        }
+        root
     };
     for reg in start..end {
         window[reg as usize * 2 + 1] = SLOT_UNINIT;
@@ -107,6 +111,23 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     window[at] = TreeAggregate::encode_handle(root, schema);
     window[at + 1] = SLOT_TREE_OBJECT;
     HELPER_SUCCESS
+}
+
+/// The counted end of a lexical region (E-7); compiled code truncates inline when not counting.
+pub(super) unsafe extern "C" fn region_reset(state: *mut NativeState, mark: u64) {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
+    if let Some(state) = unsafe { state.as_mut() } {
+        state.reset_region(mark);
+    }
+}
+
+pub(super) extern "C" fn count_stack_value(delta: i64) {
+    if delta > 0 {
+        crate::interp::heap::record_region_allocation();
+    } else {
+        crate::interp::heap::record_region_frees(1);
+    }
 }
 
 pub(super) fn materialize_tree_construction(
@@ -1009,7 +1030,7 @@ fn construct_elided(
     count: u32,
     kind: PackedKind,
 ) -> bool {
-    if state.materialize_elided_allocations {
+    if state.materialize_elided_allocations || state.guest_aggregates {
         return false;
     }
     if count == 0 {

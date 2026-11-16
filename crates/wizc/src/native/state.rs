@@ -15,7 +15,7 @@ use super::aggregates::{
 use super::objects::{NativeCallFrame, NativeObject, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
-    NativeValue, OWNED_TAGS, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    Experiment, NativeValue, OWNED_TAGS, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
     SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OPAQUE, SLOT_PACKED_BORROWED,
     SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
@@ -108,6 +108,11 @@ pub(crate) struct NativeState {
     pub(super) views: Vec<Box<NativeView>>,
     pub(super) free_objects: Vec<usize>,
     pub(super) materialize_elided_allocations: bool,
+    /// Structs and enums take the guest layout: no tree or packed representation.
+    pub(super) guest_aggregates: bool,
+    /// Counting with arena regions: a tree counts one allocation, freed when its region resets.
+    pub(super) counted_regions: bool,
+    pub(super) experiment: Experiment,
     pub(super) pc: u32,
     /// Direct calls compiled code may still admit in this entry.
     pub(super) call_allowance: u32,
@@ -136,6 +141,7 @@ impl NativeState {
         tree_schemas: Rc<[TreeSchema]>,
         tree_schema_tags: Rc<[Vec<u8>]>,
         tree_field_pool: &Rc<RefCell<TreeFieldPool>>,
+        experiment: Experiment,
     ) -> Self {
         let schemas = tree_schemas.as_ptr();
         let schema_len = tree_schemas.len() as u64;
@@ -159,7 +165,7 @@ impl NativeState {
                 field_capacity: 0,
                 schemas,
                 schema_len,
-                enabled: u64::from(!crate::interp::heap::tracking()),
+                enabled: 0,
             },
             registers: vec![
                 0_i64;
@@ -170,7 +176,10 @@ impl NativeState {
             objects: Vec::new(),
             views: Vec::new(),
             free_objects: Vec::new(),
-            materialize_elided_allocations: crate::interp::heap::tracking(),
+            materialize_elided_allocations: false,
+            guest_aggregates: false,
+            counted_regions: false,
+            experiment,
             pc: 0,
             call_allowance: 0,
             stack_floor: usize::MAX,
@@ -185,7 +194,22 @@ impl NativeState {
             started: Vec::new(),
         };
         state.refresh_tree_view();
+        state.set_instruments();
         state
+    }
+
+    fn set_instruments(&mut self) {
+        let tracking = crate::interp::heap::tracking();
+        let regions = self.experiment == Experiment::ArenaRegions;
+        self.materialize_elided_allocations = tracking;
+        self.guest_aggregates = self.experiment == Experiment::GuestLayout;
+        self.counted_regions = tracking && regions;
+        self.tree_view.enabled = u64::from(!tracking && !self.guest_aggregates);
+    }
+
+    /// Whether a struct or enum construction leaves the guest layout for a tree.
+    pub(super) fn materializes_trees(&self) -> bool {
+        self.guest_aggregates || (self.materialize_elided_allocations && !self.counted_regions)
     }
 
     pub(super) fn task_arena(&mut self) -> Rc<RefCell<NativeTaskArena>> {
@@ -204,9 +228,7 @@ impl NativeState {
         self.free_objects.clear();
         self.ownership = None;
         self.summary = None;
-        let tracking = crate::interp::heap::tracking();
-        self.materialize_elided_allocations = tracking;
-        self.tree_view.enabled = u64::from(!tracking);
+        self.set_instruments();
         self.pc = 0;
     }
 
@@ -293,7 +315,7 @@ impl NativeState {
     }
 
     pub(crate) fn write_owned_packed(&mut self, reg: Reg, value: GuestValue) {
-        let object = if self.materialize_elided_allocations {
+        let object = if self.materialize_elided_allocations || self.guest_aggregates {
             NativeObject::from_value(value)
         } else {
             match PackedAggregate::from_value(value) {
@@ -612,6 +634,22 @@ impl NativeState {
         true
     }
 
+    /// A lexical region's end: the arena returns to `mark`, freeing what was counted above it.
+    pub(super) fn reset_region(&mut self, mark: u64) {
+        self.sync_tree_storage();
+        let mut storage = self.tree_arena.storage.borrow_mut();
+        let Ok(mark) = usize::try_from(mark) else {
+            return;
+        };
+        if mark < storage.fields.len() {
+            storage.fields.truncate(mark);
+        }
+        let freed = storage.free_counted(mark);
+        drop(storage);
+        self.refresh_tree_view();
+        count_transition(|count| count.region_frees += freed);
+    }
+
     pub(super) fn tree_aggregate(&self, handle: i64) -> TreeAggregate {
         TreeAggregate {
             arena: self.tree_arena.clone(),
@@ -648,7 +686,11 @@ impl NativeState {
         {
             return;
         }
-        self.tree_arena.storage.borrow_mut().fields.clear();
+        {
+            let mut storage = self.tree_arena.storage.borrow_mut();
+            storage.fields.clear();
+            storage.free_all_counted();
+        }
         self.refresh_tree_view();
         count_transition(|count| {
             count.tree_arena_resets += 1;
@@ -666,13 +708,21 @@ impl NativeState {
             self.tree_view.fields,
             "the native tree append window keeps its allocation"
         );
-        assert!(
-            tree.fields.len() as u64 <= self.tree_view.field_len
-                && self.tree_view.field_len <= self.tree_view.field_capacity,
-            "native tree length stays within its initialized append window"
-        );
         let len =
             usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
+        if len < tree.fields.len() {
+            assert_eq!(
+                self.experiment,
+                Experiment::ArenaRegions,
+                "native tree length stays within its initialized append window"
+            );
+            tree.fields.truncate(len);
+            return;
+        }
+        assert!(
+            self.tree_view.field_len <= self.tree_view.field_capacity,
+            "native tree length stays within its initialized append window"
+        );
         // SAFETY: JIT-only. The two asserts above establish that the view
         // still describes this allocation and that `field_len` lies inside the
         // window `refresh_tree_view` published; the JIT writes each field slot

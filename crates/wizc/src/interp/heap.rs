@@ -1071,6 +1071,26 @@ pub(crate) fn record_cow_clone(elements: usize) {
     });
 }
 
+/// A value the native tier placed in a lexical arena region counts as one allocation (E-7).
+pub(crate) fn record_region_allocation() {
+    count(|counters| {
+        counters.allocations += 1;
+        counters.live += 1;
+        counters.peak_live = counters.peak_live.max(counters.live);
+    });
+}
+
+/// Region values a reset discarded, each one logical free.
+pub(crate) fn record_region_frees(freed: u64) {
+    if freed == 0 {
+        return;
+    }
+    count(|counters| {
+        counters.logical_frees += freed;
+        counters.live = counters.live.saturating_sub(freed);
+    });
+}
+
 pub(super) fn record_byte_slice(retained: usize) {
     count(|counters| {
         counters.byte_slices += 1;

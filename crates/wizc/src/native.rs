@@ -5,6 +5,7 @@ mod continuation;
 mod dataflow;
 mod eligibility;
 mod emit;
+mod escape;
 mod fusion;
 mod guarded_returns;
 mod guards;
@@ -76,6 +77,7 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     tree_copied_fields: 0,
     tree_arena_resets: 0,
     tree_reclaimed_fields: 0,
+    region_frees: 0,
 };
 
 thread_local! {
@@ -145,6 +147,8 @@ const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
 const SPAWN_HELPER: &str = "wizzy_native_spawn";
+const REGION_RESET_HELPER: &str = "wizzy_native_region_reset";
+const COUNT_STACK_VALUE_HELPER: &str = "wizzy_native_count_stack_value";
 /// One register window per level; a deeper call enters its callee through the trampoline.
 const NATIVE_MACHINE_DEPTH: u32 = 256;
 /// One entry's share of a large stack; the thread's own low bound keeps a small stack safe.
@@ -236,6 +240,35 @@ pub struct NativeTransitions {
     pub tree_arena_resets: u64,
     /// Dead tree fields cleared at resident resume points.
     pub tree_reclaimed_fields: u64,
+    /// Counted tree values freed by a lexical region reset (E-7).
+    pub region_frees: u64,
+}
+
+/// What the E-7 analyses found across the compiled bodies, each body counted once.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct RegionSites {
+    /// Struct and enum constructions in compiled code.
+    pub constructions: usize,
+    /// Bodies with constructions whose returns end a region.
+    pub return_regions: usize,
+    /// Loop headers whose back edges end a region.
+    pub loop_regions: usize,
+    pub constructions_in_loop_regions: usize,
+    /// Constructions candidate B keeps in a stack slot.
+    pub stack_constructions: usize,
+}
+
+/// The E-7 engine experiment a native program is compiled under; `Off` is the shipped engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Experiment {
+    #[default]
+    Off,
+    /// Candidate A: lexical marks on the tree arena, reset at loop back edges and scalar returns.
+    ArenaRegions,
+    /// Candidate B: projection-only constructions kept in a stack slot of the compiled frame.
+    StackSlots,
+    /// The layout baseline for candidate L: trees take the guest layout, one node and one buffer each.
+    GuestLayout,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -402,16 +435,23 @@ pub struct NativeProgram {
     /// A finished closure task's state, kept for the body's next task.
     closure_states: RefCell<Vec<Option<NativeState>>>,
     program_identity: Arc<()>,
+    experiment: Experiment,
+    code_size: usize,
+    sites: RegionSites,
 }
 
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
+        Self::compile_with(program, Experiment::Off)
+    }
+
+    pub fn compile_with(program: &Program, experiment: Experiment) -> Result<Self, String> {
         program
             .validate_enum_variant_arities()
             .map_err(|error| error.to_string())?;
         let mut excluded = vec![false; program.bodies.len()];
         loop {
-            match Self::compile_excluding(program, &excluded)? {
+            match Self::compile_excluding(program, &excluded, experiment)? {
                 Ok(native) => return Ok(native),
                 Err(oversized) => {
                     for body in oversized {
@@ -420,6 +460,15 @@ impl NativeProgram {
                 }
             }
         }
+    }
+
+    /// Bytes of machine code emitted for every compiled function.
+    pub fn code_size(&self) -> usize {
+        self.code_size
+    }
+
+    pub fn region_sites(&self) -> RegionSites {
+        self.sites
     }
 
     pub(super) fn belongs_to(&self, program: &Program) -> bool {
@@ -590,6 +639,7 @@ impl NativeProgram {
             Rc::clone(&self.tree_schemas),
             Rc::clone(&self.tree_schema_tags),
             &self.tree_field_pool,
+            self.experiment,
         )
     }
 
@@ -597,6 +647,7 @@ impl NativeProgram {
     fn compile_excluding(
         program: &Program,
         excluded: &[bool],
+        experiment: Experiment,
     ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
@@ -621,7 +672,17 @@ impl NativeProgram {
         let CompiledFrames {
             direct_frames,
             guard_regions,
-        } = compile_prepared_bodies(&mut module, &helpers, program, &facts, &prepared, &declared)?;
+            code_size,
+            sites,
+        } = compile_prepared_bodies(
+            &mut module,
+            &helpers,
+            program,
+            &facts,
+            &prepared,
+            &declared,
+            experiment,
+        )?;
         let oversized: Vec<_> = direct_frames
             .iter()
             .enumerate()
@@ -676,6 +737,9 @@ impl NativeProgram {
             stack_reserve,
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
+            experiment,
+            code_size,
+            sites,
         }))
     }
 }
@@ -712,6 +776,8 @@ struct ProgramFacts {
 struct CompiledFrames {
     direct_frames: Vec<usize>,
     guard_regions: Vec<Vec<Option<u32>>>,
+    code_size: usize,
+    sites: RegionSites,
 }
 
 struct DeclaredFunctions {
@@ -811,6 +877,11 @@ fn native_module() -> Result<JITModule, String> {
     jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
     jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
     jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
+    jit.symbol(REGION_RESET_HELPER, helpers::region_reset as *const u8);
+    jit.symbol(
+        COUNT_STACK_VALUE_HELPER,
+        helpers::count_stack_value as *const u8,
+    );
     Ok(JITModule::new(jit))
 }
 
@@ -1002,6 +1073,7 @@ fn compile_prepared_bodies(
     facts: &ProgramFacts,
     prepared: &[Option<PreparedBody>],
     declared: &DeclaredFunctions,
+    experiment: Experiment,
 ) -> Result<CompiledFrames, String> {
     let DeclaredFunctions {
         functions,
@@ -1011,6 +1083,8 @@ fn compile_prepared_bodies(
     let machine_stride = *machine_stride;
     let mut direct_frames = vec![0; program.bodies.len()];
     let mut guard_regions = vec![Vec::new(); program.bodies.len()];
+    let mut code_size = 0;
+    let mut sites = RegionSites::default();
     for (index, plan) in prepared.iter().enumerate() {
         let Some(plan) = plan else {
             continue;
@@ -1047,19 +1121,29 @@ fn compile_prepared_bodies(
                     entries: &plan.entries,
                     direct: plan.direct,
                     tree_read_only: facts.direct_tree_read_only[index],
+                    experiment,
                 },
             )?;
             handoffs = compiled.handoffs;
+            code_size += compiled.code_size;
             if direct_entry {
                 direct_frames[index] = compiled.frame;
             } else {
                 guard_regions[index] = compiled.guard_regions;
+                let found = compiled.sites;
+                sites.constructions += found.constructions;
+                sites.return_regions += found.return_regions;
+                sites.loop_regions += found.loop_regions;
+                sites.constructions_in_loop_regions += found.constructions_in_loop_regions;
+                sites.stack_constructions += found.stack_constructions;
             }
         }
     }
     Ok(CompiledFrames {
         direct_frames,
         guard_regions,
+        code_size,
+        sites,
     })
 }
 
