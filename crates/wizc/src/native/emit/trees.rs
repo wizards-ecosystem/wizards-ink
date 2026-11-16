@@ -14,9 +14,10 @@ use crate::native::preparation::scalar_kind_at;
 use crate::native::regions::guaranteed_tree_value;
 use crate::native::registers::NativeRegisters;
 use crate::native::state::{
-    IMMUTABLE_MEMORY, REGION_MARK_SLOTS, STATE_FRAME_DEPTH, STATE_REGION_MARKS, STATE_TREE_VIEW, TREE_ENABLED, TREE_FIELD_CAPACITY, TREE_FIELD_LEN,
-    TREE_FIELDS, TREE_SCHEMA_ID, TREE_SCHEMA_NESTED, TREE_SCHEMA_SCALAR_FIELDS, TREE_SCHEMA_TAG,
-    TREE_SCHEMA_VARIANT, TREE_SCHEMAS,
+    IMMUTABLE_MEMORY, REGION_MARK_SLOTS, STATE_FRAME_DEPTH, STATE_REGION_MARKS, STATE_TREE_VIEW,
+    TREE_ENABLED, TREE_FIELD_CAPACITY, TREE_FIELD_LEN, TREE_FIELDS, TREE_SCHEMA_ID,
+    TREE_SCHEMA_NESTED, TREE_SCHEMA_SCALAR_FIELDS, TREE_SCHEMA_TAG, TREE_SCHEMA_VARIANT,
+    TREE_SCHEMAS,
 };
 use crate::native::{SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, ScalarType};
 use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
@@ -61,9 +62,9 @@ impl RegionMarks {
                 .map(|header| {
                     header.then(|| LoopMark {
                         mark: builder.declare_var(types::I64),
-                        slot: slots.next().map(|slot| {
-                            STATE_REGION_MARKS + (slot * size_of::<u64>()) as i32
-                        }),
+                        slot: slots
+                            .next()
+                            .map(|slot| STATE_REGION_MARKS + (slot * size_of::<u64>()) as i32),
                     })
                 })
                 .collect(),
@@ -141,9 +142,12 @@ pub(super) fn reopen_region(builder: &mut FunctionBuilder<'_>, state: Value, mar
 }
 
 fn root_frame(builder: &mut FunctionBuilder<'_>, state: Value) -> Value {
-    let depth = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), state, STATE_FRAME_DEPTH);
+    let depth = builder.ins().load(
+        types::I64,
+        MemFlagsData::trusted(),
+        state,
+        STATE_FRAME_DEPTH,
+    );
     builder.ins().icmp_imm_s(IntCC::Equal, depth, 0)
 }
 
