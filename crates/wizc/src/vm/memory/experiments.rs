@@ -644,7 +644,7 @@ fn callee_origin(body: &Body, entries: &[bool], pc: usize, reg: Reg) -> Origin {
             _ => Origin::Other,
         };
     }
-    if reg < body.param_count() && definitions.is_empty() {
+    if reg < body.param_count() {
         Origin::Param
     } else {
         Origin::Other
@@ -740,11 +740,7 @@ pub(crate) fn e6_sites(program: &Program, main: BodyId, reachable: &[bool]) -> V
                 why: if reaching.open {
                     open_callers(program, &sets, index)
                 } else {
-                    format!(
-                        "params {} reg {reg} code {:?}",
-                        body.param_count(),
-                        &body.code[pc.saturating_sub(6)..=pc]
-                    )
+                    String::new()
                 },
                 reaching,
             });
