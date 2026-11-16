@@ -759,15 +759,30 @@ fn measure_e6() {
         let [(base, base_det), (cand, cand_det)] = &first;
         let natively = [&baseline, &candidate].map(|program| {
             let (native, _) = native_of(program).expect("native");
-            evidence(&checked, &modules, program, &member, Some(&native))
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                evidence(&checked, &modules, program, &member, Some(&native))
+            }))
+            .ok()
         });
+        let native_panics = natively.iter().map(Option::is_none).collect::<Vec<_>>();
+        let [Some(native_base), Some(native_candidate)] = &natively else {
+            writeln!(
+                out,
+                "E6PANIC	{}	native-enabled run panics (baseline, candidate) {native_panics:?}	vm observations {}	vm counters {}",
+                member.label,
+                base.run.same(&cand.run),
+                operations(&base.counters) == operations(&cand.counters)
+            )
+            .expect("stdout");
+            continue;
+        };
         let observations = base.run.same(&cand.run)
-            && natively[0].run.same(&natively[1].run)
-            && natively[0].run.same(&base.run);
+            && native_base.run.same(&native_candidate.run)
+            && native_base.run.same(&base.run);
         let counters = operations(&base.counters) == operations(&cand.counters);
         let native_counters =
-            operations(&natively[0].counters) == operations(&natively[1].counters);
-        let tiers_agree = operations(&natively[0].counters) == operations(&base.counters);
+            operations(&native_base.counters) == operations(&native_candidate.counters);
+        let tiers_agree = operations(&native_base.counters) == operations(&base.counters);
         let compile_base = timed(|| {
             build(false);
         });
