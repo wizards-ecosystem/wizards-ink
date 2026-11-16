@@ -740,7 +740,11 @@ pub(crate) fn e6_sites(program: &Program, main: BodyId, reachable: &[bool]) -> V
                 why: if reaching.open {
                     open_callers(program, &sets, index)
                 } else {
-                    String::new()
+                    format!(
+                        "params {} reg {reg} code {:?}",
+                        body.param_count(),
+                        &body.code[pc.saturating_sub(6)..=pc]
+                    )
                 },
                 reaching,
             });
