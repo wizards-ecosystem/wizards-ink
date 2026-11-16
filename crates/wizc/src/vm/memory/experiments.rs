@@ -328,6 +328,7 @@ impl Reaching {
 
 pub(crate) struct ClosureSets {
     pub(crate) regs: Vec<Vec<Reaching>>,
+    pub(crate) external: Vec<bool>,
 }
 
 fn form_body(program: &Program, form: Form) -> BodyId {
@@ -472,7 +473,7 @@ pub(crate) fn closure_sets(program: &Program, entries: &[BodyId]) -> ClosureSets
             }
         }
         if !changed {
-            return ClosureSets { regs };
+            return ClosureSets { regs, external };
         }
     }
 }
@@ -594,6 +595,52 @@ pub(crate) struct E6Site {
     pub(crate) origin: Origin,
     pub(crate) hot: bool,
     pub(crate) reaching: Reaching,
+    pub(crate) why: String,
+}
+
+fn open_callers(program: &Program, sets: &ClosureSets, body: usize) -> String {
+    if sets.external[body] {
+        return "external".to_string();
+    }
+    let params = program.bodies[body].param_count();
+    let mut found = Vec::new();
+    for (caller, code) in program.bodies.iter().enumerate() {
+        for (pc, &op) in code.code.iter().enumerate() {
+            let Op::Call(_, callee, start, count, _) = op else {
+                continue;
+            };
+            let targets: Vec<usize> = match callee {
+                Callee::Fn(_) | Callee::Dictionary(_) => callee_body(program, callee)
+                    .map(|target| target.0 as usize)
+                    .into_iter()
+                    .collect(),
+                Callee::Value(reg) => sets.regs[caller][reg as usize]
+                    .forms
+                    .iter()
+                    .map(|form| form_body(program, *form).0 as usize)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !targets.contains(&body) {
+                continue;
+            }
+            for param in 0..count.min(params) {
+                if sets.regs[caller][(start + param) as usize].open {
+                    let before = definition_before(&code.code, pc, start + param);
+                    found.push(format!("{}@{pc}#{param}<{before}>", code.name));
+                }
+            }
+        }
+    }
+    found.join(" ")
+}
+
+fn definition_before(code: &[Op], call: usize, reg: Reg) -> String {
+    code[..call]
+        .iter()
+        .rev()
+        .find(|op| op.assigned_reg() == Some(reg))
+        .map_or_else(|| "?".to_string(), |op| format!("{op:?}"))
 }
 
 impl E6Site {
@@ -626,6 +673,11 @@ pub(crate) fn e6_sites(program: &Program, main: BodyId, reachable: &[bool]) -> V
                 origin: callee_origin(body, reg),
                 hot,
                 reaching: sets.regs[index][reg as usize].clone(),
+                why: if sets.regs[index][reg as usize].open {
+                    open_callers(program, &sets, index)
+                } else {
+                    String::new()
+                },
             });
         }
     }
@@ -703,7 +755,7 @@ fn classify_population() {
             writeln!(
             out,
             
-                "E6SITE\t{}\t{}\tpc {}\t{:?}\thot {}\topen {}\tforms {}\t{}",
+                "E6SITE\t{}\t{}\tpc {}\t{:?}\thot {}\topen {}\tforms {}\t{}\t{}",
                 member.label,
                 program.bodies[site.body.0 as usize].name,
                 site.pc,
@@ -711,7 +763,8 @@ fn classify_population() {
                 site.hot,
                 site.reaching.open,
                 forms.join(","),
-                if site.qualifies() { "qualifies" } else { "control" }
+                if site.qualifies() { "qualifies" } else { "control" },
+                site.why
             ).expect("stdout");
         }
         writeln!(
