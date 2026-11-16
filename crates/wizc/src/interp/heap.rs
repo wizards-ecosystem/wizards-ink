@@ -1072,6 +1072,7 @@ pub(crate) fn record_cow_clone(elements: usize) {
 }
 
 /// A value the native tier placed in a lexical arena region counts as one allocation (E-7).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn record_region_allocation() {
     count(|counters| {
         counters.allocations += 1;
@@ -1081,6 +1082,7 @@ pub(crate) fn record_region_allocation() {
 }
 
 /// Region values a reset discarded, each one logical free.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn record_region_frees(freed: u64) {
     if freed == 0 {
         return;

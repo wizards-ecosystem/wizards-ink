@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use cranelift::codegen::cursor::{Cursor, FuncCursor};
 use cranelift::codegen::ir::{
     BlockArg, DataFlowGraph, FuncRef, Function, GlobalValue, GlobalValueData, Inst,
-    InstructionData, MemFlagsData, Opcode, StackSlotData, StackSlotKind, UserFuncName, ValueDef,
+    InstructionData, MemFlagsData, Opcode, StackSlot, StackSlotData, StackSlotKind, UserFuncName,
+    ValueDef,
 };
 use cranelift::frontend::Switch;
 use cranelift::jit::JITModule;
@@ -498,22 +499,7 @@ fn emit_function(
     );
     let helper_refs = declare_helper_refs(module, helpers, &mut builder);
     let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
-    let marks = RegionMarks::declare(
-        &mut builder,
-        (plan.experiment == Experiment::ArenaRegions).then(|| region_plan(body, plan.program)),
-        body.code.len(),
-    );
-    marks.enter(&mut builder, state, direct_entry);
-    let stack_slots: Vec<_> = analysis
-        .stack
-        .iter()
-        .map(|lowered| match *lowered {
-            StackUse::Construct { fields } if fields > 0 => Some(builder.create_sized_stack_slot(
-                StackSlotData::new(StackSlotKind::ExplicitSlot, fields * 8, 3),
-            )),
-            _ => None,
-        })
-        .collect();
+    let (marks, stack_slots) = experiment_storage(&mut builder, plan, &analysis.stack, state);
     let context = EmitContext {
         state,
         regs: &regs,
@@ -573,6 +559,29 @@ fn emit_function(
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
     Ok(regs.handoffs.take())
+}
+
+/// E-7's arena marks, opened in the entry block, and candidate B's stack slots.
+fn experiment_storage(
+    builder: &mut FunctionBuilder<'_>,
+    plan: &BodyCompile<'_>,
+    stack: &[StackUse],
+    state: Value,
+) -> (RegionMarks, Vec<Option<StackSlot>>) {
+    let regions = (plan.experiment == Experiment::ArenaRegions)
+        .then(|| region_plan(plan.body, plan.program));
+    let marks = RegionMarks::declare(builder, regions, plan.body.code.len());
+    marks.enter(builder, state, plan.direct_entry);
+    let slots = stack
+        .iter()
+        .map(|lowered| match *lowered {
+            StackUse::Construct { fields } if fields > 0 => Some(builder.create_sized_stack_slot(
+                StackSlotData::new(StackSlotKind::ExplicitSlot, fields * 8, 3),
+            )),
+            _ => None,
+        })
+        .collect();
+    (marks, slots)
 }
 
 /// Sealing every block leaves trivial phis, which would carry invariants across a loop back edge.
