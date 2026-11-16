@@ -764,9 +764,10 @@ fn measure_e6() {
         let observations = base.run.same(&cand.run)
             && natively[0].run.same(&natively[1].run)
             && natively[0].run.same(&base.run);
-        let counters = operations(&base.counters) == operations(&cand.counters)
-            && operations(&natively[0].counters) == operations(&base.counters)
-            && operations(&natively[1].counters) == operations(&cand.counters);
+        let counters = operations(&base.counters) == operations(&cand.counters);
+        let native_counters =
+            operations(&natively[0].counters) == operations(&natively[1].counters);
+        let tiers_agree = operations(&natively[0].counters) == operations(&base.counters);
         let compile_base = timed(|| {
             build(false);
         });
@@ -794,7 +795,7 @@ fn measure_e6() {
         }
         writeln!(
             out,
-            "E6\t{}\t{}\tsites {qualifying}\tshape {shape}\tobservations {observations}\tcounters {counters}\tdeterministic {}\tnative_eligibility {eligibility}\tretains {} releases {} allocations {}\tpeak {} / {}\tinstructions {} / {}\tstorage {} / {}\tnative_bytes {native_base_bytes} / {native_candidate_bytes}\twork {work_base} / {work_candidate} ({rounds} rounds)\tcompile {compile_base} / {compile_candidate}{timing}",
+            "E6\t{}\t{}\tsites {qualifying}\tshape {shape}\tobservations {observations}\tcounters {counters}\tnative_counters {native_counters}\ttiers_agree_at_baseline {tiers_agree}\tdeterministic {}\tnative_eligibility {eligibility}\tretains {} releases {} allocations {}\tpeak {} / {}\tinstructions {} / {}\tstorage {} / {}\tnative_bytes {native_base_bytes} / {native_candidate_bytes}\twork {work_base} / {work_candidate} ({rounds} rounds)\tcompile {compile_base} / {compile_candidate}{timing}",
             member.label,
             if opportunity { "opportunity" } else { "control" },
             *base_det && *cand_det,
