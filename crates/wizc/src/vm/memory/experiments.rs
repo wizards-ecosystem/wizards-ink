@@ -320,14 +320,15 @@ impl Reaching {
     fn open(&mut self) -> bool {
         !std::mem::replace(&mut self.open, true)
     }
-
-    fn form(&mut self, form: Form) -> bool {
-        self.forms.insert(form)
-    }
 }
 
-pub(crate) struct ClosureSets {
-    pub(crate) regs: Vec<Vec<Reaching>>,
+pub(crate) struct ClosureSets<'program> {
+    program: &'program Program,
+    flows: Vec<Vec<Flow>>,
+    entries: Vec<Vec<bool>>,
+    params: Vec<Vec<Reaching>>,
+    returns: Vec<Reaching>,
+    summary: Vec<Vec<Reaching>>,
     pub(crate) external: Vec<bool>,
 }
 
@@ -338,142 +339,204 @@ fn form_body(program: &Program, form: Form) -> BodyId {
     }
 }
 
-pub(crate) fn closure_sets(program: &Program, entries: &[BodyId]) -> ClosureSets {
+fn opened() -> Reaching {
+    Reaching {
+        open: true,
+        forms: BTreeSet::new(),
+    }
+}
+
+impl ClosureSets<'_> {
+    /// The forms `reg` may hold just before `pc`: its definition in the same block, else every
+    /// definition in the body.
+    pub(crate) fn at(&self, body: usize, pc: usize, reg: Reg) -> Reaching {
+        self.at_depth(body, pc, reg, 0)
+    }
+
+    fn at_depth(&self, body: usize, pc: usize, reg: Reg, depth: u32) -> Reaching {
+        if depth > 64 {
+            return opened();
+        }
+        for at in (0..pc).rev() {
+            if self.flows[body][at].defs.contains(&reg) {
+                return self.produced(body, at, reg, depth);
+            }
+            if self.entries[body][at] {
+                break;
+            }
+        }
+        self.summary[body][reg as usize].clone()
+    }
+
+    fn produced(&self, body: usize, at: usize, reg: Reg, depth: u32) -> Reaching {
+        let op = self.program.bodies[body].code[at];
+        if op.assigned_reg() != Some(reg) {
+            return match op {
+                Op::Call(_, _, _, _, writebacks)
+                    if self.program.writebacks[writebacks as usize]
+                        .iter()
+                        .any(|writeback| writeback.source.place.root == Root::Local(reg)) =>
+                {
+                    opened()
+                }
+                _ => Reaching::default(),
+            };
+        }
+        match op {
+            Op::Closure(_, target, _) => Reaching {
+                open: false,
+                forms: BTreeSet::from([Form::Closure(target)]),
+            },
+            Op::FnRef(_, id) => Reaching {
+                open: false,
+                forms: BTreeSet::from([Form::Fn(id)]),
+            },
+            Op::Assign(_, local_operand!(src, _))
+            | Op::Load(_, local_operand!(src, _))
+            | Op::Store(_, local_operand!(src, _)) => self.at_depth(body, at, src, depth + 1),
+            Op::Call(_, callee, ..) => match self.targets(body, at, callee) {
+                Some(targets) => {
+                    let mut value = Reaching::default();
+                    for target in targets {
+                        value.join(&self.returns[target.0 as usize]);
+                    }
+                    value
+                }
+                None => opened(),
+            },
+            _ => opened(),
+        }
+    }
+
+    fn targets(&self, body: usize, pc: usize, callee: Callee) -> Option<Vec<BodyId>> {
+        match callee {
+            Callee::Fn(_) | Callee::Dictionary(_) => {
+                callee_body(self.program, callee).map(|body| vec![body])
+            }
+            Callee::Value(reg) => {
+                let reaching = self.at(body, pc, reg);
+                (!reaching.open).then(|| {
+                    reaching
+                        .forms
+                        .iter()
+                        .map(|form| form_body(self.program, *form))
+                        .collect()
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn closure_sets<'program>(
+    program: &'program Program,
+    entries: &[BodyId],
+) -> ClosureSets<'program> {
     let tables = Tables::of(program);
-    let flows: Vec<Vec<Flow>> = program
-        .bodies
-        .iter()
-        .map(|body| body_flows(body, tables))
-        .collect();
-    let mut regs: Vec<Vec<Reaching>> = program
-        .bodies
-        .iter()
-        .map(|body| vec![Reaching::default(); body.registers as usize])
-        .collect();
-    let mut returns = vec![Reaching::default(); program.bodies.len()];
-    let mut escaped: BTreeSet<Form> = BTreeSet::new();
-    let mut external = vec![false; program.bodies.len()];
+    let mut sets = ClosureSets {
+        program,
+        flows: program
+            .bodies
+            .iter()
+            .map(|body| body_flows(body, tables))
+            .collect(),
+        entries: program
+            .bodies
+            .iter()
+            .map(|body| branch_entries(&body.code))
+            .collect(),
+        params: program
+            .bodies
+            .iter()
+            .map(|body| vec![Reaching::default(); body.params.len()])
+            .collect(),
+        returns: vec![Reaching::default(); program.bodies.len()],
+        summary: program
+            .bodies
+            .iter()
+            .map(|body| vec![Reaching::default(); body.registers as usize])
+            .collect(),
+        external: vec![false; program.bodies.len()],
+    };
     for entry in entries {
-        external[entry.0 as usize] = true;
+        sets.external[entry.0 as usize] = true;
     }
     loop {
         let mut changed = false;
+        let mut params = sets.params.clone();
+        let mut returns = sets.returns.clone();
+        let mut summary = sets.summary.clone();
+        let mut escaped: BTreeSet<Form> = BTreeSet::new();
         for (index, body) in program.bodies.iter().enumerate() {
-            if external[index] {
-                for param in 0..body.param_count() {
-                    changed |= regs[index][param as usize].open();
+            if sets.external[index] {
+                for param in &mut params[index] {
+                    changed |= param.open();
                 }
             }
-        }
-        for (index, body) in program.bodies.iter().enumerate() {
+            for (param, value) in params[index].iter().enumerate() {
+                changed |= summary[index][param].join(value);
+            }
             for (pc, &op) in body.code.iter().enumerate() {
+                for &reg in &sets.flows[index][pc].defs {
+                    let value = sets.produced(index, pc, reg, 0);
+                    changed |= summary[index][reg as usize].join(&value);
+                }
                 let mut tracked: Vec<Reg> = Vec::new();
-                let mut defined: Vec<Reg> = Vec::new();
                 match op {
-                    Op::Closure(dst, target, _) => {
-                        changed |= regs[index][dst as usize].form(Form::Closure(target));
-                        defined.push(dst);
-                    }
-                    Op::FnRef(dst, id) => {
-                        changed |= regs[index][dst as usize].form(Form::Fn(id));
-                        defined.push(dst);
-                    }
-                    Op::Assign(dst, local_operand!(src, _))
-                    | Op::Load(dst, local_operand!(src, _))
-                    | Op::Store(local_place!(dst), local_operand!(src, _)) => {
-                        let value = regs[index][src as usize].clone();
-                        changed |= regs[index][dst as usize].join(&value);
-                        tracked.push(src);
-                        defined.push(dst);
-                    }
+                    Op::Assign(_, local_operand!(src, _))
+                    | Op::Load(_, local_operand!(src, _))
+                    | Op::Store(local_place!(_), local_operand!(src, _)) => tracked.push(src),
                     Op::Return(src) => {
-                        let value = regs[index][src as usize].clone();
-                        if external[index] {
-                            for form in &value.forms {
-                                changed |= escaped.insert(*form);
-                            }
+                        let value = sets.at(index, pc, src);
+                        if sets.external[index] {
+                            escaped.extend(value.forms.iter().copied());
                         }
                         changed |= returns[index].join(&value);
                         tracked.push(src);
                     }
-                    Op::Release(_) => tracked.extend(flows[index][pc].uses.iter().copied()),
-                    Op::Call(dst, callee, start, count, wb) => {
+                    Op::Release(_) => tracked.extend(sets.flows[index][pc].uses.iter().copied()),
+                    Op::Call(_, callee, start, count, wb) => {
+                        if let Callee::Value(reg) = callee {
+                            tracked.push(reg);
+                        }
                         let written: Vec<u32> = program.writebacks[wb as usize]
                             .iter()
                             .map(|writeback| writeback.param)
                             .collect();
-                        let targets: Option<Vec<BodyId>> = match callee {
-                            Callee::Fn(_) | Callee::Dictionary(_) => {
-                                callee_body(program, callee).map(|body| vec![body])
-                            }
-                            Callee::Value(reg) => {
-                                tracked.push(reg);
-                                let reaching = &regs[index][reg as usize];
-                                (!reaching.open).then(|| {
-                                    reaching
-                                        .forms
-                                        .iter()
-                                        .map(|form| form_body(program, *form))
-                                        .collect()
-                                })
-                            }
-                            _ => None,
-                        };
-                        if let Some(targets) = targets {
-                                for target in targets {
-                                    let params = program.bodies[target.0 as usize].param_count();
-                                    for param in 0..count.min(params) {
-                                        let slot = target.0 as usize;
-                                        if written.contains(&param) {
-                                            changed |= regs[slot][param as usize].open();
-                                        } else {
-                                            let value = regs[index][(start + param) as usize].clone();
-                                            changed |= regs[slot][param as usize].join(&value);
-                                            tracked.push(start + param);
-                                        }
-                                    }
-                                let value = returns[target.0 as usize].clone();
-                                changed |= regs[index][dst as usize].join(&value);
-                            }
-                            defined.push(dst);
-                        }
-                        for writeback in &program.writebacks[wb as usize] {
-                            if let Root::Local(reg) = writeback.source.place.root {
-                                changed |= regs[index][reg as usize].open();
-                                defined.push(reg);
+                        for target in sets.targets(index, pc, callee).unwrap_or_default() {
+                            let slot = target.0 as usize;
+                            for param in 0..count.min(params[slot].len() as u32) {
+                                if written.contains(&param) {
+                                    changed |= params[slot][param as usize].open();
+                                } else {
+                                    let value = sets.at(index, pc, start + param);
+                                    changed |= params[slot][param as usize].join(&value);
+                                    tracked.push(start + param);
+                                }
                             }
                         }
                     }
                     _ => {}
                 }
-                for &reg in &flows[index][pc].uses {
+                for &reg in &sets.flows[index][pc].uses {
                     if !tracked.contains(&reg) {
-                        for form in regs[index][reg as usize].forms.clone() {
-                            changed |= escaped.insert(form);
-                        }
+                        escaped.extend(sets.at(index, pc, reg).forms);
                     }
-                }
-                for &reg in &flows[index][pc].defs {
-                    if !defined.contains(&reg) && !tracked.contains(&reg) {
-                        changed |= regs[index][reg as usize].open();
-                    }
-                }
-                if let Some(dst) = op.assigned_reg()
-                    && !defined.contains(&dst)
-                {
-                    changed |= regs[index][dst as usize].open();
                 }
             }
         }
         for form in &escaped {
             let body = form_body(program, *form).0 as usize;
-            if !external[body] {
-                external[body] = true;
+            if !sets.external[body] {
+                sets.external[body] = true;
                 changed = true;
             }
         }
+        sets.params = params;
+        sets.returns = returns;
+        sets.summary = summary;
         if !changed {
-            return ClosureSets { regs, external };
+            return sets;
         }
     }
 }
@@ -506,20 +569,20 @@ fn in_loop(code: &[Op]) -> Vec<bool> {
     looping
 }
 
-fn callee_graph(program: &Program, sets: &ClosureSets) -> Vec<Vec<usize>> {
+fn callee_graph(program: &Program, sets: &ClosureSets<'_>) -> Vec<Vec<usize>> {
     program
         .bodies
         .iter()
         .enumerate()
         .map(|(index, body)| {
             let mut next = Vec::new();
-            for &op in &body.code {
+            for (pc, &op) in body.code.iter().enumerate() {
                 match op {
                     Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), ..) => {
                         next.extend(callee_body(program, callee).map(|body| body.0 as usize));
                     }
                     Op::Call(_, Callee::Value(reg), ..) => next.extend(
-                        sets.regs[index][reg as usize]
+                        sets.at(index, pc, reg)
                             .forms
                             .iter()
                             .map(|form| form_body(program, *form).0 as usize),
@@ -557,36 +620,30 @@ pub(crate) enum Origin {
     Other,
 }
 
-fn callee_origin(body: &Body, reg: Reg) -> Origin {
-    let mut pending = vec![reg];
-    let mut seen = BTreeSet::new();
-    let mut found = Vec::new();
-    while let Some(reg) = pending.pop() {
-        if !seen.insert(reg) {
-            continue;
-        }
-        if reg < body.param_count() {
-            found.push(Origin::Param);
-        }
-        for &op in &body.code {
-            if op.assigned_reg() != Some(reg) {
-                continue;
-            }
-            match op {
+fn callee_origin(body: &Body, entries: &[bool], pc: usize, reg: Reg) -> Origin {
+    for at in (0..pc).rev() {
+        let op = body.code[at];
+        if op.assigned_reg() == Some(reg) {
+            return match op {
                 Op::Assign(_, local_operand!(src, _))
                 | Op::Load(_, local_operand!(src, _))
-                | Op::Store(_, local_operand!(src, _)) => pending.push(src),
-                Op::Load(_, operand!(Root::Capture(_), 0, _)) => found.push(Origin::Capture),
-                Op::Load(..) | Op::ReadPath(..) => found.push(Origin::Stored),
-                Op::Closure(..) | Op::FnRef(..) => found.push(Origin::Local),
-                _ => found.push(Origin::Other),
-            }
+                | Op::Store(_, local_operand!(src, _)) => callee_origin(body, entries, at, src),
+                Op::Load(_, operand!(Root::Capture(_), 0, _)) => Origin::Capture,
+                Op::Load(..) | Op::ReadPath(..) => Origin::Stored,
+                Op::Closure(..) | Op::FnRef(..) => Origin::Local,
+                _ => Origin::Other,
+            };
+        }
+        if entries[at] {
+            break;
         }
     }
-    [Origin::Param, Origin::Stored, Origin::Capture, Origin::Local]
-        .into_iter()
-        .find(|origin| found.contains(origin))
-        .unwrap_or(Origin::Other)
+    let redefined = body.code.iter().any(|op| op.assigned_reg() == Some(reg));
+    if reg < body.param_count() && !redefined {
+        Origin::Param
+    } else {
+        Origin::Other
+    }
 }
 
 pub(crate) struct E6Site {
@@ -598,7 +655,7 @@ pub(crate) struct E6Site {
     pub(crate) why: String,
 }
 
-fn open_callers(program: &Program, sets: &ClosureSets, body: usize) -> String {
+fn open_callers(program: &Program, sets: &ClosureSets<'_>, body: usize) -> String {
     if sets.external[body] {
         return "external".to_string();
     }
@@ -614,7 +671,8 @@ fn open_callers(program: &Program, sets: &ClosureSets, body: usize) -> String {
                     .map(|target| target.0 as usize)
                     .into_iter()
                     .collect(),
-                Callee::Value(reg) => sets.regs[caller][reg as usize]
+                Callee::Value(reg) => sets
+                    .at(caller, pc, reg)
                     .forms
                     .iter()
                     .map(|form| form_body(program, *form).0 as usize)
@@ -625,7 +683,7 @@ fn open_callers(program: &Program, sets: &ClosureSets, body: usize) -> String {
                 continue;
             }
             for param in 0..count.min(params) {
-                if sets.regs[caller][(start + param) as usize].open {
+                if sets.at(caller, pc, start + param).open {
                     let before = definition_before(&code.code, pc, start + param);
                     found.push(format!("{}@{pc}#{param}<{before}>", code.name));
                 }
@@ -661,23 +719,25 @@ pub(crate) fn e6_sites(program: &Program, main: BodyId, reachable: &[bool]) -> V
             continue;
         }
         let looping = in_loop(&body.code);
+        let entries = branch_entries(&body.code);
         let mut cyclic = None;
         for (pc, &op) in body.code.iter().enumerate() {
             let Op::Call(_, Callee::Value(reg), ..) = op else {
                 continue;
             };
             let hot = looping[pc] || *cyclic.get_or_insert_with(|| recursive(&graph, index));
+            let reaching = sets.at(index, pc, reg);
             sites.push(E6Site {
                 body: BodyId(index as u32),
                 pc,
-                origin: callee_origin(body, reg),
+                origin: callee_origin(body, &entries, pc, reg),
                 hot,
-                reaching: sets.regs[index][reg as usize].clone(),
-                why: if sets.regs[index][reg as usize].open {
+                why: if reaching.open {
                     open_callers(program, &sets, index)
                 } else {
                     String::new()
                 },
+                reaching,
             });
         }
     }
