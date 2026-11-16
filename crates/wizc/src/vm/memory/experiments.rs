@@ -187,6 +187,9 @@ fn seating_load(
     mut reg: Reg,
 ) -> Option<(usize, Reg, OperandMode)> {
     for pc in (0..call).rev() {
+        if entries[pc + 1] {
+            return None;
+        }
         if flows[pc].defs.contains(&reg) {
             match body.code[pc] {
                 Op::Load(dst, local_operand!(owner, mode)) if dst == reg => {
@@ -199,9 +202,6 @@ fn seating_load(
                 }
                 _ => return None,
             }
-        }
-        if entries[pc] {
-            return None;
         }
     }
     None
@@ -358,11 +358,11 @@ impl ClosureSets<'_> {
             return opened();
         }
         for at in (0..pc).rev() {
+            if self.entries[body][at + 1] {
+                break;
+            }
             if self.flows[body][at].defs.contains(&reg) {
                 return self.produced(body, at, reg, depth);
-            }
-            if self.entries[body][at] {
-                break;
             }
         }
         self.summary[body][reg as usize].clone()
@@ -621,25 +621,30 @@ pub(crate) enum Origin {
 }
 
 fn callee_origin(body: &Body, entries: &[bool], pc: usize, reg: Reg) -> Origin {
-    for at in (0..pc).rev() {
-        let op = body.code[at];
-        if op.assigned_reg() == Some(reg) {
-            return match op {
-                Op::Assign(_, local_operand!(src, _))
-                | Op::Load(_, local_operand!(src, _))
-                | Op::Store(_, local_operand!(src, _)) => callee_origin(body, entries, at, src),
-                Op::Load(_, operand!(Root::Capture(_), 0, _)) => Origin::Capture,
-                Op::Load(..) | Op::ReadPath(..) => Origin::Stored,
-                Op::Closure(..) | Op::FnRef(..) => Origin::Local,
-                _ => Origin::Other,
-            };
-        }
-        if entries[at] {
-            break;
-        }
+    let definitions: Vec<usize> = (0..body.code.len())
+        .filter(|&at| body.code[at].assigned_reg() == Some(reg))
+        .collect();
+    let in_block = (0..pc)
+        .rev()
+        .take_while(|&at| !entries[at + 1])
+        .find(|at| definitions.contains(at));
+    let reaching = match (in_block, definitions.as_slice()) {
+        (Some(at), _) => Some(at),
+        (None, &[only]) if only < pc && reg >= body.param_count() => Some(only),
+        _ => None,
+    };
+    if let Some(at) = reaching {
+        return match body.code[at] {
+            Op::Assign(_, local_operand!(src, _))
+            | Op::Load(_, local_operand!(src, _))
+            | Op::Store(_, local_operand!(src, _)) => callee_origin(body, entries, at, src),
+            Op::Load(_, operand!(Root::Capture(_), 0, _)) => Origin::Capture,
+            Op::Load(..) | Op::ReadPath(..) => Origin::Stored,
+            Op::Closure(..) | Op::FnRef(..) => Origin::Local,
+            _ => Origin::Other,
+        };
     }
-    let redefined = body.code.iter().any(|op| op.assigned_reg() == Some(reg));
-    if reg < body.param_count() && !redefined {
+    if reg < body.param_count() && definitions.is_empty() {
         Origin::Param
     } else {
         Origin::Other
