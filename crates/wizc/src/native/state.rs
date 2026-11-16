@@ -42,6 +42,13 @@ pub(super) const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stac
 
 pub(super) const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
 
+pub(super) const STATE_FRAME_DEPTH: i32 = std::mem::offset_of!(NativeState, frame_depth) as i32;
+
+pub(super) const STATE_REGION_MARKS: i32 = std::mem::offset_of!(NativeState, region_marks) as i32;
+
+/// Loop headers per root body whose E-7 marks survive a suspension.
+pub(super) const REGION_MARK_SLOTS: usize = 64;
+
 pub(super) const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
 
 pub(super) const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
@@ -131,6 +138,10 @@ pub(crate) struct NativeState {
     /// The profile each task this entry starts receives.
     pub(super) task_profile: ExecutionProfile,
     pub(super) started: Vec<NativeStartedTask>,
+    /// Frames below the one compiled code runs in this entry; zero in the state's root frame.
+    pub(super) frame_depth: u64,
+    /// The root frame's loop marks (E-7), `u64::MAX` where unknown.
+    pub(super) region_marks: [u64; REGION_MARK_SLOTS],
 }
 
 impl NativeState {
@@ -192,6 +203,8 @@ impl NativeState {
             staging_failed: false,
             task_profile: ExecutionProfile::default(),
             started: Vec::new(),
+            frame_depth: 0,
+            region_marks: [u64::MAX; REGION_MARK_SLOTS],
         };
         state.refresh_tree_view();
         state.set_instruments();
@@ -229,6 +242,7 @@ impl NativeState {
         self.ownership = None;
         self.summary = None;
         self.set_instruments();
+        self.region_marks = [u64::MAX; REGION_MARK_SLOTS];
         self.pc = 0;
     }
 

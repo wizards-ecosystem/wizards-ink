@@ -14,7 +14,7 @@ use crate::native::preparation::scalar_kind_at;
 use crate::native::regions::guaranteed_tree_value;
 use crate::native::registers::NativeRegisters;
 use crate::native::state::{
-    IMMUTABLE_MEMORY, STATE_TREE_VIEW, TREE_ENABLED, TREE_FIELD_CAPACITY, TREE_FIELD_LEN,
+    IMMUTABLE_MEMORY, REGION_MARK_SLOTS, STATE_FRAME_DEPTH, STATE_REGION_MARKS, STATE_TREE_VIEW, TREE_ENABLED, TREE_FIELD_CAPACITY, TREE_FIELD_LEN,
     TREE_FIELDS, TREE_SCHEMA_ID, TREE_SCHEMA_NESTED, TREE_SCHEMA_SCALAR_FIELDS, TREE_SCHEMA_TAG,
     TREE_SCHEMA_VARIANT, TREE_SCHEMAS,
 };
@@ -29,7 +29,14 @@ use super::{
 /// E-7's arena marks: the tree arena's length where a region opened, or `u64::MAX` where it is unknown.
 pub(in crate::native) struct RegionMarks {
     pub(in crate::native) body: Option<Variable>,
-    pub(in crate::native) loops: Vec<Option<Variable>>,
+    pub(in crate::native) loops: Vec<Option<LoopMark>>,
+}
+
+/// A resumable entry keeps the root frame's loop marks in the state, so a suspension does not lose them.
+#[derive(Clone, Copy)]
+pub(in crate::native) struct LoopMark {
+    pub(in crate::native) mark: Variable,
+    slot: Option<i32>,
 }
 
 impl RegionMarks {
@@ -37,6 +44,7 @@ impl RegionMarks {
         builder: &mut FunctionBuilder<'_>,
         plan: Option<RegionPlan>,
         len: usize,
+        direct_entry: bool,
     ) -> Self {
         let Some(plan) = plan else {
             return Self {
@@ -44,12 +52,20 @@ impl RegionMarks {
                 loops: vec![None; len],
             };
         };
+        let mut slots = (0..REGION_MARK_SLOTS).filter(|_| !direct_entry);
         Self {
             body: plan.at_return.then(|| builder.declare_var(types::I64)),
             loops: plan
                 .loops
                 .into_iter()
-                .map(|header| header.then(|| builder.declare_var(types::I64)))
+                .map(|header| {
+                    header.then(|| LoopMark {
+                        mark: builder.declare_var(types::I64),
+                        slot: slots.next().map(|slot| {
+                            STATE_REGION_MARKS + (slot * size_of::<u64>()) as i32
+                        }),
+                    })
+                })
                 .collect(),
         }
     }
@@ -63,7 +79,7 @@ impl RegionMarks {
     ) {
         let unknown = builder.ins().iconst(types::I64, -1);
         for mark in self.loops.iter().flatten() {
-            builder.def_var(*mark, unknown);
+            builder.def_var(mark.mark, unknown);
         }
         if let Some(mark) = self.body {
             let opened = if direct_entry {
@@ -75,11 +91,25 @@ impl RegionMarks {
         }
     }
 
-    /// Any point of an activation or iteration bounds what it allocated after that point.
+    /// Any point of an activation or iteration bounds what it allocated after that point; the root
+    /// frame recovers the marks it kept before it was suspended.
     pub(in crate::native) fn resume(&self, builder: &mut FunctionBuilder<'_>, state: Value) {
         let opened = tree_field_len(builder, state);
-        for mark in self.body.iter().chain(self.loops.iter().flatten()) {
-            builder.def_var(*mark, opened);
+        if let Some(mark) = self.body {
+            builder.def_var(mark, opened);
+        }
+        for mark in self.loops.iter().flatten() {
+            let resumed = match mark.slot {
+                Some(slot) => {
+                    let root = root_frame(builder, state);
+                    let kept = builder
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), state, slot);
+                    builder.ins().select(root, kept, opened)
+                }
+                None => opened,
+            };
+            builder.def_var(mark.mark, resumed);
         }
     }
 
@@ -95,9 +125,26 @@ impl RegionMarks {
     }
 }
 
-pub(super) fn reopen_region(builder: &mut FunctionBuilder<'_>, state: Value, mark: Variable) {
+pub(super) fn reopen_region(builder: &mut FunctionBuilder<'_>, state: Value, mark: LoopMark) {
     let opened = tree_field_len(builder, state);
-    builder.def_var(mark, opened);
+    builder.def_var(mark.mark, opened);
+    if let Some(slot) = mark.slot {
+        let root = root_frame(builder, state);
+        let kept = builder
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), state, slot);
+        let kept = builder.ins().select(root, opened, kept);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), kept, state, slot);
+    }
+}
+
+fn root_frame(builder: &mut FunctionBuilder<'_>, state: Value) -> Value {
+    let depth = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), state, STATE_FRAME_DEPTH);
+    builder.ins().icmp_imm_s(IntCC::Equal, depth, 0)
 }
 
 /// Truncates the arena to `mark`; a counted run takes the helper so each discarded tree is one free.

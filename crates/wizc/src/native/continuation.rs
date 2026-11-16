@@ -156,6 +156,7 @@ impl NativeProgram {
         // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
         state.machine_end = unsafe { state.machine_base.add(windows.len()) };
         state.machine_stride = self.machine_stride;
+        state.frame_depth = state.call_frames.len() as u64;
         let registers = state.registers.as_mut_ptr();
         let state_ptr = std::ptr::from_mut(&mut *state);
         // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable

@@ -570,7 +570,7 @@ fn experiment_storage(
 ) -> (RegionMarks, Vec<Option<StackSlot>>) {
     let regions =
         (plan.experiment == Experiment::ArenaRegions).then(|| region_plan(plan.body, plan.program));
-    let marks = RegionMarks::declare(builder, regions, plan.body.code.len());
+    let marks = RegionMarks::declare(builder, regions, plan.body.code.len(), plan.direct_entry);
     marks.enter(builder, state, plan.direct_entry);
     let slots = stack
         .iter()

@@ -215,7 +215,7 @@ fn emit_backedge(
     let regs = context.regs;
     let live = &regs.published[target_pc as usize];
     if let Some(mark) = context.marks.loops[target_pc as usize] {
-        emit_region_reset(builder, context, mark);
+        emit_region_reset(builder, context, mark.mark);
         reopen_region(builder, context.state, mark);
     }
     let fuel = regs.fuel(builder);
