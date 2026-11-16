@@ -126,11 +126,11 @@ impl BodyVerifier<'_> {
         if let Some((module, closure)) = body.site {
             self.site.require(
                 module == body.module
-                    && self
-                        .program
-                        .closure_bodies
-                        .get(module.0, closure.owner(), closure.ordinal())
-                        == self.site.body.map(BodyId),
+                    && self.program.closure_bodies.get(
+                        module.0,
+                        closure.owner(),
+                        closure.ordinal(),
+                    ) == self.site.body.map(BodyId),
                 "a closure body is registered at its site",
             )?;
         }

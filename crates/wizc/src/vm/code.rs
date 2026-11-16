@@ -791,7 +791,11 @@ impl Program {
     /// The body a closure value runs.
     pub(super) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
         self.closure_bodies
-            .get(closure.module.0, closure.site.owner(), closure.site.ordinal())
+            .get(
+                closure.module.0,
+                closure.site.owner(),
+                closure.site.ordinal(),
+            )
             .expect("a closure value's site has a body")
     }
 
@@ -975,9 +979,12 @@ impl<T: Copy> SiteTable<T> {
                     0 => ItemId::Main,
                     slot => ItemId::Item(slot as u32 - 1),
                 };
-                ordinals.iter().enumerate().filter_map(move |(ordinal, value)| {
-                    value.map(|value| (module as u32, item, ordinal as u32, value))
-                })
+                ordinals
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(ordinal, value)| {
+                        value.map(|value| (module as u32, item, ordinal as u32, value))
+                    })
             })
         })
     }
