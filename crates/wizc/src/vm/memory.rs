@@ -2,6 +2,8 @@
 //! retires residues.
 
 mod borrows;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod experiments;
 #[cfg(debug_assertions)]
 mod invariants;
 mod liveness;
