@@ -470,7 +470,7 @@ pub(super) fn sites<'program>(
 
 
 /// Rewrites each qualifying call reachable from `main` to dispatch over its forms.
-pub(super) fn specialize(program: &mut Program, main: BodyId) {
+pub(in crate::vm) fn specialize(program: &mut Program, main: BodyId) {
     let reachable = reachable_bodies(program, main);
     let (_, sites) = sites(program, main, &reachable);
     for site in sites.into_iter().filter(Site::qualifies) {

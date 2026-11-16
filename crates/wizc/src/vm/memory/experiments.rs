@@ -1,5 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -7,11 +7,9 @@ use std::time::{Duration, Instant};
 
 use crate::check::Checked;
 use crate::check::effects::BehaviorFacet;
-use crate::check::types::FnId;
 use crate::project::{self, ModuleData};
 use crate::vm::code::{
-    Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, Program, Reg, Root,
-    local_operand, local_place, operand,
+    Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, Program, Reg, local_operand,
 };
 
 use super::liveness::{Flow, body_flows, solve_liveness};
@@ -705,7 +703,7 @@ fn measure_e6() {
         };
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
         let build = |dispatch: bool| {
-            crate::vm::compile_with(&checked, &units, dispatch).expect("the program compiles")
+            crate::vm::compile::compile_with(&checked, &units, dispatch).expect("the program compiles")
         };
         let baseline = build(false);
         let candidate = build(true);
@@ -781,7 +779,7 @@ fn measure_e6() {
             "E6\t{}\t{}\tsites {qualifying}\tshape {shape}\tobservations {observations}\tcounters {counters}\tdeterministic {}\tnative_eligibility {eligibility}\tretains {} releases {} allocations {}\tpeak {} / {}\tinstructions {} / {}\tstorage {} / {}\tnative_bytes {native_base_bytes} / {native_candidate_bytes}\twork {work_base} / {work_candidate} ({rounds} rounds)\tcompile {compile_base} / {compile_candidate}{timing}",
             member.label,
             if opportunity { "opportunity" } else { "control" },
-            base_det && cand_det,
+            *base_det && *cand_det,
             base.counters.retains,
             base.counters.releases,
             base.counters.allocations,
