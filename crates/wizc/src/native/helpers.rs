@@ -85,6 +85,7 @@ pub(super) unsafe extern "C" fn construct_tree_at(
         };
     }
     state.sync_tree_storage();
+    let levels = schema_chain(state, schema).map_or(1, |chain| chain.len());
     let root = {
         let mut tree = state.tree_arena.storage.borrow_mut();
         if !tree.can_append(count as usize) {
@@ -99,7 +100,9 @@ pub(super) unsafe extern "C" fn construct_tree_at(
         }
         let root = if count == 0 { u32::MAX } else { field_start };
         if state.counted_regions {
-            tree.count_construction(root);
+            for _ in 0..levels {
+                tree.count_construction(root);
+            }
         }
         root
     };

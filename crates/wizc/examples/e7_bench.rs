@@ -183,7 +183,6 @@ fn main() -> Result<(), String> {
     }
 
     let timed = || run_production(&session, &units, &program, &native);
-    let baseline_output = timed();
     wizc::native::reset_transitions();
     let requested = REQUESTED.load(Ordering::Relaxed);
     let live = LIVE.load(Ordering::Relaxed);
@@ -192,7 +191,7 @@ fn main() -> Result<(), String> {
     let requested_bytes = REQUESTED.load(Ordering::Relaxed) - requested;
     let peak_live_bytes = PEAK.load(Ordering::Relaxed) - live;
     let transitions = format!("{:?}", wizc::native::transitions());
-    if measured != baseline_output {
+    if measured != timed() {
         return Err("a repeated native run changed its output".to_string());
     }
     let mut run_ns = Vec::new();

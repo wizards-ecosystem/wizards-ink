@@ -532,7 +532,7 @@ impl TreeStorage {
         count_fits_u32(self.fields.len(), additional)
     }
 
-    /// One guest allocation for a tree just appended at `root`, or fieldless at the current end.
+    /// One guest allocation for a tree level just appended at `root`, or fieldless at the current end.
     pub(super) fn count_construction(&mut self, root: u32) {
         self.counted.push(if root == u32::MAX {
             (self.fields.len() as u64) << 1 | 1

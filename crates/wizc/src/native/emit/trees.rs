@@ -75,11 +75,11 @@ impl RegionMarks {
         }
     }
 
-    /// Any point of an activation bounds what the activation allocated after it.
+    /// Any point of an activation or iteration bounds what it allocated after that point.
     pub(in crate::native) fn resume(&self, builder: &mut FunctionBuilder<'_>, state: Value) {
-        if let Some(mark) = self.body {
-            let opened = tree_field_len(builder, state);
-            builder.def_var(mark, opened);
+        let opened = tree_field_len(builder, state);
+        for mark in self.body.iter().chain(self.loops.iter().flatten()) {
+            builder.def_var(*mark, opened);
         }
     }
 
