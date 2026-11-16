@@ -1,6 +1,9 @@
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::check::Checked;
 use crate::check::effects::BehaviorFacet;
@@ -719,4 +722,204 @@ fn classify_population() {
     writeln!(
             out,
             "E6PROGRAMS\t{}", e6_programs.join(" ")).expect("stdout");
+}
+
+pub(crate) struct Run {
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    pub(crate) exit: u8,
+}
+
+impl Run {
+    fn same(&self, other: &Self) -> bool {
+        (&self.stdout, &self.stderr, self.exit) == (&other.stdout, &other.stderr, other.exit)
+    }
+}
+
+pub(crate) fn run(
+    checked: &Checked,
+    modules: &[ModuleData],
+    program: &Program,
+    member: &Member,
+    native: Option<&crate::native::NativeProgram>,
+) -> Run {
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let launch = crate::authority::Launch::unflagged(checked);
+    let profile = crate::execution::ExecutionProfile::default();
+    let mut driver =
+        crate::runtime::SimulationDriver::with_profile(crate::interp::eval::TEST_SEED, profile);
+    driver.strategy = crate::runtime::ScheduleStrategy::Fifo;
+    driver.roots.insert("/".to_string());
+    driver.args.clone_from(&member.args);
+    driver.files.clone_from(&member.files);
+    let main = checked.main_entry().expect("a program with main");
+    let machine = match native {
+        Some(native) => {
+            crate::vm::Vm::new_native_with_profile(program, checked, &mut driver, native, profile)
+        }
+        None => crate::vm::Vm::new_with_profile(program, checked, &mut driver, profile),
+    };
+    let prepared = machine.map(|mut vm| -> Result<_, String> {
+        vm.link(&launch)
+            .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
+        let args = crate::interp::entry_args(checked, main, &launch);
+        Ok(vm.call_named_fn_with(main.function, args))
+    });
+    let outcome = match prepared {
+        Ok(Ok(result)) => crate::interp::main_outcome(result, checked, &units, &mut driver),
+        Ok(Err(refusal)) => crate::interp::RunOutcome::failed(refusal),
+        Err(error) => crate::interp::RunOutcome::failed(format!("error: {error}")),
+    };
+    let mut stderr = driver.stderr.clone();
+    if let Some(message) = outcome.failure.or(outcome.entry_error) {
+        stderr.push_str(&message);
+        stderr.push('\n');
+    }
+    Run {
+        stdout: driver.stdout.clone(),
+        stderr,
+        exit: outcome.code,
+    }
+}
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+struct Counting;
+
+fn grew(size: usize) {
+    let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
+    PEAK.fetch_max(live, Ordering::Relaxed);
+}
+
+// SAFETY: atomic accounting cannot unwind; every call keeps `System`'s contract.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        let pointer = unsafe { System.alloc(layout) };
+        if !pointer.is_null() {
+            grew(layout.size());
+        }
+        pointer
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        let pointer = unsafe { System.alloc_zeroed(layout) };
+        if !pointer.is_null() {
+            grew(layout.size());
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller hands back `System`'s block with its layout.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller supplies `System`'s block, its layout and the new size.
+        let moved = unsafe { System.realloc(pointer, layout, new_size) };
+        if !moved.is_null() {
+            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+            grew(new_size);
+        }
+        moved
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+pub(crate) struct Evidence {
+    pub(crate) run: Run,
+    pub(crate) counters: crate::memory::RuntimeCounters,
+    pub(crate) peak_bytes: usize,
+}
+
+pub(crate) fn evidence(
+    checked: &Checked,
+    modules: &[ModuleData],
+    program: &Program,
+    member: &Member,
+    native: Option<&crate::native::NativeProgram>,
+) -> Evidence {
+    crate::memory::reset_runtime_counters();
+    let floor = LIVE.load(Ordering::Relaxed);
+    PEAK.store(floor, Ordering::Relaxed);
+    let run = run(checked, modules, program, member, native);
+    let peak_bytes = PEAK.load(Ordering::Relaxed) - floor;
+    let counters = crate::memory::runtime_counters();
+    crate::memory::stop_runtime_counters();
+    Evidence {
+        run,
+        counters,
+        peak_bytes,
+    }
+}
+
+pub(crate) struct Timing {
+    pub(crate) median: f64,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+}
+
+impl std::fmt::Display for Timing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:.0} [{:.0}..{:.0}]", self.median, self.min, self.max)
+    }
+}
+
+pub(crate) const SAMPLES: usize = 5;
+
+pub(crate) fn timed(mut work: impl FnMut()) -> Timing {
+    work();
+    let mut samples: Vec<f64> = (0..SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            let mut iterations = 0_u32;
+            while iterations == 0 || started.elapsed() < Duration::from_millis(250) {
+                work();
+                iterations += 1;
+            }
+            started.elapsed().as_nanos() as f64 / f64::from(iterations)
+        })
+        .collect();
+    samples.sort_by(f64::total_cmp);
+    Timing {
+        median: samples[SAMPLES / 2],
+        min: samples[0],
+        max: samples[SAMPLES - 1],
+    }
+}
+
+pub(crate) fn bytecode_bytes(program: &Program) -> usize {
+    let code: usize = program.bodies.iter().map(|body| body.code.len()).sum();
+    let paths: usize = program.paths.iter().map(Vec::len).sum();
+    let captures: usize = program.captures.iter().map(Vec::len).sum();
+    let writebacks: usize = program.writebacks.iter().map(Vec::len).sum();
+    let cleanups: usize = program
+        .cleanups
+        .iter()
+        .map(|plan| plan.entries.len() + plan.vacancies.len())
+        .sum();
+    code * size_of::<Op>()
+        + paths * size_of::<crate::vm::code::Proj>()
+        + captures * size_of::<crate::vm::code::CaptureSrc>()
+        + writebacks * size_of::<crate::vm::code::Writeback>()
+        + cleanups * size_of::<crate::vm::code::CleanupDrop>()
+}
+
+pub(crate) fn instructions(program: &Program) -> usize {
+    program.bodies.iter().map(|body| body.code.len()).sum()
+}
+
+pub(crate) fn same_code(left: &Program, right: &Program) -> bool {
+    left.bodies.len() == right.bodies.len()
+        && left
+            .bodies
+            .iter()
+            .zip(&right.bodies)
+            .all(|(left, right)| left.code == right.code)
 }
