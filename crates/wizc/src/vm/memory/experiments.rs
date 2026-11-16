@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::check::Checked;
@@ -62,7 +63,7 @@ pub(crate) fn population() -> Vec<Member> {
     };
     for dir in ["examples/v0.1", "examples/v0.2", "examples/v0.3"] {
         for path in wzi_files(&root.join(dir)) {
-            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            let stem = path.file_stem().expect("a file name").to_string_lossy().to_string();
             members.push(file(path, vec![format!("{stem}.wzi")]));
         }
     }
@@ -623,6 +624,7 @@ pub(crate) fn compiled(member: &Member) -> Result<(Vec<ModuleData>, Checked, Pro
 #[test]
 #[ignore = "experiment classifier, run by hand"]
 fn classify_population() {
+    let mut out = std::io::stdout().lock();
     let mut e5_programs = Vec::new();
     let mut e6_programs = Vec::new();
     let mut failed = Vec::new();
@@ -631,13 +633,17 @@ fn classify_population() {
         let (_, checked, program) = match compiled(member) {
             Ok(built) => built,
             Err(error) => {
-                println!("SKIP\t{}\t{error}", member.label);
+                writeln!(
+            out,
+            "SKIP\t{}\t{error}", member.label).expect("stdout");
                 failed.push(member.label.clone());
                 continue;
             }
         };
         let Some(main) = checked.main_fn() else {
-            println!("SKIP\t{}\tno main", member.label);
+            writeln!(
+            out,
+            "SKIP\t{}\tno main", member.label).expect("stdout");
             failed.push(member.label.clone());
             continue;
         };
@@ -646,7 +652,9 @@ fn classify_population() {
         let e5 = e5_sites(&program, &checked, &reachable);
         let e5_pure = e5.iter().filter(|site| !site.effectful).count();
         for site in &e5 {
-            println!(
+            writeln!(
+            out,
+            
                 "E5SITE\t{}\t{}\tpc {}\tload {}\tcalls {}\t{}",
                 member.label,
                 site.body,
@@ -654,7 +662,7 @@ fn classify_population() {
                 site.load,
                 site.callee,
                 if site.effectful { "effectful" } else { "qualifies" }
-            );
+            ).expect("stdout");
         }
         let e6 = e6_sites(&program, main, &reachable);
         let e6_qualifying = e6.iter().filter(|site| site.qualifies()).count();
@@ -665,7 +673,9 @@ fn classify_population() {
                 .iter()
                 .map(|form| form_name(&program, &checked, *form))
                 .collect();
-            println!(
+            writeln!(
+            out,
+            
                 "E6SITE\t{}\t{}\tpc {}\t{:?}\thot {}\topen {}\tforms {}\t{}",
                 member.label,
                 program.bodies[site.body.0 as usize].name,
@@ -675,16 +685,18 @@ fn classify_population() {
                 site.reaching.open,
                 forms.join(","),
                 if site.qualifies() { "qualifies" } else { "control" }
-            );
+            ).expect("stdout");
         }
-        println!(
+        writeln!(
+            out,
+            
             "PROGRAM\t{}\te5 {} of {}\te6 {} of {}",
             member.label,
             e5_pure,
             e5.len(),
             e6_qualifying,
             e6.len()
-        );
+        ).expect("stdout");
         if e5_pure > 0 {
             e5_programs.push(member.label.clone());
         }
@@ -692,13 +704,19 @@ fn classify_population() {
             e6_programs.push(member.label.clone());
         }
     }
-    println!(
+    writeln!(
+            out,
+            
         "SUMMARY\tpopulation {}\tcompiled {}\te5 opportunity {}\te6 opportunity {}",
         members.len(),
         members.len() - failed.len(),
         e5_programs.len(),
         e6_programs.len()
-    );
-    println!("E5PROGRAMS\t{}", e5_programs.join(" "));
-    println!("E6PROGRAMS\t{}", e6_programs.join(" "));
+    ).expect("stdout");
+    writeln!(
+            out,
+            "E5PROGRAMS\t{}", e5_programs.join(" ")).expect("stdout");
+    writeln!(
+            out,
+            "E6PROGRAMS\t{}", e6_programs.join(" ")).expect("stdout");
 }
