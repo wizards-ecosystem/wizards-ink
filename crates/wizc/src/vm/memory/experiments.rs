@@ -558,6 +558,21 @@ pub(crate) fn evidence(
     }
 }
 
+/// The operation counts of one run; level counters such as `live` carry the thread's earlier runs.
+pub(crate) fn operations(counters: &crate::memory::RuntimeCounters) -> [u64; 9] {
+    [
+        counters.retains,
+        counters.releases,
+        counters.reuses,
+        counters.allocations,
+        counters.logical_frees,
+        counters.cow_clones,
+        counters.bytes_copied,
+        counters.crossing_moves,
+        counters.crossing_copies,
+    ]
+}
+
 pub(crate) struct Timing {
     pub(crate) median: f64,
     pub(crate) min: f64,
@@ -737,8 +752,9 @@ fn measure_e6() {
             let program = if dispatch { &candidate } else { &baseline };
             let one = evidence(&checked, &modules, program, &member, None);
             let two = evidence(&checked, &modules, program, &member, None);
-            let deterministic = one.run.same(&two.run) && one.counters == two.counters;
-            (one, deterministic)
+            let deterministic =
+                one.run.same(&two.run) && operations(&one.counters) == operations(&two.counters);
+            (two, deterministic)
         });
         let [(base, base_det), (cand, cand_det)] = &first;
         let natively = [&baseline, &candidate].map(|program| {
@@ -748,7 +764,9 @@ fn measure_e6() {
         let observations = base.run.same(&cand.run)
             && natively[0].run.same(&natively[1].run)
             && natively[0].run.same(&base.run);
-        let counters = base.counters == cand.counters;
+        let counters = operations(&base.counters) == operations(&cand.counters)
+            && operations(&natively[0].counters) == operations(&base.counters)
+            && operations(&natively[1].counters) == operations(&cand.counters);
         let compile_base = timed(|| {
             build(false);
         });
