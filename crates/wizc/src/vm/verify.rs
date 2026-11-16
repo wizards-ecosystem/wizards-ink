@@ -750,6 +750,14 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Callee::Value(reg) => self.reg(reg)?,
+            Callee::Known(reg, forms) => {
+                self.reg(reg)?;
+                self.site.get(
+                    &self.program.known_calls,
+                    forms,
+                    "a known call names an existing form table",
+                )?;
+            }
             Callee::Struct(_) | Callee::Variant(_, _) => {}
         }
         Ok(())
@@ -787,7 +795,7 @@ impl BodyVerifier<'_> {
         }
         if matches!(
             callee,
-            Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _)
+            Callee::Value(_) | Callee::Known(..) | Callee::Struct(_) | Callee::Variant(_, _)
         ) {
             self.site.require(
                 index == 0,
@@ -812,7 +820,9 @@ impl BodyVerifier<'_> {
                     Vec::new()
                 }
             }
-            Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _) => Vec::new(),
+            Callee::Value(_) | Callee::Known(..) | Callee::Struct(_) | Callee::Variant(_, _) => {
+                Vec::new()
+            }
         }
     }
 

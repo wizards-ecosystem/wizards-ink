@@ -237,6 +237,12 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Machine code bytes emitted on this thread, read by the experiment runner.
+    pub(crate) static CODE_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
@@ -272,6 +278,10 @@ pub(super) fn compile_body(
     module
         .define_function(function, &mut context)
         .map_err(|error| format!("{error:?}"))?;
+    #[cfg(test)]
+    if let Some(code) = context.compiled_code() {
+        CODE_BYTES.set(CODE_BYTES.get() + code.code_buffer().len());
+    }
     let frame = context
         .compiled_code()
         .and_then(|code| code.buffer.frame_layout())

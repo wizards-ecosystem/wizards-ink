@@ -1,6 +1,8 @@
 mod aggregates;
 mod calls;
 mod compile;
+#[cfg(test)]
+pub(crate) use compile::CODE_BYTES;
 mod continuation;
 mod dataflow;
 mod eligibility;

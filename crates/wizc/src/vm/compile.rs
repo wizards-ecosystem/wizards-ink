@@ -367,8 +367,17 @@ impl<'checked> Compiler<'checked> {
 }
 
 pub fn compile(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
+    compile_with(checked, units, false)
+}
+
+/// `closure_dispatch` turns on the closure-set dispatch experiment; only its runner passes true.
+pub(crate) fn compile_with(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    closure_dispatch: bool,
+) -> Result<Program, ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
-    compile_validated(checked, units)
+    compile_validated(checked, units, closure_dispatch)
 }
 
 fn is_scalar_ty(ty: &Ty) -> bool {
@@ -386,11 +395,16 @@ fn moved_or_copied(moved: bool) -> OperandMode {
 fn compile_validated(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
+    closure_dispatch: bool,
 ) -> Result<Program, ExecutionError> {
     let mut program = lower(checked, units)?;
     validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
     crate::vm::memory::optimize(&mut program);
+    if closure_dispatch && let Some(main) = checked.main_fn() {
+        let main = program.fns[main.0 as usize];
+        crate::vm::memory::specialize_dispatch(&mut program, main);
+    }
     validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
     Ok(program)
@@ -406,6 +420,12 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
         ty if ty.is_unit() => Some(ScalarType::Unit),
         _ => None,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn lowered(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    lower(checked, units)
 }
 
 fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {

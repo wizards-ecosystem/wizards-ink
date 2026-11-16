@@ -16,6 +16,9 @@ use crate::vm::code::{
 
 use super::liveness::{Flow, body_flows, solve_liveness};
 use super::releases::in_range;
+use super::dispatch::{
+    ClosureSets, Form, Site, branch_entries, callee_body, form_body, reachable_bodies, sites,
+};
 use super::{Tables, copy_load_classes, plan_owned_registers};
 
 pub(crate) enum Source {
@@ -129,54 +132,6 @@ pub(crate) fn load(member: &Member) -> Result<(Vec<ModuleData>, Checked), String
         return Err("does not check clean".to_string());
     }
     Ok((modules, checked))
-}
-
-fn branch_entries(code: &[Op]) -> Vec<bool> {
-    let mut entries = vec![false; code.len() + 1];
-    for &op in code {
-        if let Some(target) = jump_target(op) {
-            entries[target as usize] = true;
-        }
-    }
-    entries
-}
-
-fn jump_target(op: Op) -> Option<u32> {
-    match op {
-        Op::Jump(target)
-        | Op::JumpIfFalse(_, target)
-        | Op::JumpIfTrue(_, target)
-        | Op::JumpIfIntGe(_, _, target)
-        | Op::IncrementInt(_, target) => Some(target),
-        _ => None,
-    }
-}
-
-fn callee_body(program: &Program, callee: Callee) -> Option<BodyId> {
-    program.function(callee).map(|id| program.fns[id.0 as usize])
-}
-
-pub(crate) fn reachable_bodies(program: &Program, entry: BodyId) -> Vec<bool> {
-    let mut seen = vec![false; program.bodies.len()];
-    let mut pending = vec![entry];
-    while let Some(body) = pending.pop() {
-        if std::mem::replace(&mut seen[body.0 as usize], true) {
-            continue;
-        }
-        for op in &program.bodies[body.0 as usize].code {
-            let next = match *op {
-                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), ..) => {
-                    callee_body(program, callee)
-                }
-                Op::FnRef(_, id) => Some(program.fns[id.0 as usize]),
-                Op::Closure(_, body, _) | Op::CallDefault(_, body) => Some(body),
-                Op::ConstRef(_, id) => Some(program.consts[id.0 as usize]),
-                _ => None,
-            };
-            pending.extend(next);
-        }
-    }
-    seen
 }
 
 fn seating_load(
@@ -297,369 +252,6 @@ pub(crate) fn e5_sites(program: &Program, checked: &Checked, reachable: &[bool])
     census
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Form {
-    Closure(BodyId),
-    Fn(FnId),
-}
-
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub(crate) struct Reaching {
-    pub(crate) open: bool,
-    pub(crate) forms: BTreeSet<Form>,
-}
-
-impl Reaching {
-    fn join(&mut self, other: &Self) -> bool {
-        let before = (self.open, self.forms.len());
-        self.open |= other.open;
-        self.forms.extend(other.forms.iter().copied());
-        before != (self.open, self.forms.len())
-    }
-
-    fn open(&mut self) -> bool {
-        !std::mem::replace(&mut self.open, true)
-    }
-}
-
-pub(crate) struct ClosureSets<'program> {
-    program: &'program Program,
-    flows: Vec<Vec<Flow>>,
-    entries: Vec<Vec<bool>>,
-    params: Vec<Vec<Reaching>>,
-    returns: Vec<Reaching>,
-    summary: Vec<Vec<Reaching>>,
-    pub(crate) external: Vec<bool>,
-}
-
-fn form_body(program: &Program, form: Form) -> BodyId {
-    match form {
-        Form::Closure(body) => body,
-        Form::Fn(id) => program.fns[id.0 as usize],
-    }
-}
-
-fn opened() -> Reaching {
-    Reaching {
-        open: true,
-        forms: BTreeSet::new(),
-    }
-}
-
-impl ClosureSets<'_> {
-    /// The forms `reg` may hold just before `pc`: its definition in the same block, else every
-    /// definition in the body.
-    pub(crate) fn at(&self, body: usize, pc: usize, reg: Reg) -> Reaching {
-        self.at_depth(body, pc, reg, 0)
-    }
-
-    fn at_depth(&self, body: usize, pc: usize, reg: Reg, depth: u32) -> Reaching {
-        if depth > 64 {
-            return opened();
-        }
-        for at in (0..pc).rev() {
-            if self.entries[body][at + 1] {
-                break;
-            }
-            if self.flows[body][at].defs.contains(&reg) {
-                return self.produced(body, at, reg, depth);
-            }
-        }
-        self.summary[body][reg as usize].clone()
-    }
-
-    fn produced(&self, body: usize, at: usize, reg: Reg, depth: u32) -> Reaching {
-        let op = self.program.bodies[body].code[at];
-        if op.assigned_reg() != Some(reg) {
-            return match op {
-                Op::Call(_, _, _, _, writebacks)
-                    if self.program.writebacks[writebacks as usize]
-                        .iter()
-                        .any(|writeback| writeback.source.place.root == Root::Local(reg)) =>
-                {
-                    opened()
-                }
-                _ => Reaching::default(),
-            };
-        }
-        match op {
-            Op::Closure(_, target, _) => Reaching {
-                open: false,
-                forms: BTreeSet::from([Form::Closure(target)]),
-            },
-            Op::FnRef(_, id) => Reaching {
-                open: false,
-                forms: BTreeSet::from([Form::Fn(id)]),
-            },
-            Op::Assign(_, local_operand!(src, _))
-            | Op::Load(_, local_operand!(src, _))
-            | Op::Store(_, local_operand!(src, _)) => self.at_depth(body, at, src, depth + 1),
-            Op::Call(_, callee, ..) => match self.targets(body, at, callee) {
-                Some(targets) => {
-                    let mut value = Reaching::default();
-                    for target in targets {
-                        value.join(&self.returns[target.0 as usize]);
-                    }
-                    value
-                }
-                None => opened(),
-            },
-            _ => opened(),
-        }
-    }
-
-    fn targets(&self, body: usize, pc: usize, callee: Callee) -> Option<Vec<BodyId>> {
-        match callee {
-            Callee::Fn(_) | Callee::Dictionary(_) => {
-                callee_body(self.program, callee).map(|body| vec![body])
-            }
-            Callee::Value(reg) => {
-                let reaching = self.at(body, pc, reg);
-                (!reaching.open).then(|| {
-                    reaching
-                        .forms
-                        .iter()
-                        .map(|form| form_body(self.program, *form))
-                        .collect()
-                })
-            }
-            _ => None,
-        }
-    }
-}
-
-pub(crate) fn closure_sets<'program>(
-    program: &'program Program,
-    entries: &[BodyId],
-) -> ClosureSets<'program> {
-    let tables = Tables::of(program);
-    let mut sets = ClosureSets {
-        program,
-        flows: program
-            .bodies
-            .iter()
-            .map(|body| body_flows(body, tables))
-            .collect(),
-        entries: program
-            .bodies
-            .iter()
-            .map(|body| branch_entries(&body.code))
-            .collect(),
-        params: program
-            .bodies
-            .iter()
-            .map(|body| vec![Reaching::default(); body.params.len()])
-            .collect(),
-        returns: vec![Reaching::default(); program.bodies.len()],
-        summary: program
-            .bodies
-            .iter()
-            .map(|body| vec![Reaching::default(); body.registers as usize])
-            .collect(),
-        external: vec![false; program.bodies.len()],
-    };
-    for entry in entries {
-        sets.external[entry.0 as usize] = true;
-    }
-    loop {
-        let mut changed = false;
-        let mut params = sets.params.clone();
-        let mut returns = sets.returns.clone();
-        let mut summary = sets.summary.clone();
-        let mut escaped: BTreeSet<Form> = BTreeSet::new();
-        for (index, body) in program.bodies.iter().enumerate() {
-            if sets.external[index] {
-                for param in &mut params[index] {
-                    changed |= param.open();
-                }
-            }
-            for (param, value) in params[index].iter().enumerate() {
-                changed |= summary[index][param].join(value);
-            }
-            for (pc, &op) in body.code.iter().enumerate() {
-                for &reg in &sets.flows[index][pc].defs {
-                    let value = sets.produced(index, pc, reg, 0);
-                    changed |= summary[index][reg as usize].join(&value);
-                }
-                let mut tracked: Vec<Reg> = Vec::new();
-                match op {
-                    Op::Assign(_, local_operand!(src, _))
-                    | Op::Load(_, local_operand!(src, _))
-                    | Op::Store(local_place!(_), local_operand!(src, _)) => tracked.push(src),
-                    Op::Return(src) => {
-                        let value = sets.at(index, pc, src);
-                        if sets.external[index] {
-                            escaped.extend(value.forms.iter().copied());
-                        }
-                        changed |= returns[index].join(&value);
-                        tracked.push(src);
-                    }
-                    Op::Release(_) => tracked.extend(sets.flows[index][pc].uses.iter().copied()),
-                    Op::Call(_, callee, start, count, wb) => {
-                        if let Callee::Value(reg) = callee {
-                            tracked.push(reg);
-                        }
-                        let written: Vec<u32> = program.writebacks[wb as usize]
-                            .iter()
-                            .map(|writeback| writeback.param)
-                            .collect();
-                        for target in sets.targets(index, pc, callee).unwrap_or_default() {
-                            let slot = target.0 as usize;
-                            for param in 0..count.min(params[slot].len() as u32) {
-                                if written.contains(&param) {
-                                    changed |= params[slot][param as usize].open();
-                                } else {
-                                    let value = sets.at(index, pc, start + param);
-                                    changed |= params[slot][param as usize].join(&value);
-                                    tracked.push(start + param);
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                for &reg in &sets.flows[index][pc].uses {
-                    if !tracked.contains(&reg) {
-                        escaped.extend(sets.at(index, pc, reg).forms);
-                    }
-                }
-            }
-        }
-        for form in &escaped {
-            let body = form_body(program, *form).0 as usize;
-            if !sets.external[body] {
-                sets.external[body] = true;
-                changed = true;
-            }
-        }
-        sets.params = params;
-        sets.returns = returns;
-        sets.summary = summary;
-        if !changed {
-            return sets;
-        }
-    }
-}
-
-pub(crate) fn entry_bodies(program: &Program, main: BodyId) -> Vec<BodyId> {
-    let mut entries = vec![main];
-    entries.extend(program.tests.iter().copied());
-    entries.extend(program.consts.iter().copied());
-    for body in &program.bodies {
-        for op in &body.code {
-            if let Op::CallDefault(_, target) = *op {
-                entries.push(target);
-            }
-        }
-    }
-    entries
-}
-
-fn in_loop(code: &[Op]) -> Vec<bool> {
-    let mut looping = vec![false; code.len()];
-    for (pc, &op) in code.iter().enumerate() {
-        if let Some(target) = jump_target(op)
-            && (target as usize) <= pc
-        {
-            for slot in &mut looping[target as usize..=pc] {
-                *slot = true;
-            }
-        }
-    }
-    looping
-}
-
-fn callee_graph(program: &Program, sets: &ClosureSets<'_>) -> Vec<Vec<usize>> {
-    program
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(index, body)| {
-            let mut next = Vec::new();
-            for (pc, &op) in body.code.iter().enumerate() {
-                match op {
-                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), ..) => {
-                        next.extend(callee_body(program, callee).map(|body| body.0 as usize));
-                    }
-                    Op::Call(_, Callee::Value(reg), ..) => next.extend(
-                        sets.at(index, pc, reg)
-                            .forms
-                            .iter()
-                            .map(|form| form_body(program, *form).0 as usize),
-                    ),
-                    _ => {}
-                }
-            }
-            next.sort_unstable();
-            next.dedup();
-            next
-        })
-        .collect()
-}
-
-fn recursive(graph: &[Vec<usize>], body: usize) -> bool {
-    let mut seen = vec![false; graph.len()];
-    let mut pending = graph[body].clone();
-    while let Some(next) = pending.pop() {
-        if next == body {
-            return true;
-        }
-        if !std::mem::replace(&mut seen[next], true) {
-            pending.extend(graph[next].iter().copied());
-        }
-    }
-    false
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Origin {
-    Param,
-    Stored,
-    Capture,
-    Local,
-    Other,
-}
-
-fn callee_origin(body: &Body, entries: &[bool], pc: usize, reg: Reg) -> Origin {
-    let definitions: Vec<usize> = (0..body.code.len())
-        .filter(|&at| body.code[at].assigned_reg() == Some(reg))
-        .collect();
-    let in_block = (0..pc)
-        .rev()
-        .take_while(|&at| !entries[at + 1])
-        .find(|at| definitions.contains(at));
-    let reaching = match (in_block, definitions.as_slice()) {
-        (Some(at), _) => Some(at),
-        (None, &[only]) if only < pc && reg >= body.param_count() => Some(only),
-        _ => None,
-    };
-    if let Some(at) = reaching {
-        return match body.code[at] {
-            Op::Assign(_, local_operand!(src, _))
-            | Op::Load(_, local_operand!(src, _))
-            | Op::Store(_, local_operand!(src, _)) => callee_origin(body, entries, at, src),
-            Op::Load(_, operand!(Root::Capture(_), 0, _)) => Origin::Capture,
-            Op::Load(..) | Op::ReadPath(..) => Origin::Stored,
-            Op::Closure(..) | Op::FnRef(..) => Origin::Local,
-            _ => Origin::Other,
-        };
-    }
-    if reg < body.param_count() {
-        Origin::Param
-    } else {
-        Origin::Other
-    }
-}
-
-pub(crate) struct E6Site {
-    pub(crate) body: BodyId,
-    pub(crate) pc: usize,
-    pub(crate) origin: Origin,
-    pub(crate) hot: bool,
-    pub(crate) reaching: Reaching,
-    pub(crate) why: String,
-}
-
 fn open_callers(program: &Program, sets: &ClosureSets<'_>, body: usize) -> String {
     if sets.external[body] {
         return "external".to_string();
@@ -705,48 +297,12 @@ fn definition_before(code: &[Op], call: usize, reg: Reg) -> String {
         .find(|op| op.assigned_reg() == Some(reg))
         .map_or_else(|| "?".to_string(), |op| format!("{op:?}"))
 }
-
-impl E6Site {
-    pub(crate) fn qualifies(&self) -> bool {
-        self.hot
-            && matches!(self.origin, Origin::Param | Origin::Stored)
-            && !self.reaching.open
-            && (1..=4).contains(&self.reaching.forms.len())
+fn why(program: &Program, sets: &ClosureSets<'_>, site: &Site) -> String {
+    if site.reaching.open {
+        open_callers(program, sets, site.body.0 as usize)
+    } else {
+        String::new()
     }
-}
-
-pub(crate) fn e6_sites(program: &Program, main: BodyId, reachable: &[bool]) -> Vec<E6Site> {
-    let sets = closure_sets(program, &entry_bodies(program, main));
-    let graph = callee_graph(program, &sets);
-    let mut sites = Vec::new();
-    for (index, body) in program.bodies.iter().enumerate() {
-        if !reachable[index] {
-            continue;
-        }
-        let looping = in_loop(&body.code);
-        let entries = branch_entries(&body.code);
-        let mut cyclic = None;
-        for (pc, &op) in body.code.iter().enumerate() {
-            let Op::Call(_, Callee::Value(reg), ..) = op else {
-                continue;
-            };
-            let hot = looping[pc] || *cyclic.get_or_insert_with(|| recursive(&graph, index));
-            let reaching = sets.at(index, pc, reg);
-            sites.push(E6Site {
-                body: BodyId(index as u32),
-                pc,
-                origin: callee_origin(body, &entries, pc, reg),
-                hot,
-                why: if reaching.open {
-                    open_callers(program, &sets, index)
-                } else {
-                    String::new()
-                },
-                reaching,
-            });
-        }
-    }
-    sites
 }
 
 fn form_name(program: &Program, checked: &Checked, form: Form) -> String {
@@ -808,7 +364,7 @@ fn classify_population() {
                 if site.effectful { "effectful" } else { "qualifies" }
             ).expect("stdout");
         }
-        let e6 = e6_sites(&program, main, &reachable);
+        let (sets, e6) = sites(&program, main, &reachable);
         let e6_qualifying = e6.iter().filter(|site| site.qualifies()).count();
         for site in &e6 {
             let forms: Vec<_> = site
@@ -829,7 +385,7 @@ fn classify_population() {
                 site.reaching.open,
                 forms.join(","),
                 if site.qualifies() { "qualifies" } else { "control" },
-                site.why
+                why(&program, &sets, site)
             ).expect("stdout");
         }
         writeln!(
@@ -1096,4 +652,146 @@ fn time_program() {
         first.peak_bytes
     )
     .expect("stdout");
+}
+
+fn native_of(program: &Program) -> Result<(crate::native::NativeProgram, usize), String> {
+    crate::native::CODE_BYTES.set(0);
+    let native = crate::native::NativeProgram::compile(program)?;
+    Ok((native, crate::native::CODE_BYTES.get()))
+}
+
+fn rewrites_only_value_calls(baseline: &Program, candidate: &Program) -> bool {
+    baseline.bodies.len() == candidate.bodies.len()
+        && baseline
+            .bodies
+            .iter()
+            .zip(&candidate.bodies)
+            .all(|(left, right)| {
+                left.code.len() == right.code.len()
+                    && left.code.iter().zip(&right.code).all(|(&before, &after)| {
+                        before == after
+                            || matches!(
+                                (before, after),
+                                (
+                                    Op::Call(d, Callee::Value(r), s, c, w),
+                                    Op::Call(d2, Callee::Known(r2, _), s2, c2, w2)
+                                ) if (d, r, s, c, w) == (d2, r2, s2, c2, w2)
+                            )
+                    })
+            })
+}
+
+fn storage(program: &Program, native_bytes: usize) -> usize {
+    bytecode_bytes(program)
+        + program.known_calls.iter().map(Vec::len).sum::<usize>()
+            * size_of::<crate::vm::code::KnownForm>()
+        + native_bytes
+}
+
+#[test]
+#[ignore = "experiment E-6 measurement, run by hand"]
+fn measure_e6() {
+    let mut out = std::io::stdout().lock();
+    let only = std::env::var("WIZZY_E56_ONLY").ok();
+    for member in population() {
+        if only.as_ref().is_some_and(|only| !member.label.contains(only.as_str())) {
+            continue;
+        }
+        let Ok((modules, checked)) = load(&member) else {
+            continue;
+        };
+        let Some(main) = checked.main_fn() else {
+            continue;
+        };
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        let build = |dispatch: bool| {
+            crate::vm::compile_with(&checked, &units, dispatch).expect("the program compiles")
+        };
+        let baseline = build(false);
+        let candidate = build(true);
+        let main_body = baseline.fns[main.0 as usize];
+        let reachable = reachable_bodies(&baseline, main_body);
+        let (sets, found) = sites(&baseline, main_body, &reachable);
+        let rounds = sets.rounds;
+        drop(sets);
+        let qualifying = found.iter().filter(|site| site.qualifies()).count();
+        let opportunity = qualifying > 0;
+        let identical = same_code(&baseline, &candidate) && candidate.known_calls.is_empty();
+        let shape = if opportunity {
+            rewrites_only_value_calls(&baseline, &candidate)
+                && candidate.known_calls.len() == qualifying
+        } else {
+            identical
+        };
+        let lowered = instructions(
+            &crate::vm::compile::lowered(&checked, &units).expect("the program lowers"),
+        );
+        let optimized = instructions(&baseline);
+        let work_base = lowered;
+        let work_candidate = lowered + rounds * optimized;
+        let (native_base, native_base_bytes) = native_of(&baseline).expect("native baseline");
+        let (native_candidate, native_candidate_bytes) =
+            native_of(&candidate).expect("native candidate");
+        let eligibility = (0..baseline.bodies.len() as u32).all(|body| {
+            native_base.supports(BodyId(body)) == native_candidate.supports(BodyId(body))
+        });
+        let first = [false, true].map(|dispatch| {
+            let program = if dispatch { &candidate } else { &baseline };
+            let one = evidence(&checked, &modules, program, &member, None);
+            let two = evidence(&checked, &modules, program, &member, None);
+            let deterministic = one.run.same(&two.run) && one.counters == two.counters;
+            (one, deterministic)
+        });
+        let [(base, base_det), (cand, cand_det)] = &first;
+        let natively = [&baseline, &candidate].map(|program| {
+            let (native, _) = native_of(program).expect("native");
+            evidence(&checked, &modules, program, &member, Some(&native))
+        });
+        let observations = base.run.same(&cand.run)
+            && natively[0].run.same(&natively[1].run)
+            && natively[0].run.same(&base.run);
+        let counters = base.counters == cand.counters;
+        let compile_base = timed(|| {
+            build(false);
+        });
+        let compile_candidate = timed(|| {
+            build(true);
+        });
+        let mut timing = String::new();
+        if opportunity {
+            let first = timed(|| {
+                run(&checked, &modules, &baseline, &member, None);
+            });
+            let with = timed(|| {
+                run(&checked, &modules, &candidate, &member, None);
+            });
+            let second = timed(|| {
+                run(&checked, &modules, &baseline, &member, None);
+            });
+            let calibration = (first.median - second.median).abs() / first.median;
+            let base_median = f64::midpoint(first.median, second.median);
+            timing = format!(
+                "\tbase {first} / {second}\tcandidate {with}\tgain {:.2}%\ttolerance {:.2}%",
+                100.0 * (base_median - with.median) / base_median,
+                100.0 * calibration
+            );
+        }
+        writeln!(
+            out,
+            "E6\t{}\t{}\tsites {qualifying}\tshape {shape}\tobservations {observations}\tcounters {counters}\tdeterministic {}\tnative_eligibility {eligibility}\tretains {} releases {} allocations {}\tpeak {} / {}\tinstructions {} / {}\tstorage {} / {}\tnative_bytes {native_base_bytes} / {native_candidate_bytes}\twork {work_base} / {work_candidate} ({rounds} rounds)\tcompile {compile_base} / {compile_candidate}{timing}",
+            member.label,
+            if opportunity { "opportunity" } else { "control" },
+            base_det && cand_det,
+            base.counters.retains,
+            base.counters.releases,
+            base.counters.allocations,
+            base.peak_bytes,
+            cand.peak_bytes,
+            optimized,
+            instructions(&candidate),
+            storage(&baseline, native_base_bytes),
+            storage(&candidate, native_candidate_bytes),
+        )
+        .expect("stdout");
+    }
 }

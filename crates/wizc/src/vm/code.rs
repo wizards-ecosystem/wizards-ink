@@ -294,6 +294,23 @@ pub enum Callee {
     Struct(StructId),
     Variant(EnumId, u32),
     Value(Reg),
+    /// A call through a value whose closure set is closed: `Program.known_calls` lists the forms.
+    Known(Reg, u32),
+}
+
+/// One form a closed call site may see, with the code it enters.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KnownForm {
+    Closure {
+        module: ModuleId,
+        site: ClosureId,
+        body: BodyId,
+    },
+    Fn {
+        module: ModuleId,
+        item: ItemId,
+        id: FnId,
+    },
 }
 
 /// A fixed-width integer or raw float constant, pooled because a 128-bit value would widen `Op`.
@@ -673,6 +690,8 @@ pub struct Program {
     pub(crate) closure_bodies: SiteTable<BodyId>,
     /// Function item to its id, so calling a function value finds its code.
     pub(crate) fn_items: SiteTable<FnId>,
+    /// The forms of each `Callee::Known` site.
+    pub(crate) known_calls: Vec<Vec<KnownForm>>,
     pub(crate) checked_identity: Option<Arc<()>>,
     /// The component declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
@@ -776,6 +795,36 @@ impl Program {
             .expect("a closure value's site has a body")
     }
 
+    /// The body a closure value runs at a known site, when it is one of the site's forms.
+    pub(super) fn known_closure(
+        &self,
+        forms: u32,
+        closure: &crate::interp::value::ClosureValue,
+    ) -> Option<BodyId> {
+        self.known_calls[forms as usize]
+            .iter()
+            .find_map(|form| match *form {
+                KnownForm::Closure { module, site, body }
+                    if module == closure.module && site == closure.site =>
+                {
+                    Some(body)
+                }
+                _ => None,
+            })
+    }
+
+    /// The function a function value names at a known site, when it is one of the site's forms.
+    pub(super) fn known_fn(&self, forms: u32, value: crate::interp::value::FnValue) -> Option<FnId> {
+        self.known_calls[forms as usize]
+            .iter()
+            .find_map(|form| match *form {
+                KnownForm::Fn { module, item, id } if module == value.module && item == value.site => {
+                    Some(id)
+                }
+                _ => None,
+            })
+    }
+
     /// The function a function value names.
     pub(super) fn fn_target(&self, value: crate::interp::value::FnValue) -> FnId {
         self.fn_items
@@ -858,6 +907,7 @@ impl Default for Program {
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             closure_bodies: SiteTable::default(),
             fn_items: SiteTable::default(),
+            known_calls: Vec::new(),
             checked_identity: None,
             locations: crate::interp::Locations::default(),
             #[cfg(not(target_family = "wasm"))]

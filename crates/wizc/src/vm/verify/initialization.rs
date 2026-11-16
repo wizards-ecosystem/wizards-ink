@@ -470,10 +470,10 @@ impl State {
             self.place(context, writeback.source.place, site)?;
             self.write(start + writeback.param);
         }
-        if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
+        if matches!(callee, Callee::Value(_) | Callee::Known(..) | Callee::Builtin(_)) {
             self.invalidate_cells();
         }
-        if let Callee::Value(reg) = callee {
+        if let Callee::Value(reg) | Callee::Known(reg, _) = callee {
             self.read(reg, site)?;
         }
         let mut returned = self.call_arguments(context, callee, start, count, site, summary)?;

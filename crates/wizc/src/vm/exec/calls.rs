@@ -145,7 +145,8 @@ impl Vm<'_> {
                 Ok(None)
             }
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
-            Callee::Value(reg) => self.call_value(frame, base, call, reg, site),
+            Callee::Value(reg) => self.call_value(frame, base, call, (reg, None), site),
+            Callee::Known(reg, forms) => self.call_value(frame, base, call, (reg, Some(forms)), site),
         }
     }
 
@@ -154,7 +155,7 @@ impl Vm<'_> {
         frame: usize,
         base: usize,
         call: Invocation,
-        reg: Reg,
+        (reg, known): (Reg, Option<u32>),
         site: Site,
     ) -> Trap<Option<Value>> {
         let Invocation {
@@ -186,7 +187,7 @@ impl Vm<'_> {
             };
             return self.host_call(wait, &mut args, retain.as_slice(), target, call);
         }
-        if let Some(result) = self.enter_value(value, args, &retain, dst, base, site)? {
+        if let Some(result) = self.enter_value(value, args, &retain, (dst, base, known), site)? {
             if restartable {
                 self.clear_argument_window(base, start, count);
             }
@@ -526,14 +527,15 @@ impl Vm<'_> {
         value: Value,
         args: Vec<Value>,
         retain: &RetainMask,
-        dst: Reg,
-        base: usize,
+        (dst, base, known): (Reg, usize, Option<u32>),
         site: Site,
     ) -> Trap<Option<Value>> {
         let Site { module, span } = site;
         match value {
             Value::Fn(value) => {
-                let id = self.program.fn_target(value);
+                let id = known
+                    .and_then(|forms| self.program.known_fn(forms, value))
+                    .unwrap_or_else(|| self.program.fn_target(value));
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
@@ -554,7 +556,9 @@ impl Vm<'_> {
                 Ok(None)
             }
             Value::Closure(closure) => {
-                let body = self.program.closure_target(&closure);
+                let body = known
+                    .and_then(|forms| self.program.known_closure(forms, &closure))
+                    .unwrap_or_else(|| self.program.closure_target(&closure));
                 Rc::make_mut(&mut self.stack).push(StackEntry {
                     name: "fn(..)".to_string(),
                     module,

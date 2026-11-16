@@ -2,6 +2,7 @@
 //! retires residues.
 
 mod borrows;
+mod dispatch;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod experiments;
 #[cfg(debug_assertions)]
@@ -12,6 +13,7 @@ mod releases;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
+pub(super) use dispatch::specialize as specialize_dispatch;
 pub(super) use physical::{annotate_disposition, annotate_vacancies};
 
 use std::collections::VecDeque;

@@ -313,7 +313,7 @@ fn read_call(
     (start, count): (Reg, u32),
     writebacks: u32,
 ) {
-    if let Callee::Value(reg) = callee {
+    if let Callee::Value(reg) | Callee::Known(reg, _) = callee {
         flow.read(reg);
     }
     let writebacks = &tables.writebacks[writebacks as usize];

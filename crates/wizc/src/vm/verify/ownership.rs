@@ -1023,7 +1023,7 @@ fn call(
     let Op::Call(_, callee, start, count, writebacks) = op else {
         unreachable!("a call ownership transition")
     };
-    if let Callee::Value(reg) = callee {
+    if let Callee::Value(reg) | Callee::Known(reg, _) = callee {
         state.local(reg, site)?;
     }
     let writebacks = &program.writebacks[writebacks as usize];

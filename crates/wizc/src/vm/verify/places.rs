@@ -589,7 +589,7 @@ impl Places {
             site.require(taken.is_empty(), HOLE)?;
             self.overwrite(start + writeback.param);
         }
-        if let Callee::Value(reg) = callee {
+        if let Callee::Value(reg) | Callee::Known(reg, _) = callee {
             self.read(Owner::Local(reg), site)?;
         }
         for param in 0..count {
