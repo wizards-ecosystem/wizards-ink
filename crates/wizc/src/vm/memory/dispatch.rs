@@ -33,7 +33,9 @@ fn jump_target(op: Op) -> Option<u32> {
 }
 
 pub(super) fn callee_body(program: &Program, callee: Callee) -> Option<BodyId> {
-    program.function(callee).map(|id| program.fns[id.0 as usize])
+    program
+        .function(callee)
+        .map(|id| program.fns[id.0 as usize])
 }
 
 pub(super) fn reachable_bodies(program: &Program, entry: BodyId) -> Vec<bool> {
@@ -424,7 +426,6 @@ pub(super) struct Site {
     pub(super) reaching: Reaching,
 }
 
-
 impl Site {
     pub(super) fn qualifies(&self) -> bool {
         self.hot
@@ -467,7 +468,6 @@ pub(super) fn sites<'program>(
     }
     (sets, sites)
 }
-
 
 /// Rewrites each qualifying call reachable from `main` to dispatch over its forms.
 pub(in crate::vm) fn specialize(program: &mut Program, main: BodyId) {

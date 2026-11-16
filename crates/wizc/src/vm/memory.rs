@@ -11,9 +11,9 @@ mod liveness;
 mod physical;
 mod releases;
 
+pub(super) use dispatch::specialize as specialize_dispatch;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
-pub(super) use dispatch::specialize as specialize_dispatch;
 pub(super) use physical::{annotate_disposition, annotate_vacancies};
 
 use std::collections::VecDeque;

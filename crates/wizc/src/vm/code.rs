@@ -818,11 +818,17 @@ impl Program {
     }
 
     /// The function a function value names at a known site, when it is one of the site's forms.
-    pub(super) fn known_fn(&self, forms: u32, value: crate::interp::value::FnValue) -> Option<FnId> {
+    pub(super) fn known_fn(
+        &self,
+        forms: u32,
+        value: crate::interp::value::FnValue,
+    ) -> Option<FnId> {
         self.known_calls[forms as usize]
             .iter()
             .find_map(|form| match *form {
-                KnownForm::Fn { module, item, id } if module == value.module && item == value.site => {
+                KnownForm::Fn { module, item, id }
+                    if module == value.module && item == value.site =>
+                {
                     Some(id)
                 }
                 _ => None,

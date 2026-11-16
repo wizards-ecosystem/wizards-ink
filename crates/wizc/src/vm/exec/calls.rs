@@ -146,7 +146,9 @@ impl Vm<'_> {
             }
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
             Callee::Value(reg) => self.call_value(frame, base, call, (reg, None), site),
-            Callee::Known(reg, forms) => self.call_value(frame, base, call, (reg, Some(forms)), site),
+            Callee::Known(reg, forms) => {
+                self.call_value(frame, base, call, (reg, Some(forms)), site)
+            }
         }
     }
 

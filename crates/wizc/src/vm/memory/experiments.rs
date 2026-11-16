@@ -12,11 +12,11 @@ use crate::vm::code::{
     Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, Program, Reg, local_operand,
 };
 
-use super::liveness::{Flow, body_flows, solve_liveness};
-use super::releases::in_range;
 use super::dispatch::{
     ClosureSets, Form, Site, branch_entries, callee_body, form_body, reachable_bodies, sites,
 };
+use super::liveness::{Flow, body_flows, solve_liveness};
+use super::releases::in_range;
 use super::{Tables, copy_load_classes, plan_owned_registers};
 
 pub(crate) enum Source {
@@ -67,7 +67,11 @@ pub(crate) fn population() -> Vec<Member> {
     };
     for dir in ["examples/v0.1", "examples/v0.2", "examples/v0.3"] {
         for path in wzi_files(&root.join(dir)) {
-            let stem = path.file_stem().expect("a file name").to_string_lossy().to_string();
+            let stem = path
+                .file_stem()
+                .expect("a file name")
+                .to_string_lossy()
+                .to_string();
             members.push(file(path, vec![format!("{stem}.wzi")]));
         }
     }
@@ -86,10 +90,9 @@ pub(crate) fn population() -> Vec<Member> {
         });
     }
     let leetcode = root.join("evals/leetcode");
-    let suite: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(leetcode.join("suite.json")).expect("suite"),
-    )
-    .expect("suite is JSON");
+    let suite: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(leetcode.join("suite.json")).expect("suite"))
+            .expect("suite is JSON");
     for entry in suite.as_array().expect("suite entries") {
         let text = |key: &str| entry[key].as_str().expect("suite text").to_string();
         let driver = leetcode
@@ -330,17 +333,13 @@ fn classify_population() {
         let (_, checked, program) = match compiled(member) {
             Ok(built) => built,
             Err(error) => {
-                writeln!(
-            out,
-            "SKIP\t{}\t{error}", member.label).expect("stdout");
+                writeln!(out, "SKIP\t{}\t{error}", member.label).expect("stdout");
                 failed.push(member.label.clone());
                 continue;
             }
         };
         let Some(main) = checked.main_fn() else {
-            writeln!(
-            out,
-            "SKIP\t{}\tno main", member.label).expect("stdout");
+            writeln!(out, "SKIP\t{}\tno main", member.label).expect("stdout");
             failed.push(member.label.clone());
             continue;
         };
@@ -351,16 +350,20 @@ fn classify_population() {
         let e5_pure = e5.iter().filter(|site| !site.effectful).count();
         for site in e5 {
             writeln!(
-            out,
-            
+                out,
                 "E5SITE\t{}\t{}\tpc {}\tload {}\tcalls {}\t{}",
                 member.label,
                 site.body,
                 site.pc,
                 site.load,
                 site.callee,
-                if site.effectful { "effectful" } else { "qualifies" }
-            ).expect("stdout");
+                if site.effectful {
+                    "effectful"
+                } else {
+                    "qualifies"
+                }
+            )
+            .expect("stdout");
         }
         let (sets, e6) = sites(&program, main, &reachable);
         let e6_qualifying = e6.iter().filter(|site| site.qualifies()).count();
@@ -372,8 +375,7 @@ fn classify_population() {
                 .map(|form| form_name(&program, &checked, *form))
                 .collect();
             writeln!(
-            out,
-            
+                out,
                 "E6SITE\t{}\t{}\tpc {}\t{:?}\thot {}\topen {}\tforms {}\t{}\t{}",
                 member.label,
                 program.bodies[site.body.0 as usize].name,
@@ -382,13 +384,17 @@ fn classify_population() {
                 site.hot,
                 site.reaching.open,
                 forms.join(","),
-                if site.qualifies() { "qualifies" } else { "control" },
+                if site.qualifies() {
+                    "qualifies"
+                } else {
+                    "control"
+                },
                 why(&program, &sets, site)
-            ).expect("stdout");
+            )
+            .expect("stdout");
         }
         writeln!(
             out,
-            
             "PROGRAM\t{}\te5 {} of {}\tlent {} moved {} copied_dead {}\te6 {} of {}",
             member.label,
             e5_pure,
@@ -398,7 +404,8 @@ fn classify_population() {
             census.copied_dead,
             e6_qualifying,
             e6.len()
-        ).expect("stdout");
+        )
+        .expect("stdout");
         if e5_pure > 0 {
             e5_programs.push(member.label.clone());
         }
@@ -407,20 +414,16 @@ fn classify_population() {
         }
     }
     writeln!(
-            out,
-            
+        out,
         "SUMMARY\tpopulation {}\tcompiled {}\te5 opportunity {}\te6 opportunity {}",
         members.len(),
         members.len() - failed.len(),
         e5_programs.len(),
         e6_programs.len()
-    ).expect("stdout");
-    writeln!(
-            out,
-            "E5PROGRAMS\t{}", e5_programs.join(" ")).expect("stdout");
-    writeln!(
-            out,
-            "E6PROGRAMS\t{}", e6_programs.join(" ")).expect("stdout");
+    )
+    .expect("stdout");
+    writeln!(out, "E5PROGRAMS\t{}", e5_programs.join(" ")).expect("stdout");
+    writeln!(out, "E6PROGRAMS\t{}", e6_programs.join(" ")).expect("stdout");
 }
 
 pub(crate) struct Run {
@@ -707,7 +710,10 @@ fn measure_e6() {
     let mut out = std::io::stdout().lock();
     let only = std::env::var("WIZZY_E56_ONLY").ok();
     for member in population() {
-        if only.as_ref().is_some_and(|only| !member.label.contains(only.as_str())) {
+        if only
+            .as_ref()
+            .is_some_and(|only| !member.label.contains(only.as_str()))
+        {
             continue;
         }
         let Ok((modules, checked)) = load(&member) else {
@@ -718,7 +724,8 @@ fn measure_e6() {
         };
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
         let build = |dispatch: bool| {
-            crate::vm::compile::compile_with(&checked, &units, dispatch).expect("the program compiles")
+            crate::vm::compile::compile_with(&checked, &units, dispatch)
+                .expect("the program compiles")
         };
         let baseline = build(false);
         let candidate = build(true);

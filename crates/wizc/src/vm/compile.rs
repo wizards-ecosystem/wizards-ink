@@ -423,7 +423,10 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
 }
 
 #[cfg(test)]
-pub(crate) fn lowered(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
+pub(crate) fn lowered(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
     lower(checked, units)
 }
