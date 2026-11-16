@@ -367,7 +367,7 @@ impl<'checked> Compiler<'checked> {
 }
 
 pub fn compile(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
-    compile_with(checked, units, false)
+    compile_with(checked, units, true)
 }
 
 /// `closure_dispatch` turns on the closure-set dispatch experiment; only its runner passes true.
