@@ -471,6 +471,7 @@ fn new_compiler<'checked>(
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
+            fn_items: fn_items(checked),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
             #[cfg(not(target_family = "wasm"))]
@@ -487,6 +488,14 @@ fn new_compiler<'checked>(
         defaults: HashMap::new(),
         lexical_fns: HashMap::new(),
     })
+}
+
+fn fn_items(checked: &Checked) -> super::code::SiteTable<FnId> {
+    let mut items = super::code::SiteTable::default();
+    for (module, site, id) in checked.world.fn_sites() {
+        items.insert(module.0, site, 0, id);
+    }
+    items
 }
 
 #[cfg(not(target_family = "wasm"))]

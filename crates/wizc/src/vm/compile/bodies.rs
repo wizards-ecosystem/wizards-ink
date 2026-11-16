@@ -468,7 +468,9 @@ impl Compiler<'_> {
             });
         if let Some(site) = closure_site {
             target.site = Some((module, site));
-            self.program.closure_bodies.insert((module.0, site), id);
+            self.program
+                .closure_bodies
+                .insert(module.0, site.owner(), site.ordinal(), id);
         }
         crate::vm::memory::annotate_disposition(
             &mut self.program,

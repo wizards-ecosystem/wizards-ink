@@ -100,7 +100,7 @@ pub(crate) use {binary, constant, local_operand, local_place, operand, unary};
 
 use std::sync::Arc;
 
-use crate::ast::{ClosureId, FormatSpec};
+use crate::ast::{ClosureId, FormatSpec, ItemId};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::Builtin;
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
@@ -670,7 +670,9 @@ pub struct Program {
     pub(crate) writebacks: Vec<Vec<Writeback>>,
     pub(crate) cleanups: Vec<CleanupPlan>,
     /// Closure site to body, so calling a closure value finds its code.
-    pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    pub(crate) closure_bodies: SiteTable<BodyId>,
+    /// Function item to its id, so calling a function value finds its code.
+    pub(crate) fn_items: SiteTable<FnId>,
     pub(crate) checked_identity: Option<Arc<()>>,
     /// The component declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
@@ -769,10 +771,16 @@ impl Program {
 
     /// The body a closure value runs.
     pub(super) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
-        *self
-            .closure_bodies
-            .get(&(closure.module.0, closure.site))
+        self.closure_bodies
+            .get(closure.module.0, closure.site.owner(), closure.site.ordinal())
             .expect("a closure value's site has a body")
+    }
+
+    /// The function a function value names.
+    pub(super) fn fn_target(&self, value: crate::interp::value::FnValue) -> FnId {
+        self.fn_items
+            .get(value.module.0, value.site, 0)
+            .expect("a function value's item is a function")
     }
 
     /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
@@ -848,7 +856,8 @@ impl Default for Program {
             captures: Vec::new(),
             writebacks: vec![Vec::new()],
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
-            closure_bodies: std::collections::HashMap::new(),
+            closure_bodies: SiteTable::default(),
+            fn_items: SiteTable::default(),
             checked_identity: None,
             locations: crate::interp::Locations::default(),
             #[cfg(not(target_family = "wasm"))]
@@ -858,6 +867,69 @@ impl Default for Program {
             #[cfg(not(target_family = "wasm"))]
             identity: Arc::new(()),
         }
+    }
+}
+
+/// A value per source site, indexed by module, owning item and ordinal: resolved once, when the
+/// code is built, so a call through a value indexes it rather than hashing its site.
+#[derive(Debug)]
+pub(crate) struct SiteTable<T>(Vec<Vec<Vec<Option<T>>>>);
+
+impl<T> Default for SiteTable<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Copy> SiteTable<T> {
+    fn slot(item: ItemId) -> usize {
+        match item {
+            ItemId::Main => 0,
+            ItemId::Item(index) => index as usize + 1,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, module: u32, item: ItemId, ordinal: u32, value: T) {
+        let (module, item, ordinal) = (module as usize, Self::slot(item), ordinal as usize);
+        if self.0.len() <= module {
+            self.0.resize_with(module + 1, Vec::new);
+        }
+        let items = &mut self.0[module];
+        if items.len() <= item {
+            items.resize_with(item + 1, Vec::new);
+        }
+        let ordinals = &mut items[item];
+        if ordinals.len() <= ordinal {
+            ordinals.resize(ordinal + 1, None);
+        }
+        ordinals[ordinal] = Some(value);
+    }
+
+    pub(crate) fn get(&self, module: u32, item: ItemId, ordinal: u32) -> Option<T> {
+        *self
+            .0
+            .get(module as usize)?
+            .get(Self::slot(item))?
+            .get(ordinal as usize)?
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.iter().flatten().flatten().flatten().count()
+    }
+
+    /// Every entry in `(module, item, ordinal)` order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (u32, ItemId, u32, T)> + '_ {
+        self.0.iter().enumerate().flat_map(|(module, items)| {
+            items.iter().enumerate().flat_map(move |(item, ordinals)| {
+                let item = match item {
+                    0 => ItemId::Main,
+                    slot => ItemId::Item(slot as u32 - 1),
+                };
+                ordinals.iter().enumerate().filter_map(move |(ordinal, value)| {
+                    value.map(|value| (module as u32, item, ordinal as u32, value))
+                })
+            })
+        })
     }
 }
 

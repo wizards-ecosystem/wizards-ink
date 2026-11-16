@@ -533,7 +533,7 @@ impl Vm<'_> {
         let Site { module, span } = site;
         match value {
             Value::Fn(value) => {
-                let id = self.checked.world.fn_id(value.module, value.site);
+                let id = self.program.fn_target(value);
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });

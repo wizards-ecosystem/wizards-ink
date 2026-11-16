@@ -29,6 +29,14 @@ impl ClosureId {
     pub(super) fn new(owner: ItemId, ordinal: u32) -> Self {
         Self { owner, ordinal }
     }
+
+    pub(crate) fn owner(self) -> ItemId {
+        self.owner
+    }
+
+    pub(crate) fn ordinal(self) -> u32 {
+        self.ordinal
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

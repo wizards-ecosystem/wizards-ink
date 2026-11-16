@@ -291,6 +291,12 @@ impl World {
         self.fn_sites[&(module, site)]
     }
 
+    pub(crate) fn fn_sites(&self) -> impl Iterator<Item = (ModuleId, ast::ItemId, FnId)> + '_ {
+        self.fn_sites
+            .iter()
+            .map(|(&(module, site), &id)| (module, site, id))
+    }
+
     pub fn const_info(&self, id: ConstId) -> &ConstInfo {
         &self.consts[id.0 as usize]
     }

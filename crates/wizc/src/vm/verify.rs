@@ -6,7 +6,7 @@ mod ownership;
 mod places;
 mod representations;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::check::types::ModuleId;
 use crate::check::world::{builtin_first_inout, builtin_first_read};
@@ -126,8 +126,11 @@ impl BodyVerifier<'_> {
         if let Some((module, closure)) = body.site {
             self.site.require(
                 module == body.module
-                    && self.program.closure_bodies.get(&(module.0, closure))
-                        == self.site.body.map(BodyId).as_ref(),
+                    && self
+                        .program
+                        .closure_bodies
+                        .get(module.0, closure.owner(), closure.ordinal())
+                        == self.site.body.map(BodyId),
                 "a closure body is registered at its site",
             )?;
         }
@@ -1065,25 +1068,20 @@ fn argumentless_bodies(program: &Program) -> Result<(), ExecutionError> {
 
 fn closure_maps(program: &Program) -> Result<(), ExecutionError> {
     let site = CodeLocation::default();
-    for (&(module, closure), body) in in_key_order(&program.closure_bodies) {
+    for (module, owner, ordinal, body) in program.closure_bodies.entries() {
         let body = site.get(
             &program.bodies,
             body.0,
             "a closure map names an existing body",
         )?;
         site.require(
-            body.site == Some((ModuleId(module), closure)),
+            body.site.is_some_and(|(at, closure)| {
+                at == ModuleId(module) && closure.owner() == owner && closure.ordinal() == ordinal
+            }),
             "a closure map agrees with its body's site",
         )?;
     }
     Ok(())
-}
-
-// A failure names the first bad entry by key, never this process's hash order.
-fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
-    let mut entries: Vec<_> = map.iter().collect();
-    entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
-    entries
 }
 
 #[cfg(test)]
