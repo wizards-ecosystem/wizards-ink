@@ -185,12 +185,12 @@ fn seating_load(
     flows: &[Flow],
     call: usize,
     mut reg: Reg,
-) -> Option<(usize, Reg)> {
+) -> Option<(usize, Reg, OperandMode)> {
     for pc in (0..call).rev() {
         if flows[pc].defs.contains(&reg) {
             match body.code[pc] {
-                Op::Load(dst, local_operand!(owner, OperandMode::Copy)) if dst == reg => {
-                    return Some((pc, owner));
+                Op::Load(dst, local_operand!(owner, mode)) if dst == reg => {
+                    return Some((pc, owner, mode));
                 }
                 Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
                     if dst == reg =>
@@ -215,10 +215,18 @@ pub(crate) struct E5Site {
     pub(crate) effectful: bool,
 }
 
-pub(crate) fn e5_sites(program: &Program, checked: &Checked, reachable: &[bool]) -> Vec<E5Site> {
+#[derive(Default)]
+pub(crate) struct E5Census {
+    pub(crate) borrowed: usize,
+    pub(crate) moved: usize,
+    pub(crate) copied_dead: usize,
+    pub(crate) sites: Vec<E5Site>,
+}
+
+pub(crate) fn e5_sites(program: &Program, checked: &Checked, reachable: &[bool]) -> E5Census {
+    let mut census = E5Census::default();
     let tables = Tables::of(program);
     let effects = &checked.effects().fns;
-    let mut sites = Vec::new();
     for (index, body) in program.bodies.iter().enumerate() {
         if !reachable[index] {
             continue;
@@ -249,19 +257,34 @@ pub(crate) fn e5_sites(program: &Program, checked: &Checked, reachable: &[bool])
                 .map(|writeback| writeback.param)
                 .collect();
             for param in (0..count).filter(|param| !written.contains(param)) {
-                let Some((load, owner)) = seating_load(body, &entries, &flows, pc, start + param)
+                let Some((load, owner, mode)) =
+                    seating_load(body, &entries, &flows, pc, start + param)
                 else {
                     continue;
                 };
+                match mode {
+                    OperandMode::Borrow => {
+                        census.borrowed += 1;
+                        continue;
+                    }
+                    OperandMode::Move => {
+                        census.moved += 1;
+                        continue;
+                    }
+                    OperandMode::Copy => {}
+                }
                 if body.cells.contains(&owner)
                     || classes[load] != OwnershipClass::Counted
                     || unwound.contains(&owner)
                     || in_range(owner, start, count)
-                    || !live_out[pc][owner as usize]
                 {
                     continue;
                 }
-                sites.push(E5Site {
+                if !live_out[pc][owner as usize] {
+                    census.copied_dead += 1;
+                    continue;
+                }
+                census.sites.push(E5Site {
                     body: body.name.clone(),
                     pc,
                     load,
@@ -271,7 +294,7 @@ pub(crate) fn e5_sites(program: &Program, checked: &Checked, reachable: &[bool])
             }
         }
     }
-    sites
+    census
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -430,7 +453,7 @@ pub(crate) fn closure_sets(program: &Program, entries: &[BodyId]) -> ClosureSets
                     }
                 }
                 for &reg in &flows[index][pc].defs {
-                    if !defined.contains(&reg) {
+                    if !defined.contains(&reg) && !tracked.contains(&reg) {
                         changed |= regs[index][reg as usize].open();
                     }
                 }
@@ -652,9 +675,10 @@ fn classify_population() {
         };
         let main = program.fns[main.0 as usize];
         let reachable = reachable_bodies(&program, main);
-        let e5 = e5_sites(&program, &checked, &reachable);
+        let census = e5_sites(&program, &checked, &reachable);
+        let e5 = &census.sites;
         let e5_pure = e5.iter().filter(|site| !site.effectful).count();
-        for site in &e5 {
+        for site in e5 {
             writeln!(
             out,
             
@@ -693,10 +717,13 @@ fn classify_population() {
         writeln!(
             out,
             
-            "PROGRAM\t{}\te5 {} of {}\te6 {} of {}",
+            "PROGRAM\t{}\te5 {} of {}\tlent {} moved {} copied_dead {}\te6 {} of {}",
             member.label,
             e5_pure,
             e5.len(),
+            census.borrowed,
+            census.moved,
+            census.copied_dead,
             e6_qualifying,
             e6.len()
         ).expect("stdout");
@@ -922,4 +949,33 @@ pub(crate) fn same_code(left: &Program, right: &Program) -> bool {
             .iter()
             .zip(&right.bodies)
             .all(|(left, right)| left.code == right.code)
+}
+
+#[test]
+#[ignore = "experiment timing, run by hand with WIZZY_E56_PROGRAM"]
+fn time_program() {
+    let path = PathBuf::from(std::env::var_os("WIZZY_E56_PROGRAM").expect("WIZZY_E56_PROGRAM"));
+    let member = Member {
+        label: path.display().to_string(),
+        source: Source::File(path),
+        args: Vec::new(),
+        files: BTreeMap::new(),
+    };
+    let (modules, checked, program) = compiled(&member).expect("the program compiles");
+    let first = evidence(&checked, &modules, &program, &member, None);
+    let timing = timed(|| {
+        run(&checked, &modules, &program, &member, None);
+    });
+    let mut out = std::io::stdout().lock();
+    writeln!(
+        out,
+        "TIME\t{}\tns {timing}\tstdout {:?}\tretains {}\treleases {}\tallocations {}\tpeak_bytes {}",
+        member.label,
+        first.run.stdout.trim_end(),
+        first.counters.retains,
+        first.counters.releases,
+        first.counters.allocations,
+        first.peak_bytes
+    )
+    .expect("stdout");
 }
