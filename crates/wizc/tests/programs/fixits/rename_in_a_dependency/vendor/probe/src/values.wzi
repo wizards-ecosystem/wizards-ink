@@ -1,0 +1,3 @@
+pub fn getValue() -> Int { //~ ERROR noncanonical-name
+    7
+}

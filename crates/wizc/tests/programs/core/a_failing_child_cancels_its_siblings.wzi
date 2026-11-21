@@ -1,4 +1,5 @@
 // run
+// rules: G-SIGNAL, R-CHILD-FAIL, R-CANCEL
 fn boom() -> Int {
     panic("child failed")
 }

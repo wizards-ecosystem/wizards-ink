@@ -383,8 +383,8 @@ migration; nothing before it owes anyone a migration.
 The former v0.3 exit gate enters it as one checkbox: the M2 package slice held. The
 prerequisite Core half, [ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md)'s
 gate, is checked as [ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)
-states: every AST variant maps to the Core rules that give it meaning, and the corpus
-exercises each of them; the gate
+states: every variant of every AST enum maps to the Core rules that give it meaning, and
+every Core rule is claimed by a passing corpus program or named as reached by a Rust test; the gate
 record is immutable and names commit, toolchain, language level, corpus, evidence status,
 known limitations, and migration policy.
 

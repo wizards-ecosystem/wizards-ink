@@ -1,4 +1,5 @@
 // check-fail
+// rules: S-CALL, S-READS, S-OVERLAP
 struct Pair {
     a: Int
     b: Int

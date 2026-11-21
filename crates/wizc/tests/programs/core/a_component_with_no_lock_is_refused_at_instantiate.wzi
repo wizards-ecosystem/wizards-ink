@@ -1,4 +1,5 @@
 // run
+// rules: S-COMPONENT, P-COMPONENT
 component tally from "tally.wasm" {
     world "wizzy:example/tally"
     fn total(n: Int32) -> Int32

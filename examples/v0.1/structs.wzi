@@ -1,3 +1,4 @@
+// rules: S-TRAITS
 // Structs and value semantics: mutation is never visible through another variable.
 
 struct Point {

@@ -1,4 +1,5 @@
 // check-fail
+// rules: S-SPAWN
 fn peek<T>(held: T) -> Int {
     1
 }

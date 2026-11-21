@@ -1,4 +1,5 @@
 // check-fail
+// rules: S-MARK
 fn outer(xs: List<Int>) -> Int {
     fn helper(x: Int) -> Int { //~ ERROR local-named-function
         x * 2

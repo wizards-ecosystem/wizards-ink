@@ -277,6 +277,15 @@ impl ModuleData {
         self.standard.is_some()
     }
 
+    /// Whether the root package owns this module; the resolved package graph labels the root package's scope empty.
+    pub fn in_root_package(&self) -> bool {
+        !self.is_standard()
+            && self
+                .package
+                .as_ref()
+                .is_none_or(|scope| scope.label.is_empty())
+    }
+
     /// The analyzed input's name: a standard source's own, whatever `name` has since become.
     pub(super) fn input_name(&self) -> &str {
         self.standard.map_or(&self.name, |source| source.name)

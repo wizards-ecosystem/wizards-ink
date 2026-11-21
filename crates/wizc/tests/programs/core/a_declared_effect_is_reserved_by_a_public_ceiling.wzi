@@ -1,4 +1,5 @@
 // run
+// rules: G-SUMMARY
 pub effect ledger
 
 pub fn reserve(n: Int) -> Int uses ledger {

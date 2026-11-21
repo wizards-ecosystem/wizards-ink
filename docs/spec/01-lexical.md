@@ -84,7 +84,9 @@ string data at component boundaries and do not become exceptions to Wizzy naming
 
 ## Statement termination and line continuation
 
-Statements are **newline-terminated**. There are no semicolons.
+Statements are **newline-terminated**. There are no semicolons. A `;` is
+`no-semicolons`; its fix-it removes it unattended only where nothing but a comment or a `}`
+follows it on its line, since removing one before more code would join two statements.
 
 A **line terminator** is `\n`, `\r\n`, or a lone `\r`; none produces a diagnostic.
 `wzi fmt` writes `\n` and drops a leading byte-order mark. `--check` reports those
@@ -269,7 +271,11 @@ arguments, and between operands it is a right shift. `?` after a type spells
 `Option` ([ADR-0065](../decisions/0065-type-syntax.md)); in expressions, the only
 question-mark forms are `??` and `?.` ([ADR-0022](../decisions/0022-shortcuts.md)), and
 error propagation is the `try` prefix ([chapter 7](07-errors.md)). `::` is permanently
-shut and produces a teaching diagnostic for Wizzy's `.` module paths.
+shut and produces a teaching diagnostic for Wizzy's `.` module paths, `no-path-colons`. Its
+fix-it is machine-applicable only where the position makes it certain: `.` where `::` stands
+flush between two path segments, as in `Light::Red`, and `:` where it stands before a
+binding's type, as in `fn add(a::Int)` or a field `x::Int`. After a name that starts a call
+argument or a list element, `f(a::b)` may be a doubled label colon, so `.` is only offered.
 
 The boolean operators are spelled only `&&`, `||` and `!`
 ([ADR-0054](../decisions/0054-boolean-operators.md)). `and`, `or` and `not` stay ordinary

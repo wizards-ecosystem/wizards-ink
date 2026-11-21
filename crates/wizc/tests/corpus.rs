@@ -1,19 +1,25 @@
 //! Every Wizzy program the repository ships, run as data.
 //!
 //! A program's first line may be a mode header: `// run` (the default), `// check` (must check clean, is not run)
-//! or `// check-fail`. A `run` program's stdout, stderr and exit code are compared with `<name>.stdout`, `.stderr`
-//! and `.exit` beside it (an absent file means empty output and exit 0), and its native run must agree with the VM.
+//! or `// check-fail`. A `run` program passes every `test` block it declares on the VM and, when it has a `main`,
+//! runs it on the VM and on the native tier, which must agree; that run's stdout, stderr and exit code are compared
+//! with `<name>.stdout`, `.stderr` and `.exit` beside it (an absent file means empty output and exit 0).
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
 //! A `fix` program is in an old form: it names its diagnostics as `check-fail` does, and what `wzi fix` makes of it
 //! is compared with `<name>.fixed` beside it, which must then check clean, or a refusal with `<name>.stderr`.
 //! A directory with a `wzi.toml` is a project: every module must check clean and be canonical, and the project runs
-//! as a `run` program does, with its expected output beside the manifest.
+//! as a `run` program does, with its expected output beside the manifest. A fix project's fixed modules must check
+//! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
+//! The comment lines that open a program may seed its run, `// file: <path> <contents>` and
+//! `// directories: <path>, ...`, and claim the Core rules it exercises, `// rules: <id>, ...`.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
 //!
-//! Every AST variant names the Core rules (`docs/formal/core.md`) that give it meaning, and every rule named is
-//! exercised: by a `run` program or project, or for a static `S-` rule also by a `check` or `check-fail` program or
-//! by what a `fix` program checks clean as; the old form a `fix` program starts from counts for nothing.
+//! Core (`docs/formal/core.md`) is held two ways. An exhaustive match names, for every variant of every AST enum,
+//! the rules that give it meaning, and each rule it names must be written in a passing program. `CORE_RULES` lists
+//! every rule id, and each must be claimed by a passing program, a static `S-` rule in any mode and every other
+//! only by a `run` program or project, unless `RUST_TESTED` names the Rust test that reaches it instead. That a
+//! claiming program shows its rule's behaviour is reviewed, not tested.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,7 +30,10 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::Value;
 use wizc::api::{FixError, Session};
 use wizc::ast::ForeignKind::{Binding, Component};
-use wizc::ast::{self, ExprKind, ForeignDef, Item, LoopKind, PatKind, StmtKind, TypeRefKind};
+use wizc::ast::{
+    self, Align, BinOp, ExprKind, FmtKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind,
+    PatKind, StmtKind, StrPart, TypeRefKind, UnOp,
+};
 use wizc::authority::Launch;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -59,10 +68,103 @@ struct Case {
     golden: Golden,
     args: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
+    directories: BTreeSet<String>,
+    claims: Vec<String>,
     project: Option<PathBuf>,
 }
 
 type Found = (usize, &'static str, &'static str);
+
+type Outcome = (Vec<String>, BTreeSet<&'static str>);
+
+const CORE_RULES: &[&str] = &[
+    "G-PROGRAM",
+    "G-TYPE",
+    "G-SUMMARY",
+    "G-EVIDENCE",
+    "G-PLACE",
+    "G-VALUE",
+    "G-PATTERN",
+    "G-TERM",
+    "G-SIGNAL",
+    "G-MACHINE",
+    "S-TRAITS",
+    "S-JUDGMENT",
+    "S-VALUE",
+    "S-BIND",
+    "S-CLOSE",
+    "S-CONTROL",
+    "S-CLOSURE",
+    "S-CALL",
+    "S-PRIMITIVE",
+    "S-SPAWN",
+    "S-SCOPE",
+    "S-SUPERVISE",
+    "S-MARK",
+    "S-CONFORM",
+    "S-ENTAIL",
+    "S-DERIVE",
+    "S-BINDING",
+    "S-COMPONENT",
+    "S-USES",
+    "S-AMBIENT",
+    "S-FREE",
+    "S-READS",
+    "S-OVERLAP",
+    "S-CLEANUP-PLAN",
+    "P-PURE",
+    "P-BYTES",
+    "P-DRIVER",
+    "P-HOST",
+    "P-NATIVE",
+    "P-CAP",
+    "P-COMPONENT",
+    "P-NET",
+    "P-PROCESS",
+    "P-SECRET",
+    "E-ROOT",
+    "E-PROGRAM",
+    "E-REQUIRE",
+    "E-DERIVE",
+    "E-TYPE",
+    "E-PATTERN",
+    "E-PLACE",
+    "E-EXPR",
+    "E-STMT",
+    "E-SUGAR",
+    "R-CONTEXT",
+    "R-LOCAL",
+    "R-MAP",
+    "R-CONTROL",
+    "R-CALL",
+    "R-CONST",
+    "R-CLEAN",
+    "R-UNWIND",
+    "R-DROP",
+    "R-SCHEDULE",
+    "R-SPAWN",
+    "R-JOIN",
+    "R-SCOPE",
+    "R-CHILD-FAIL",
+    "R-CANCEL",
+    "R-DEADLOCK",
+    "R-SUPERVISE",
+    "R-DOMAIN-FAIL",
+    "R-RESTART",
+    "R-DIRTY",
+    "R-CHANNEL",
+    "R-SEND",
+    "R-RECEIVE",
+    "R-CLOSE-CHANNEL",
+    "R-TERMINATE",
+    "R-MAIN",
+];
+
+// A native library's callbacks run only in production, which no corpus program reaches.
+const RUST_TESTED: &[(&str, &str)] = &[
+    ("G-EVIDENCE", "crates/wizc/tests/native_binding.rs"),
+    ("R-DIRTY", "crates/wizc/tests/native_binding.rs"),
+];
 
 macro_rules! core_rules {
     ($rules:ident, $named:ident, $ty:ty, { $($pattern:pat => [$($rule:literal),+]),+ $(,)? }) => {
@@ -89,6 +191,12 @@ core_rules!(item_rules, ITEM_RULES, Item, {
     Item::Foreign(ForeignDef { kind: Component, .. }) => ["S-COMPONENT", "P-COMPONENT"],
 });
 
+core_rules!(member_rules, MEMBER_RULES, MemberKind, {
+    MemberKind::Fn => ["G-EVIDENCE"],
+    MemberKind::Import => ["S-COMPONENT", "P-COMPONENT"],
+    MemberKind::Resource => ["S-COMPONENT"],
+});
+
 core_rules!(expr_rules, EXPR_RULES, ExprKind, {
     ExprKind::Missing(..) | ExprKind::Hole => ["E-EXPR", "S-MARK"],
     ExprKind::Break | ExprKind::Continue | ExprKind::Return(..) => ["E-EXPR", "R-CONTROL"],
@@ -99,9 +207,9 @@ core_rules!(expr_rules, EXPR_RULES, ExprKind, {
     ExprKind::Call { .. } => ["E-EXPR", "S-CALL", "R-CALL"],
     ExprKind::Index { .. } => ["E-EXPR", "E-PLACE", "P-PURE"],
     ExprKind::Range { .. } | ExprKind::Chain { .. } => ["E-EXPR"],
-    ExprKind::Unary { .. } | ExprKind::Binary { .. } => ["E-EXPR", "P-PURE"],
+    ExprKind::Unary { .. } | ExprKind::Binary { .. } => ["E-EXPR"],
     ExprKind::If { .. } => ["E-EXPR", "S-CONTROL", "R-CONTROL"],
-    ExprKind::Match { .. } => ["E-EXPR", "G-PATTERN", "S-CONTROL", "R-CONTROL"],
+    ExprKind::Match { .. } => ["E-EXPR"],
     ExprKind::Block(..) => ["E-EXPR", "R-CLEAN"],
     ExprKind::Closure { .. } => ["E-EXPR", "S-CLOSURE"],
     ExprKind::Try(..) => ["E-EXPR", "S-ENTAIL"],
@@ -110,6 +218,54 @@ core_rules!(expr_rules, EXPR_RULES, ExprKind, {
     ExprKind::Supervise { .. } => ["E-EXPR", "S-SUPERVISE", "R-SUPERVISE"],
     ExprKind::List(..) | ExprKind::Tuple(..) => ["E-EXPR", "E-SUGAR"],
     ExprKind::MapLit(..) => ["E-EXPR", "R-MAP"],
+});
+
+core_rules!(str_part_rules, STR_PART_RULES, StrPart, {
+    StrPart::Text(..) => ["S-VALUE"],
+    StrPart::Hole { format: None, .. } => ["P-PURE", "S-TRAITS"],
+    StrPart::Hole { format: Some(..), .. } => ["E-SUGAR", "P-PURE"],
+});
+
+core_rules!(align_rules, ALIGN_RULES, Align, {
+    Align::Left | Align::Right | Align::Center => ["E-SUGAR", "P-PURE"],
+});
+
+core_rules!(fmt_kind_rules, FMT_KIND_RULES, FmtKind, {
+    FmtKind::HexLower
+    | FmtKind::HexUpper
+    | FmtKind::Binary
+    | FmtKind::Scientific
+    | FmtKind::Percent => ["E-SUGAR", "P-PURE"],
+});
+
+core_rules!(match_source_rules, MATCH_SOURCE_RULES, MatchSource, {
+    MatchSource::Match | MatchSource::IfLet { .. } => ["G-PATTERN", "S-CONTROL", "R-CONTROL"],
+    MatchSource::WhileLet => ["E-STMT", "G-PATTERN", "R-CONTROL"],
+});
+
+core_rules!(unop_rules, UNOP_RULES, UnOp, {
+    UnOp::Neg | UnOp::Not | UnOp::BitNot => ["E-EXPR", "P-PURE"],
+});
+
+core_rules!(binop_rules, BINOP_RULES, BinOp, {
+    BinOp::Add
+    | BinOp::Sub
+    | BinOp::Mul
+    | BinOp::Div
+    | BinOp::Rem
+    | BinOp::BitAnd
+    | BinOp::BitOr
+    | BinOp::BitXor
+    | BinOp::Shl
+    | BinOp::Shr
+    | BinOp::Eq
+    | BinOp::Ne
+    | BinOp::Lt
+    | BinOp::Le
+    | BinOp::Gt
+    | BinOp::Ge => ["E-EXPR", "P-PURE"],
+    BinOp::And | BinOp::Or => ["E-EXPR", "S-CONTROL", "R-CONTROL"],
+    BinOp::OrElse => ["E-EXPR", "G-PATTERN", "S-CONTROL", "R-CONTROL"],
 });
 
 core_rules!(stmt_rules, STMT_RULES, StmtKind, {
@@ -145,13 +301,43 @@ fn rules_written(module: &ast::Module) -> BTreeSet<&'static str> {
     let mut rules = BTreeSet::new();
     for item in module.written_items() {
         rules.extend(item_rules(item));
+        if let Item::Foreign(foreign) = item {
+            for member in &foreign.members {
+                rules.extend(member_rules(&member.kind));
+                for method in &member.methods {
+                    rules.extend(member_rules(&method.kind));
+                }
+            }
+        }
     }
     for expr in module.exprs.iter().filter(|expr| written(expr.span)) {
         rules.extend(expr_rules(&expr.kind));
-        if let ExprKind::Block(block) = &expr.kind {
-            for statement in &block.statements {
-                rules.extend(stmt_rules(&statement.kind));
+        match &expr.kind {
+            ExprKind::Block(block) => {
+                for statement in &block.statements {
+                    rules.extend(stmt_rules(&statement.kind));
+                    if let StmtKind::Assign { op: Some(op), .. } = &statement.kind {
+                        rules.extend(binop_rules(op));
+                    }
+                }
             }
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    rules.extend(str_part_rules(part));
+                    if let StrPart::Hole {
+                        format: Some(spec), ..
+                    } = part
+                    {
+                        rules.extend(spec.align.iter().flat_map(align_rules));
+                        rules.extend(spec.kind.iter().flat_map(fmt_kind_rules));
+                    }
+                }
+            }
+            ExprKind::Unary { op, .. } => rules.extend(unop_rules(op)),
+            ExprKind::Binary { op, .. } => rules.extend(binop_rules(op)),
+            ExprKind::Chain { ops, .. } => rules.extend(ops.iter().flat_map(binop_rules)),
+            ExprKind::Match { source, .. } => rules.extend(match_source_rules(source)),
+            _ => {}
         }
     }
     for pat in module.pats.iter().filter(|pat| written(pat.span)) {
@@ -163,7 +349,23 @@ fn rules_written(module: &ast::Module) -> BTreeSet<&'static str> {
     rules
 }
 
-static RULES_EXERCISED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+fn match_named() -> Vec<&'static str> {
+    [
+        ITEM_RULES,
+        MEMBER_RULES,
+        EXPR_RULES,
+        STR_PART_RULES,
+        ALIGN_RULES,
+        FMT_KIND_RULES,
+        MATCH_SOURCE_RULES,
+        UNOP_RULES,
+        BINOP_RULES,
+        STMT_RULES,
+        PAT_RULES,
+        TYPE_RULES,
+    ]
+    .concat()
+}
 
 struct Analysis {
     modules: Vec<ModuleData>,
@@ -237,6 +439,41 @@ fn mode_header(source: &str) -> Option<Mode> {
     }
 }
 
+#[derive(Default)]
+struct Header {
+    files: BTreeMap<String, Vec<u8>>,
+    directories: BTreeSet<String>,
+    claims: Vec<String>,
+}
+
+fn listed(text: &str) -> impl Iterator<Item = String> {
+    text.split(',').map(|entry| entry.trim().to_string())
+}
+
+fn header(source: &str) -> Header {
+    let mut header = Header::default();
+    for line in source.lines() {
+        let Some(comment) = line.strip_prefix("//") else {
+            break;
+        };
+        let comment = comment.trim();
+        if let Some(rules) = comment.strip_prefix("rules:") {
+            header.claims.extend(listed(rules));
+        } else if let Some(directories) = comment.strip_prefix("directories:") {
+            header.directories.extend(listed(directories));
+        } else if let Some(file) = comment.strip_prefix("file:") {
+            let (path, contents) = file
+                .trim()
+                .split_once(' ')
+                .expect("`// file: <path> <contents>`");
+            header
+                .files
+                .insert(path.to_string(), contents.as_bytes().to_vec());
+        }
+    }
+    header
+}
+
 fn label_of(path: &Path) -> String {
     path.strip_prefix(repo())
         .unwrap_or(path)
@@ -248,12 +485,16 @@ fn label_of(path: &Path) -> String {
 fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<String>) -> Case {
     let stem = path.file_stem().unwrap().to_string_lossy().to_string();
     let source = read(path);
-    let header = mode_header(&source);
+    let Header {
+        files,
+        directories,
+        claims,
+    } = header(&source);
     Case {
         label: label_of(path),
         name: stem.replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"),
         file: format!("{stem}.wzi"),
-        mode: header.or(mode).unwrap_or_else(|| {
+        mode: mode_header(&source).or(mode).unwrap_or_else(|| {
             panic!(
                 "{} needs a `// run`, `// check` or `// check-fail` first line",
                 path.display()
@@ -262,7 +503,9 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         source,
         golden,
         args,
-        files: BTreeMap::new(),
+        files,
+        directories,
+        claims,
         project: None,
     }
 }
@@ -288,19 +531,26 @@ fn project_roots(dir: &Path) -> Vec<PathBuf> {
 fn project_cases(dir: &Path) -> Vec<Case> {
     project_roots(dir)
         .into_iter()
-        .map(|root| Case {
-            label: label_of(&root),
-            name: "main".to_string(),
-            file: String::new(),
-            source: String::new(),
-            mode: std::fs::read_to_string(root.join("src/main.wzi"))
-                .ok()
-                .and_then(|source| mode_header(&source))
-                .unwrap_or(Mode::Run),
-            golden: Golden::Beside(root.join("main")),
-            args: Vec::new(),
-            files: BTreeMap::new(),
-            project: Some(root),
+        .map(|root| {
+            let main = std::fs::read_to_string(root.join("src/main.wzi")).unwrap_or_default();
+            let Header {
+                files,
+                directories,
+                claims,
+            } = header(&main);
+            Case {
+                label: label_of(&root),
+                name: "main".to_string(),
+                file: String::new(),
+                source: String::new(),
+                mode: mode_header(&main).unwrap_or(Mode::Run),
+                golden: Golden::Beside(root.join("main")),
+                args: Vec::new(),
+                files,
+                directories,
+                claims,
+                project: Some(root),
+            }
         })
         .collect()
 }
@@ -352,22 +602,12 @@ fn cases() -> Vec<Case> {
     cases.extend(project_cases(&repo().join("generated")));
     cases.extend(project_cases(&programs));
     let backend = repo().join("evals/backend-artifact-store/main.wzi");
-    let mut case = program_case(
+    cases.push(program_case(
         &backend,
         Some(Mode::Run),
         Golden::Beside(backend.with_extension("")),
         Vec::new(),
-    );
-    for (name, text) in [
-        ("deps/base", "base=2"),
-        ("deps/util", "util=3"),
-        ("deps/shared", "shared=5"),
-        ("deps/other", "other=7"),
-    ] {
-        case.files
-            .insert(name.to_string(), text.as_bytes().to_vec());
-    }
-    cases.push(case);
+    ));
     let leetcode = repo().join("evals/leetcode");
     let suite = read(&leetcode.join("suite.json"));
     let suite: Value = serde_json::from_str(&suite).expect("suite is JSON");
@@ -494,24 +734,14 @@ fn blessed(path: &Path, actual: &str, default: &str, bless: bool) -> Option<Stri
         if actual == default {
             let _ = std::fs::remove_file(path);
         } else if numeric {
-            std::fs::write(
-                path,
-                format!(
-                    "{actual}
-"
-                ),
-            )
-            .expect("write expected output");
+            std::fs::write(path, format!("{actual}\n")).expect("write expected output");
         } else {
             std::fs::write(path, actual).expect("write expected output");
         }
         return None;
     }
     Some(format!(
-        "{}: --- expected
-{}
---- actual
-{}",
+        "{}: --- expected\n{}\n--- actual\n{}",
         path.display(),
         excerpt(&recorded),
         excerpt(actual)
@@ -534,10 +764,7 @@ fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
             let mut failures = Vec::new();
             if normalized(&observed.stdout) != *stdout {
                 failures.push(format!(
-                    "stdout --- recorded
-{}
---- actual
-{}",
+                    "stdout --- recorded\n{}\n--- actual\n{}",
                     excerpt(stdout),
                     excerpt(&observed.stdout)
                 ));
@@ -579,6 +806,7 @@ fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observ
     driver.roots.insert("/".to_string());
     driver.args.clone_from(&case.args);
     driver.files.clone_from(&case.files);
+    driver.directories.clone_from(&case.directories);
     let tier = native.map(|native| NativeTier {
         program: &built.program,
         native,
@@ -606,7 +834,16 @@ fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observ
 
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
 
-fn check_case(case: &Case, bless: bool) -> Vec<String> {
+fn tests_declared(modules: &[ModuleData]) -> usize {
+    modules
+        .iter()
+        .filter(|module| module.in_root_package())
+        .flat_map(|module| module.ast().written_items())
+        .filter(|item| matches!(item, Item::Test(..)))
+        .count()
+}
+
+fn check_case(case: &Case, bless: bool) -> Outcome {
     if let Some(root) = &case.project {
         return if case.mode == Mode::Fix {
             check_project_fix(root, bless)
@@ -615,18 +852,21 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
         };
     }
     if !lossless(&case.source) {
-        return vec!["syntax tree is not lossless".to_string()];
+        return (
+            vec!["syntax tree is not lossless".to_string()],
+            BTreeSet::new(),
+        );
     }
     if case.mode == Mode::Fix {
         return check_fix(case, bless);
     }
     let analysis = analyze(case);
-    RULES_EXERCISED.lock().unwrap().extend(
-        analysis
-            .rules
-            .iter()
-            .filter(|rule| case.mode == Mode::Run || rule.starts_with("S-")),
-    );
+    let written = analysis
+        .rules
+        .iter()
+        .copied()
+        .filter(|rule| case.mode == Mode::Run || rule.starts_with("S-"))
+        .collect();
     if case.mode == Mode::CheckFail {
         let expected = annotated(&case.source);
         let actual: Vec<_> = analysis
@@ -634,28 +874,34 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
             .iter()
             .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
             .collect();
-        return if expected.is_empty() || expected != actual {
+        let failures = if expected.is_empty() || expected != actual {
             vec![format!("expected {expected:?}, found {actual:?}")]
         } else {
             Vec::new()
         };
+        return (failures, written);
     }
     if !analysis.found.is_empty() {
-        return vec![format!("unexpected diagnostics {:?}", analysis.found)];
+        return (
+            vec![format!("unexpected diagnostics {:?}", analysis.found)],
+            written,
+        );
     }
     if let Some(failure) = canonical_failure(&case.source) {
-        return vec![failure];
+        return (vec![failure], written);
     }
     if case.mode == Mode::Check {
-        return Vec::new();
+        return (Vec::new(), written);
     }
-    match build(analysis) {
-        Ok(built) => execute(case, &built, bless),
+    let declared = tests_declared(&analysis.modules);
+    let failures = match build(analysis) {
+        Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
-    }
+    };
+    (failures, written)
 }
 
-fn execute(case: &Case, built: &Built, bless: bool) -> Vec<String> {
+fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let tests = vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None)
         .expect("program is executable");
@@ -668,6 +914,12 @@ fn execute(case: &Case, built: &Built, bless: bool) -> Vec<String> {
                 .map(|failure| format!("test {:?} failed: {failure}", test.name))
         })
         .collect();
+    if tests.tests.len() != declared {
+        failures.push(format!(
+            "ran {} test blocks of the {declared} its sources declare",
+            tests.tests.len()
+        ));
+    }
     drop(units);
     if built.checked.main_entry().is_none() {
         return failures;
@@ -712,7 +964,28 @@ fn canonical_failure(source: &str) -> Option<String> {
     }
 }
 
-fn check_project(case: &Case, root: &Path, bless: bool) -> Vec<String> {
+// Counted from the files themselves, so a loader that drops a module or a directory cannot pass with fewer.
+fn project_tests_declared(root: &Path) -> usize {
+    ["src", "tests"]
+        .into_iter()
+        .map(|dir| root.join(dir))
+        .filter(|dir| dir.is_dir())
+        .flat_map(|dir| wzi_files(&dir, true))
+        .map(|path| {
+            let shown = label_of(&path);
+            let module = project::analyze_source("counted", &shown, read(&path))
+                .expect("the module analyzes");
+            module
+                .ast()
+                .written_items()
+                .iter()
+                .filter(|item| matches!(item, Item::Test(..)))
+                .count()
+        })
+        .sum()
+}
+
+fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
     let (modules, entry) = project::load_project(root).expect("the project loads");
     let mut failures = Vec::new();
     for module in modules.iter().filter(|module| !module.is_standard()) {
@@ -728,7 +1001,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Vec<String> {
         }
     }
     if !failures.is_empty() {
-        return failures;
+        return (failures, BTreeSet::new());
     }
     let checked = project::check_modules(&modules, entry).expect("the project checks");
     for (module, tables) in modules.iter().zip(checked.module_tables()) {
@@ -739,7 +1012,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Vec<String> {
         }
     }
     if !failures.is_empty() {
-        return failures;
+        return (failures, BTreeSet::new());
     }
     let rules = modules
         .iter()
@@ -750,16 +1023,17 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Vec<String> {
         modules,
         checked: Some(checked),
         found: Vec::new(),
-        rules,
+        rules: BTreeSet::new(),
     };
-    RULES_EXERCISED.lock().unwrap().extend(&analysis.rules);
-    match build(analysis) {
-        Ok(built) => execute(case, &built, bless),
+    let declared = project_tests_declared(root);
+    let failures = match build(analysis) {
+        Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
-    }
+    };
+    (failures, rules)
 }
 
-fn check_fix(case: &Case, bless: bool) -> Vec<String> {
+fn check_fix(case: &Case, bless: bool) -> Outcome {
     let expected = annotated(&case.source);
     let actual: Vec<_> = analyze(case)
         .found
@@ -785,13 +1059,16 @@ fn check_fix(case: &Case, bless: bool) -> Vec<String> {
             (fixed, String::new())
         }
         Err(FixError::Refused { code, message }) => (String::new(), format!("{code}: {message}\n")),
-        Err(FixError::Compiler(error)) => return vec![format!("fix failed: {error}")],
+        Err(FixError::Compiler(error)) => {
+            return (vec![format!("fix failed: {error}")], BTreeSet::new());
+        }
     };
     let Golden::Beside(base) = &case.golden else {
         panic!("a fix program keeps its expectations beside it");
     };
     failures.extend(blessed(&base.with_extension("fixed"), &fixed, "", bless));
     failures.extend(blessed(&base.with_extension("stderr"), &refused, "", bless));
+    let mut written = BTreeSet::new();
     if !fixed.is_empty() {
         let after = Case {
             label: case.label.clone(),
@@ -802,27 +1079,23 @@ fn check_fix(case: &Case, bless: bool) -> Vec<String> {
             golden: Golden::Recorded(String::new()),
             args: Vec::new(),
             files: BTreeMap::new(),
+            directories: BTreeSet::new(),
+            claims: Vec::new(),
             project: None,
         };
+        let (after_failures, after_written) = check_case(&after, false);
         failures.extend(
-            check_case(&after, false)
+            after_failures
                 .into_iter()
                 .map(|failure| format!("after the fix: {failure}")),
         );
+        written = after_written;
     }
-    failures
-}
-
-fn own(module: &ModuleData) -> bool {
-    !module.is_standard()
-        && module
-            .package
-            .as_ref()
-            .is_none_or(|scope| scope.label.is_empty())
+    (failures, written)
 }
 
 // A project in an old form: its fixes land in the root package and nowhere else.
-fn check_project_fix(root: &Path, bless: bool) -> Vec<String> {
+fn check_project_fix(root: &Path, bless: bool) -> Outcome {
     let (modules, entry) = project::load_project(root).expect("the project loads");
     let mut expected = Vec::new();
     let mut actual = Vec::new();
@@ -861,11 +1134,13 @@ fn check_project_fix(root: &Path, bless: bool) -> Vec<String> {
     let fixes = match session.fix_all_with_request(&request) {
         Ok(fixes) => fixes,
         Err(FixError::Refused { code, message }) => {
-            return vec![format!("refused {code}: {message}")];
+            return (vec![format!("refused {code}: {message}")], BTreeSet::new());
         }
-        Err(FixError::Compiler(error)) => return vec![format!("fix failed: {error}")],
+        Err(FixError::Compiler(error)) => {
+            return (vec![format!("fix failed: {error}")], BTreeSet::new());
+        }
     };
-    for module in modules.iter().filter(|module| own(module)) {
+    for module in modules.iter().filter(|module| module.in_root_package()) {
         let path = Path::new(&module.path);
         let fixed = fixes
             .changed
@@ -876,7 +1151,8 @@ fn check_project_fix(root: &Path, bless: bool) -> Vec<String> {
     }
     for changed in &fixes.changed {
         let owned = modules.iter().any(|module| {
-            own(module) && project::same_file(&changed.old_path.to_string_lossy(), &module.path)
+            module.in_root_package()
+                && project::same_file(&changed.old_path.to_string_lossy(), &module.path)
         });
         if !owned {
             failures.push(format!(
@@ -906,7 +1182,46 @@ fn check_project_fix(root: &Path, bless: bool) -> Vec<String> {
         "",
         bless,
     ));
-    failures
+    let mut fixed = Session::open_project(root).expect("the project opens");
+    for changed in &fixes.changed {
+        let edited = fixed
+            .edit(&changed.old_path.to_string_lossy(), &changed.source)
+            .expect("the fixed source opens");
+        assert!(edited, "{} is not a module of the project", changed.shown);
+    }
+    let mut held: Vec<(&str, &str)> = fixes
+        .withheld
+        .iter()
+        .flat_map(|held| {
+            held.diagnostics
+                .iter()
+                .map(|diagnostic| (held.path.as_str(), diagnostic.code))
+        })
+        .collect();
+    for shown in fixed.diagnostics().expect("the fixed project checks") {
+        let in_dependency = modules.iter().any(|module| {
+            !module.in_root_package() && project::same_file(&shown.file, &module.path)
+        });
+        let withheld_here = held.iter().position(|(path, code)| {
+            in_dependency && project::same_file(&shown.file, path) && *code == shown.diagnostic.code
+        });
+        match withheld_here {
+            Some(at) => {
+                held.swap_remove(at);
+            }
+            None => failures.push(format!(
+                "after the fix: {}:{}: {}",
+                label_of(Path::new(&shown.file)),
+                shown.start.line,
+                shown.diagnostic.code
+            )),
+        }
+    }
+    (failures, BTreeSet::new())
+}
+
+fn counts(rule: &str, mode: Mode) -> bool {
+    rule.starts_with("S-") || mode == Mode::Run
 }
 
 #[test]
@@ -915,6 +1230,8 @@ fn every_program_behaves_as_recorded() {
     let cases = cases();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
+    let exercised = Mutex::new(BTreeSet::new());
+    let claimed = Mutex::new(BTreeSet::new());
     let workers = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -925,9 +1242,27 @@ fn every_program_behaves_as_recorded() {
                         let Some(case) = cases.get(index) else {
                             break;
                         };
-                        let found = catch_unwind(AssertUnwindSafe(|| check_case(case, bless)))
-                            .unwrap_or_else(|_| vec!["the compiler or a backend panicked".into()]);
-                        if !found.is_empty() {
+                        let (mut found, written) =
+                            catch_unwind(AssertUnwindSafe(|| check_case(case, bless)))
+                                .unwrap_or_else(|_| {
+                                    (
+                                        vec!["the compiler or a backend panicked".into()],
+                                        BTreeSet::new(),
+                                    )
+                                });
+                        for rule in &case.claims {
+                            if !CORE_RULES.contains(&rule.as_str()) {
+                                found.push(format!("claims `{rule}`, which is no Core rule"));
+                            } else if !counts(rule, case.mode) {
+                                found.push(format!(
+                                    "claims `{rule}`, which only a `run` program can exercise"
+                                ));
+                            }
+                        }
+                        if found.is_empty() {
+                            exercised.lock().unwrap().extend(written);
+                            claimed.lock().unwrap().extend(case.claims.iter().cloned());
+                        } else {
                             failures.lock().unwrap().push(format!(
                                 "{}:\n  {}",
                                 case.label,
@@ -951,15 +1286,35 @@ fn every_program_behaves_as_recorded() {
     );
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
-    let exercised = RULES_EXERCISED.lock().unwrap();
-    let unexercised: BTreeSet<_> = [ITEM_RULES, EXPR_RULES, STMT_RULES, PAT_RULES, TYPE_RULES]
-        .concat()
+    let named = match_named();
+    let unlisted: BTreeSet<_> = named
+        .iter()
+        .chain(RUST_TESTED.iter().map(|(rule, _)| rule))
+        .filter(|rule| !CORE_RULES.contains(*rule))
+        .collect();
+    if !unlisted.is_empty() {
+        failures.push(format!("`CORE_RULES` does not list {unlisted:?}"));
+    }
+    let exercised = exercised.into_inner().unwrap();
+    let unexercised: BTreeSet<_> = named
         .into_iter()
         .filter(|rule| !exercised.contains(rule))
         .collect();
     if !unexercised.is_empty() {
         failures.push(format!(
-            "no corpus program exercises the Core rules {unexercised:?}"
+            "no passing corpus program writes what gives meaning to the Core rules {unexercised:?}"
+        ));
+    }
+    let claimed = claimed.into_inner().unwrap();
+    let unclaimed: BTreeSet<_> = CORE_RULES
+        .iter()
+        .filter(|rule| {
+            !claimed.contains(**rule) && !RUST_TESTED.iter().any(|(tested, _)| tested == *rule)
+        })
+        .collect();
+    if !unclaimed.is_empty() {
+        failures.push(format!(
+            "no passing corpus program claims the Core rules {unclaimed:?}"
         ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

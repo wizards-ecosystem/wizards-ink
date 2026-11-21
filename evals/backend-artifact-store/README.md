@@ -8,9 +8,10 @@ releases are read and written as text; each artifact is encoded to `Bytes` and w
 read back and compared with `fs.write_bytes` and `fs.read_bytes`. The ordinary CLI
 and finite VM fault scenarios were last run for the
 [implementation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/backend-artifact-store-2026-10-11.md).
-The corpus runner (`crates/wizc/tests/corpus.rs`) checks it, runs every `test` block and
-runs `main` against `main.stdout` on the VM and the native tier, with the four dependency
-files below supplied by the simulation.
+The corpus runner (`crates/wizc/tests/corpus.rs`) checks it, runs every `test` block on the
+VM and runs `main` against `main.stdout` on the VM and the native tier, with the four
+dependency files and the two output directories below supplied by the simulation, as the
+program's opening comments declare; both requests publish.
 
 Each request has a caller-supplied immutable key. An existing artifact with exactly the
 expected contents is a cache hit. Different contents under the same key reject the

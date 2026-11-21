@@ -1,3 +1,4 @@
+// rules: G-PLACE, S-BIND, S-CALL, E-PLACE, R-CONTEXT, R-CALL
 // inout: a function that mutates its caller's variable: explicit at both ends.
 
 fn sort(list: inout List<Int>) {

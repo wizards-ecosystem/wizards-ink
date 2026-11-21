@@ -1,4 +1,5 @@
 // run
+// rules: S-CLOSE, R-UNWIND
 resource Inner {
     n: Int
 }

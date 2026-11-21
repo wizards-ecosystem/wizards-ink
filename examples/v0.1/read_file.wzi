@@ -1,3 +1,4 @@
+// rules: P-DRIVER, P-HOST
 // Reading a file with std.fs: effectful, fallible, honest about both.
 
 import std.fs

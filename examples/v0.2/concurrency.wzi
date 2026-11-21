@@ -1,3 +1,4 @@
+// rules: G-MACHINE, S-SCOPE, R-SCHEDULE, R-SPAWN, R-CHANNEL, R-CLOSE-CHANNEL
 // Structured concurrency: green threads that cannot outlive their `scope`.
 // There is no `async`, no `await`, and no colored function type: every
 // function here is an ordinary one.

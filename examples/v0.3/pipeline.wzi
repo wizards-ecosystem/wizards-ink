@@ -1,3 +1,4 @@
+// rules: S-CLEANUP-PLAN, R-SEND, R-RECEIVE
 // A pipeline that hands one resource from task to task. A `Ledger` has exactly
 // one owner: each stage receives it, records into it and sends it on, and the
 // end of the line closes it. Sending it moves it, so no two stages can hold it

@@ -201,6 +201,9 @@ impl Parser<'_, '_, '_> {
         match token {
             T::Dot | T::QuestionDot => {
                 let mark = self.chain_mark(&chain, true)?;
+                if self.nth(1)? == T::Ident {
+                    self.path_colons()?;
+                }
                 self.advance()?;
                 self.skip_newlines()?;
                 self.member_name()?;

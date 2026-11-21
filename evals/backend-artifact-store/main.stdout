@@ -7,7 +7,7 @@ lease retire alpha/right
 lease close alpha/right
 upload open alpha
 upload close alpha
-result alpha rejected
+result alpha published
 request begin beta
 lease enter beta/left
 lease retire beta/left
@@ -17,4 +17,4 @@ lease retire beta/right
 lease close beta/right
 upload open beta
 upload close beta
-result beta rejected
+result beta published

@@ -1,3 +1,4 @@
+// rules: G-PATTERN, E-PATTERN
 // The full v0.1 pattern toolkit: literals, ranges, or-patterns, guards,
 // struct destructuring, wildcards.
 

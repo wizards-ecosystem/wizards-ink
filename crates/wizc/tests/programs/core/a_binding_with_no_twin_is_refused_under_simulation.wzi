@@ -1,4 +1,5 @@
 // run
+// rules: S-BINDING, P-NATIVE
 pub enum ClockError {
     Failed(Int64)
 }

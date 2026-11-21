@@ -1,3 +1,4 @@
+// rules: E-EXPR
 // A job runner. Jobs wait in a queue that `while let` drains, a job runs when
 // its priority sits inside the accepted band, which is one ordering chain, and
 // `if let` reads the optional parts: a job's deadline, and the highest

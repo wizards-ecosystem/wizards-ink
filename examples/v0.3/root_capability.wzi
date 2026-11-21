@@ -1,3 +1,4 @@
+// rules: E-ROOT
 // The root capability: the one `Caps` in the world is the one the launch that
 // authorized this run handed to `main`. It is an ordinary value with no constructor.
 

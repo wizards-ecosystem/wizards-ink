@@ -1,3 +1,4 @@
+// rules: P-PURE, E-SUGAR
 // Strings: always-on {} interpolation, format specs, escapes, core methods.
 
 fn main() uses io {

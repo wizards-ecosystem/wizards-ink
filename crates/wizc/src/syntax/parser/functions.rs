@@ -57,16 +57,18 @@ impl Parser<'_, '_, '_> {
                 } else {
                     let parameter = self.open()?;
                     work.schedule([
-                        Step::Parse(Rule::Pattern),
                         Step::Function(Frame::ParameterType),
                         Step::Function(Frame::ParameterDefault),
                         Step::Close(parameter, Param),
                         Step::Function(Frame::ParameterAfter(delimited)),
                     ])?;
+                    if !self.annotated_name()? {
+                        work.push(Step::Parse(Rule::Pattern))?;
+                    }
                 }
             }
             Frame::ParameterType => {
-                self.expect(T::Colon)?;
+                self.expect_annotation_colon()?;
                 if !self.eat(T::Inout)? && self.at_read_mode()? {
                     self.advance()?;
                 }
@@ -174,7 +176,7 @@ impl Parser<'_, '_, '_> {
             let parameter = self.open()?;
             self.eat(T::Resource)?;
             self.expect(T::Ident)?;
-            if self.eat(T::Colon)? {
+            if self.annotation_colon()? {
                 loop {
                     self.bound()?;
                     if !self.eat(T::Plus)? {

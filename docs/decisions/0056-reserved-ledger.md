@@ -16,6 +16,9 @@
   `interface` and `conform` on explicit interfaces, moving them into the lexer at M1
 - Amended by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md), which claims `~`, `^`, `<<`, and `>>` and spends `&` and `|` in
   binary-expression position under this record's own Revisit-if
+- Amended by: [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md), whose
+  note of 2026-11-16 makes `no-path-colons`'s `.` machine-applicable only where `::` stands
+  as a path separator, and `:` where it stands before a binding's type
 
 ## Problem
 

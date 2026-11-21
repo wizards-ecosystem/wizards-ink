@@ -1,0 +1,11 @@
+// fix
+struct Point {
+    x: Int //~ ERROR no-path-colons
+    y: Int
+}
+
+fn shift(p: Point, by: Int) -> Point {
+    //~^ ERROR no-path-colons
+    let moved: Int = p.x + by //~ ERROR no-path-colons
+    Point(x: moved, y: p.y)
+}

@@ -1,4 +1,5 @@
 // run
+// rules: R-DEADLOCK, R-DOMAIN-FAIL
 fn stuck() -> Int {
     match receive(channel(0)) {
         Some(value) => value

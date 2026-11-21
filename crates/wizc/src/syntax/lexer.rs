@@ -811,13 +811,35 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 
     fn semicolon(&mut self, start: u32) -> Result<(), CompilerError> {
-        self.refused_extra_text(
-            "no-semicolons",
-            Span::new(start, self.position),
-            format_args!("Wizzy has no semicolons"),
-            format_args!("remove it: statements end at newlines"),
-        )?;
-
+        let rest = self.rest();
+        let after = scan::trim(self.meter, &rest[..scan::line_end(self.meter, rest, 0)?])?;
+        // Removed before more code on its line, it would join two statements.
+        let ends_statement = after.is_empty()
+            || scan::starts_with(self.meter, after, "//")?
+            || scan::starts_with(self.meter, after, "}")?;
+        let span = Span::new(start, self.position);
+        if ends_statement {
+            self.refused_extra_text(
+                "no-semicolons",
+                span,
+                format_args!("Wizzy has no semicolons"),
+                format_args!("remove it: statements end at newlines"),
+            )?;
+        } else {
+            let mut diagnostic = self.diagnostic(
+                "no-semicolons",
+                span,
+                format_args!("Wizzy has no semicolons"),
+            )?;
+            self.meter.fixit(
+                &mut diagnostic,
+                &mut 0,
+                format_args!("remove it, and start what follows on a new line"),
+                [],
+                Applicability::MaybeIncorrect,
+            )?;
+            self.push_diagnostic(diagnostic)?;
+        }
         self.emit(TokenKind::Error, start)
     }
 
@@ -1284,7 +1306,8 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    /// A spelling whose fix is certain lexes as what it stands for, so the rest of the file reads as intended.
+    /// A spelling lexes as what it stands for, so the rest of the file reads as intended; only the parser knows where
+    /// its fix is certain.
     fn refused_spelling(
         &mut self,
         start: u32,
@@ -1303,11 +1326,7 @@ impl<'source> Lexer<'source, '_, '_> {
             &mut fixit_capacity,
             fix,
             [(span, replacement)],
-            if stands_for.is_some() {
-                Applicability::MachineApplicable
-            } else {
-                Applicability::MaybeIncorrect
-            },
+            Applicability::MaybeIncorrect,
         )?;
         self.push_diagnostic(diagnostic)?;
         self.emit(stands_for.unwrap_or(TokenKind::Error), start)

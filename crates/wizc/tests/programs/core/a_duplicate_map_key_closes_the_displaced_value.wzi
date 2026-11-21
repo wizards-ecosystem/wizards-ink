@@ -1,4 +1,5 @@
 // run
+// rules: R-MAP, R-DROP
 resource Ledger {
     name: String
 }

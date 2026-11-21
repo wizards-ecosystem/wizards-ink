@@ -1,0 +1,6 @@
+[package]
+name = "rename_in_a_dependency"
+version = "0.1.0"
+
+[dependencies]
+probe = { path = "vendor/probe" }

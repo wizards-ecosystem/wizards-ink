@@ -1,4 +1,5 @@
 // check-fail
+// rules: S-SPAWN, S-SUPERVISE
 import std.io
 
 fn greet(console: io.Console) uses io {

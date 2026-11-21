@@ -1,4 +1,5 @@
 // run
+// rules: P-CAP
 // The ambient capabilities are values too: main narrows the environment, the clock, the
 // random source and the console from its root, and each helper holds exactly what it was
 // given. A helper that names one without the effect is refused before the program runs.

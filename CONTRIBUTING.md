@@ -83,8 +83,11 @@ evidence.
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
-each program, rewritten with `WIZZY_BLESS=1`, and the same runner checks that the VM and the native tier agree on each.
-A directory with a `wzi.toml` is run as one project, and a `// fix` program pins what `wzi fix` makes of an old form.
+each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block a program declares on the VM, and
+checks that the VM and the native tier agree on each `main`.
+A directory with a `wzi.toml` is run as one project, and a `// fix` program pins what `wzi fix` makes of an old form,
+which must then check clean. A program's opening comments may seed the files its run sees and claim the Core rules it
+exercises, and the runner fails while any Core rule is claimed by no passing program.
 Generated programs feed a differential check between backends and a metamorphic check,
 sampled in the commit tier and swept in the ignored soak run. The nightly fuzz targets are
 `lexer`, `parser`, `formatter_idempotence`, `backend_differential`, `package_file_parser`

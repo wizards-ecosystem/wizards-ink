@@ -5,7 +5,8 @@
 - Amends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) in what keeps the
   rehearsal checked, [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) in what
   tests its migration, and [ADR-0194](0194-ambient-is-checked-where-a-package-boundary-is.md) in
-  where `wzi fix` writes the `uses ambient` fix
+  where `wzi fix` writes the `uses ambient` fix; by its note of 2026-11-16,
+  [ADR-0056](0056-reserved-ledger.md) in where `no-path-colons`'s fix is machine-applicable
 
 ## Problem
 
@@ -87,3 +88,5 @@ fix it pins.
 
 The rehearsal grows a dependency or a `main` that needs host authority the simulation driver does
 not give, or a fix spans files in a way a single-file fixture cannot show.
+
+**Amended 2026-11-16.** The fix tool's contract is explicit and enforced. After the fixes settle and before anything is staged, `wzi fix` checks the fixed tree again and refuses the commit, writing nothing (`fix-left-an-error`), when a root module shows an error that the original did not show on the same token; a token a fix rewrote counts as new, and tokens are matched through a shortest edit script over their kinds, so an error the file already had stays allowed wherever the fixes moved it. A fix-it is machine-applicable only where its position makes it certain. `no-path-colons` writes `.` where `::` stands flush between two path segments, unless the first is the name an argument or a list element starts with, which may be a label or a key, and writes `:` where `::` stands before a binding's type, as in `fn add(a::Int)`; elsewhere it only suggests `.`, which narrows [ADR-0056](0056-reserved-ledger.md)'s "carries a machine-applicable `.`". `no-semicolons` removes a `;` unattended only where nothing but a comment or a `}` follows it on its line. The canonical-name pass renames only names the root package declares: a non-canonical name another package declares is reported as withheld, with its owning package, as a machine fix in that package's module is, and the root's own fixes still apply. A fix project's fixed modules must check clean, and its dependencies may show only the diagnostics whose fixes were withheld. A program's opening comment lines may seed the files and directories its run sees, which is how the backend crucible's `main` publishes. A run fails when it runs fewer `test` blocks than its sources declare; those blocks run on the VM only, and `main` on the VM and the native tier. The commit's success stays the test in `crates/wzi/tests/cli.rs`; its rolled-back failure is a unit test in `crates/wzi/src/edit.rs` that injects a fault after one destination is installed, because no failure outside the process reaches the commit after staging.

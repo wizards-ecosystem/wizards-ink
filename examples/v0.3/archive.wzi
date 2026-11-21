@@ -1,3 +1,4 @@
+// rules: P-BYTES
 // A small archive format, written and read back: a magic number, a version and an
 // entry count, then each entry as a length-prefixed UTF-8 name and payload.
 import std.bytes

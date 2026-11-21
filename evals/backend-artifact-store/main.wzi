@@ -1,3 +1,8 @@
+// file: deps/base base=2
+// file: deps/util util=3
+// file: deps/shared shared=5
+// file: deps/other other=7
+// directories: artifacts, releases
 import std.fs
 
 enum Format {

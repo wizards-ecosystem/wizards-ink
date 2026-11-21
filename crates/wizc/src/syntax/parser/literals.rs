@@ -102,6 +102,7 @@ impl Parser<'_, '_, '_> {
     }
 
     pub(super) fn argument_label(&mut self) -> Result<(), CompilerError> {
+        self.note_uncertain_colons()?;
         if matches!(
             self.nth(0)?,
             T::Ident | T::Reserved | T::Opaque | T::Interface | T::Conform
@@ -184,6 +185,7 @@ impl Parser<'_, '_, '_> {
         } else if self.at(T::RBracket)? {
             self.end_delimited(delimited, T::RBracket, ListExpr, work)?;
         } else {
+            self.note_uncertain_colons()?;
             work.schedule([
                 Step::Parse(Rule::Expression(0)),
                 Step::Literal(Frame::CollectionFirst(delimited)),

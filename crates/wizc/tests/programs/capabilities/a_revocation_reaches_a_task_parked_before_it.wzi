@@ -1,4 +1,5 @@
 // run
+// rules: P-NET
 import std.net
 
 fn act(h: Delegated<net.Host>, up: Channel<Int>, go: Channel<Int>) uses io, net.connect {

@@ -1,5 +1,5 @@
 panic: error[component-unlocked]: component `tally` has no lock: nothing says which `tally.wasm` it may run
-  --> a_component_with_no_lock_is_refused_at_instantiate.wzi:2:11
-  in instantiate at a_component_with_no_lock_is_refused_at_instantiate.wzi:9:20
-  in main at a_component_with_no_lock_is_refused_at_instantiate.wzi:7:1
+  --> a_component_with_no_lock_is_refused_at_instantiate.wzi:3:11
+  in instantiate at a_component_with_no_lock_is_refused_at_instantiate.wzi:10:20
+  in main at a_component_with_no_lock_is_refused_at_instantiate.wzi:8:1
 

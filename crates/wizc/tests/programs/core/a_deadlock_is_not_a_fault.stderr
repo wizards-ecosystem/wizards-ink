@@ -1,4 +1,4 @@
 panic: every task is blocked: the program cannot make progress
-  --> a_deadlock_is_not_a_fault.wzi:10:11
-  in main at a_deadlock_is_not_a_fault.wzi:9:1
+  --> a_deadlock_is_not_a_fault.wzi:11:11
+  in main at a_deadlock_is_not_a_fault.wzi:10:1
 

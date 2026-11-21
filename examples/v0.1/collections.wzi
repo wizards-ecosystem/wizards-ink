@@ -1,3 +1,4 @@
+// rules: G-VALUE, S-PRIMITIVE, R-LOCAL
 // Lists and maps: literals, iteration, map/filter, Option-returning lookups.
 
 fn main() uses io {

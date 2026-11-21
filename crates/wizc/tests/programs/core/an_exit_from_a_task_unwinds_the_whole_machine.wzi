@@ -1,4 +1,5 @@
 // run
+// rules: R-TERMINATE
 resource Marker {
     name: String
 }

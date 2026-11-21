@@ -1,3 +1,4 @@
+// rules: G-TYPE, P-BYTES
 // Binary data with fixed-width integers: the CRC-32 and FNV-1a checksums a
 // container carries, and the LEB128 variable-length integers it encodes.
 import std.num

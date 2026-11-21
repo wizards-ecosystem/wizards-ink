@@ -1,4 +1,5 @@
 // run
+// rules: R-JOIN
 fn run(keep: fn(Task<Int>)) {
     scope {
         let t = spawn 7

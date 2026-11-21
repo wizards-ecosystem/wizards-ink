@@ -1,3 +1,4 @@
+// rules: G-TERM, E-STMT
 // FizzBuzz: match as an expression, tuple patterns, ranges, interpolation,
 // and a top-level constant.
 

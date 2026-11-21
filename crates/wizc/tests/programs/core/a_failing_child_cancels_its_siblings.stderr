@@ -1,5 +1,5 @@
 panic: child failed
-  --> a_failing_child_cancels_its_siblings.wzi:3:5
-  in boom at a_failing_child_cancels_its_siblings.wzi:17:23
-  in main at a_failing_child_cancels_its_siblings.wzi:14:1
+  --> a_failing_child_cancels_its_siblings.wzi:4:5
+  in boom at a_failing_child_cancels_its_siblings.wzi:18:23
+  in main at a_failing_child_cancels_its_siblings.wzi:15:1
 

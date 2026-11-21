@@ -1,4 +1,5 @@
 // run
+// rules: S-CONTROL, R-CONTROL
 fn main() uses io {
     let data = "Wiz".encode_utf8()
     var seen: List<Int> = []

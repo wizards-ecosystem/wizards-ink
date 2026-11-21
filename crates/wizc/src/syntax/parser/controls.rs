@@ -112,7 +112,7 @@ impl Parser<'_, '_, '_> {
             Frame::Closure => self.closure(work)?,
             Frame::ClosureNext(closure) => self.closure_next(closure, work)?,
             Frame::ClosureType => {
-                if self.eat(T::Colon)? {
+                if self.annotation_colon()? {
                     work.push(Step::Parse(Rule::Type))?;
                 }
             }
@@ -265,11 +265,13 @@ impl Parser<'_, '_, '_> {
         } else {
             let parameter = self.open()?;
             work.schedule([
-                Step::Parse(Rule::Pattern),
                 Step::Control(Frame::ClosureType),
                 Step::Close(parameter, Param),
                 Step::Control(Frame::ClosureAfter(closure)),
             ])?;
+            if !self.annotated_name()? {
+                work.push(Step::Parse(Rule::Pattern))?;
+            }
         }
         Ok(())
     }

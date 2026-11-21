@@ -1,0 +1,34 @@
+// check-fail
+// rules: S-CLOSURE
+struct Hook {
+    f: fn(String)
+}
+
+fn shout(m: String) uses io {
+    print(m)
+}
+
+fn quiet(m: String) {}
+
+fn set(slot: inout fn(String)) {
+    slot = shout //~ ERROR escaping-effectful-fn
+}
+
+fn set_and_call(slot: inout fn(String)) { //~ ERROR missing-effect
+    slot = shout //~ ERROR escaping-effectful-fn
+    slot("printed by a function with no uses clause")
+}
+
+fn build() -> Hook {
+    var h = Hook(f: quiet)
+    set(&h.f)
+    h
+}
+
+fn main() { //~ ERROR missing-effect
+    var f = quiet
+    set(&f)
+    f("through an inout slot")
+    set_and_call(&f)
+    (build().f)("through a bare field, returned")
+}

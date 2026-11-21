@@ -527,7 +527,7 @@ impl Session {
     ) -> Result<(), CompilerError> {
         for occurrence in occurrences {
             budget.work(1)?;
-            if !occurrence.declaration {
+            if !occurrence.declaration || !self.modules[occurrence.module].in_root_package() {
                 continue;
             }
             budget.lookup(IDENTITY_KEY_BYTES)?;
@@ -538,6 +538,17 @@ impl Session {
                 continue;
             };
             insert_canonical(budget, changes, capacity, occurrence.identity, name, class)?;
+        }
+        // A name another package declares, even one a root conformance implements, is that package's to rename.
+        for occurrence in occurrences {
+            budget.work(1)?;
+            if !occurrence.declaration || self.modules[occurrence.module].in_root_package() {
+                continue;
+            }
+            budget.lookup(IDENTITY_KEY_BYTES)?;
+            if let Some(name) = changes.remove(&occurrence.identity) {
+                retire_owned_text(budget, name)?;
+            }
         }
         Ok(())
     }
@@ -550,7 +561,7 @@ impl Session {
     ) -> Result<(), CompilerError> {
         for (index, module) in self.modules.iter().enumerate() {
             budget.work(1)?;
-            if module.is_standard() {
+            if !module.in_root_package() {
                 continue;
             }
             budget.work(u64_len(budget, module.path.len())?)?;

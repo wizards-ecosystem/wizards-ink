@@ -111,6 +111,9 @@ pub struct Parsed {
     /// The braces, in order, of holes read as code and found not to be an expression; the lexical
     /// complaints made inside them, and inside the holes the lexer nests in them, are retracted ([ADR-0047]).
     pub unparsed_holes: Vec<u32>,
+    /// Where a `::` was read as a path's `.` or a binding's `:`, in order: the parse refuses it with the fix that
+    /// position makes certain, and the lexer's uncertain refusal is retracted.
+    pub reread_colons: Vec<u32>,
 }
 
 enum Event {
@@ -151,6 +154,9 @@ struct Parser<'source, 'meter, 'db> {
     diagnostic_capacity: u64,
     unparsed_holes: Vec<u32>,
     hole_capacity: u64,
+    reread_colons: Vec<u32>,
+    colon_capacity: u64,
+    uncertain_colons: Option<usize>,
     newlines_significant: bool,
     depth: u32,
     /// Monotonic, so an enclosing construct sees a child's refusal even after a nested statement resets `reported_too_deep`.
@@ -574,9 +580,111 @@ impl<'source> Parser<'source, '_, '_> {
 
     fn path_rest(&mut self) -> Result<(), CompilerError> {
         while self.at(T::Dot)? {
+            if self.nth(1)? == T::Ident {
+                self.path_colons()?;
+            }
             self.advance()?;
             self.expect(T::Ident)?;
         }
+        Ok(())
+    }
+
+    fn colons_at(&self, ahead: usize) -> Result<bool, CompilerError> {
+        Ok(self.nth(ahead)? == T::Dot && self.spelled(self.text_at(ahead)?, "::")?)
+    }
+
+    /// `::` flush after a name means `.`, unless the name starts an argument or a list element, where it may be a label.
+    fn path_colons(&mut self) -> Result<(), CompilerError> {
+        let after_name = self
+            .position
+            .checked_sub(1)
+            .and_then(|at| self.significant.get(at))
+            .is_some_and(|&token| self.lexed.tokens[token].kind == T::Ident);
+        if !self.colons_at(0)?
+            || !after_name
+            || !self.flush_left()?
+            || !self.flush_right()?
+            || self.uncertain_colons == Some(self.position)
+        {
+            return Ok(());
+        }
+        self.refuse_colons(
+            format_args!("Wizzy paths are written with `.`: `std.io`, not `std::io`"),
+            format_args!("write `.`"),
+            ".",
+        )
+    }
+
+    /// `name::Type` where a binding names its type: the name is the whole pattern. A capitalized name starts a
+    /// variant's path instead.
+    fn annotated_name(&mut self) -> Result<bool, CompilerError> {
+        if !self.at(T::Ident)?
+            || !self.colons_at(1)?
+            || self
+                .current_text()?
+                .starts_with(|character: char| character.is_ascii_uppercase())
+        {
+            return Ok(false);
+        }
+        let mark = self.open()?;
+        self.advance()?;
+        self.close(mark, NodeKind::PathPat)?;
+        Ok(true)
+    }
+
+    /// The `:` before a binding's type, which `::` here can only mean.
+    fn annotation_colon(&mut self) -> Result<bool, CompilerError> {
+        if self.eat(T::Colon)? {
+            return Ok(true);
+        }
+        if !self.colons_at(0)? {
+            return Ok(false);
+        }
+        self.refuse_colons(
+            format_args!("a binding's type follows one `:`, as in `count: Int`"),
+            format_args!("write `:`"),
+            ":",
+        )?;
+        self.advance()?;
+        Ok(true)
+    }
+
+    fn note_uncertain_colons(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Ident)? && self.colons_at(1)? {
+            self.uncertain_colons = Some(self.position + 1);
+        }
+        Ok(())
+    }
+
+    fn expect_annotation_colon(&mut self) -> Result<(), CompilerError> {
+        if self.annotation_colon()? {
+            Ok(())
+        } else {
+            self.expect(T::Colon)
+        }
+    }
+
+    fn refuse_colons(
+        &mut self,
+        message: std::fmt::Arguments<'_>,
+        fix: std::fmt::Arguments<'_>,
+        replacement: &str,
+    ) -> Result<(), CompilerError> {
+        let span = self.current_span()?;
+        let mut diagnostic = self.meter.diagnostic("no-path-colons", span, message)?;
+        let replacement = self.meter.copy_text(replacement)?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            fix,
+            [(span, replacement)],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        let required = next_len(self.meter, self.reread_colons.len())?;
+        self.meter
+            .reserve_vec(&mut self.reread_colons, &mut self.colon_capacity, required)?;
+        self.reread_colons.push(span.start);
         Ok(())
     }
 
@@ -692,6 +800,9 @@ pub(crate) fn parse_with(
         diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
         hole_capacity: 0,
+        reread_colons: Vec::new(),
+        colon_capacity: 0,
+        uncertain_colons: None,
         newlines_significant: true,
         depth: 0,
         depth_refusals: 0,
@@ -712,11 +823,21 @@ pub(crate) fn parse_with(
         holes.checked_mul(4).ok_or_else(|| meter.overflow_error())?,
     )?;
     unparsed_holes.sort_unstable();
+    let mut reread_colons = parser.reread_colons;
+    let colons = u64::try_from(reread_colons.len()).map_err(|_| meter.overflow_error())?;
+    meter.sort(
+        colons,
+        colons
+            .checked_mul(4)
+            .ok_or_else(|| meter.overflow_error())?,
+    )?;
+    reread_colons.sort_unstable();
     meter.poll()?;
     let parsed = Parsed {
         tree,
         diagnostics: parser.diagnostics,
         unparsed_holes,
+        reread_colons,
     };
     charge_kept_hole_diagnostics(lexed, &parsed, meter)?;
     Ok(parsed)

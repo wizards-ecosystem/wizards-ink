@@ -1,4 +1,5 @@
 // run
+// rules: E-PROGRAM, R-CONST
 let limit = 3
 
 let doubled = limit * 2

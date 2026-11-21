@@ -1,3 +1,4 @@
+// rules: S-DERIVE, E-DERIVE
 // Config loader: a service reads its settings from a JSON document. A field
 // takes the document's spelling with `as "key"`, an optional field the document
 // leaves out reads as `None`, and a document that does not fit says where.

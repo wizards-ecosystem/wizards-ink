@@ -135,13 +135,25 @@ pub(crate) fn kept_in_holes(
     Ok(count)
 }
 
-/// A lexical complaint is retracted when the hole it was made in was not parsed.
+/// A lexical complaint is retracted when the hole it was made in was not parsed, or when the parse refused the same
+/// `::` with the fix its position makes certain.
 fn retracted<E>(
     lexed: &Lexed,
     index: usize,
     parsed: &Parsed,
     mut work: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<bool, E> {
+    let diagnostic = &lexed.diagnostics[index];
+    if !parsed.reread_colons.is_empty() && diagnostic.code == "no-path-colons" {
+        work(search_work(parsed.reread_colons.len()))?;
+        if parsed
+            .reread_colons
+            .binary_search(&diagnostic.span.start)
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
     if lexed.holes.is_empty() {
         return Ok(false);
     }

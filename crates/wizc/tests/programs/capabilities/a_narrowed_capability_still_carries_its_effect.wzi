@@ -1,4 +1,5 @@
 // check-fail
+// rules: S-USES
 import std.env
 import std.io
 import std.random

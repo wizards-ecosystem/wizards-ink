@@ -1,3 +1,4 @@
+// rules: E-EXPR
 // Option: absence is a value, never a null.
 
 struct User {

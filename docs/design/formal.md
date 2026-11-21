@@ -100,9 +100,15 @@ own rules, and every rule names the corpus program that exercises it:
   and `main` results.
 
 Surface-to-Core elaboration is total for every shipped lowered construct. An exhaustive
-Rust match in `crates/wizc/tests/corpus.rs` maps every AST variant to the Core rules that
-give it meaning, so a new variant does not compile until it names them, and the corpus test
-fails while a named rule is exercised by no corpus program
+Rust match in `crates/wizc/tests/corpus.rs` maps every variant of every AST enum the parser
+produces to the Core rules that give it meaning, so a new variant does not compile until it
+names them, and the corpus test fails while a rule the match names is written in no passing
+corpus program. The same file lists every Core rule id, and fails while one is claimed, in a
+program's `// rules:` header, by no passing program: a static `S-` rule by any program, every
+other rule only by a `run` program, whose `test` blocks run on the VM and whose `main` runs on
+the VM and the native tier. Two rules only a Rust test reaches are named in that list. That a
+claiming program shows its rule's behaviour, and that the list is the rule set of
+[core.md](../formal/core.md), are reviewed at a release, not tested
 ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
 `Shared`, actors, information-flow labels, refinements, tagged strings, user trait

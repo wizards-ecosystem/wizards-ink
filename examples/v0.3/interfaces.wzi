@@ -1,3 +1,4 @@
+// rules: S-CONFORM, S-ENTAIL, E-REQUIRE
 // Interfaces: a type meets one only where a `conform` says so, and a call through a
 // bound reaches the conforming type's ordinary function.
 

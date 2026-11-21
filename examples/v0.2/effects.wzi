@@ -1,3 +1,4 @@
+// rules: G-TYPE, G-SUMMARY, S-CLOSURE, S-USES, S-FREE, E-TYPE
 // Dial-3 effects: every clause below was written by `wzi fix`, and the compiler
 // checks it in both directions. A bare signature is a PROOF of purity.
 

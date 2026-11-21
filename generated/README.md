@@ -118,7 +118,7 @@ fixed guest-depth limit or bootstrap declaration.
 
 The current source is [`selfhost/`](selfhost/). The corpus runner, `crates/wizc/tests/corpus.rs`,
 treats it as a project: every module must check with warnings denied and be in canonical
-format, its `test` blocks must pass on the VM, and `main` must print
+format, every `test` block in its sources must run and pass on the VM, and `main` must print
 [`selfhost/main.stdout`](selfhost/main.stdout) on the VM and the native tier alike
 ([ADR-0205](../docs/decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)).
 

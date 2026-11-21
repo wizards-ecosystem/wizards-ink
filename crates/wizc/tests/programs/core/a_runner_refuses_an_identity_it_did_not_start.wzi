@@ -1,4 +1,5 @@
 // run
+// rules: P-PROCESS
 import std.process
 
 fn main(caps: Caps) uses io, process {

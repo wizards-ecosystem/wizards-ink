@@ -3,7 +3,9 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::{Applicability, Diagnostic, EditSelection, apply_selected_with_request};
+use crate::diagnostics::{
+    Applicability, Diagnostic, EditSelection, Severity, apply_selected_with_request,
+};
 use crate::project::ModuleData;
 
 use super::Session;
@@ -55,19 +57,48 @@ impl Session {
         Ok(found_fix)
     }
 
-    pub(super) fn machine_fix_diagnostics_with_request(
+    /// What `fix` would change in a module: its machine-applicable fixes, and the names the canonical-name pass
+    /// renames.
+    pub(super) fn fixable_diagnostics_with_request(
         &self,
         request: &CompilerRequest,
         index: usize,
     ) -> Result<MeteredVec<Diagnostic>, CompilerError> {
         let mut found = MeteredVec::new();
         self.visit_fixable_diagnostics(request, index, |diagnostic| {
-            let mut machine = false;
+            let mut machine = diagnostic.code == "noncanonical-name";
             inspect_machine_edits(request.control(), diagnostic, &mut machine)?;
             if machine {
                 let mut copied = diagnostics::copy(request.control(), diagnostic)?;
                 copied.span = self.modules[index].ast().shown_span(copied.span);
                 found.push(request, copied)?;
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
+    /// Each error a module shows, by its code and where its written span starts.
+    pub(super) fn error_marks_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+    ) -> Result<MeteredVec<(&'static str, u32)>, CompilerError> {
+        let module = self
+            .modules
+            .get(index)
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        let table = self
+            .checked
+            .module_tables()
+            .get(index)
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        let mut found = MeteredVec::new();
+        module.visit_shown_diagnostics_in(request.control(), &table.diagnostics, |diagnostic| {
+            request.work(1)?;
+            if diagnostic.severity == Severity::Error {
+                let span = module.ast().shown_span(diagnostic.span);
+                found.push(request, (diagnostic.code, span.start))?;
             }
             Ok(())
         })?;

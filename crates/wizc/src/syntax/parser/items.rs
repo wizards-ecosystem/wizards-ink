@@ -131,6 +131,7 @@ impl Parser<'_, '_, '_> {
         self.expect(T::Import)?;
         self.expect(T::Ident)?;
         while self.at(T::Dot)? {
+            self.path_colons()?;
             if matches!(self.nth(1)?, T::Star | T::LBrace) {
                 self.import_list()?;
                 break;
@@ -202,7 +203,7 @@ impl Parser<'_, '_, '_> {
         self.eat(T::Pub)?;
         self.expect(T::Let)?;
         self.expect(T::Ident)?;
-        if self.eat(T::Colon)? {
+        if self.annotation_colon()? {
             self.type_ref()?;
         }
         self.expect(T::Eq)?;
@@ -373,7 +374,7 @@ impl Parser<'_, '_, '_> {
     fn field_def(&mut self) -> Result<(), CompilerError> {
         let field = self.open()?;
         self.expect(T::Ident)?;
-        self.expect(T::Colon)?;
+        self.expect_annotation_colon()?;
         self.type_ref()?;
         self.external_name()?;
         self.close(field, FieldDef)?;
@@ -396,7 +397,7 @@ impl Parser<'_, '_, '_> {
             if self.at(T::RParen)? || self.at_eof()? {
                 break;
             }
-            if self.at(T::Ident)? && self.nth(1)? == T::Colon {
+            if self.at(T::Ident)? && (self.nth(1)? == T::Colon || self.colons_at(1)?) {
                 self.field_def()?;
             } else {
                 self.type_ref()?;

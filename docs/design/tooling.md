@@ -759,7 +759,9 @@ CLI surface), and fuzzing.
    Canonical-name migration is compiler-owned semantic rename, not a collection of text
    fix-its. `wzi fix` computes every cross-file edit and module filename change in memory,
    runs syntax and semantic fixes to a fixed point, formats parseable outputs, and rechecks
-   before staging any file. It verifies the backed-up originals still match the analyzed
+   before staging any file: a fixed root module that shows an error the original did not
+   show on the same token refuses the whole commit (`fix-left-an-error`), and a name another
+   package declares is reported for that package, not renamed. It verifies the backed-up originals still match the analyzed
    revisions, then installs every staged output or restores every original. `--check`
    executes the identical virtual transaction without touching the filesystem.
 

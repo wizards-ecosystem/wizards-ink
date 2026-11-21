@@ -1,4 +1,5 @@
 // fix
+// rules: S-AMBIENT
 import probe.files //~ WARNING redundant-import-alias
 
 fn main() uses fs.read, io {

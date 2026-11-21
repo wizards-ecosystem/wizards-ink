@@ -1,4 +1,5 @@
 // run
+// rules: S-CONTROL, R-CONTROL
 fn walk(window: Stride) -> String {
     var seen = ""
     for i in window {

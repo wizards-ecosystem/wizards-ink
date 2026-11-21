@@ -1,0 +1,6 @@
+// fix
+import probe.values as values //~ WARNING redundant-import-alias
+
+fn main() uses io {
+    print("{values.getValue()}")
+}

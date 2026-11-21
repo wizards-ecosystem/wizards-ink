@@ -1,3 +1,4 @@
+// rules: G-PROGRAM, S-SPAWN, P-CAP, E-ROOT
 // Capabilities as values: main narrows the root it was handed, and each collaborator
 // holds exactly what it was given, not because a sandbox watches it but because no
 // other authority exists in its world.

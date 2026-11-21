@@ -47,7 +47,7 @@ impl Parser<'_, '_, '_> {
             Frame::Start => self.statement_start(work)?,
             Frame::BindingType(mark) => {
                 work.push(Step::Statement(Frame::BindingValue(mark)))?;
-                if self.eat(T::Colon)? {
+                if self.annotation_colon()? {
                     work.push(Step::Parse(Rule::Type))?;
                 }
             }
@@ -172,10 +172,10 @@ impl Parser<'_, '_, '_> {
             T::Let | T::Var => {
                 let mark = self.open()?;
                 self.advance()?;
-                work.schedule([
-                    Step::Parse(Rule::Pattern),
-                    Step::Statement(Frame::BindingType(mark)),
-                ])?;
+                work.push(Step::Statement(Frame::BindingType(mark)))?;
+                if !self.annotated_name()? {
+                    work.push(Step::Parse(Rule::Pattern))?;
+                }
             }
             T::For => {
                 let refused_inout = if self.nth(1)? == T::Inout {
@@ -195,6 +195,7 @@ impl Parser<'_, '_, '_> {
                     )?;
                     self.advance()?;
                 }
+                self.note_uncertain_colons()?;
                 work.schedule([
                     Step::Parse(Rule::Pattern),
                     Step::Statement(Frame::ForCollection {

@@ -1,3 +1,4 @@
+// rules: E-PROGRAM
 // Enums (sum types) with payloads, exhaustive matching.
 
 enum Shape {

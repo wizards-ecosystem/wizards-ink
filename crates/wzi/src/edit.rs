@@ -255,6 +255,11 @@ fn sync_or_roll_back(staged: &mut [StagedChange<'_>], phase: &str) -> Result<(),
 fn install_destinations(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> {
     for index in 0..staged.len() {
         let path = &staged[index].change.new_path;
+        #[cfg(test)]
+        if tests::FAIL_INSTALL.get() == Some(index) {
+            let error = std::io::Error::other("a fault injected before this file was installed");
+            return Err(roll_back_commit(staged, path, &error));
+        }
         install_destination(&mut staged[index])
             .map_err(|error| roll_back_commit(staged, path, &error))?;
         verify_installed(&staged[index]).map_err(|error| roll_back_commit(staged, path, &error))?;
@@ -996,4 +1001,70 @@ fn verify_source(path: &Path, source: &same_file::Handle, expected: &[u8]) -> st
         "source",
         std::io::ErrorKind::InvalidData,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::Path;
+
+    use super::{CommitChange, Failure, commit_changes};
+
+    thread_local! {
+        pub(super) static FAIL_INSTALL: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    fn listing(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_commit_that_fails_after_a_file_is_installed_restores_every_file() {
+        let root = std::env::temp_dir().join(format!("wzi-commit-{}", std::process::id()));
+        let dirs = [root.join("src"), root.join("tests")];
+        for dir in &dirs {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let files = [dirs[0].join("main.wzi"), dirs[1].join("main_test.wzi")];
+        let originals = [
+            b"print(\"hi\");\n".to_vec(),
+            b"assert 1 + 1 == 2;\n".to_vec(),
+        ];
+        for (file, original) in files.iter().zip(&originals) {
+            std::fs::write(file, original).unwrap();
+        }
+        let listed = [listing(&dirs[0]), listing(&dirs[1])];
+        let changes: Vec<CommitChange> = files
+            .iter()
+            .zip(&originals)
+            .map(|(file, original)| CommitChange {
+                old_path: file.clone(),
+                new_path: file.clone(),
+                original: original.clone(),
+                source: [&original[..original.len() - 2], b"\n"].concat(),
+            })
+            .collect();
+
+        FAIL_INSTALL.set(Some(1));
+        let failed = commit_changes(&changes);
+        FAIL_INSTALL.set(None);
+        let Err(Failure::Message { code, message }) = failed else {
+            panic!("the injected fault did not fail the commit");
+        };
+        assert_eq!(code, "cannot-commit-edits");
+        assert!(
+            message.contains("original files were restored"),
+            "{message}"
+        );
+        for (file, original) in files.iter().zip(&originals) {
+            assert_eq!(&std::fs::read(file).unwrap(), original);
+        }
+        assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
