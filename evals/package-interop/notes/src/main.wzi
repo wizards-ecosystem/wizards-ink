@@ -2,7 +2,8 @@
 // sha256 of what it became, compressed with zstd and kept in SQLite. Every request runs inside
 // `supervise`, so a request that panics, traps or breaks a native contract answers for itself only.
 //
-//   wzi run --allow io --allow env --allow fs -- notes.db out 'put:hello' 'get:<key>' 'export:<key> name.txt'
+//   wzi run --allow io --allow env --allow fs --allow ambient --allow native:sqlite_sys.sqlite_binding.sqlite
+//     --allow native:zstd_sys.zstd_binding.zstd -- notes.db out 'put:hello' 'get:<key>' 'export:<key> name.txt'
 
 import formatter_plugin.formatting
 import sqlite_sys.sqlite_binding

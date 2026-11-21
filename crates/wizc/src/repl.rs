@@ -87,7 +87,7 @@ impl Repl {
         Ok(self.audit.take().map(|log| log.report(manifest)))
     }
 
-    /// A session that may do only what `--allow` granted; the empty session knows every effect.
+    /// A session that may do only what `--allow` granted; the empty session knows every effect and reaches no binding.
     pub fn with_grants_and_profile(
         allow: &[String],
         deny_all: bool,
@@ -100,6 +100,17 @@ impl Repl {
         repl.allowance = Allowance::parse(&built.checked.world, allow, deny_all)
             .map_err(ReplError::Allowance)?;
         request.try_publish().map_err(ReplError::Compiler)?;
+        let world = &built.checked.world;
+        let (_, unmatched) = repl.allowance.native_grants(world, &[], std::iter::empty());
+        if !unmatched.is_empty() {
+            let withheld = Withheld {
+                unmatched,
+                ..Withheld::default()
+            };
+            return Err(ReplError::Rejected(Rejection::bare(
+                withheld.explain("the session", "uses"),
+            )));
+        }
         Ok(repl)
     }
 
@@ -1415,18 +1426,22 @@ fn prepare_allowance_text(
         answer.push_str(&used.effect)?;
         answer.push_str("` without a target")?;
     }
-    for (index, binding) in withheld.native.iter().enumerate() {
+    for (index, reach) in withheld.native.iter().enumerate() {
         if index != 0 || !withheld.effects.is_empty() || !withheld.ambient.is_empty() {
             answer.push_str("\n")?;
         }
-        answer.push_str("error: this entry uses the opaque-native binding `")?;
-        answer.push_str(binding)?;
+        answer.push_str("error: this entry uses the ")?;
+        answer.push_str(reach.class.name())?;
+        answer.push_str(" binding `")?;
+        answer.push_str(&reach.binding)?;
+        answer.push_str("`, ")?;
+        answer.push_str(reach.hazard())?;
         answer.push_str(
-            "`, which runs with full host authority, and the session was not allowed it
-  = help: start the session with --allow native:",
+            ", and the session was not allowed it
+  = help: a session holds no lock, so no binding loads in it: run the program with `wzi run --allow native:",
         )?;
-        answer.push_str(binding)?;
-        answer.push_str(" to grant it")?;
+        answer.push_str(&reach.binding)?;
+        answer.push_str("`")?;
     }
     answer.finish()
 }

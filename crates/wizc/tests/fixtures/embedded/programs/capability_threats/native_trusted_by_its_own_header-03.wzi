@@ -1,0 +1,25 @@
+enum TouchError {
+    Other(Int)
+}
+
+fn from_code(code: Int64) -> TouchError {
+    Other(code)
+}
+
+binding toucher from "libtouch" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error TouchError
+
+    fn touch() -> Int
+        symbol "wzk_touch"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn main() {
+    assert toucher.touch() == 7
+}

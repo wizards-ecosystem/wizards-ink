@@ -20,6 +20,8 @@ enum Step<'statement> {
     Assign(ExprId, Option<ExprId>),
     Structural(ExprId, Position),
     Default(FnId, ExprId),
+    /// A default left out of a call, whose value reaches what it holds whatever its parameter does with it.
+    Held(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
     Closure {
         expr: ExprId,
@@ -127,6 +129,11 @@ impl<'budget> Walk<'budget> {
                     self.effects.absorb_in(self.budget, &found)?;
                     retire_effects(self.budget, found)?;
                 }
+                Step::Held(callee, default) => {
+                    let found = self.default_held(callee, default)?;
+                    self.effects.absorb_in(self.budget, &found)?;
+                    retire_effects(self.budget, found)?;
+                }
                 Step::CallTarget(expr, callee, target) => {
                     self.call_target(expr, callee, target, &mut pending)?;
                 }
@@ -166,6 +173,10 @@ impl<'budget> Walk<'budget> {
             }
             ExprKind::Name(_) if position == Position::Inout => self.lend_slot(expr)?,
             ExprKind::Name(_) => {
+                let found = self.name_effects(expr)?;
+                self.place_fn_value(expr, position, found)?;
+            }
+            ExprKind::Field { .. } if self.names_module_value(expr)? => {
                 let found = self.name_effects(expr)?;
                 self.place_fn_value(expr, position, found)?;
             }
@@ -600,10 +611,15 @@ impl<'budget> Walk<'budget> {
         if let (Some(resolution), Some(poly)) = (resolved, poly)
             && let CallTarget::Fn(callee) = resolution.target
         {
-            for &param in poly.iter().rev() {
+            for (param, source) in resolution.args.iter().enumerate().rev() {
                 self.budget.work(2)?;
-                if let Some(ArgSource::Default(default)) = resolution.args.get(param as usize) {
+                let ArgSource::Default(default) = source else {
+                    continue;
+                };
+                if poly.iter().any(|&forwarded| forwarded as usize == param) {
                     pending.push(|| Step::Default(callee, *default))?;
+                } else {
+                    pending.push(|| Step::Held(callee, *default))?;
                 }
             }
         }
@@ -856,6 +872,15 @@ impl<'budget> Walk<'budget> {
     }
 
     /// The row of the field a call by dot calls, `base.field(...)`.
+    /// Whether `module.name` names a function, a builtin or a constant, which reaches what naming it unqualified does.
+    fn names_module_value(&self, expr: ExprId) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(matches!(
+            self.tables.name_resolutions.get(&expr),
+            Some(NameRes::Fn(_) | NameRes::Builtin(_) | NameRes::Const(_))
+        ))
+    }
+
     fn method_field_row(
         &self,
         expr: ExprId,

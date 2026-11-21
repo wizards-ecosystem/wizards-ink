@@ -89,6 +89,7 @@ impl<'input> Inputs<'input> {
                 analysis,
                 tables: tables_of(tables, module),
                 program: tables,
+                modules: self.modules,
             },
             report,
             slots,
@@ -731,7 +732,7 @@ fn publish_tests(
     Ok(erased)
 }
 
-/// Constants and defaults exercise no authority: a call through what they built is charged where it is written.
+/// Constants and defaults exercise no authority here: a call through what they built is charged where it is written, and what they hold is reached wherever they are named.
 fn check_initializers(
     inputs: Inputs<'_>,
     tables: &mut [ModuleTables],

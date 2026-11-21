@@ -198,7 +198,7 @@ fn permitted(
                 allowance.mode(),
                 allowance.permits(analyzed.checked.world(), "process"),
             );
-            warn_unconfined_native(allowance.natives());
+            warn_unconfined_native(launch.natives());
             Ok((launch, allowance.mode()))
         }
         Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
@@ -214,11 +214,13 @@ pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) {
     }
 }
 
-/// A launch that grants an opaque-native binding says so before anything runs ([ADR-0208]).
-pub(super) fn warn_unconfined_native(natives: &[String]) {
-    for binding in natives {
+/// A launch that grants a native binding it reaches says so before anything runs ([ADR-0208], [ADR-0212]).
+pub(super) fn warn_unconfined_native(natives: &[wizc::authority::NativeReach]) {
+    for reach in natives {
         eprintln!(
-            "warning[unconfined-native]: this launch grants the opaque-native binding `{binding}`, which runs with this host's authority; none of the other grants confine it"
+            "warning[unconfined-native]: this launch grants the {} binding `{}`, which runs with this host's authority; none of the other grants confine it",
+            reach.class.name(),
+            reach.binding
         );
     }
 }

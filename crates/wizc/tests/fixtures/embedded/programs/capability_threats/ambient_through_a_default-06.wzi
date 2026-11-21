@@ -1,0 +1,13 @@
+import std.fs
+
+fn peek() -> Bool uses fs.read {
+    fs.exists("/")
+}
+
+fn first(probes: List<fn() -> Bool uses fs.read> = [peek]) -> Bool uses fs.read {
+    probes[0]()
+}
+
+fn main(caps: Caps) uses fs.read, io {
+    print("{first()}")
+}

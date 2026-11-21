@@ -83,9 +83,9 @@ the console or `fs.read` for reading files. The compiler infers each function's 
 calls and checks its `uses` clause; `wzi fix` writes those clauses. `tested`.
 
 **Capabilities and launch authority.** `wzi capabilities` reports what a program can do, and
-`wzi run --allow` refuses a program that exceeds its grant before `main` runs. Opaque native code
-holds the process's full authority, so a restricted launch runs a program that reaches it only when
-`--allow native:<module>.<binding>` names the binding. A permitted launch
+`wzi run --allow` refuses a program that exceeds its grant before `main` runs. Native code is not
+confined by any grant, so a restricted launch runs a program that reaches a native binding, trusted or
+opaque, only when `--allow native:<module>.<binding>` names the binding. A permitted launch
 hands `fn main(caps: Caps)` the root capability, a value no program can construct. The standard
 modules for files, environment, clocks, randomness, the console, processes, the network and
 secrets narrow it into capability values that their operations take. The ambient forms of those

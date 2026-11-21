@@ -1,0 +1,11 @@
+import std.fs
+
+fn peek() -> Bool uses fs.read {
+    fs.exists("/")
+}
+
+let held = peek
+
+fn main(caps: Caps) uses fs.read, io {
+    print("{held()}")
+}

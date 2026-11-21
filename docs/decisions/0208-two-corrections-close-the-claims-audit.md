@@ -2,6 +2,8 @@
 
 - Status: accepted
 - Date: 2026-11-15
+- Amended by: [ADR-0212](0212-a-restricted-launch-names-every-native-binding-it-runs.md) (decision 2:
+  a `trusted-native` reach needs the flag too, and an unmatched grant is refused)
 - Amends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) and
   [ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) in how the empty evidence set is
   spelled, [ADR-0192](0192-package-integrity-is-identity-signature-and-drill.md) in the values
@@ -153,3 +155,5 @@ full-authority reach.
 A hardware-isolated or verified native call appears that a restricted launch could confine, which
 would let some native reach be granted by effect; or a policy file (G-074) needs to grant native code
 for a whole project, which would move the grant's owner to that file.
+
+**Amended 2026-11-16.** A restricted launch runs a native binding of either class only when `--allow native:<module>.<binding>` names it, the warning names the class, and a `native:` grant that names no binding the entry reaches is refused, the REPL's included; the sentence exempting `trusted-native` no longer holds ([ADR-0212](0212-a-restricted-launch-names-every-native-binding-it-runs.md)).

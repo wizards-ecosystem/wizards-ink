@@ -256,17 +256,20 @@ fn tests_permitted(
         code: "bad-allowance",
         message: allowance_error(&error),
     })?;
+    let tests = &analyzed.checked.effects().tests;
     let mut withheld = wizc::authority::Withheld::default();
     for index in selected {
-        withheld.absorb(allowance.missing(
-            world,
-            &analyzed.modules,
-            &analyzed.checked.effects().tests[*index],
-        ));
+        withheld.absorb(allowance.missing(world, &analyzed.modules, &tests[*index]));
     }
+    let (natives, unmatched) = allowance.native_grants(
+        world,
+        &analyzed.modules,
+        selected.iter().map(|index| &tests[*index]),
+    );
+    withheld.unmatched = unmatched;
     if withheld.is_empty() {
         super::run::warn_unconfined_child(allowance.mode(), allowance.permits(world, "process"));
-        super::run::warn_unconfined_native(allowance.natives());
+        super::run::warn_unconfined_native(&natives);
         return Ok(allowance);
     }
     Err(Failure::Message {

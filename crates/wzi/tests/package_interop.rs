@@ -79,8 +79,18 @@ fn key(text: &str) -> String {
 }
 
 const SQLITE: &str = "sqlite_sys.sqlite_binding.sqlite";
-const GRANTS: [&str; 8] = [
-    "--allow", "io", "--allow", "env", "--allow", "fs", "--allow", "ambient",
+const ZSTD: &str = "zstd_sys.zstd_binding.zstd";
+const GRANTS: [&str; 10] = [
+    "--allow",
+    "io",
+    "--allow",
+    "env",
+    "--allow",
+    "fs",
+    "--allow",
+    "ambient",
+    "--allow",
+    "native:zstd_sys.zstd_binding.zstd",
 ];
 
 #[test]
@@ -124,12 +134,14 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
     );
     let shown = text(&ran);
     assert!(ran.status.success(), "{shown}");
-    assert!(
-        shown.contains(&format!(
-            "warning[unconfined-native]: this launch grants the opaque-native binding `{SQLITE}`"
-        )),
-        "{shown}"
-    );
+    for (class, binding) in [("opaque-native", SQLITE), ("trusted-native", ZSTD)] {
+        assert!(
+            shown.contains(&format!(
+                "warning[unconfined-native]: this launch grants the {class} binding `{binding}`"
+            )),
+            "{shown}"
+        );
+    }
     let answers: Vec<&str> = shown
         .lines()
         .filter(|line| !line.starts_with("formatter:") && !line.starts_with("warning["))
@@ -144,7 +156,61 @@ fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
 
     let tested = wzi(&world.app, &["test"]);
     assert!(tested.status.success(), "{}", text(&tested));
+
+    let ambient = wzi(
+        &world.app,
+        &[
+            &["run", "--deny-all", "--allow", native.as_str()][..],
+            &GRANTS[..6],
+            &GRANTS[8..],
+            &operations[..],
+        ]
+        .concat(),
+    );
+    assert_eq!(ambient.status.code(), Some(1), "{}", text(&ambient));
+    assert!(
+        text(&ambient).contains("this program uses ambient, which you did not allow"),
+        "{}",
+        text(&ambient)
+    );
+
+    std::fs::write(world.app.join("src/main.wzi"), HOPS).unwrap();
+    let hops = wzi(
+        &world.app,
+        &[
+            "run", "--allow", "io", "--allow", "fs.read", "--allow", "ambient",
+        ],
+    );
+    assert_eq!(hops.status.code(), Some(1), "{}", text(&hops));
+    assert!(
+        text(&hops).contains(&format!("uses the opaque-native binding `{SQLITE}`")),
+        "{}",
+        text(&hops)
+    );
 }
+
+const HOPS: &str = r#"import sqlite_sys.sqlite_binding
+
+struct Reader {
+    read: fn(String) -> Bool uses (ambient, fs.read)
+}
+
+fn present(database: String) -> Bool uses ambient, fs.read {
+    var packed = Bytes()
+    sqlite_binding.sqlite.get(database, "k", &packed).is_ok()
+}
+
+let reader = Reader(read: present)
+
+fn through<T>(load: fn() -> T) -> T {
+    load()
+}
+
+fn main() uses ambient, fs.read, io {
+    let found = through(fn() -> Bool { (reader.read)("hops.db") })
+    print("{found}")
+}
+"#;
 
 const REACHES: [(&str, &str); 3] = [
     ("trusted-native", "zstd"),

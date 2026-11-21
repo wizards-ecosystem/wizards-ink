@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
+use crate::check::NameRes;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::{Close, Head};
@@ -553,15 +554,25 @@ impl Outline {
         }
     }
 
+    /// A reader reaches what the constant holds, so the version names the functions and constants its initializer holds.
     fn constant(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         keys: &DefinitionKeys,
         index: usize,
         inferred: &Ty,
+        held: &[NameRes],
     ) -> Result<Self, CompilerError> {
         let mut outline = Self::constant_signature(budget, world, keys, index)?;
         outline.ty(budget, world, inferred, keys)?;
+        for name in held {
+            budget.work(1)?;
+            match name {
+                NameRes::Fn(id) => outline.definition(budget, &keys.functions[id.0 as usize])?,
+                NameRes::Const(id) => outline.definition(budget, &keys.constants[id.0 as usize])?,
+                _ => {}
+            }
+        }
         Ok(outline)
     }
 
@@ -792,6 +803,7 @@ impl Catalog {
         world: &crate::check::world::World,
         index: usize,
         ty: &Ty,
+        held: &[NameRes],
     ) -> Result<(), CompilerError> {
         budget.lookup(1)?;
         let key = &self.keys.constants[index];
@@ -809,7 +821,7 @@ impl Catalog {
             }
         }
         let slot = slot.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let outline = Outline::constant(budget, world, &self.keys, index, ty)?;
+        let outline = Outline::constant(budget, world, &self.keys, index, ty, held)?;
         budget.nodes(2)?;
         budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         let record = RetirementPermit::new(budget, 1)?;
@@ -1066,7 +1078,7 @@ impl Catalog {
             rows.append(
                 budget,
                 key,
-                Outline::constant(budget, world, &keys, index, ty)?,
+                Outline::constant(budget, world, &keys, index, ty, &[])?,
                 u32::try_from(index).map_err(|_| budget.overflow_error())?,
             )?;
         }

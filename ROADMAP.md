@@ -561,7 +561,7 @@ nothing is `mechanized`.
   latency/starvation analysis remain unwritten
 - **Manifest soundness**: `argued` as T9 over a public function's ceiling, with authority
   soundness and capability safety (law 1 of G-121), under the premise that a restricted launch
-  refuses `opaque-native` reach
+  refuses every native reach no `native:` grant names
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
 

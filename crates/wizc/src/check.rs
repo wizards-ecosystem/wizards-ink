@@ -602,7 +602,19 @@ impl Phase<'_> {
             let ty = self.constant_type(index, const_tys.as_ref(), bodies)?;
             output::replace_const_type(budget, &mut const_tys.as_mut()[index], ty)?;
             if let Some(BodyRecording { catalog, .. }) = bodies {
-                catalog.replace_constant(budget, world, index, &const_tys.as_ref()[index])?;
+                let held = held_names(
+                    budget,
+                    self.modules[table].1,
+                    &self.tables[table],
+                    info.value,
+                )?;
+                catalog.replace_constant(
+                    budget,
+                    world,
+                    index,
+                    &const_tys.as_ref()[index],
+                    &held,
+                )?;
             }
             // A module-level binding lives forever and may be read repeatedly.
             if world.is_linear_in(budget, module_id, &const_tys.as_ref()[index], &[])? {
@@ -875,6 +887,28 @@ pub(super) fn check_loaded_program_recording(
 
 fn table_index(id: ModuleId) -> usize {
     id.0 as usize - world::STD_MODULES
+}
+
+/// The functions and constants a constant's initializer names, in the order it writes them.
+fn held_names(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    value: ast::ExprId,
+) -> Result<Vec<NameRes>, CompilerError> {
+    let mut held = Vec::new();
+    let mut pending = vec![value];
+    while let Some(expr) = pending.pop() {
+        budget.work(1)?;
+        budget.lookup(4)?;
+        if let Some(name @ (NameRes::Fn(_) | NameRes::Const(_))) =
+            tables.name_resolutions.get(&expr).copied()
+        {
+            held.push(name);
+        }
+        pending.extend(ast.expression_children_in(budget, expr)?.into_iter().rev());
+    }
+    Ok(held)
 }
 
 fn check_recorded<R>(

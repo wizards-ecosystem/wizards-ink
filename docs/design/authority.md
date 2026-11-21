@@ -121,11 +121,16 @@ error: this program uses io, which you did not allow
 halves of it, and the check happens *before* `main` runs. Nothing the entry can reach is
 outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
 turns one into authority the check did not see, so refusing to start covers everything the
-run could do at effect granularity. Opaque native code is the one reach the effect set does not
+run could do at effect granularity. Native code is the one reach the effect set does not
 describe: an `opaque-native` binding is full-authority-equivalent whatever its contract's `uses` row
-says, so a restricted launch refuses a program that reaches one unless
-`--allow native:<module>.<binding>` names it, and a launch that grants one prints
-`warning[unconfined-native]` before `main` ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md)). This is not an OS sandbox. A scoped grant
+says, and a `trusted-native` binding's row is written by the binding's author and trusted, not
+enforced. A restricted launch refuses a program that reaches a binding of either class unless
+`--allow native:<module>.<binding>` names it, refuses a `native:` grant that names no binding the
+program reaches, and prints `warning[unconfined-native]`, naming the class, before `main` for each
+binding it grants ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md),
+[ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)). A reach
+counts wherever it is written: a constant or a default argument reaches every function it holds,
+so naming one carries that function's evidence and ambient uses into the reader. This is not an OS sandbox. A scoped grant
 (`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has
 no target form is **refused with a message** rather than silently widened. A `net` target
 is a host and an optional port (`--allow net.connect:api.example.com:443`), checked when
@@ -166,7 +171,7 @@ and the first narrowing opens the bound once and the requested path through it. 
 that handle, so a later narrowing never resolves the bound's name again. A scoped grant
 bounds a capability and nothing else: a program that reaches the same effect through an
 ambient form (`fs.read_text(path)`, `env.var(name)`), in `main`, in a function it calls, in a
-callback, or in a test block, is refused before it runs, naming the ambient use and the flag. One
+callback, in a function a constant or a default argument holds, or in a test block, is refused before it runs, naming the ambient use and the flag. One
 attenuation semantics, one scope syntax, one error shape ("the capability you hold does not
 include X; it holds Y"), two entry points. `caps.with` and `caps.fs.read_only` left the
 design ([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)).

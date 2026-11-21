@@ -169,7 +169,11 @@ settled before any body reads it. Written with an annotation, the constant has t
 written without one, each row in its type is the union of the rows of the function values
 its initializer holds. Its initializer, like a default argument's, holds each function
 value to the row of the position it flows into
-([ADR-0169](../decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)).
+([ADR-0169](../decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)). A body that
+names a constant, or calls a function and leaves out an argument that has a default, reaches
+every function the value holds, through any constant it names in turn: their foreign evidence
+and their ambient uses join the body's summary as naming each function would, and a call
+through the value exercises its type's row as before.
 
 Rows are ordered by inclusion, and that is the only subtyping in the language
 ([ADR-0037](../decisions/0037-surface-forks.md) section 4). A function value whose
@@ -364,7 +368,9 @@ A call into a [binding](15-foreign-boundaries.md#calling-a-binding) exercises th
 function writes (absent means none) and the row of each callback type it takes, and nothing is
 inferred beneath them: the contract is trusted. The class is `trusted-native`, or `opaque-native`
 when the header says `trust opaque-native`, which is reported as full-authority-equivalent
-(`wzi capabilities` prints it). A callback handed to a binding is held to its own row and refused
+(`wzi capabilities` prints it). The class is reported and grants nothing: a restricted launch
+runs a binding of either class only when a `native:` grant names it
+([chapter 15](15-foreign-boundaries.md#evidence)). A callback handed to a binding is held to its own row and refused
 where it is handed over if it may suspend (`callback-suspends`).
 
 ## What is not an authority effect

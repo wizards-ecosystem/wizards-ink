@@ -2,7 +2,7 @@ use crate::ast::{self, ExprId};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, Row, Ty};
+use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, ModuleId, Row, Ty};
 use crate::check::world::{self, Evidence, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
@@ -16,7 +16,7 @@ use super::solver::retire_effects;
 use super::summary::OrderedSet;
 use super::{
     BehaviorFacet, CaptureOrigin, CaptureProvenance, EffectAnalysis, EffectId, EffectSet,
-    FnEffects, SlotEffects, ambient, tables_of,
+    FnEffects, SlotEffects, ambient, module_ast, tables_of,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,6 +58,7 @@ pub(super) struct WalkInputs<'budget> {
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
     pub(super) program: &'budget [ModuleTables],
+    pub(super) modules: &'budget [(String, &'budget ast::Module)],
 }
 
 pub(super) struct Walk<'budget> {
@@ -68,6 +69,7 @@ pub(super) struct Walk<'budget> {
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
     program: &'budget [ModuleTables],
+    modules: &'budget [(String, &'budget ast::Module)],
     pub(super) scopes: Vec<Scope<'budget>>,
     scopes_capacity: u64,
     pub(super) effects: FnEffects,
@@ -91,6 +93,7 @@ impl<'budget> Walk<'budget> {
             analysis,
             tables,
             program,
+            modules,
         } = inputs;
         budget.work(1)?;
         budget.nodes(3)?;
@@ -107,6 +110,7 @@ impl<'budget> Walk<'budget> {
             analysis,
             tables,
             program,
+            modules,
             scopes: Vec::new(),
             scopes_capacity: 0,
             effects,
@@ -272,7 +276,13 @@ impl<'budget> Walk<'budget> {
                 }
                 Ok(found)
             }
-            NameRes::Const(_) => self.typed_value_effects(self.tables, expr),
+            NameRes::Const(id) => {
+                let mut found = self.typed_value_effects(self.tables, expr)?;
+                let world = self.world;
+                let info = world.const_info(id);
+                self.absorb_held(info.module, info.value, &mut found)?;
+                Ok(found)
+            }
             NameRes::Local(slot) => self.slot_effects(self.scopes.len() - 1, slot, false),
             NameRes::Capture(index) => match self.resolve_capture(self.scopes.len() - 1, index)? {
                 Some((scope, slot)) => self.slot_effects(scope, slot, true),
@@ -289,13 +299,73 @@ impl<'budget> Walk<'budget> {
         default: ExprId,
     ) -> Result<FnEffects, CompilerError> {
         self.budget.work(1)?;
-        let tables = tables_of(self.program, self.world.fn_info(callee).module);
+        let module = self.world.fn_info(callee).module;
+        let tables = tables_of(self.program, module);
         self.budget.lookup(4)?;
         match tables.name_resolutions.get(&default).copied() {
             Some(NameRes::Fn(id)) => self.fn_value_effects(id),
             Some(NameRes::Builtin(id)) => self.builtin_value_effects(id),
-            _ => self.typed_value_effects(tables, default),
+            _ => {
+                let mut found = self.typed_value_effects(tables, default)?;
+                self.absorb_held(module, default, &mut found)?;
+                Ok(found)
+            }
         }
+    }
+
+    /// What a default of `callee` that a call leaves out reaches, apart from what its parameter does with it.
+    pub(super) fn default_held(
+        &mut self,
+        callee: FnId,
+        default: ExprId,
+    ) -> Result<FnEffects, CompilerError> {
+        let mut found = FnEffects::new_in(self.budget)?;
+        self.absorb_held(self.world.fn_info(callee).module, default, &mut found)?;
+        Ok(found)
+    }
+
+    /// A compile-time value reaches every function it holds, through the constants it names: their evidence and ambient uses join `found`.
+    fn absorb_held(
+        &mut self,
+        module: ModuleId,
+        value: ExprId,
+        found: &mut FnEffects,
+    ) -> Result<(), CompilerError> {
+        let (world, analysis, program, modules) =
+            (self.world, self.analysis, self.program, self.modules);
+        let mut pending = vec![(module, value)];
+        let mut named = Vec::new();
+        while let Some((module, expr)) = pending.pop() {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            match tables_of(program, module)
+                .name_resolutions
+                .get(&expr)
+                .copied()
+            {
+                Some(NameRes::Fn(id)) => {
+                    self.calls.insert_in(self.budget, id)?;
+                    let reached = &analysis.fns[id.0 as usize];
+                    found.absorb_evidence_in(self.budget, reached)?;
+                    found.ambient.extend_in(self.budget, &reached.ambient)?;
+                }
+                Some(NameRes::Builtin(id)) => {
+                    let reached = self.builtin_value_effects(id)?;
+                    found.ambient.extend_in(self.budget, &reached.ambient)?;
+                    retire_effects(self.budget, reached)?;
+                }
+                Some(NameRes::Const(id)) if !named.contains(&id) => {
+                    named.push(id);
+                    let info = world.const_info(id);
+                    pending.push((info.module, info.value));
+                }
+                _ => {}
+            }
+            for child in module_ast(modules, module).expression_children_in(self.budget, expr)? {
+                pending.push((module, child));
+            }
+        }
+        self.retire_sequence(named.len())
     }
 
     pub(super) fn resolve_capture(

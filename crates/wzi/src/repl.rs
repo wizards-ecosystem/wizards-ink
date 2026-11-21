@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::run::{warn_unconfined_child, warn_unconfined_native};
+use super::run::warn_unconfined_child;
 use super::{ExecutionArgs, Format, allowance_error, audit, fail, stdio};
 
 pub(super) fn repl(
@@ -19,7 +19,6 @@ pub(super) fn repl(
     match opened {
         Ok((repl, process)) => {
             warn_unconfined_child(repl.allowance().mode(), process);
-            warn_unconfined_native(repl.allowance().natives());
             let mut repl = if audit.is_some() {
                 repl.audited()
             } else {

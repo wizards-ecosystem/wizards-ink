@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
-- Amended by: [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (the `native:<module>.<binding>` grant)
+- Amended by: [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (the `native:<module>.<binding>` grant), [ADR-0212](0212-a-restricted-launch-names-every-native-binding-it-runs.md) (the grant covers both native classes and must name a reached binding)
 - Amends: [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) (what restricted
   mode mints, the flag grammar, and the audit report), and
   [ADR-0033](0033-information-flow.md) (`--deny <effect>` never existed)
@@ -132,3 +132,5 @@ say, and would justify a deny form with its own precedence rule. Or the first po
 a shape the flag grammar cannot spell, which would move the grammar's owner to the policy format.
 
 **Amended 2026-11-15.** The scoped grammar gains `native:<module>.<binding>`, which grants one `opaque-native` binding and is no effect, so no effect grant covers it ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)).
+
+**Amended 2026-11-16.** `native:<module>.<binding>` grants one native binding of either class, and a `native:` grant that names no binding the program reaches is refused; an effect grant the program does not use is still accepted ([ADR-0212](0212-a-restricted-launch-names-every-native-binding-it-runs.md)).

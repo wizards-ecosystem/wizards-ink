@@ -52,9 +52,10 @@ A launch is _open_ with no `--allow` and no `--deny-all`, and _restricted_ with 
 `--allow` takes a whole effect (`io`, `fs.read`) or a scoped one: `fs.read:<path>`,
 `fs.write:<path>` and `fs:<path>`, `env:<NAME>[,<NAME>...]`, or `net.connect:<host>[:<port>]`
 and `net.listen:<host>:<port>`, `process:<executable>`, or `native:<module>.<binding>`, which
-grants one `opaque-native` binding. A restricted launch refuses a program that reaches an
-`opaque-native` binding no `native:` grant names, and one that grants a binding warns
-`unconfined-native` before `main`. `io`, `time`, `random`,
+grants one native binding. A restricted launch refuses a program that reaches a `trusted-native`
+or `opaque-native` binding no `native:` grant names, refuses a `native:` grant that names no
+binding the program reaches, and one that grants a binding warns `unconfined-native` before
+`main`. `io`, `time`, `random`,
 `proc` and `secrets` take no target. Several scoped grants for one effect union. There is no
 `--deny`: `--allow` and `--deny-all` already choose between refusal and one grant.
 

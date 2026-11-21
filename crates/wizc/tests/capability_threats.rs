@@ -1,4 +1,5 @@
-use wizc::authority::{Allowance, Launch, LaunchRefusal, Withheld};
+use wizc::authority::{Allowance, Launch, LaunchRefusal, NativeReach, Withheld};
+use wizc::foreign::evidence::EvidenceClass;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 
@@ -59,6 +60,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
                     native: Vec::new(),
+                    unmatched: Vec::new(),
                 }
             })
         );
@@ -78,6 +80,58 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
                 assert!(result.3 > 0);
             }
         }
+    }
+    for (source, class) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/capability_threats/native_held_in_a_constant-01.wzi"
+            ),
+            EvidenceClass::OpaqueNative,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/capability_threats/native_held_in_a_default-02.wzi"
+            ),
+            EvidenceClass::OpaqueNative,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/capability_threats/native_trusted_by_its_own_header-03.wzi"
+            ),
+            EvidenceClass::TrustedNative,
+        ),
+    ] {
+        let (modules, checked) = clean(source);
+        let reach = NativeReach {
+            binding: "main.toucher".to_string(),
+            class,
+        };
+        let launch = |flags: &[&str], deny_all| {
+            let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
+            let allowance = Allowance::parse(checked.world(), &flags, deny_all).unwrap();
+            Launch::authorize(&checked, &modules, &allowance)
+        };
+        assert_eq!(
+            launch(&[], true).unwrap_err().withheld,
+            Withheld {
+                native: vec![reach.clone()],
+                ..Withheld::default()
+            },
+            "{source}"
+        );
+        assert_eq!(
+            launch(&["native:main.toucher"], false).unwrap().natives(),
+            [reach]
+        );
+        assert_eq!(
+            launch(&["native:main.toucher", "native:main.nothing"], false)
+                .unwrap_err()
+                .withheld,
+            Withheld {
+                unmatched: vec!["main.nothing".to_string()],
+                ..Withheld::default()
+            }
+        );
     }
 }
 
@@ -167,6 +221,7 @@ fn cleanup_runs_once_on_success_and_panic() {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
                     native: Vec::new(),
+                    unmatched: Vec::new(),
                 }
             })
         );
@@ -514,6 +569,12 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
         ),
         include_str!(
             "fixtures/embedded/programs/capability_threats/ambient_behind_an_interface-03.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/ambient_through_a_constant-05.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/capability_threats/ambient_through_a_default-06.wzi"
         ),
     ] {
         let (modules, checked) = clean(ambient);

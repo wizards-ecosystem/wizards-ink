@@ -338,7 +338,8 @@ Every callable carries an evidence set, and a class is removed only by removing 
 The classes run from the weakest claim to the strongest hazard: `checked`,
 `component-enforced`, `trusted-native`, `opaque-native`. A callable's set holds one entry
 per foreign function or export it reaches, joined by union through direct calls, interface
-calls and stored callables as capabilities are; the headline class is the highest in the
+calls and stored callables as capabilities are, and through every constant and default
+argument it names, which reach each function they hold; the headline class is the highest in the
 set, and an empty set renders as `checked`. `wzi capabilities` prints an `Evidence` line per
 declaration, the query API carries `callable.evidence`, and `wzi capabilities
 --explain-evidence` prints this table:
@@ -353,11 +354,14 @@ declaration, the query API carries `callable.evidence`, and `wzi capabilities
 `opaque-native` is reported as full-authority-equivalent, as `proc.spawn` is: `wzi capabilities`
 lists it among the inferred requirements as `opaque-native (full-authority equivalent)` with the
 bindings reached. A class describes what is checked about a reach and claims no proof; these four are
-not the evidence classes of [design/formal.md](../design/formal.md). A class grants no authority, and
-a restricted launch refuses a program that reaches an `opaque-native` binding unless
-`--allow native:<module>.<binding>` names it, printing `warning[unconfined-native]` before `main` when
-it does ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md)). A `trusted-native`
-binding runs under its contract's `uses` row, which the launch compares as it compares any effect.
+not the evidence classes of [design/formal.md](../design/formal.md). A class grants no authority: a
+restricted launch refuses a program that reaches a `trusted-native` or `opaque-native` binding unless
+`--allow native:<module>.<binding>` names it, and prints `warning[unconfined-native]`, naming the
+class, before `main` when it does. A `native:` grant that names no binding the program reaches is
+refused ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md),
+[ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)). The class
+decides only how the reach is reported: the `trust` clause is written by the binding's author, and
+no grant confines native code of either class.
 
 ## The dirty entry and the failure cause
 
