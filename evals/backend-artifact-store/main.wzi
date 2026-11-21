@@ -248,15 +248,25 @@ fn cold() uses fs, io {
     )
 }
 
-fn fail_pending(request: String, path: String) uses io {
-    let completion: Channel<Result<String, fs.Error>> = channel(1)
+fn fail_pending(
+    request: String,
+    path: String,
+    completion: Channel<Result<String, fs.Error>>,
+)
+    uses io
+{
     let pending = pending_read(request, "left", path, completion, 0)
     print("lease enter {request}/left")
     panic("pending dependency failed")
 }
 
-fn wait_pending(ready: Channel<Int>, blocked: Channel<Int>) -> Int uses io {
-    let completion: Channel<Result<String, fs.Error>> = channel(1)
+fn wait_pending(
+    ready: Channel<Int>,
+    blocked: Channel<Int>,
+    completion: Channel<Result<String, fs.Error>>,
+) -> Int
+    uses io
+{
     let pending = pending_read("cancelled", "left", "deps/base", completion, 0)
     print("lease enter cancelled/left")
     ready.send(1)
@@ -276,6 +286,29 @@ fn fail_sibling() -> Int {
 
 fn descend(remaining: Int) -> Int {
     if remaining == 0 { 0 } else { descend(remaining - 1) + 1 }
+}
+
+fn faulted<T>(outcome: Result<T, Fault>, message: String) -> Bool {
+    match outcome {
+        Ok(_) => false
+        Err(fault) => fault.message() == message
+    }
+}
+
+fn out_of_depth<T>(outcome: Result<T, Fault>) -> Bool {
+    match outcome {
+        Ok(_) => false
+        Err(fault) =>
+            fault.message().starts_with("resource limit reached: guest-call-depth")
+    }
+}
+
+// A pending read's cleanup hands its outcome back, so an abandoned one reports that it was closed.
+fn abandoned(completion: Channel<Result<String, fs.Error>>) -> Bool {
+    match completion.receive() {
+        Some(Err(fs.Error.Other(reason))) => reason == "abandoned dependency"
+        _ => false
+    }
 }
 
 fn main() uses fs, io {
@@ -353,44 +386,57 @@ test "backend supervised" {
 }
 
 test "backend panic" {
-    print("request begin panic")
-    fail_pending("panic", "deps/base")
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
+    let outcome = supervise {
+        fail_pending("panic", "deps/base", completion)
+    }
+    assert faulted(outcome, "pending dependency failed")
+    assert abandoned(completion)
 }
 
 test "backend panic after publication" {
-    run_requests([alpha("alpha-v1")])
-    panic("after publication")
+    let outcome: Result<(), Fault> = supervise {
+        run_requests([alpha("alpha-v1")])
+        panic("after publication")
+    }
+    assert faulted(outcome, "after publication")
 }
 
 test "backend cancellation" {
-    print("request begin cancelled")
+    let completion: Channel<Result<String, fs.Error>> = channel(1)
     let ready: Channel<Int> = channel(0)
     let blocked: Channel<Int> = channel(0)
-    scope {
-        let waiting = spawn wait_pending(ready, blocked)
-        let _ = ready.receive()
-        let _ = spawn fail_sibling()
-        let _ = waiting.join()
+    let outcome = supervise {
+        scope {
+            let waiting = spawn wait_pending(ready, blocked, completion)
+            let _ = ready.receive()
+            let _ = spawn fail_sibling()
+            let _ = waiting.join()
+        }
     }
+    assert faulted(outcome, "cancel pending dependency")
+    assert abandoned(completion)
 }
 
 test "backend bounded depth" {
-    print("request begin bounded")
     let completion: Channel<Result<String, fs.Error>> = channel(1)
-    let pending = pending_read("bounded", "left", "deps/base", completion, 0)
-    print("lease enter bounded/left")
-    let _ = descend(100000)
+    let outcome = supervise {
+        let pending = pending_read("bounded", "left", "deps/base", completion, 0)
+        descend(100000)
+    }
+    assert out_of_depth(outcome)
+    assert abandoned(completion)
 }
 
 test "backend bounded cleanup" {
-    print("request begin cleanup")
     let completion: Channel<Result<String, fs.Error>> = channel(1)
-    let pending = pending_read("cleanup", "left", "deps/base", completion, 100000)
-    print("lease enter cleanup/left")
+    let outcome = supervise {
+        let pending = pending_read("cleanup", "left", "deps/base", completion, 100000)
+    }
+    assert out_of_depth(outcome)
 }
 
 test "backend upload cancellation" {
-    print("request begin held")
     let ready: Channel<Int> = channel(0)
     let blocked: Channel<Int> = channel(0)
     let request = BuildRequest(
@@ -400,17 +446,19 @@ test "backend upload cancellation" {
         right: "deps/util",
         format: Format.Framed,
     )
-    let upload = open_upload(FrameCodec(), request, "base=2", "util=3")
-    scope {
-        let writer = spawn hold_upload(upload, ready, blocked)
-        let _ = ready.receive()
-        let _ = spawn fail_sibling()
-        let _ = writer.join()
+    let outcome = supervise {
+        let upload = open_upload(FrameCodec(), request, "base=2", "util=3")
+        scope {
+            let writer = spawn hold_upload(upload, ready, blocked)
+            let _ = ready.receive()
+            let _ = spawn fail_sibling()
+            let _ = writer.join()
+        }
     }
+    assert faulted(outcome, "cancel pending dependency")
 }
 
 test "backend upload in flight" {
-    print("request begin queued")
     let uploads: Channel<Upload> = channel(1)
     let request = BuildRequest(
         id: "queued",
@@ -419,6 +467,9 @@ test "backend upload in flight" {
         right: "deps/util",
         format: Format.Lines,
     )
-    uploads.send(open_upload(LineCodec(), request, "base=2", "util=3"))
-    panic("upload queued")
+    let outcome: Result<(), Fault> = supervise {
+        uploads.send(open_upload(LineCodec(), request, "base=2", "util=3"))
+        panic("upload queued")
+    }
+    assert faulted(outcome, "upload queued")
 }

@@ -1,0 +1,4 @@
+// fix
+pub fn greet(name: String) { //~ ERROR missing-effect
+    print("hello, {name}")
+}

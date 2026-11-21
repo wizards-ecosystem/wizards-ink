@@ -1,4 +1,4 @@
-// check-fail
+// fix
 fn f(n: Int) -> Int {
     while n > 0 {
         let _ = n; //~ ERROR no-semicolons

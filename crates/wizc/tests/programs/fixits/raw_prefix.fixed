@@ -1,0 +1,4 @@
+// fix
+fn brace() -> String {
+    raw"{" //~ ERROR raw-prefix-touches-quote
+}

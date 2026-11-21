@@ -1,0 +1,10 @@
+// fix
+import std.fs
+
+pub fn exists(dir: fs.Dir) -> Bool uses fs {
+    //~ ERROR uncanonical-effects
+    match dir.exists("config.txt") {
+        Ok(found) => found
+        Err(_) => false
+    }
+}

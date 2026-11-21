@@ -1,0 +1,8 @@
+// fix
+fn f(s: String) -> String {
+    "{g("a")}{s}" //~ ERROR escaped-quote-in-hole ERROR escaped-quote-in-hole
+}
+
+fn g(x: String) -> String {
+    x
+}

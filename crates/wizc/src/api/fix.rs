@@ -1,4 +1,6 @@
+use crate::admission::MeteredVec;
 use crate::compiler_control::budget::Budget;
+use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{retire_owned_text, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, EditSelection, apply_selected_with_request};
@@ -51,6 +53,25 @@ impl Session {
         })?;
         request.poll()?;
         Ok(found_fix)
+    }
+
+    pub(super) fn machine_fix_diagnostics_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+    ) -> Result<MeteredVec<Diagnostic>, CompilerError> {
+        let mut found = MeteredVec::new();
+        self.visit_fixable_diagnostics(request, index, |diagnostic| {
+            let mut machine = false;
+            inspect_machine_edits(request.control(), diagnostic, &mut machine)?;
+            if machine {
+                let mut copied = diagnostics::copy(request.control(), diagnostic)?;
+                copied.span = self.modules[index].ast().shown_span(copied.span);
+                found.push(request, copied)?;
+            }
+            Ok(())
+        })?;
+        Ok(found)
     }
 
     fn visit_fixable_diagnostics<'session>(

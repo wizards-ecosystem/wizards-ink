@@ -1,0 +1,6 @@
+// fix
+struct Pair<A, B> {
+    //~ ERROR resource-type-parameter
+    first: A
+    second: B
+}

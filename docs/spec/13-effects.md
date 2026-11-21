@@ -297,7 +297,10 @@ A `pub` function of a dependency that reaches a convenience form such as `fs.exi
 which acts on the host without a capability, must say so. Without `ambient` in its ceiling it
 is `error[ambient-across-boundary]`, which names the effect reached and two fixes: take the
 module's capability type as a parameter (`fs.Dir` for the filesystem), or declare `ambient`.
-`wzi fix` applies the second.
+The diagnostic is reported in the importer, and `wzi fix` there names the package that owns the
+file and writes nothing in it, since it writes only the root package
+([ADR-0205](../decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)); the
+dependency's owner declares `ambient`.
 
 ```wzi
 import std.fs

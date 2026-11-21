@@ -5,6 +5,7 @@ use crate::admission::{
     MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 
 use super::fix::MachineFixSource;
@@ -20,6 +21,21 @@ pub struct FixedModule {
     pub shown: String,
     pub original: String,
     pub source: String,
+}
+
+/// Fixes the compiler offers in a file another package owns, which `fix` never writes.
+#[derive(Debug)]
+pub struct WithheldFix {
+    pub package: String,
+    pub path: String,
+    pub source: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug)]
+pub struct Fixes {
+    pub changed: Vec<FixedModule>,
+    pub withheld: Vec<WithheldFix>,
 }
 
 #[derive(Debug)]
@@ -48,12 +64,10 @@ impl FixError {
 }
 
 impl Session {
-    /// Settles machine-applicable fixes, canonical names and formatting until nothing
-    /// more changes, and returns every module that differs from what was opened.
-    pub fn fix_all_with_request(
-        mut self,
-        request: &CompilerRequest,
-    ) -> Result<Vec<FixedModule>, FixError> {
+    /// Settles machine-applicable fixes, canonical names and formatting in the root package until
+    /// nothing more changes, and returns every module that differs from what was opened, with the
+    /// fixes left in modules other packages own.
+    pub fn fix_all_with_request(mut self, request: &CompilerRequest) -> Result<Fixes, FixError> {
         let db = RootDatabase::default();
         let complete_project = self.complete_project;
         let originals = original_modules(request, &self)?;
@@ -63,8 +77,52 @@ impl Session {
         let formatted = formatted_modules(request, &db, &session, &originals)?;
         apply_pending_edits(request, &mut session, formatted)?;
         refuse_reintroduced_fixes(request, &session)?;
-        Ok(changed_modules(request, &session, &originals)?.items)
+        let withheld = withheld_fixes(request, &session)?.items;
+        Ok(Fixes {
+            changed: changed_modules(request, &session, &originals)?.items,
+            withheld,
+        })
     }
+}
+
+// The resolved package graph names a module's owner; the root package's label is empty.
+fn root_owned(module: &ModuleData) -> bool {
+    !module.is_standard()
+        && module
+            .package
+            .as_ref()
+            .is_none_or(|scope| scope.label.is_empty())
+}
+
+fn withheld_fixes(
+    request: &CompilerRequest,
+    session: &Session,
+) -> Result<MeteredVec<WithheldFix>, CompilerError> {
+    let mut withheld = MeteredVec::new();
+    for (index, module) in session.modules.iter().enumerate() {
+        request.work(1)?;
+        if module.is_standard() || root_owned(module) {
+            continue;
+        }
+        let diagnostics = session.machine_fix_diagnostics_with_request(request, index)?;
+        if diagnostics.items.is_empty() {
+            continue;
+        }
+        let package = module
+            .package
+            .as_ref()
+            .map_or("", |scope| scope.label.as_str());
+        withheld.push(
+            request,
+            WithheldFix {
+                package: request.copy_prepaid_text(package)?,
+                path: request.copy_prepaid_text(&module.path)?,
+                source: request.copy_prepaid_text(&module.source)?,
+                diagnostics: diagnostics.items,
+            },
+        )?;
+    }
+    Ok(withheld)
 }
 
 fn original_modules(
@@ -129,9 +187,44 @@ fn apply_canonical_names(
     if change.edits.is_empty() && change.renames.is_empty() {
         return Ok(session);
     }
+    refuse_foreign_change(request, &session, &change)?;
     let (mut modules, entry) = session.into_modules_with_request(request)?;
     apply_workspace_change(request, db, &mut modules, &change)?;
     Ok(Session::from_modules_with_request(request, modules, entry)?)
+}
+
+fn refuse_foreign_change(
+    request: &CompilerRequest,
+    session: &Session,
+    change: &WorkspaceChange,
+) -> Result<(), FixError> {
+    let files = change
+        .edits
+        .iter()
+        .map(|edits| edits.file.as_str())
+        .chain(change.renames.iter().map(|rename| rename.old_file.as_str()));
+    for file in files {
+        request.work(1)?;
+        let Some(index) = module_index_with_request(request, &session.modules, file)? else {
+            continue;
+        };
+        let module = &session.modules[index];
+        if !root_owned(module) {
+            let package = module
+                .package
+                .as_ref()
+                .map_or("", |scope| scope.label.as_str());
+            return Err(FixError::refused(
+                request,
+                "fix-outside-the-package",
+                format_args!(
+                    "canonical names would rewrite {}, which package `{package}` owns.                      Nothing was written.",
+                    module.path
+                ),
+            )?);
+        }
+    }
+    Ok(())
 }
 
 fn formatted_modules(
@@ -189,7 +282,7 @@ fn refuse_reintroduced_fixes(request: &CompilerRequest, session: &Session) -> Re
     let mut found = false;
     for (index, module) in session.modules.iter().enumerate() {
         request.work(1)?;
-        if !found && !module.is_prelude() {
+        if !found && root_owned(module) {
             found = session.has_machine_fix_with_request(request, index)?;
         }
     }
@@ -245,7 +338,7 @@ fn pending_machine_fixes(
     let mut pending = MeteredVec::new();
     for (index, module) in session.modules.iter().enumerate() {
         request.work(1)?;
-        if module.is_prelude() {
+        if !root_owned(module) {
             continue;
         }
         let patched = match session.machine_fix_source_with_request(request, index)? {

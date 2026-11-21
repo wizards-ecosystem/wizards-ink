@@ -1,0 +1,5 @@
+// fix
+fn add(a: Int, b: Int) -> Int {
+    //~ ERROR dead-effect
+    a + b
+}

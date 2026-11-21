@@ -1,6 +1,7 @@
 # ADR-0194: `ambient` is checked where a package boundary is
 
 - Status: accepted
+- Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): `wzi fix` reports the `uses ambient` fix in a dependency with its owner and does not write it
 - Date: 2026-11-09
 - Extends: [ADR-0039](0039-ambient-boundary.md)
 - Amends: [spec/13-effects.md](../spec/13-effects.md) (the sentence at lines 320 to 321 that calls the

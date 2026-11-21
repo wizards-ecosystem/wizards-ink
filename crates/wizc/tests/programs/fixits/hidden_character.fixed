@@ -1,0 +1,4 @@
+// fix
+fn spaced() -> String {
+    "ad\u{200B}min" //~ ERROR hidden-character
+}

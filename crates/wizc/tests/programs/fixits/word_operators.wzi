@@ -1,0 +1,8 @@
+// fix
+fn both(a: Bool, b: Bool) -> Bool {
+    a and b //~ ERROR no-word-operators
+}
+
+fn either(a: Bool, b: Bool) -> Bool {
+    a or b //~ ERROR no-word-operators
+}

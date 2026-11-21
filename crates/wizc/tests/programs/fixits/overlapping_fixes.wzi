@@ -1,0 +1,4 @@
+// fix
+fn twice<T: Copy + Copy>(x: T) -> (T, T) { //~ ERROR copy-bound ERROR copy-bound
+    (x, x)
+}

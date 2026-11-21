@@ -1,4 +1,5 @@
-// check-fail
-fn f() {
+// fix
+fn f() -> Int {
     let x = 1; //~ ERROR no-semicolons
+    x
 }

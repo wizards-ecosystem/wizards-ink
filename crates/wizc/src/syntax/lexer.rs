@@ -535,7 +535,13 @@ impl<'source> Lexer<'source, '_, '_> {
         let mut diagnostic =
             self.diagnostic("no-block-comments", span, format_args!("{message}"))?;
         let text = span.text(self.source);
-        if closed && scan::line_end(self.meter, text, 0)? == text.len() {
+        let rest = self.rest();
+        let after = scan::trim(self.meter, &rest[..scan::line_end(self.meter, rest, 0)?])?;
+        // `//` runs to the end of the line, so it can stand for the comment only where no code follows.
+        if closed
+            && scan::line_end(self.meter, text, 0)? == text.len()
+            && (after.is_empty() || scan::starts_with(self.meter, after, "//")?)
+        {
             let inner = scan::trim(self.meter, &text[2..text.len() - 2])?;
             let replacement = self.meter.format_text(format_args!("// {inner}"))?;
             let mut fixit_capacity = 0;
@@ -696,7 +702,7 @@ impl<'source> Lexer<'source, '_, '_> {
                 format_args!("Wizzy paths are written with `.`: `std.io`, not `std::io`"),
                 format_args!("write `.`"),
                 ".",
-                Applicability::MachineApplicable,
+                Some(TokenKind::Dot),
             )?;
         } else {
             self.emit(TokenKind::Colon, start)?;
@@ -1278,6 +1284,7 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
+    /// A spelling whose fix is certain lexes as what it stands for, so the rest of the file reads as intended.
     fn refused_spelling(
         &mut self,
         start: u32,
@@ -1285,7 +1292,7 @@ impl<'source> Lexer<'source, '_, '_> {
         message: std::fmt::Arguments<'_>,
         fix: std::fmt::Arguments<'_>,
         replacement: &str,
-        applicability: Applicability,
+        stands_for: Option<TokenKind>,
     ) -> Result<(), CompilerError> {
         let span = Span::new(start, self.position);
         let mut diagnostic = self.diagnostic(code, span, message)?;
@@ -1296,10 +1303,14 @@ impl<'source> Lexer<'source, '_, '_> {
             &mut fixit_capacity,
             fix,
             [(span, replacement)],
-            applicability,
+            if stands_for.is_some() {
+                Applicability::MachineApplicable
+            } else {
+                Applicability::MaybeIncorrect
+            },
         )?;
         self.push_diagnostic(diagnostic)?;
-        self.emit(TokenKind::Error, start)
+        self.emit(stands_for.unwrap_or(TokenKind::Error), start)
     }
 
     fn refused_doubled_sign(
@@ -1311,14 +1322,7 @@ impl<'source> Lexer<'source, '_, '_> {
         replacement: &str,
     ) -> Result<(), CompilerError> {
         self.bump()?;
-        self.refused_spelling(
-            start,
-            code,
-            message,
-            fix,
-            replacement,
-            Applicability::MaybeIncorrect,
-        )
+        self.refused_spelling(start, code, message, fix, replacement, None)
     }
 
     fn name_end(&self, from: usize) -> Result<usize, CompilerError> {

@@ -28,7 +28,7 @@ pub use authority_transition::{
 };
 pub use diagnostics::workspace_diagnostics_with_request;
 pub use edit::PreparedSessionEdit;
-pub use fix_all::{FixError, FixedModule};
+pub use fix_all::{FixError, FixedModule, Fixes, WithheldFix};
 pub use interface::{
     Bump, Change, Clause, DefHash, DefinitionHash, DiffCertificate, Direction, InterfaceDiff,
     InterfaceError, InterfaceItem, MislabelledBump, Moved, PublicInterface, Verdict,

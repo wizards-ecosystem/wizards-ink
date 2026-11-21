@@ -1,0 +1,5 @@
+import std.fs
+
+pub fn present() -> Bool uses fs.read { //~ ERROR ambient-across-boundary
+    fs.exists("config.txt")
+}

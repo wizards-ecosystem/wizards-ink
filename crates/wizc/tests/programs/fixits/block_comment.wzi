@@ -1,0 +1,5 @@
+// fix
+fn answer() -> Int {
+    /* the one answer */ //~ ERROR no-block-comments
+    42
+}

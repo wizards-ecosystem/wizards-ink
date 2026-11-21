@@ -1,0 +1,13 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.0.1" }
+root = { name = "ambient_in_a_dependency" }
+
+[[package]]
+name = "probe"
+version = "0.1.0"
+source = "path:vendor/probe"
+tree = "cade5953d10113e26d3408b74ecfb02ec3832bf063ea65b8cae1e8f179de1bd9"
+dependencies = []
+authority = { declared = ["fs.read"], inferred = ["fs.read"] }
+native = []
+plugins = []

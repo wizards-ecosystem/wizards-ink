@@ -1,0 +1,11 @@
+// fix
+import std.random as random //~ WARNING redundant-import-alias
+import std.time as clock
+
+fn roll(source: random.Source) -> Int uses random {
+    random.int(source, 1, 6)
+}
+
+fn stamp(now: clock.Clock) -> Int uses time {
+    clock.now_ms(now)
+}

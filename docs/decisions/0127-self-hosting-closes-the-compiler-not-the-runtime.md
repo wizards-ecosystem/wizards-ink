@@ -1,6 +1,7 @@
 # ADR-0127: Self-hosting closes the compiler, not the runtime
 
 - Status: accepted
+- Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): the rehearsal gate is the corpus runner's project-root run of `generated/selfhost`, not the deleted `selfhost.rs`
 - Date: 2026-09-04
 - Amends: [ADR-0001](0001-rust-stage0.md), [ADR-0062](0062-bootstrap-subset.md)
 

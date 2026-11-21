@@ -1,6 +1,7 @@
 # ADR-0136: Six ergonomic changes close the syntax faucet
 
 - Status: accepted
+- Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): the `wzi fix` migration is tested by the corpus runner's fix programs, `fixits/redundant_alias.wzi` among them
 - Amended on 2026-10-10 by [ADR-0156](0156-struct-updates-start-with-the-base.md): the reserved struct-update spelling is `Type(..base, field: replacement)`, with constructor layout and the base first. The six forms landed as one M1 package on the tree walker, VM and native tier, with the catalogue claim checks reconciled ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/m1-surface-completion-2026-10-15.md)); the rehearsal rewrote its one match-or-break loop with `while let`, since it had no queue or channel drains. `for` does not consume an `Iterator` conformer: the consuming form is `while let` over `next()`, and the faucet stays closed.
 - Superseded in part on 2026-10-23 by [ADR-0164](0164-a-query-reads-its-receiver.md): the `read` parameter mode, the owner decision with an accepted program that G-055 requires of an exception
 - Date: 2026-09-04

@@ -1,0 +1,5 @@
+// fix
+fn main() uses io {
+    print("a") //~ ERROR no-semicolons
+    print("b") //~ ERROR no-semicolons
+}

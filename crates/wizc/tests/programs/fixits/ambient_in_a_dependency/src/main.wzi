@@ -1,0 +1,6 @@
+// fix
+import probe.files as files //~ WARNING redundant-import-alias
+
+fn main() uses fs.read, io {
+    print("{files.present()}")
+}

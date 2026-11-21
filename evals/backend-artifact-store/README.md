@@ -8,8 +8,9 @@ releases are read and written as text; each artifact is encoded to `Bytes` and w
 read back and compared with `fs.write_bytes` and `fs.read_bytes`. The ordinary CLI
 and finite VM fault scenarios were last run for the
 [implementation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/backend-artifact-store-2026-10-11.md).
-Nothing in the tree runs this program or its `test` blocks at the moment; `wzi test`
-on `main.wzi` runs the blocks by hand.
+The corpus runner (`crates/wizc/tests/corpus.rs`) checks it, runs every `test` block and
+runs `main` against `main.stdout` on the VM and the native tier, with the four dependency
+files below supplied by the simulation.
 
 Each request has a caller-supplied immutable key. An existing artifact with exactly the
 expected contents is a cache hit. Different contents under the same key reject the
@@ -49,8 +50,10 @@ request, which ends exactly once.
 The normal entry reads `deps/base`, `deps/util`, `deps/shared` and `deps/other` relative
 to its working directory. It writes artifacts below `artifacts/` and release records
 below `releases/`. Those directories must already exist. The program's named tests
-provide additional cache, dependency-failure, cancellation, panic, upload-handoff and
-bounded-execution scenarios for the compiler's simulation API. The normal entry uses the
+provide additional cache and dependency-failure scenarios, and the panic, cancellation,
+upload-handoff and bounded-execution ones run inside `supervise` and assert that the fault
+is contained with its message and, where a pending read is abandoned, that its cleanup
+handed back the abandoned outcome. The normal entry uses the
 line format for `alpha` and the framed format for `beta`.
 
 For the normal entry, create a fresh working directory with these text files and two

@@ -1,0 +1,4 @@
+// fix
+fn spaced() -> String {
+    "ad​min" //~ ERROR hidden-character
+}

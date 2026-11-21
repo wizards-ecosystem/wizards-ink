@@ -1,0 +1,4 @@
+// fix
+fn greet(name: String) uses random { //~ ERROR wrong-effects
+    print("hello, {name}")
+}

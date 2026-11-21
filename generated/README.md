@@ -116,8 +116,11 @@ continuation and intent-specific loops (ADRs 0091, 0093, 0096 and 0117). These f
 the historical rationale in those later decisions; they create no current waiting period,
 fixed guest-depth limit or bootstrap declaration.
 
-The current source is [`selfhost/`](selfhost/). No test runs it, so a passing test run does
-not establish a rehearsal result.
+The current source is [`selfhost/`](selfhost/). The corpus runner, `crates/wizc/tests/corpus.rs`,
+treats it as a project: every module must check with warnings denied and be in canonical
+format, its `test` blocks must pass on the VM, and `main` must print
+[`selfhost/main.stdout`](selfhost/main.stdout) on the VM and the native tier alike
+([ADR-0205](../docs/decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)).
 
 ## The graded problem catalogue
 

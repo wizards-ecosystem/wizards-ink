@@ -5,10 +5,15 @@
 //! and `.exit` beside it (an absent file means empty output and exit 0), and its native run must agree with the VM.
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
+//! A `fix` program is in an old form: it names its diagnostics as `check-fail` does, and what `wzi fix` makes of it
+//! is compared with `<name>.fixed` beside it, which must then check clean, or a refusal with `<name>.stderr`.
+//! A directory with a `wzi.toml` is a project: every module must check clean and be canonical, and the project runs
+//! as a `run` program does, with its expected output beside the manifest.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
 //!
 //! Every AST variant names the Core rules (`docs/formal/core.md`) that give it meaning, and every rule named is
-//! exercised: by a `run` program, or for a static `S-` rule also by a `check` or `check-fail` program.
+//! exercised: by a `run` program or project, or for a static `S-` rule also by a `check` or `check-fail` program or
+//! by what a `fix` program checks clean as; the old form a `fix` program starts from counts for nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,10 +22,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
+use wizc::api::{FixError, Session};
 use wizc::ast::ForeignKind::{Binding, Component};
 use wizc::ast::{self, ExprKind, ForeignDef, Item, LoopKind, PatKind, StmtKind, TypeRefKind};
 use wizc::authority::Launch;
 use wizc::check::Checked;
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
 use wizc::execution::ExecutionProfile;
 use wizc::interp;
@@ -35,6 +42,7 @@ enum Mode {
     Run,
     Check,
     CheckFail,
+    Fix,
 }
 
 enum Golden {
@@ -51,6 +59,7 @@ struct Case {
     golden: Golden,
     args: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
+    project: Option<PathBuf>,
 }
 
 type Found = (usize, &'static str, &'static str);
@@ -208,7 +217,7 @@ fn wzi_files(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            if recursive {
+            if recursive && !path.join("wzi.toml").is_file() {
                 found.extend(wzi_files(&path, true));
             }
         } else if path.extension().is_some_and(|extension| extension == "wzi") {
@@ -223,6 +232,7 @@ fn mode_header(source: &str) -> Option<Mode> {
         "// run" => Some(Mode::Run),
         "// check" => Some(Mode::Check),
         "// check-fail" => Some(Mode::CheckFail),
+        "// fix" => Some(Mode::Fix),
         _ => None,
     }
 }
@@ -253,7 +263,46 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         golden,
         args,
         files: BTreeMap::new(),
+        project: None,
     }
+}
+
+fn project_roots(dir: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+        .map(|entry| entry.expect("directory entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    entries.sort();
+    let mut roots = Vec::new();
+    for path in entries {
+        if path.join("wzi.toml").is_file() {
+            roots.push(path);
+        } else {
+            roots.extend(project_roots(&path));
+        }
+    }
+    roots
+}
+
+fn project_cases(dir: &Path) -> Vec<Case> {
+    project_roots(dir)
+        .into_iter()
+        .map(|root| Case {
+            label: label_of(&root),
+            name: "main".to_string(),
+            file: String::new(),
+            source: String::new(),
+            mode: std::fs::read_to_string(root.join("src/main.wzi"))
+                .ok()
+                .and_then(|source| mode_header(&source))
+                .unwrap_or(Mode::Run),
+            golden: Golden::Beside(root.join("main")),
+            args: Vec::new(),
+            files: BTreeMap::new(),
+            project: Some(root),
+        })
+        .collect()
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -300,6 +349,25 @@ fn cases() -> Vec<Case> {
             Vec::new(),
         ));
     }
+    cases.extend(project_cases(&repo().join("generated")));
+    cases.extend(project_cases(&programs));
+    let backend = repo().join("evals/backend-artifact-store/main.wzi");
+    let mut case = program_case(
+        &backend,
+        Some(Mode::Run),
+        Golden::Beside(backend.with_extension("")),
+        Vec::new(),
+    );
+    for (name, text) in [
+        ("deps/base", "base=2"),
+        ("deps/util", "util=3"),
+        ("deps/shared", "shared=5"),
+        ("deps/other", "other=7"),
+    ] {
+        case.files
+            .insert(name.to_string(), text.as_bytes().to_vec());
+    }
+    cases.push(case);
     let leetcode = repo().join("evals/leetcode");
     let suite = read(&leetcode.join("suite.json"));
     let suite: Value = serde_json::from_str(&suite).expect("suite is JSON");
@@ -539,10 +607,18 @@ fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observ
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
 
 fn check_case(case: &Case, bless: bool) -> Vec<String> {
-    let lexed = syntax::lex(&case.source).unwrap();
-    let parsed = syntax::parse(&case.source).unwrap();
-    if parsed.tree.reconstruct(&lexed, &case.source) != case.source {
+    if let Some(root) = &case.project {
+        return if case.mode == Mode::Fix {
+            check_project_fix(root, bless)
+        } else {
+            check_project(case, root, bless)
+        };
+    }
+    if !lossless(&case.source) {
         return vec!["syntax tree is not lossless".to_string()];
+    }
+    if case.mode == Mode::Fix {
+        return check_fix(case, bless);
     }
     let analysis = analyze(case);
     RULES_EXERCISED.lock().unwrap().extend(
@@ -567,28 +643,19 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
     if !analysis.found.is_empty() {
         return vec![format!("unexpected diagnostics {:?}", analysis.found)];
     }
-    match wizc::fmt::format(&case.source) {
-        Ok(formatted) if formatted == case.source => {}
-        Ok(formatted) => {
-            let line = case
-                .source
-                .lines()
-                .zip(formatted.lines())
-                .position(|(written, canonical)| written != canonical)
-                .map_or(0, |index| index + 1);
-            return vec![format!(
-                "not in canonical format, first difference at line {line}"
-            )];
-        }
-        Err(error) => return vec![format!("cannot be formatted: {error:?}")],
+    if let Some(failure) = canonical_failure(&case.source) {
+        return vec![failure];
     }
     if case.mode == Mode::Check {
         return Vec::new();
     }
-    let built = match build(analysis) {
-        Ok(built) => built,
-        Err(error) => return vec![format!("does not compile: {error}")],
-    };
+    match build(analysis) {
+        Ok(built) => execute(case, &built, bless),
+        Err(error) => vec![format!("does not compile: {error}")],
+    }
+}
+
+fn execute(case: &Case, built: &Built, bless: bool) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let tests = vm::run_tests(&built.checked, &units, interp::eval::TEST_SEED, None)
         .expect("program is executable");
@@ -605,12 +672,12 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
     if built.checked.main_entry().is_none() {
         return failures;
     }
-    let vm = observe(&built, case, None);
+    let vm = observe(built, case, None);
     failures.extend(compare(case, &vm, bless));
     match NativeProgram::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-            let native = observe(&built, case, Some(&native));
+            let native = observe(built, case, Some(&native));
             if native != vm {
                 failures.push(format!(
                     "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
@@ -619,6 +686,226 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
         }
         Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
+    failures
+}
+
+fn lossless(source: &str) -> bool {
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    parsed.tree.reconstruct(&lexed, source) == source
+}
+
+fn canonical_failure(source: &str) -> Option<String> {
+    match wizc::fmt::format(source) {
+        Ok(formatted) if formatted == source => None,
+        Ok(formatted) => {
+            let line = source
+                .lines()
+                .zip(formatted.lines())
+                .position(|(written, canonical)| written != canonical)
+                .map_or(0, |index| index + 1);
+            Some(format!(
+                "not in canonical format, first difference at line {line}"
+            ))
+        }
+        Err(error) => Some(format!("cannot be formatted: {error:?}")),
+    }
+}
+
+fn check_project(case: &Case, root: &Path, bless: bool) -> Vec<String> {
+    let (modules, entry) = project::load_project(root).expect("the project loads");
+    let mut failures = Vec::new();
+    for module in modules.iter().filter(|module| !module.is_standard()) {
+        let shown = label_of(Path::new(&module.path));
+        if !lossless(&module.source) {
+            failures.push(format!("{shown}: syntax tree is not lossless"));
+        }
+        failures
+            .extend(canonical_failure(&module.source).map(|failure| format!("{shown}: {failure}")));
+        let found = found_of(&module.source, &module.syntax_diagnostics());
+        if !found.is_empty() {
+            failures.push(format!("{shown}: unexpected diagnostics {found:?}"));
+        }
+    }
+    if !failures.is_empty() {
+        return failures;
+    }
+    let checked = project::check_modules(&modules, entry).expect("the project checks");
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
+        let found = found_of(&module.source, &tables.diagnostics);
+        if !module.is_standard() && !found.is_empty() {
+            let shown = label_of(Path::new(&module.path));
+            failures.push(format!("{shown}: unexpected diagnostics {found:?}"));
+        }
+    }
+    if !failures.is_empty() {
+        return failures;
+    }
+    let rules = modules
+        .iter()
+        .filter(|module| !module.is_standard())
+        .flat_map(|module| rules_written(module.ast()))
+        .collect();
+    let analysis = Analysis {
+        modules,
+        checked: Some(checked),
+        found: Vec::new(),
+        rules,
+    };
+    RULES_EXERCISED.lock().unwrap().extend(&analysis.rules);
+    match build(analysis) {
+        Ok(built) => execute(case, &built, bless),
+        Err(error) => vec![format!("does not compile: {error}")],
+    }
+}
+
+fn check_fix(case: &Case, bless: bool) -> Vec<String> {
+    let expected = annotated(&case.source);
+    let actual: Vec<_> = analyze(case)
+        .found
+        .iter()
+        .map(|(line, level, code)| (*line, (*level).to_string(), (*code).to_string()))
+        .collect();
+    let mut failures = Vec::new();
+    if expected.is_empty() || expected != actual {
+        failures.push(format!("expected {expected:?}, found {actual:?}"));
+    }
+    let module = project::analyze_source(&case.name, &case.file, case.source.clone())
+        .expect("the program analyzes");
+    let modules = project::with_prelude(vec![module]).expect("the prelude loads");
+    let session = Session::from_modules(modules, 0).expect("the program opens");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let (fixed, refused) = match session.fix_all_with_request(&request) {
+        Ok(fixes) => {
+            let fixed = fixes
+                .changed
+                .into_iter()
+                .next()
+                .map_or_else(|| case.source.clone(), |module| module.source);
+            (fixed, String::new())
+        }
+        Err(FixError::Refused { code, message }) => (String::new(), format!("{code}: {message}\n")),
+        Err(FixError::Compiler(error)) => return vec![format!("fix failed: {error}")],
+    };
+    let Golden::Beside(base) = &case.golden else {
+        panic!("a fix program keeps its expectations beside it");
+    };
+    failures.extend(blessed(&base.with_extension("fixed"), &fixed, "", bless));
+    failures.extend(blessed(&base.with_extension("stderr"), &refused, "", bless));
+    if !fixed.is_empty() {
+        let after = Case {
+            label: case.label.clone(),
+            name: case.name.clone(),
+            file: case.file.clone(),
+            source: fixed,
+            mode: Mode::Check,
+            golden: Golden::Recorded(String::new()),
+            args: Vec::new(),
+            files: BTreeMap::new(),
+            project: None,
+        };
+        failures.extend(
+            check_case(&after, false)
+                .into_iter()
+                .map(|failure| format!("after the fix: {failure}")),
+        );
+    }
+    failures
+}
+
+fn own(module: &ModuleData) -> bool {
+    !module.is_standard()
+        && module
+            .package
+            .as_ref()
+            .is_none_or(|scope| scope.label.is_empty())
+}
+
+// A project in an old form: its fixes land in the root package and nowhere else.
+fn check_project_fix(root: &Path, bless: bool) -> Vec<String> {
+    let (modules, entry) = project::load_project(root).expect("the project loads");
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    let syntax: Vec<_> = modules
+        .iter()
+        .map(|module| found_of(&module.source, &module.syntax_diagnostics()))
+        .collect();
+    let checked = syntax
+        .iter()
+        .all(Vec::is_empty)
+        .then(|| project::check_modules(&modules, entry).expect("the project checks"));
+    for (index, module) in modules.iter().enumerate() {
+        if module.is_standard() {
+            continue;
+        }
+        let shown = label_of(Path::new(&module.path));
+        for (line, level, code) in annotated(&module.source) {
+            expected.push((shown.clone(), line, level, code));
+        }
+        let found = match &checked {
+            Some(checked) => found_of(&module.source, &checked.module_tables()[index].diagnostics),
+            None => syntax[index].clone(),
+        };
+        for (line, level, code) in found {
+            actual.push((shown.clone(), line, level.to_string(), code.to_string()));
+        }
+    }
+    expected.sort();
+    actual.sort();
+    let mut failures = Vec::new();
+    if expected.is_empty() || expected != actual {
+        failures.push(format!("expected {expected:?}, found {actual:?}"));
+    }
+    let session = Session::open_project(root).expect("the project opens");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let fixes = match session.fix_all_with_request(&request) {
+        Ok(fixes) => fixes,
+        Err(FixError::Refused { code, message }) => {
+            return vec![format!("refused {code}: {message}")];
+        }
+        Err(FixError::Compiler(error)) => return vec![format!("fix failed: {error}")],
+    };
+    for module in modules.iter().filter(|module| own(module)) {
+        let path = Path::new(&module.path);
+        let fixed = fixes
+            .changed
+            .iter()
+            .find(|changed| project::same_file(&changed.old_path.to_string_lossy(), &module.path))
+            .map_or_else(String::new, |changed| changed.source.clone());
+        failures.extend(blessed(&path.with_extension("fixed"), &fixed, "", bless));
+    }
+    for changed in &fixes.changed {
+        let owned = modules.iter().any(|module| {
+            own(module) && project::same_file(&changed.old_path.to_string_lossy(), &module.path)
+        });
+        if !owned {
+            failures.push(format!(
+                "fix wrote {}, outside the root package",
+                changed.shown
+            ));
+        }
+    }
+    let mut withheld: Vec<String> = fixes
+        .withheld
+        .iter()
+        .flat_map(|held| {
+            held.diagnostics.iter().map(|diagnostic| {
+                format!(
+                    "{} in {}: package `{}`\n",
+                    diagnostic.code,
+                    label_of(Path::new(&held.path)),
+                    held.package
+                )
+            })
+        })
+        .collect();
+    withheld.sort();
+    failures.extend(blessed(
+        &root.join("withheld.stderr"),
+        &withheld.concat(),
+        "",
+        bless,
+    ));
     failures
 }
 
@@ -654,11 +941,12 @@ fn every_program_behaves_as_recorded() {
     });
     let count = |mode| cases.iter().filter(|case| case.mode == mode).count();
     println!(
-        "{} programs: {} run, {} check, {} check-fail; {} compared native against the VM",
+        "{} programs: {} run, {} check, {} check-fail, {} fix; {} compared native against the VM",
         cases.len(),
         count(Mode::Run),
         count(Mode::Check),
         count(Mode::CheckFail),
+        count(Mode::Fix),
         NATIVE_COMPARED.load(Ordering::Relaxed)
     );
     let mut failures = failures.into_inner().unwrap();

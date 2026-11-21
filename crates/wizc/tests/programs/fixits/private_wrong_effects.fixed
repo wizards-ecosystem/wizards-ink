@@ -1,0 +1,5 @@
+// fix
+fn greet(name: String) uses io {
+    //~ ERROR wrong-effects
+    print("hello, {name}")
+}

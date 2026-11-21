@@ -1,0 +1,9 @@
+// fix
+enum Light {
+    Red
+    Green
+}
+
+fn stop() -> Light {
+    Light.Red //~ ERROR no-path-colons
+}
