@@ -143,8 +143,9 @@ impl<'budget> Walk<'budget> {
                     outer,
                 } => {
                     self.pop_scope()?;
-                    let found = std::mem::replace(&mut self.effects, *outer);
+                    let mut found = std::mem::replace(&mut self.effects, *outer);
                     if let Some(position) = position {
+                        found.holds = self.held_by(expr)?;
                         self.place_fn_value(expr, position, found)?;
                     } else {
                         self.effects.absorb_in(self.budget, &found)?;

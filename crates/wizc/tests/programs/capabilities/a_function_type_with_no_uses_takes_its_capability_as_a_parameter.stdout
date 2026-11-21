@@ -1,0 +1,4 @@
+a capability passed in as a parameter
+a closure that holds a console says so with uses
+a closure that holds a free closure: 3
+a task handed the value `delegate` made before it started

@@ -1,0 +1,46 @@
+// check-fail
+import std.io
+
+fn greet(console: io.Console) uses io {
+    io.print(console, "leaked")
+}
+
+fn run(work: fn() uses io) uses io {
+    work()
+}
+
+fn apply(f: fn() -> Int) -> Int {
+    f()
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let k = fn() {
+        let a = 0
+        let b = 0
+        let c = 0
+        let z = fn() {}
+        z()
+        print("{a + b + c}")
+    }
+    k()
+    let g = fn() {
+        greet(console)
+    }
+    let f = fn() -> Int { 2 }
+    scope {
+        let leaked = spawn g() //~ ERROR capability-crossing
+        leaked.join()
+        let deep = spawn {
+            run(fn() { run(fn() { greet(console) }) }) //~ ERROR capability-crossing
+        }
+        deep.join()
+        let held = spawn {
+            apply(fn() { apply(fn() { f() }) }) //~ ERROR capability-crossing
+        }
+        let _ = held.join()
+    }
+    let _ = supervise {
+        run(fn() { greet(console) }) //~ ERROR capability-crossing
+    }
+}

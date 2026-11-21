@@ -1,6 +1,7 @@
 pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
 
 use crate::ast::{ExprId, ExprKind};
+use crate::check::linear::Refusal;
 use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::EffectRow;
 use crate::compiler_control::CompilerError;
@@ -107,6 +108,47 @@ impl Walk<'_> {
             held.retire_in(self.budget)?;
             retire_text(self.budget, extra)?;
             Ok(message)
+        })
+    }
+
+    pub(super) fn report_held(
+        &mut self,
+        expr: ExprId,
+        name: ExprId,
+        refusal: Refusal,
+    ) -> Result<(), CompilerError> {
+        self.emit_at(expr, "capability-crossing", || {
+            let ExprKind::Name(name) = &self.ast.expr(name).kind else {
+                unreachable!("a crossing clause refuses a name")
+            };
+            match refusal {
+                Refusal::Capability => format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value holds `{name}`, a capability, but a function type \
+                         with no `uses` holds none: delegate it first and hand over the value, \
+                         as `let handed = delegate({name})`, pass `{name}` in as a parameter, or \
+                         write the authority it is for into the type with `uses`"
+                    ),
+                ),
+                Refusal::Bound => format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value holds `{name}`, whose type parameter has no \
+                         `Transfer` bound and so may be a capability, but a function type with no \
+                         `uses` holds none: write `: Transfer` on the parameter, or pass `{name}` \
+                         in as a parameter"
+                    ),
+                ),
+                Refusal::Function => format_text(
+                    self.budget,
+                    format_args!(
+                        "this function value holds `{name}`, a function value that may hold a \
+                         capability, but a function type with no `uses` holds none: pass `{name}` \
+                         in as a parameter, or give the type a `uses` clause"
+                    ),
+                ),
+            }
         })
     }
 

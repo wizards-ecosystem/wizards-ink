@@ -85,6 +85,7 @@ impl<'input> Inputs<'input> {
             WalkInputs {
                 budget: self.budget,
                 world: self.world,
+                module,
                 ast: module_ast(self.modules, module),
                 analysis,
                 tables: tables_of(tables, module),

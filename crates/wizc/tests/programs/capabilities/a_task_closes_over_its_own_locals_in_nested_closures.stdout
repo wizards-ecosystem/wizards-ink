@@ -1,0 +1,8 @@
+a task's own function, read in a closure: 4
+a received console, one closure deep
+a received console, two closures deep
+a console received inside a closure
+a received console under the parent's name
+a free closure with a closure of its own: 5
+a supervised body's received console
+true

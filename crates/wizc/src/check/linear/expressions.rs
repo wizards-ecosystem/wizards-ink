@@ -329,7 +329,7 @@ impl<'budget> Walk<'budget> {
             .slots;
         self.move_closure_captures(expr, captures, base, (spawned, restarted), span)?;
         if spawned {
-            self.refuse_bare_capabilities(expr, body, self.supervised == Some(expr))?;
+            self.refuse_bare_capabilities(expr, self.supervised == Some(expr))?;
         }
         let outer = self.enter_closure_state(expr, base, body, spawned)?;
         self.open_block()?;

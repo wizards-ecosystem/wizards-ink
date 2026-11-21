@@ -1,4 +1,4 @@
-// run
+// check-fail
 import std.io
 
 struct Job {
@@ -16,7 +16,7 @@ fn speak(handed: Delegated<io.Console>) uses io {
 
 fn main(caps: Caps) uses io {
     let out: Channel<Delegated<io.Console>> = channel(1)
-    let job = Job(work: fn() -> Int { pass_on(caps, out) })
+    let job = Job(work: fn() -> Int { pass_on(caps, out) }) //~ ERROR capability-crossing
     scope {
         let first = spawn (job.work)()
         print("the closure returned {first.join()}")

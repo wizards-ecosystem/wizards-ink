@@ -1,0 +1,40 @@
+// run
+import std.io
+
+struct Hand {
+    over: fn(Caps) -> Delegated<io.Console>
+}
+
+struct Speaker {
+    speak: fn() uses io
+}
+
+struct Count {
+    next: fn() -> Int
+}
+
+fn speak_for(handed: Delegated<io.Console>) uses io {
+    io.print(receive(handed), "a task handed the value `delegate` made before it started")
+}
+
+fn main(caps: Caps) uses io {
+    let hand = Hand(
+        over: fn(root: Caps) -> Delegated<io.Console> { delegate(io.console(root)) },
+    )
+    io.print(receive((hand.over)(caps)), "a capability passed in as a parameter")
+    let console = io.console(caps)
+    let speaker = Speaker(
+        speak: fn() {
+            io.print(console, "a closure that holds a console says so with uses")
+        },
+    )
+    (speaker.speak)()
+    let g = fn() -> Int { 2 }
+    let count = Count(next: fn() -> Int { g() + 1 })
+    print("a closure that holds a free closure: {(count.next)()}")
+    let handed = delegate(console)
+    scope {
+        let task = spawn speak_for(handed)
+        task.join()
+    }
+}

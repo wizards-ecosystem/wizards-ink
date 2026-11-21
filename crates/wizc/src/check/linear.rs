@@ -15,6 +15,7 @@ mod sends;
 mod statements;
 mod storage;
 
+pub(super) use delegation::{Crossing, Refusal, written_empty};
 pub(crate) use observation::{ObservedBinding, ObservedOwnership, observe, retire_observation};
 pub(super) use storage::ModuleOutput;
 
@@ -118,10 +119,7 @@ struct Walk<'budget> {
     in_spawn: bool,
     in_restart: bool,
     supervised: Option<ExprId>,
-    /// Slots bound once to a closure that holds nothing it could pass on.
-    free_closures: Vec<u32>,
-    free_closure_capacity: u64,
-    observe: Option<(u32, Span)>,
+    observe: Option<u32>,
     observed: Option<Vec<ObservedBinding>>,
     /// The spawned closure whose body is being walked, and its slot count before linear patches.
     spawned: Option<(ExprId, u32)>,
@@ -179,8 +177,6 @@ impl<'budget> Walk<'budget> {
             in_spawn: false,
             in_restart: false,
             supervised: None,
-            free_closures: owned_vec(budget)?,
-            free_closure_capacity: 0,
             observe: None,
             observed: None,
             spawned: None,
@@ -255,7 +251,6 @@ impl<'budget> Walk<'budget> {
         retire::finish(self.budget, self.restores, Ok(()))?;
         assert!(self.read_loans.is_empty(), "settled read loans");
         retire::finish(self.budget, self.read_loans, Ok(()))?;
-        retire::finish(self.budget, self.free_closures, Ok(()))?;
         self.state.finish(self.budget)?;
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
@@ -554,9 +549,7 @@ fn analyze_body(
         module_plan,
     )?;
     walk.body = walk.expr_span(body)?;
-    if let Some(offset) = observe {
-        walk.observe = Some((offset, walk.body));
-    }
+    walk.observe = observe;
     if let Some(function) = function {
         walk.bounds = &context.world.fn_info(function).bounds;
         walk.enter_fn(function)?;

@@ -233,14 +233,26 @@ let ch: Channel<Int> = channel(capacity)
 context, which is why the annotation above is written. Its payload must satisfy `Transfer`:
 a channel cannot own a function, task, channel, or capability, or a value containing one,
 and a resource it carries moves through it. A capability crosses only inside `Delegated<C>`
-(`spawn work(delegate(dir))`): a capability named in a `spawn`, or any value holding one outside
-`Delegated` (an `Option`, a tuple, a collection, a struct field), is `capability-crossing`.
-So is a function value that may hold one. A spawned task may capture a function value only when
-its type has an empty effect row, or when it is bound once with `let` to a closure literal that
-captures no capability and no such function value. A parameter, a `var`, a field, or a closure
-that captures one of those has unknown provenance and is refused. A value whose type is a
-type parameter may be a capability, so a spawned task captures one only when the parameter is
-bounded `Transfer`, which no capability satisfies; without the bound it is `missing-bound`.
+(`spawn work(delegate(dir))`): a capability captured by a `spawn`, or any value holding one outside
+`Delegated` (an `Option`, a tuple, a collection, a struct field), is `capability-crossing` unless
+each use of it is the argument of `delegate`. So is a function value that may hold one. A spawned
+task may capture a function value only when its type is written without `uses`, or when it is
+bound once with `let` to a closure literal that captures no capability and no such function value.
+A parameter, a `var`, a field, or a closure that captures one of those has unknown provenance and
+is refused. A value whose type is a type parameter may be a capability, so a spawned task captures
+one only when the parameter is bounded `Transfer`, which no capability satisfies; without the bound
+it is `missing-bound`. The rule judges what the task captures from outside: a closure the task
+writes may use the task's own locals, a capability it received included, and a closure that uses a
+capability of the parent is refused however deeply it is nested.
+
+A function type written without `uses` holds no capability, so a function value of one may
+cross. A closure takes such a type (as a field, a payload, an element, a result, or an argument
+whose parameter type nests it) only when it captures nothing the rule above refuses, and here a
+`delegate` written in its body exempts nothing: the body runs later, in whichever task calls it.
+Otherwise it is `capability-crossing` there, naming the captured value: delegate it first and hand
+over the value (`let handed = delegate(caps)`), pass the capability in as a parameter, or give the
+type a `uses` clause. The row of a local `let`,
+annotated or not, is inferred, so a closure held there is refused where it would cross instead.
 A channel cannot carry a function value at all, so a send needs no separate rule.
 A `supervise` body follows the same rule for a capability it names, which crosses only inside
 `Delegated<C>`; it may hold a function value of any provenance, because it runs inside its

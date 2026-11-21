@@ -34,7 +34,7 @@ impl Walk<'_> {
     /// A record of the state the first time evaluation reaches the observed offset.
     pub(super) fn observe_from(&mut self, at: u32) -> Result<()> {
         match self.observe {
-            Some((offset, _)) if self.observed.is_none() && at >= offset => self.observe_state(),
+            Some(offset) if self.observed.is_none() && at >= offset => self.observe_state(),
             _ => Ok(()),
         }
     }
@@ -42,7 +42,7 @@ impl Walk<'_> {
     /// A record of the state on leaving the innermost block around the observed offset.
     pub(super) fn observe_within(&mut self, block: Span) -> Result<()> {
         match self.observe {
-            Some((offset, _))
+            Some(offset)
                 if self.observed.is_none() && block.start < offset && offset < block.end =>
             {
                 self.observe_state()
@@ -59,8 +59,7 @@ impl Walk<'_> {
             let Some(status) = self.state.status_at(index) else {
                 continue;
             };
-            let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-            if self.is_temp_slot(slot)? {
+            if self.is_temp(status.name)? {
                 continue;
             }
             let ownership = match &status.ownership {
@@ -85,15 +84,16 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Temporaries share the body's slot space with its bindings.
-    fn is_temp_slot(&self, slot: u32) -> Result<bool> {
-        let Some((_, body)) = self.observe else {
-            return Ok(false);
-        };
-        for (expr, temp) in self.tables.linear_temps.iter().chain(&self.temps.values) {
+    /// Temporaries share each body's slot space with its bindings, and a temporary is declared at the expression whose value it owns.
+    fn is_temp(&self, declared: Span) -> Result<bool> {
+        for expr in self
+            .tables
+            .linear_temps
+            .keys()
+            .chain(self.temps.values.keys())
+        {
             self.budget.work(1)?;
-            let span = self.expr_span(*expr)?;
-            if *temp == slot && body.start <= span.start && span.end <= body.end {
+            if self.expr_span(*expr)? == declared {
                 return Ok(true);
             }
         }

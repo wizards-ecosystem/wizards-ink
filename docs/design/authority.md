@@ -184,7 +184,9 @@ delegation visible where authority is audited under
 [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md); a language
 check); a stored abstraction such as a callback that captures the narrowed value (the
 effect rows of G-047, which keep the authority an invocation may exercise apart from the
-authority the callable retains; a language check); a task or package boundary
+authority the callable retains, and a callable whose type has no `uses` holds no capability under
+[ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md);
+a language check); a task or package boundary
 (`Transfer` for an exclusive capability, `ambient-across-boundary` under
 [ADR-0039](../decisions/0039-ambient-boundary.md), and the host modes of
 [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md);

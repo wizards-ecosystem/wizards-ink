@@ -1,6 +1,7 @@
 use crate::ast::{self, ExprId};
+use crate::check::linear::{Crossing, Refusal, written_empty};
 use crate::check::traits::Trait;
-use crate::check::transaction::retire::{Transferred, TransferredVec};
+use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, ModuleId, Row, Ty};
 use crate::check::world::{self, Evidence, World};
@@ -54,6 +55,7 @@ pub(super) struct Outcome {
 pub(super) struct WalkInputs<'budget> {
     pub(super) budget: &'budget dyn Budget,
     pub(super) world: &'budget World,
+    pub(super) module: ModuleId,
     pub(super) ast: &'budget ast::Module,
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
@@ -65,6 +67,7 @@ pub(super) struct Walk<'budget> {
     pub(super) budget: &'budget dyn Budget,
     pub(super) report: bool,
     pub(super) world: &'budget World,
+    module: ModuleId,
     pub(super) ast: &'budget ast::Module,
     pub(super) analysis: &'budget EffectAnalysis,
     pub(super) tables: &'budget ModuleTables,
@@ -89,6 +92,7 @@ impl<'budget> Walk<'budget> {
         let WalkInputs {
             budget,
             world,
+            module,
             ast,
             analysis,
             tables,
@@ -106,6 +110,7 @@ impl<'budget> Walk<'budget> {
             budget,
             report,
             world,
+            module,
             ast,
             analysis,
             tables,
@@ -944,7 +949,8 @@ impl<'budget> Walk<'budget> {
         let row = self.flow_row(expr, position)?;
         let stored = match &row {
             Some(Row::Uses(allowed)) => {
-                self.hold_to_row(expr, found, allowed)?;
+                let empty = row.as_ref().is_some_and(written_empty);
+                self.hold_to_row(expr, found, allowed, empty)?;
                 true
             }
             Some(Row::Var(var)) => {
@@ -1006,12 +1012,13 @@ impl<'budget> Walk<'budget> {
         Ok(self.tables.fn_flows.get(&inherited).cloned())
     }
 
-    /// A function value held to its position's row: it exercises what fits, forwards nothing it cannot name, and nothing about it is unknown.
+    /// A function value held to its position's row: it exercises what fits, forwards nothing it cannot name, nothing about it is unknown, and a row written empty holds no capability.
     fn hold_to_row(
         &mut self,
         expr: ExprId,
         found: &FnEffects,
         allowed: &EffectRow,
+        empty: bool,
     ) -> Result<(), CompilerError> {
         if found.unknown {
             self.erased = true;
@@ -1039,8 +1046,38 @@ impl<'budget> Walk<'budget> {
         if !beyond.is_empty() {
             self.erased = true;
             self.report_beyond_row(expr, &beyond, allowed)?;
+        } else if let Some((name, refusal)) = found.holds
+            && empty
+        {
+            self.erased = true;
+            self.report_held(expr, name, refusal)?;
         }
         beyond.retire_in(self.budget)
+    }
+
+    /// The first own capture of `closure` that a crossing clause refuses.
+    pub(super) fn held_by(
+        &self,
+        closure: ExprId,
+    ) -> Result<Option<(ExprId, Refusal)>, CompilerError> {
+        let world = self.world;
+        let bounds = self
+            .scopes
+            .first()
+            .and_then(|scope| scope.fn_id)
+            .map_or(&[][..], |id| world.fn_info(id).bounds.as_slice());
+        let crossing = Crossing {
+            budget: self.budget,
+            world,
+            module: self.module,
+            ast: self.ast,
+            tables: self.tables,
+            bounds,
+        };
+        let refusals = crossing.refusals(closure, false, true)?;
+        let first = refusals.first().copied();
+        retire::finish(self.budget, refusals, Ok(()))?;
+        Ok(first)
     }
 
     fn retain_ground_origins(&mut self, found: &FnEffects) -> Result<(), CompilerError> {

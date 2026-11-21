@@ -1,135 +1,289 @@
-//! A capability crosses into a spawned task only as `delegate(...)` ([ADR-0184]).
+//! A capability crosses into another task only as `delegate(...)` ([ADR-0184], [ADR-0211]).
 
-use crate::ast::{ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::check::traits::TraitSet;
 use crate::check::transaction::retire;
-use crate::check::types::Ty;
-use crate::check::world::CapOp;
-use crate::check::{CallTarget, CaptureSource, NameRes, PatRes};
-use crate::span::Span;
+use crate::check::types::{ModuleId, Row, Ty};
+use crate::check::world::{Builtin, CapOp, World};
+use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes, PatRes};
+use crate::compiler_control::budget::Budget;
 
 use super::sends::Question;
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
+/// The clause of `[S-SPAWN]` that refuses a capture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::check) enum Refusal {
+    Capability,
+    Bound,
+    Function,
+}
+
+retire::scalars!(Refusal);
+
+/// Whether a function type's row is written empty: a type written without `uses` outside a top-level parameter.
+pub(in crate::check) fn written_empty(row: &Row) -> bool {
+    matches!(row, Row::Uses(row) if row.effects().is_empty())
+}
+
+/// What judges a closure's own captures by the crossing clauses, where it is spawned and where it takes a function type with no `uses`.
+#[derive(Clone, Copy)]
+pub(in crate::check) struct Crossing<'budget> {
+    pub(in crate::check) budget: &'budget dyn Budget,
+    pub(in crate::check) world: &'budget World,
+    pub(in crate::check) module: ModuleId,
+    pub(in crate::check) ast: &'budget ast::Module,
+    pub(in crate::check) tables: &'budget ModuleTables,
+    /// The walked function's own type parameter bounds.
+    pub(in crate::check) bounds: &'budget [TraitSet],
+}
+
 impl Walk<'_> {
     pub(super) fn refuse_bare_capabilities(
         &mut self,
         thunk: ExprId,
-        body: ExprId,
         supervised: bool,
     ) -> Result<()> {
-        let mut pending: Vec<ExprId> = owned_vec(self.budget)?;
-        let mut capacity = 0;
-        let mut delegated: Vec<ExprId> = owned_vec(self.budget)?;
-        let mut delegated_capacity = 0;
-        let mut captured: Vec<ExprId> = owned_vec(self.budget)?;
-        let mut captured_capacity = 0;
-        let mut functions: Vec<ExprId> = owned_vec(self.budget)?;
-        let mut function_capacity = 0;
-        let mut nested: Vec<ExprId> = owned_vec(self.budget)?;
-        let mut nested_capacity = 0;
-        push_scalar(self.budget, &mut pending, &mut capacity, || body)?;
-        while let Some(expr) = pop_scalar(self.budget, &mut pending)? {
-            if matches!(
-                self.expr_kind(expr)?,
-                ExprKind::Call { .. } | ExprKind::MethodCall { .. }
-            ) && self.delegates(expr)?
-            {
-                match self.expr_kind(expr)? {
-                    ExprKind::Call { args, .. } => {
-                        for arg in args {
-                            push_scalar(
-                                self.budget,
-                                &mut delegated,
-                                &mut delegated_capacity,
-                                || arg.value,
-                            )?;
-                        }
-                    }
-                    ExprKind::MethodCall { base, .. } => {
-                        let base = *base;
-                        push_scalar(self.budget, &mut delegated, &mut delegated_capacity, || {
-                            base
-                        })?;
-                    }
-                    _ => {}
-                }
-            }
-            if matches!(self.expr_kind(expr)?, ExprKind::Name(_))
-                && self.is_captured_capability(expr)?
-            {
-                push_scalar(self.budget, &mut captured, &mut captured_capacity, || expr)?;
-            } else if matches!(self.expr_kind(expr)?, ExprKind::Name(_))
-                && self.is_captured_function(expr)?
-            {
-                push_scalar(self.budget, &mut functions, &mut function_capacity, || expr)?;
-            }
-            if matches!(self.expr_kind(expr)?, ExprKind::Closure { .. }) {
-                push_scalar(self.budget, &mut nested, &mut nested_capacity, || expr)?;
-            }
-            for child in self.ast.expression_children_in(self.budget, expr)? {
-                push_scalar(self.budget, &mut pending, &mut capacity, || child)?;
-            }
-        }
-        for expr in captured {
+        let refusals = self.crossing().refusals(thunk, supervised, false)?;
+        for &(name, refusal) in &refusals {
             self.budget.work(1)?;
-            if delegated.contains(&expr) {
-                continue;
-            }
-            let span: Span = self.expr_span(expr)?;
-            if matches!(self.tables.expr_tys.get(&expr), Some(Ty::Param(_))) {
-                self.report_fixit(
+            let span = self.expr_span(name)?;
+            match refusal {
+                Refusal::Bound => self.report_fixit(
                     "missing-bound",
                     span,
                     "a value of a type parameter crosses into a spawned task only when the parameter has a `Transfer` bound: it may be a capability",
                     "write `: Transfer` on the type parameter",
-                )?;
-                continue;
+                )?,
+                Refusal::Capability => self.report_fixit(
+                    "capability-crossing",
+                    span,
+                    "a capability crosses into a spawned task only inside `Delegated`",
+                    "write `delegate(...)` around it where the task takes it",
+                )?,
+                Refusal::Function => self.report_fixit(
+                    "capability-crossing",
+                    span,
+                    "a function value that may hold a capability cannot cross into a spawned task",
+                    "pass the capability through `delegate(...)` and let the task build its own closure",
+                )?,
             }
-            self.report_fixit(
-                "capability-crossing",
-                span,
-                "a capability crosses into a spawned task only inside `Delegated`",
-                "write `delegate(...)` around it where the task takes it",
-            )?;
         }
-        // A supervised body runs inside its owner's extent, so a function value it holds never leaves it.
-        for expr in functions {
+        retire::finish(self.budget, refusals, Ok(()))
+    }
+}
+
+impl Crossing<'_> {
+    /// Each occurrence in `closure` of one of its own captures that a crossing clause refuses; for a stored closure, at most one.
+    pub(in crate::check) fn refusals(
+        &self,
+        closure: ExprId,
+        supervised: bool,
+        stored: bool,
+    ) -> Result<Vec<(ExprId, Refusal)>> {
+        let mut refused: Vec<(ExprId, Refusal)> = owned_vec(self.budget)?;
+        self.budget.lookup(4)?;
+        let (Some(info), ExprKind::Closure { body, .. }) = (
+            self.tables.closures.get(&closure),
+            &self.ast.expr(closure).kind,
+        ) else {
+            return Ok(refused);
+        };
+        if info.captures.is_empty() {
+            return Ok(refused);
+        }
+        let mut refused_capacity = 0;
+        let mut pending: Vec<(ExprId, ExprId)> = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        let mut parents: Vec<(ExprId, ExprId)> = owned_vec(self.budget)?;
+        let mut parent_capacity = 0;
+        let mut delegated: Vec<ExprId> = owned_vec(self.budget)?;
+        let mut delegated_capacity = 0;
+        push_scalar(self.budget, &mut pending, &mut capacity, || {
+            (*body, closure)
+        })?;
+        while let Some((expr, within)) = pop_scalar(self.budget, &mut pending)? {
             self.budget.work(1)?;
-            if supervised || self.is_free_closure_capture(thunk, expr, &nested)? {
-                continue;
+            let mut inner = within;
+            match &self.ast.expr(expr).kind {
+                ExprKind::Call { args, .. } if self.delegates(expr)? => {
+                    for arg in args {
+                        push_scalar(self.budget, &mut delegated, &mut delegated_capacity, || {
+                            arg.value
+                        })?;
+                    }
+                }
+                ExprKind::MethodCall { base, .. } if self.delegates(expr)? => {
+                    push_scalar(self.budget, &mut delegated, &mut delegated_capacity, || {
+                        *base
+                    })?;
+                }
+                ExprKind::Closure { .. } => {
+                    push_scalar(self.budget, &mut parents, &mut parent_capacity, || {
+                        (expr, within)
+                    })?;
+                    inner = expr;
+                }
+                ExprKind::Name(_) => {
+                    if let Some(index) = self.own_capture(expr, within, closure, &parents)?
+                        && let Some(refusal) =
+                            self.refusal(expr, closure, index, within == closure, supervised)?
+                    {
+                        push_scalar(self.budget, &mut refused, &mut refused_capacity, || {
+                            (expr, refusal)
+                        })?;
+                    }
+                }
+                _ => {}
             }
-            let span: Span = self.expr_span(expr)?;
-            self.report_fixit(
-                "capability-crossing",
-                span,
-                "a function value that may hold a capability cannot cross into a spawned task",
-                "pass the capability through `delegate(...)` and let the task build its own closure",
-            )?;
+            for child in self.ast.expression_children_in(self.budget, expr)? {
+                push_scalar(self.budget, &mut pending, &mut capacity, || (child, inner))?;
+            }
         }
-        retire::finish(self.budget, nested, Ok(()))?;
-        Ok(())
+        let checks = refused
+            .len()
+            .saturating_mul(delegated.len().saturating_add(1));
+        self.budget
+            .work(u64::try_from(checks).map_err(|_| self.budget.overflow_error())?)?;
+        // A stored closure's body runs later in whichever task calls it, so a `delegate` it writes exempts nothing.
+        if !stored {
+            refused.retain(|(name, refusal)| {
+                *refusal == Refusal::Function || !delegated.contains(name)
+            });
+        }
+        if stored {
+            refused.truncate(1);
+        }
+        retire::finish(self.budget, pending, Ok(()))?;
+        retire::finish(self.budget, parents, Ok(()))?;
+        retire::finish(self.budget, delegated, Ok(()))?;
+        Ok(refused)
     }
 
-    /// An immutable binding of a closure literal that captures no capability and no function value that might hold one.
-    pub(super) fn note_free_closure(&mut self, target: PatId, value: ExprId) -> Result<()> {
-        let ExprKind::Closure { body, .. } = self.expr_kind(value)? else {
-            return Ok(());
-        };
+    /// The index among `root`'s captures that `name`, read inside `within`, reaches by following each capture outward.
+    fn own_capture(
+        &self,
+        name: ExprId,
+        within: ExprId,
+        root: ExprId,
+        parents: &[(ExprId, ExprId)],
+    ) -> Result<Option<u32>> {
         self.budget.lookup(4)?;
-        let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&target) else {
-            return Ok(());
+        let Some(NameRes::Capture(mut index)) = self.tables.name_resolutions.get(&name).copied()
+        else {
+            return Ok(None);
         };
-        let slot = *slot;
+        let mut at = within;
+        while at != root {
+            self.budget.lookup(4)?;
+            let Some(info) = self.tables.closures.get(&at) else {
+                return Ok(None);
+            };
+            match info.captures.get(index as usize) {
+                Some(CaptureSource::Capture(outer)) => index = *outer,
+                Some(CaptureSource::Local(_)) | None => return Ok(None),
+            }
+            let mut parent = None;
+            for &(closure, enclosing) in parents {
+                self.budget.work(1)?;
+                if closure == at {
+                    parent = Some(enclosing);
+                    break;
+                }
+            }
+            let Some(parent) = parent else {
+                return Ok(None);
+            };
+            at = parent;
+        }
+        Ok(Some(index))
+    }
+
+    fn refusal(
+        &self,
+        name: ExprId,
+        root: ExprId,
+        index: u32,
+        direct: bool,
+        supervised: bool,
+    ) -> Result<Option<Refusal>> {
+        self.budget.lookup(4)?;
+        let Some(ty) = self.tables.expr_tys.get(&name) else {
+            return Ok(None);
+        };
+        if self.scan_type(ty, Question::Capability)? {
+            return Ok(Some(if matches!(ty, Ty::Param(_)) {
+                Refusal::Bound
+            } else {
+                Refusal::Capability
+            }));
+        }
+        // A supervised body runs inside its owner's extent, so a function value it holds never leaves it.
+        if supervised
+            || !self.scan_type(ty, Question::Function)?
+            || (direct && matches!(ty, Ty::Fn(..)) && self.free_closure(name, root, index)?)
+        {
+            return Ok(None);
+        }
+        Ok(Some(Refusal::Function))
+    }
+
+    /// Whether capture `index` of `root` is a local of its enclosing body bound once to a closure that captures nothing a clause names.
+    fn free_closure(&self, name: ExprId, root: ExprId, index: u32) -> Result<bool> {
+        self.budget.lookup(8)?;
+        let (Some(info), Some(binding)) = (
+            self.tables.closures.get(&root),
+            self.tables.storage_roots.get(&name),
+        ) else {
+            return Ok(false);
+        };
+        if !matches!(info.captures.get(index as usize), Some(CaptureSource::Local(slot)) if *slot == binding.slot)
+        {
+            return Ok(false);
+        }
+        let Some(value) = self.immutable_binding(binding.body, binding.slot)? else {
+            return Ok(false);
+        };
+        if !matches!(self.ast.expr(value).kind, ExprKind::Closure { .. }) {
+            return Ok(false);
+        }
+        self.holds_nothing(value)
+    }
+
+    /// The value an immutable `let` of the body `owner` binds to `slot`; the body's own closures bind their own slots.
+    fn immutable_binding(&self, owner: ExprId, slot: u32) -> Result<Option<ExprId>> {
+        let start = match &self.ast.expr(owner).kind {
+            ExprKind::Closure { body, .. } => *body,
+            _ => owner,
+        };
         let mut pending: Vec<ExprId> = owned_vec(self.budget)?;
         let mut capacity = 0;
-        push_scalar(self.budget, &mut pending, &mut capacity, || *body)?;
-        let mut holds = false;
+        push_scalar(self.budget, &mut pending, &mut capacity, || start)?;
+        let mut found = None;
         while let Some(expr) = pop_scalar(self.budget, &mut pending)? {
-            if matches!(self.expr_kind(expr)?, ExprKind::Name(_))
-                && (self.is_captured_capability(expr)? || self.is_captured_function(expr)?)
-            {
-                holds = true;
+            self.budget.work(1)?;
+            match &self.ast.expr(expr).kind {
+                ExprKind::Closure { .. } => continue,
+                ExprKind::Block(block) => {
+                    for statement in &block.statements {
+                        self.budget.lookup(4)?;
+                        if let StmtKind::Let {
+                            mutable: false,
+                            target,
+                            value,
+                            ..
+                        } = &statement.kind
+                            && self.tables.pattern_resolutions.get(target)
+                                == Some(&PatRes::Binding(slot))
+                        {
+                            found = Some(*value);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if found.is_some() {
                 break;
             }
             for child in self.ast.expression_children_in(self.budget, expr)? {
@@ -137,59 +291,53 @@ impl Walk<'_> {
             }
         }
         retire::finish(self.budget, pending, Ok(()))?;
-        if !holds {
-            let mut capacity = self.free_closure_capacity;
-            push_scalar(self.budget, &mut self.free_closures, &mut capacity, || slot)?;
-            self.free_closure_capacity = capacity;
-        }
-        Ok(())
+        Ok(found)
     }
 
-    /// A captured name read at the spawn's own level, of a function type, bound once to a closure known to hold nothing.
-    fn is_free_closure_capture(
-        &self,
-        thunk: ExprId,
-        name: ExprId,
-        nested: &[ExprId],
-    ) -> Result<bool> {
-        self.budget.lookup(4)?;
-        let Some(NameRes::Capture(index)) = self.tables.name_resolutions.get(&name) else {
+    /// Whether none of `closure`'s own captures is read at a type a crossing clause names.
+    fn holds_nothing(&self, closure: ExprId) -> Result<bool> {
+        let ExprKind::Closure { body, .. } = &self.ast.expr(closure).kind else {
             return Ok(false);
         };
-        if !matches!(self.tables.expr_tys.get(&name), Some(Ty::Fn(..))) {
-            return Ok(false);
-        }
-        let at = self.expr_span(name)?;
-        for closure in nested {
+        let mut pending: Vec<(ExprId, ExprId)> = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        let mut parents: Vec<(ExprId, ExprId)> = owned_vec(self.budget)?;
+        let mut parent_capacity = 0;
+        push_scalar(self.budget, &mut pending, &mut capacity, || {
+            (*body, closure)
+        })?;
+        let mut holds = false;
+        while let Some((expr, within)) = pop_scalar(self.budget, &mut pending)? {
             self.budget.work(1)?;
-            let inner = self.expr_span(*closure)?;
-            if inner.start <= at.start && at.end <= inner.end {
-                return Ok(false);
+            let mut inner = within;
+            match &self.ast.expr(expr).kind {
+                ExprKind::Closure { .. } => {
+                    push_scalar(self.budget, &mut parents, &mut parent_capacity, || {
+                        (expr, within)
+                    })?;
+                    inner = expr;
+                }
+                ExprKind::Name(_)
+                    if self.own_capture(expr, within, closure, &parents)?.is_some() =>
+                {
+                    self.budget.lookup(4)?;
+                    if let Some(ty) = self.tables.expr_tys.get(&expr)
+                        && (self.scan_type(ty, Question::Capability)?
+                            || self.scan_type(ty, Question::Function)?)
+                    {
+                        holds = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            for child in self.ast.expression_children_in(self.budget, expr)? {
+                push_scalar(self.budget, &mut pending, &mut capacity, || (child, inner))?;
             }
         }
-        self.budget.lookup(4)?;
-        let Some(info) = self.tables.closures.get(&thunk) else {
-            return Ok(false);
-        };
-        Ok(matches!(
-            info.captures.get(*index as usize),
-            Some(CaptureSource::Local(slot)) if self.free_closures.contains(slot)
-        ))
-    }
-
-    fn is_captured_function(&self, expr: ExprId) -> Result<bool> {
-        self.budget.lookup(4)?;
-        if !matches!(
-            self.tables.name_resolutions.get(&expr),
-            Some(NameRes::Capture(_))
-        ) {
-            return Ok(false);
-        }
-        self.budget.lookup(4)?;
-        match self.tables.expr_tys.get(&expr) {
-            Some(ty) => self.scan_type(ty, Question::Function),
-            None => Ok(false),
-        }
+        retire::finish(self.budget, pending, Ok(()))?;
+        retire::finish(self.budget, parents, Ok(()))?;
+        Ok(!holds)
     }
 
     fn delegates(&self, call: ExprId) -> Result<bool> {
@@ -198,26 +346,10 @@ impl Walk<'_> {
             return Ok(false);
         };
         Ok(match resolution.target {
-            CallTarget::Builtin(id) => matches!(
-                self.world.builtin(id).kind,
-                crate::check::world::Builtin::Cap(CapOp::Delegate)
-            ),
+            CallTarget::Builtin(id) => {
+                matches!(self.world.builtin(id).kind, Builtin::Cap(CapOp::Delegate))
+            }
             _ => false,
         })
-    }
-
-    fn is_captured_capability(&self, expr: ExprId) -> Result<bool> {
-        self.budget.lookup(4)?;
-        if !matches!(
-            self.tables.name_resolutions.get(&expr),
-            Some(NameRes::Capture(_))
-        ) {
-            return Ok(false);
-        }
-        self.budget.lookup(4)?;
-        match self.tables.expr_tys.get(&expr) {
-            Some(ty) => self.scan_type(ty, Question::Capability),
-            None => Ok(false),
-        }
     }
 }

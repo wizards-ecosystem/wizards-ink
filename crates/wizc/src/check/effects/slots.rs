@@ -90,12 +90,12 @@ impl SlotEffects {
         let meter = Controlled(budget);
         meter.work(KEY_BYTES + 1)?;
         if let Some(existing) = self.rows.get_mut(&row) {
-            return existing.absorb_with(&meter, found, false);
+            return existing.absorb_value_with(&meter, found);
         }
         meter.nodes(1)?;
         meter.grow_map(&mut self.rows, &mut self.rows_capacity, 1)?;
         let mut fresh = FnEffects::new_with(&meter)?;
-        let grew = fresh.absorb_with(&meter, found, false)?;
+        let grew = fresh.absorb_value_with(&meter, found)?;
         meter.prepay_retirement(4)?;
         meter.poll()?;
         self.rows.insert(row, fresh);
@@ -137,7 +137,7 @@ impl SlotEffects {
         meter.work(KEY_BYTES + 1)?;
         if let Some(existing) = self.entries.get(&key) {
             let mut next = existing.copy_with(meter)?;
-            let grew = next.absorb_with(meter, found, false)?;
+            let grew = next.absorb_value_with(meter, found)?;
             if !grew {
                 let retirement = next.retirement_work_with(meter)?;
                 meter.work(retirement)?;
@@ -156,7 +156,7 @@ impl SlotEffects {
         meter.nodes(1)?;
         meter.grow_map(&mut self.entries, &mut self.capacity, 1)?;
         let mut fresh = FnEffects::new_with(meter)?;
-        let grew = fresh.absorb_with(meter, found, false)?;
+        let grew = fresh.absorb_value_with(meter, found)?;
         meter.work(1)?;
         meter.prepay_retirement(entry_retirement_work(&key))?;
         meter.poll()?;

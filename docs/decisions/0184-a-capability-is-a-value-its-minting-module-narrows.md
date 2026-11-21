@@ -10,7 +10,8 @@
 - Extends: [ADR-0037](0037-surface-forks.md) (first-parameter overloading carries every attenuator),
   [ADR-0081](0081-opaque-types-seal-construction.md) (capability types are ordinary `pub opaque` types)
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
-  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
+  [ADR-0211](0211-a-function-type-with-no-uses-holds-no-capability.md)
 
 ## Problem
 
@@ -234,3 +235,9 @@ whose operations already return a `Result`, so a revoked holder sees `Denied` wh
 failure: `fs.Dir` in M2 and `net.Host` with M2-S4. Console, clock, random and environment capabilities
 are withdrawn structurally, by ending the task or scope that holds them, because giving infallible
 operations an error channel would burden every caller for a rare event (owner decision 2026-11-10).
+
+**Amended 2026-11-16 by [ADR-0211](0211-a-function-type-with-no-uses-holds-no-capability.md).**
+"Crossing a task boundary takes one visible call" holds for function values as well: a closure takes
+a function type written without `uses` only when none of its own captures meets a crossing clause,
+so a function value a task may receive holds no capability, and a capability reaches a task only
+inside `Delegated<C>`, as a value.

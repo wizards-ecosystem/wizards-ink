@@ -1,0 +1,48 @@
+// check-fail
+struct Job {
+    work: fn() -> Int
+}
+
+struct Handoff {
+    give: fn() -> Delegated<Caps>
+}
+
+struct Box<T> {
+    v: T
+}
+
+fn count<T>(held: T) -> Int {
+    1
+}
+
+fn make(caps: Caps) -> fn() -> Int {
+    fn() -> Int { count(caps) } //~ ERROR capability-crossing
+}
+
+fn wrap<T>(held: T) -> fn() -> Int {
+    fn() -> Int { count(held) } //~ ERROR capability-crossing
+}
+
+fn take(boxed: Box<fn() -> Int>) -> Int {
+    (boxed.v)()
+}
+
+fn first(work: Option<fn() -> Int>) -> Int {
+    1
+}
+
+fn every(works: List<fn() -> Int>) -> Int {
+    works.len()
+}
+
+fn main(caps: Caps) {
+    let job = Job(work: fn() -> Int { count(caps) }) //~ ERROR capability-crossing
+    let named = fn() -> Int { count(caps) }
+    let again = Job(work: named) //~ ERROR capability-crossing
+    let one = first(Some(fn() -> Int { count(caps) })) //~ ERROR capability-crossing
+    let all = every([fn() -> Int { count(caps) }]) //~ ERROR capability-crossing
+    let settled = Box(v: fn() -> Int { count(caps) }) //~ ERROR capability-crossing
+    let later = Handoff(give: fn() -> Delegated<Caps> { delegate(caps) }) //~ ERROR capability-crossing
+    let stored = count(job) + count(again) + count(later) + one + all + take(settled)
+    let _ = stored + count(make(caps)) + count(wrap(caps))
+}

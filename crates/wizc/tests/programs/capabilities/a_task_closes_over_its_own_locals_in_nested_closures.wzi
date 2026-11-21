@@ -1,0 +1,66 @@
+// run
+import std.io
+
+fn greet(console: io.Console, words: String) uses io {
+    io.print(console, words)
+}
+
+fn run(work: fn() uses io) uses io {
+    work()
+}
+
+fn apply(f: fn() -> Int) -> Int {
+    f()
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let pad = 1
+    let g =
+        fn() -> Int {
+            let h = fn() -> Int { 4 }
+            apply(fn() { h() })
+        }
+    scope {
+        let own = spawn {
+            let h = fn() -> Int { 4 }
+            apply(fn() { h() })
+        }
+        print("a task's own function, read in a closure: {own.join()}")
+        let received = spawn {
+            let mine = receive(delegate(console))
+            run(fn() { greet(mine, "a received console, one closure deep") })
+        }
+        received.join()
+        let deeper = spawn {
+            let mine = receive(delegate(console))
+            run(
+                fn() {
+                    run(fn() { greet(mine, "a received console, two closures deep") })
+                },
+            )
+        }
+        deeper.join()
+        let inner = spawn {
+            run(
+                fn() {
+                    let mine = receive(delegate(console))
+                    run(fn() { greet(mine, "a console received inside a closure") })
+                },
+            )
+        }
+        inner.join()
+        let shadowed = spawn {
+            let console = receive(delegate(console))
+            run(fn() { greet(console, "a received console under the parent's name") })
+        }
+        shadowed.join()
+        let free = spawn g()
+        print("a free closure with a closure of its own: {free.join() + pad}")
+    }
+    let done = supervise {
+        let mine = receive(delegate(console))
+        run(fn() { greet(mine, "a supervised body's received console") })
+    }
+    print("{done.is_ok()}")
+}

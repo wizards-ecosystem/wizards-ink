@@ -4,12 +4,13 @@ use crate::ast::{ExprId, ExprKind};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::materialize::Controlled;
-use crate::check::types::{Row, Ty, with_display_in};
+use crate::check::types::{Ty, with_display_in};
 use crate::check::world::{Builtin, DELEGATED, holds_authority};
 use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
 
+use super::delegation::{Crossing, written_empty};
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
@@ -193,7 +194,7 @@ impl<'budget> Walk<'budget> {
         let Some(ty) = self.tables.expr_tys.get(&payload) else {
             return Ok(());
         };
-        if !self.scan_type(ty, Question::Unbounded)? {
+        if !self.crossing().scan_type(ty, Question::Unbounded)? {
             return Ok(());
         }
         let span = self.expr_span(payload)?;
@@ -211,24 +212,45 @@ impl<'budget> Walk<'budget> {
         if !self.loop_floors.is_empty() {
             return Ok(true);
         }
-        let ExprKind::Name(name) = self.expr_kind(payload)? else {
+        if !matches!(self.expr_kind(payload)?, ExprKind::Name(_)) {
+            return Ok(true);
+        }
+        self.budget.lookup(4)?;
+        let Some(sent) = self.tables.storage_roots.get(&payload) else {
             return Ok(true);
         };
         let after = self.expr_span(call)?.end;
-        for expr in &self.ast.exprs {
+        for (index, expr) in self.ast.exprs.iter().enumerate() {
             self.budget.work(1)?;
             if expr.span.start >= after
                 && expr.span.end <= self.body.end
-                && matches!(&expr.kind, ExprKind::Name(other) if other == name)
+                && matches!(&expr.kind, ExprKind::Name(_))
             {
-                return Ok(true);
+                let id = ExprId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
+                self.budget.lookup(4)?;
+                if self.tables.storage_roots.get(&id) == Some(sent) {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
     }
 
+    pub(super) fn crossing(&self) -> Crossing<'budget> {
+        Crossing {
+            budget: self.budget,
+            world: self.world,
+            module: self.module,
+            ast: self.ast,
+            tables: self.tables,
+            bounds: self.bounds,
+        }
+    }
+}
+
+impl<'budget> Crossing<'budget> {
     /// Whether the walked function bounds its type parameter `Transfer`, which no capability satisfies.
-    pub(super) fn crosses_by_bound(&self, index: u32) -> bool {
+    fn crosses_by_bound(&self, index: u32) -> bool {
         self.bounds
             .get(index as usize)
             .is_some_and(|bounds| bounds.contains(&Trait::Transfer))
@@ -274,10 +296,7 @@ impl<'budget> Walk<'budget> {
                 {
                     return Ok(true);
                 }
-                Ty::Fn(_, _, row)
-                    if question == Question::Function
-                        && !matches!(row, Row::Uses(row) if row.effects().is_empty()) =>
-                {
+                Ty::Fn(_, _, row) if question == Question::Function && !written_empty(row) => {
                     return Ok(true);
                 }
                 Ty::Fn(params, result, _) if question == Question::Function => {

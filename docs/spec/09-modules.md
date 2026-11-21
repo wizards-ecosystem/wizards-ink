@@ -261,7 +261,9 @@ directory is denied by the host (`HostEnforcement`), and a host that cannot give
 guarantee answers `Unsupported`. A launch flag `--allow fs.read:./data` bounds what the root
 may narrow to, and refuses a program that also reaches `fs.read` through an ambient form. `fs.File` is an opaque resource opened through a directory and closed
 exactly once on every exit. A capability crosses into another task only inside
-`Delegated<C>`: `delegate(cap)` wraps it and `receive(d)` unwraps it, and
+`Delegated<C>`: `delegate(cap)` wraps it and `receive(d)` unwraps it, a function value whose type
+has no `uses` holds none
+([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)), and
 `revocable(dir)` answers a forwarding view and a `Revoker` resource whose `close` revokes
 every copy of the view. Only an `fs.Dir` is revocable today: it is the one capability whose
 primitives check a revoker chain, and the other capabilities hold no per-use state a caretaker

@@ -5,8 +5,10 @@ mod ordered;
 pub use evidence::EvidenceSet;
 pub(in crate::check) use ordered::OrderedSet;
 
+use crate::ast::ExprId;
 use crate::check::definitions::rebind::Rebinding;
 use crate::check::effects::{EffectId, EffectSet};
+use crate::check::linear::Refusal;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -79,6 +81,8 @@ pub struct FnEffects {
     /// The foreign reaches of the callable, joined by union through every call; empty is `checked`.
     pub evidence: EvidenceSet,
     pub unknown: bool,
+    /// For a function value, the first captured name a crossing clause refuses, so no function type with no `uses` can take it.
+    pub(in crate::check) holds: Option<(ExprId, Refusal)>,
 }
 
 impl FnEffects {
@@ -131,6 +135,10 @@ impl FnEffects {
         }
         budget.work(1)?;
         rebound.unknown = self.unknown;
+        rebound.holds = match self.holds {
+            Some((name, refusal)) => Some((rebind.expr(name)?, refusal)),
+            None => None,
+        };
         budget.poll()?;
         Ok(rebound)
     }
@@ -205,6 +213,7 @@ impl FnEffects {
             facets,
             evidence,
             unknown: false,
+            holds: None,
         })
     }
 
@@ -248,6 +257,21 @@ impl FnEffects {
         Ok(changed)
     }
 
+    /// Folds `other` into a value's summary, which also keeps what the value holds; a call never passes that on.
+    pub(super) fn absorb_value_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        other: &Self,
+    ) -> Result<bool, M::Error> {
+        let mut changed = self.absorb_with(meter, other, false)?;
+        meter.work(1)?;
+        if self.holds.is_none() && other.holds.is_some() {
+            self.holds = other.holds;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
     pub(in crate::check) fn equal_with<M: Materializer>(
         &self,
         meter: &M,
@@ -272,7 +296,9 @@ impl FnEffects {
             return Ok(false);
         }
         meter.work(1)?;
-        let equal = self.unknown == other.unknown && self.default_builds == other.default_builds;
+        let equal = self.unknown == other.unknown
+            && self.default_builds == other.default_builds
+            && self.holds == other.holds;
         meter.poll()?;
         Ok(equal)
     }
@@ -330,6 +356,7 @@ impl FnEffects {
             facets,
             evidence,
             unknown: self.unknown,
+            holds: self.holds,
         })
     }
 
@@ -362,7 +389,7 @@ impl FnEffects {
                 return Ok(false);
             }
             meter.work(1)?;
-            if self.unknown {
+            if self.unknown || self.holds.is_some() {
                 meter.poll()?;
                 return Ok(false);
             }

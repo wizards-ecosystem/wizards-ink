@@ -1,0 +1,18 @@
+// check-fail
+struct Box<T> {
+    v: T
+}
+
+fn count<T>(held: T) -> Int {
+    1
+}
+
+fn main(caps: Caps) {
+    let unsettled = Box(v: fn() -> Int { count(caps) })
+    let kept: fn() -> Int = fn() -> Int { count(caps) }
+    scope {
+        let boxed = spawn (unsettled.v)() //~ ERROR capability-crossing
+        let annotated = spawn kept() //~ ERROR capability-crossing
+        let _ = boxed.join() + annotated.join()
+    }
+}

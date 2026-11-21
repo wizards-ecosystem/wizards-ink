@@ -603,7 +603,15 @@ capability in a `Delegated` value that may cross, and `receive` unwraps it.
 `spawn count(dir)` is refused, and so is a `Channel<Caps>`: a capability crosses
 only inside `Delegated`.
 
-See docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md.",
+A function value whose type has no `uses` may cross, so a closure takes such a
+type only when it holds no capability: storing `fn() -> Int { count(caps) }` in
+a field typed `fn() -> Int` is refused too, even when the closure only calls
+`delegate(caps)`, because it runs later in another task. Delegate first and
+hand over the value (`let handed = delegate(caps)`), pass the capability in as
+a parameter, or write `uses` into the type.
+
+See docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md and
+docs/decisions/0211-a-function-type-with-no-uses-holds-no-capability.md.",
     ),
     (
         "task-escapes-scope",
