@@ -63,19 +63,21 @@ fn cb_export() -> &'static Path {
 
 fn sqlite() -> &'static Path {
     static LIB: OnceLock<PathBuf> = OnceLock::new();
-    LIB.get_or_init(|| {
-        let dir = Path::new(FIXTURES).join("sqlite");
-        let flags = [
-            "-O1",
-            "-DSQLITE_THREADSAFE=0",
-            "-DSQLITE_OMIT_LOAD_EXTENSION",
-        ]
-        .map(String::from)
-        .into_iter()
-        .chain([format!("-I{}", dir.display())])
-        .collect::<Vec<_>>();
-        build("sqlite", &c_files(&dir), &flags)
-    })
+    LIB.get_or_init(|| sqlite_built("sqlite", "-O1"))
+}
+
+fn sqlite_built(name: &str, level: &str) -> PathBuf {
+    let dir = Path::new(FIXTURES).join("sqlite");
+    let flags = [
+        level,
+        "-DSQLITE_THREADSAFE=0",
+        "-DSQLITE_OMIT_LOAD_EXTENSION",
+    ]
+    .map(String::from)
+    .into_iter()
+    .chain([format!("-I{}", dir.display())])
+    .collect::<Vec<_>>();
+    build(name, &c_files(&dir), &flags)
 }
 fn locked(library: &str, path: &Path) -> LockedLibrary {
     LockedLibrary {
@@ -534,4 +536,50 @@ fn the_parity_operations_give_their_results_through_the_native_boundary() {
     );
     ok(&ran);
     assert_eq!(ran.lines(), ["4", "4000000006"]);
+}
+
+/// Two libraries no other test loads, opened at once by several programs: each binding resolves its own library.
+#[test]
+fn libraries_loaded_at_once_from_many_threads_each_resolve_their_own_symbols() {
+    let cb = build(
+        "cbx_at_once",
+        &c_files(&Path::new(FIXTURES).join("cb_export")),
+        &["-O0".into(), "-pthread".into()],
+    );
+    let db = sqlite_built("sqlite_at_once", "-O0");
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let programs: Vec<_> = (0..8)
+            .map(|index| {
+                let (start, cb, db) = (&start, &cb, &db);
+                scope.spawn(move || {
+                    let (modules, libraries, expected) = if index % 2 == 0 {
+                        (
+                            main_of("    print(\"{cbt.add(2, 3)}\")"),
+                            vec![locked("cbx", cb)],
+                            "5",
+                        )
+                    } else {
+                        (
+                            sqlite_modules(
+                                "fn main() uses io {
+    print(\"{sqlite.version() >= 3000000}\")
+}
+",
+                            ),
+                            vec![locked("libwzk_sqlite", db)],
+                            "true",
+                        )
+                    };
+                    start.wait();
+                    let ran = run(&modules, libraries);
+                    ok(&ran);
+                    assert_eq!(ran.lines(), [expected]);
+                })
+            })
+            .collect();
+        for program in programs {
+            program.join().unwrap();
+        }
+    });
 }

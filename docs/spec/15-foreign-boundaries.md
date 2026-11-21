@@ -149,15 +149,18 @@ relative to the project and may not leave it; either failing is `error[native-li
 The shape table's premise holds on 64-bit x86-64 and AArch64, and a launch on any other target
 refuses every binding with `error[unsupported-boundary]`, reason `shape`. Before `main` runs the
 launcher opens each declared binding's file once and hashes the bytes through that handle
-(`error[native-digest-mismatch]` names the library, target and both digests), then loads the file
-that handle is open on: on Linux `dlopen(RTLD_NOW | RTLD_LOCAL)` of `/proc/self/fd/<n>` for the
-descriptor it hashed, on Windows `LoadLibraryExW` with the handle still held open without write or
-delete sharing, searching only the library's own directory and System32. On Windows nothing can
-rewrite the file between the hash and the load; on Unix the descriptor pins the file but not its
-contents, so a process that can write the library in place can still change what is mapped. The
-launcher then looks up every `symbol`, every resource's `cleanup`
-(`error[native-symbol-missing]`). A library is never unloaded, one load serves every launch of the
-same digest, and its file stays open. A binding with no lock entry is `error[native-unlocked]`. The
+(`error[native-digest-mismatch]` names the library, target and both digests), then loads what it
+hashed. On Linux it copies the hashed bytes into a sealed anonymous file (`memfd_create`, then
+sealed against writing, growing and shrinking) and calls `dlopen(RTLD_NOW | RTLD_LOCAL)` on
+`/proc/self/fd/<n>` for that copy, so the bytes mapped are the bytes whose digest was checked. On other
+Unix systems it loads `/dev/fd/<n>` for the descriptor it hashed, which pins the file but not its
+contents, so a process that can write the library in place can still change what is mapped. On Windows
+it calls `LoadLibraryExW` with the handle still held open without write or delete sharing, searching
+only the library's own directory and System32. The launcher then looks up every `symbol`, every
+resource's `cleanup` (`error[native-symbol-missing]`). A process holds one loaded library per verified
+digest: concurrent launches of one digest wait for its single load, a library is never unloaded, and
+the descriptor it was loaded from stays open for the life of the process, so its number never comes to
+name another file. A binding with no lock entry is `error[native-unlocked]`. The
 lock pins the named library only: a library it links against is resolved by the operating system's
 loader and is not hashed.
 

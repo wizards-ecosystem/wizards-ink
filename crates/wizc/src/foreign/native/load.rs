@@ -2,9 +2,11 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::path::Path;
 
+/// A loaded library and the file its bytes were mapped from, held open while the handle lives.
 #[derive(Debug)]
 pub struct Library {
     handle: *mut c_void,
+    _backing: File,
 }
 
 // SAFETY: the handle is a process-global module reference that is never released, and the OS symbol lookup is thread-safe.
@@ -99,32 +101,62 @@ mod os {
     }
 }
 
-fn open(path: &Path) -> Result<Library, String> {
-    Ok(Library {
-        handle: os::open(path)?,
-    })
-}
-
-/// Loads the file `file` is open on, so the bytes hashed through it are the bytes mapped.
-pub fn open_file(file: &File, path: &Path) -> Result<Library, String> {
+/// Loads `bytes`, the verified contents of the library `file` is open on at `path`.
+/// On Linux the loader maps a sealed private copy of exactly those bytes; elsewhere it maps the open file.
+pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, String> {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
-        let _ = path;
-        open(Path::new(&format!("/proc/self/fd/{}", file.as_raw_fd())))
+        let _ = (file, path);
+        let backing = sealed_copy(bytes)?;
+        let handle = os::open(Path::new(&format!("/proc/self/fd/{}", backing.as_raw_fd())))?;
+        Ok(Library {
+            handle,
+            _backing: backing,
+        })
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
         use std::os::fd::AsRawFd;
-        let _ = path;
-        open(Path::new(&format!("/dev/fd/{}", file.as_raw_fd())))
+        let _ = (bytes, path);
+        let handle = os::open(Path::new(&format!("/dev/fd/{}", file.as_raw_fd())))?;
+        Ok(Library {
+            handle,
+            _backing: file,
+        })
     }
     #[cfg(windows)]
     {
-        // The caller keeps `file` open with no write or delete sharing until this returns.
-        let _ = file;
-        open(&std::path::absolute(path).map_err(|error| error.to_string())?)
+        // `file` denies writers and deleters, and it stays open as long as the handle does.
+        let _ = bytes;
+        let handle = os::open(&std::path::absolute(path).map_err(|error| error.to_string())?)?;
+        Ok(Library {
+            handle,
+            _backing: file,
+        })
     }
+}
+
+#[cfg(target_os = "linux")]
+fn sealed_copy(bytes: &[u8]) -> Result<File, String> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    use std::io::Write;
+    let failed =
+        |error: std::io::Error| format!("cannot seal a copy of the verified library: {error}");
+    let mut copy = File::from(
+        memfd_create(
+            "wizzy-native-library",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )
+        .map_err(|error| failed(error.into()))?,
+    );
+    copy.write_all(bytes).map_err(failed)?;
+    fcntl_add_seals(
+        &copy,
+        SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE | SealFlags::SEAL,
+    )
+    .map_err(|error| failed(error.into()))?;
+    Ok(copy)
 }
 
 impl Library {

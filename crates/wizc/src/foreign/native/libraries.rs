@@ -7,8 +7,12 @@ use super::load::{self, Library};
 use crate::foreign::binding::Binding;
 use crate::foreign::sources::{Digest32, LockedLibrary, Sources, hex};
 
-// A library is never unloaded and its file stays open, so one open per digest serves every launch.
-static OPEN: Mutex<BTreeMap<Digest32, (Arc<Library>, File)>> = Mutex::new(BTreeMap::new());
+type Slot = Arc<Mutex<Option<Arc<Library>>>>;
+
+// One loaded library per verified digest for the life of the process. A loader takes its digest's slot from the
+// registry and loads under the slot's lock, so a second loader of that digest waits for the first instead of loading
+// again, and no loaded library's backing descriptor is ever closed for its number to name another file.
+static OPEN: Mutex<BTreeMap<Digest32, Slot>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug)]
 pub struct Refusal {
@@ -112,7 +116,7 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
             ),
         ));
     }
-    let library = open(&found, file, &path).map_err(|message| {
+    let library = open(&found, &bytes, file, &path).map_err(|message| {
         refuse(
             "native-library-invalid",
             format!("cannot load `{}` ({triple}): {message}", binding.library),
@@ -166,18 +170,20 @@ fn open_exclusive(path: &std::path::Path) -> std::io::Result<File> {
     }
 }
 
-fn open(digest: &Digest32, file: File, path: &std::path::Path) -> Result<Arc<Library>, String> {
-    let known = OPEN
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(digest)
-        .map(|(library, _)| Arc::clone(library));
-    if let Some(library) = known {
-        return Ok(library);
-    }
-    let opened = Arc::new(load::open_file(&file, path)?);
+fn open(
+    digest: &Digest32,
+    bytes: &[u8],
+    file: File,
+    path: &std::path::Path,
+) -> Result<Arc<Library>, String> {
     let mut registry = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    Ok(Arc::clone(
-        &registry.entry(*digest).or_insert((opened, file)).0,
-    ))
+    let slot = Arc::clone(registry.entry(*digest).or_default());
+    drop(registry);
+    let mut loaded = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(library) = &*loaded {
+        return Ok(Arc::clone(library));
+    }
+    let library = Arc::new(load::open_verified(bytes, file, path)?);
+    *loaded = Some(Arc::clone(&library));
+    Ok(library)
 }
