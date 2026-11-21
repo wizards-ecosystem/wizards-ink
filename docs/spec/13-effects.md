@@ -101,11 +101,12 @@ fn both(path: String) uses fs {       // not `uses fs.read, fs.write`
 }
 ```
 
-A clause is checked against the canonical rendering: sorted, and rolled up when every
-effect under a namespace applies. Writing `uses fs.write, fs.read` is
-`uncanonical-effects`, with the fix. One spelling per set is what lets `wzi fmt`, which
-sorts, and `wzi fix`, which rolls up, agree without the formatter knowing anything about
-effects. The semantic merge driver handles independent clause maintenance with a
+A clause is checked against its canonical set: rolled up when every effect under a
+namespace applies. Writing `uses fs.write, fs.read` is `uncanonical-effects`, with the fix.
+The checker does not read a clause's order, since a set has none; `wzi fmt` sorts it, so
+`uses io, fs` checks and formats to `uses fs, io`. One spelling per set is what lets
+`wzi fmt`, which sorts, and `wzi fix`, which rolls up, agree without the formatter knowing
+anything about effects. The semantic merge driver handles independent clause maintenance with a
 base-aware set merge; it deliberately conflicts when combining public additions would
 create compatibility headroom neither side approved
 ([ADR-0103](../decisions/0103-uses-merge-is-base-aware.md)).

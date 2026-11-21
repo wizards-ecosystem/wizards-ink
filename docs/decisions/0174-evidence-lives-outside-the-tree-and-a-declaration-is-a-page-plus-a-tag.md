@@ -11,7 +11,9 @@
   the research index, and [ADR-0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) in
   retaining `gate-<date>.json` under `benchmarks/`
 - Amended by: [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md) in
-  decision 5 and the `core_law.rs` sentence of its acceptance
+  decision 5 and the `core_law.rs` sentence of its acceptance, and [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) in decision 6
+  (a record changes only by a retargeted link, a header line and a dated note) and the restore
+  sentence of its Interactions
 
 ## Problem
 
@@ -119,3 +121,5 @@ rule did not hold this, so a failing test does.
 A reader or a release needs evidence the tag cannot serve, for example if the repository opens and
 a tag link stops being a stable way to reach a large file. The superseding record moves the bundle
 to a release asset, not back into the tree.
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** Beyond decision 6's retargeted link, an accepted record changes only by a header line naming the record that amends it and a dated amendment note at its end that points at that record; no sentence is rewritten in place. `scripts/restore_evidence.py` left the tree on 2026-11-15, so the Interactions' "CI and the merge tier restore first and fail if the tag cannot be fetched" and the skip on a machine without the data describe nothing that exists: no CI step, tier or test restores or reads retained evidence, and a reader reaches it by its link at the tag. The tests this record's Acceptance names were retired on 2026-11-14; what they held is kept by review at each milestone ([ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) item 3).

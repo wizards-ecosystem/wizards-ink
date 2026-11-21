@@ -70,21 +70,27 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
 - [x] Speculative inference has one auditable transaction invariant.
 - [x] Fuzzing and resource-exhaustion gates are green: G-024 and G-025 are held
   ([declaration](../declarations/m1.md)).
-- [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held
-  ([declaration](../declarations/m1.md)).
+- [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held at `80cf76c`
+  ([declaration](../declarations/m1.md)). [ADR-0200](../decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+  retired its Miri job, so at the candidate the AddressSanitizer nightly is the current evidence,
+  and the Gate 1 record cites that run.
 - [ ] Compiler service scale at 1M lines is measured and reported on a named machine, with
   peak resident memory and concurrent clients, beside the reference values in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds). The record is the
   item; no number in it opens or closes this gate
   ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)).
 - [x] Independent semantic-preservation checks cover every active lowering boundary
-  under the pass contracts G-023 names: G-023 is held
-  ([declaration](../declarations/m1.md)).
+  under the pass contracts G-023 names: G-023 is held at `80cf76c`
+  ([declaration](../declarations/m1.md)). Its small-step Core reference and oracle tests left the
+  tree on 2026-11-14, and at the candidate the checks are the narrower set [ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md) names: the
+  WIR-M verifier on every compiled program, the corpus on both engines, the generated differential
+  and metamorphic samples, and the `backend_differential` fuzz target. The Gate 1 record lists
+  this reading for the owner.
 
 ### Authority packages and interop
 
-Held with M2 on the Linux reference host ([declaration](../declarations/m2.md)); the Windows and macOS runs
-are G-139.
+Held with M2 at `6af4707` on the Linux reference host ([declaration](../declarations/m2.md)), and
+re-held at the candidate only by the Gate 1 record; the Windows and macOS runs are G-139.
 
 - [x] Runtime capabilities are attenuated and checked at operations, and the M2
   integration witness, stage M2-S5 of the
@@ -108,10 +114,14 @@ itself.
 
 - [ ] The algorithm corpus holds at the candidate SHA: the corpus checks the 130 problems and
   runs each Wizzy driver against its pin, and the
-  [comparison suite](../../evals/leetcode/README.md) gives equal output in Python, Go and Rust.
-- [x] The package and interop reference application holds.
-- [x] The backend-shaped system holds under failure injection.
-- [ ] The self-hosting rehearsal compiles and runs on the chosen Foundation subset.
+  [comparison suite](../../evals/leetcode/README.md) gives equal output in Python, Go and Rust
+  (the text [ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md) adopts).
+- [x] The package and interop reference application holds: held as G-110's M2 stage at `6af4707`
+  ([declaration](../declarations/m2.md)), and re-held at the candidate only by the Gate 1 record.
+- [x] The backend-shaped system holds under failure injection: held as G-110's M2 stage at
+  `6af4707` ([declaration](../declarations/m2.md)), and re-held at the candidate only by the Gate 1
+  record.
+- [ ] The self-hosting rehearsal compiles and runs at the Foundation Baseline's language level.
 - [ ] External private reviewers complete install and use tasks without maintainer
   rescue.
 

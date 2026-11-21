@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
-  (a rooted literal node is owned by the process root, so machine teardown has nothing of it to retire)
+  (a rooted literal node is owned by the process root, so machine teardown has nothing of it to retire),
+  and by [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (a domain's slots drain by cursor under the per-turn bound)
 - Date: 2026-09-06
 - Authority: the owner accepted the hardening pass that removed the one unbudgeted
   retirement path the runtime still had

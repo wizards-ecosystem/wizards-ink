@@ -29,6 +29,11 @@ That delegation ended when M2 was declared held on 2026-11-15 ([declaration](dec
 A lane owns only the few tracked paths above, so the paths a task
 writes beyond them are granted by the owner in that task's contract.
 
+For the M3 round the owner named the session overseeing M3, working under the owner's account,
+integrator: it merges reviewed work to `main` once the merge tier passes. No record names it a
+release delegate, and only the owner declares
+[Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline).
+
 For the M1 completion round the owner named one contributor integrator, working under the
 owner's account, and that contributor was the release delegate
 [ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
@@ -109,7 +114,7 @@ left unaccounted for.
 | G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
 | G-136 | The six-reader study needs six independent experienced readers, whom the owner recruits; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) |
 | G-137 | The agent comparison runs on the rehearsal's hosts and models, which the owner operates, like the agent rehearsal itself |
-| G-111 | The baseline is a gate record the owner declares, not work a lane builds; the M0 reconciliation, the claim audit and the migration rehearsal it waits on have no lane yet |
+| G-111 | The baseline is a gate record only the owner declares, not work a lane builds; the claim audit and the migration rehearsal it waits on were done in the M3 round without a lane |
 | G-139 | The Windows and macOS runs need hosted runners the project does not have yet ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 

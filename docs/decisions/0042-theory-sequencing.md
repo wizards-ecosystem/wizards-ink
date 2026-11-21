@@ -4,7 +4,8 @@
   [ADR-0085](0085-the-core-gate-is-an-executable-relation.md)
 - Date: 2026-08-24
 - Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
-  [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)
+  [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md),
+  [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (decision 4: review, not a test, enforces decision 3)
 - Supersedes: [ADR-0023](0023-theory-first.md) ยง3's data-race-freedom gate
 - Amends: [design/formal.md](../design/formal.md)
 - Extended by: [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) (section 3: six evidence classes, canonical in
@@ -168,3 +169,5 @@ Wizzy Core is written and mechanization still has not started a version later โ€
 point the honest reading is that the track is aspiration, and it should be recorded as
 aspiration rather than carried as a plan. Or: a guarantee ships whose class nobody can
 name, which would mean decision 3 is not the check it claims to be.
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** Decision 4's test, `crates/wizc/tests/claims.rs`, was retired on 2026-11-14, and AGENTS.md "Docs" forbids its kind: docs never fail a build. Decision 3 is enforced by the docs review at each milestone and release, which checks that every guarantee names its evidence class ([docs/writing.md](../writing.md#what-review-decides)). That is weaker than the test: it runs once a milestone, and nothing fails between reviews.

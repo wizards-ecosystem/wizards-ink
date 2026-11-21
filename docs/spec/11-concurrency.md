@@ -284,8 +284,9 @@ panic: every task is blocked: the program cannot make progress
 
 A value crosses to another task when it is sent on a channel, captured by `spawn`, or
 returned from a spawned task. Its type decides how ([chapter 10](10-traits.md)): `Data`
-crosses by copy and the sender keeps its own value; a `Transfer` resource crosses by move
-and the sender's binding is gone. The copy is semantic: the runtime moves storage that
+crosses by copy and the sender keeps its own value, and so does a value that is `Copy` and
+`Transfer` but not `Data`, a `Secret` or anything holding one; a `Transfer` resource crosses by
+move and the sender's binding is gone. The copy is semantic: the runtime moves storage that
 nothing else shares and otherwise lets both sides share it until one of them writes, and
 no program can observe which happened.
 

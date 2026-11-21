@@ -11,7 +11,12 @@
   in item 15 of the Decision: the handle bullet's "meaningful only against the arena it came from",
   the interior-reference and scoped-mutation bullets, the serialization bullet, the `Graph` bullet's
   "adds no mechanism", and the component-boundary and concurrency sentences of its Interactions,
-  with the `update` sketch of its Program
+  with the `update` sketch of its Program; by its note of 2026-11-16 ([ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md)), also its
+  Acceptance's "a persistence round-trip that remaps handles explicitly" and the `Graph` bullet's
+  traversal clause
+- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (`remove_node` moves the incident links' payloads out for every `E`; a
+  domain that is `Copy` and `Transfer` but not `Data` crosses by copy, a gap inherited from spec
+  chapter 11)
 - Reaffirms: [ADR-0178](0178-standard-library-gaps-are-decided-per-gap.md) items 3 and 5, and
   answers the place question that item 3 and
   [ADR-0181](0181-for-inout-leaves-the-language.md) left to this design: no call yields a place
@@ -660,3 +665,9 @@ handle meaning across copy-on-write copies waits for G-123's search.
 - A measurement shows canonical allocation's O(log v) dominating a real program, which under
   [ADR-0176](0176-performance-numbers-are-information-not-doors.md) is information for a record that
   weighs it against canonical equality.
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** Three changes.
+
+- Item 15 declares two more sentences of ADR-0131. Its Acceptance's "a persistence round-trip that remaps handles explicitly" becomes "a persistence round trip preserves coordinates, and merging a loaded domain into a live one remaps handles explicitly", as G-096's line and item 11 read. The `Graph` bullet's "typed node and edge handles, adjacency in both directions, and traversal that does not recurse on the host stack", which the bullet quoted above leaves out, becomes: its node and link handles are typed and its adjacency runs both ways (`outgoing`, `incoming`); every operation is iterative, and traversal is user code over an explicit `List` or `Deque` (ADR-0178 item 5), so no traversal helper exists.
+- Item 14's first bullet becomes: `g.add_node(v) -> Handle<N>`; `g.remove_node(n) -> (N, List<E>)?` removes `n` and every incident link and moves their payloads out, the links in ascending link-slot order, for every `E`, and answers `None` for a stale node. The `E: Copy` bound and "a graph with linear link payloads disconnects them first" go: the bound is static, so disconnecting every link never let the call check, and no other operation removes a node.
+- Item 12's first bullet becomes: a domain crosses a task boundary as a value exactly when it is `Transfer`, copied when it is `Copy` and moved when it is linear ([ADR-0132](0132-a-resource-may-move-between-tasks-atomically.md)). `Arena<Secret>` is `Copy` and `Transfer` and not `Data`, like `Secret`, and the bullet as accepted, which named only the `Data` copy and the linear move, restated a gap of [spec chapter 11](../spec/11-concurrency.md#crossing-between-tasks). ADR-0213 owns closing it, and chapter 11 now says such a value crosses by copy.

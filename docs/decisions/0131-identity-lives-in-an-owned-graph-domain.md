@@ -10,6 +10,9 @@
 - Amended by: [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) ("written
   against the fixed design" means its laws, not its API, and typed id structs are not the "untyped
   integer ids" of the exit criterion)
+- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (through ADR-0206, the Acceptance's round-trip sentence and the `Graph`
+  bullet's traversal clause; through ADR-0207, the exit criterion is not judged at M4 and is judged at
+  G-096, and the M4 compiler's typed ids are the DIY route of the Program with two defects removed)
 - Date: 2026-09-04
 - Supersedes: [ADR-0032](0032-shared-acyclic.md) "Regions are powerful and are a second
   memory model" (lines 90 to 95) and its Revisit if (lines 112 to 117)

@@ -171,10 +171,10 @@ host-callback duration.
   row. For the same reason, **only an effect namespace rolls up** within one owner: `fs`
   is a standard namespace, so its `fs.read` + `fs.write` renders as `fs`; an unrelated
   local `io.extra` never rolls up with standard `io`.
-- **One effect set has one spelling.** A clause is checked against the canonical
-  rendering as written, so `uses fs.read, fs.write` is corrected to `uses fs`, which is
-  what lets `wzi fmt` (which sorts) and `wzi fix` (which rolls up) agree without the
-  formatter knowing the effect forest.
+- **One effect set has one spelling.** A clause is checked against its canonical set, so
+  `uses fs.read, fs.write` is corrected to `uses fs`; its order is not checked, and
+  `wzi fmt` sorts it. That is what lets `wzi fmt` (which sorts) and `wzi fix` (which rolls
+  up) agree without the formatter knowing the effect forest.
 - Higher-order functions are effect-polymorphic implicitly: `map(f)` has whatever effects
   `f` has. The programmer writes nothing; the machinery (set-based effect inference,
   sound and decidable at rank 1, per Koka/Flix) lives in the compiler. Explicit

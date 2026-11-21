@@ -1,7 +1,8 @@
 # ADR-0127: Self-hosting closes the compiler, not the runtime
 
 - Status: accepted
-- Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): the rehearsal gate is the corpus runner's project-root run of `generated/selfhost`, not the deleted `selfhost.rs`
+- Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): the rehearsal gate is the corpus runner's project-root run of `generated/selfhost`, not the deleted `selfhost.rs`; its `test` blocks run on the VM, and native agreement is checked for `main`
+- Extended by: [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) and [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (once the compiler adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last compiler written without it, and that compiler builds the next; the seed is never refrozen to add a feature)
 - Date: 2026-09-04
 - Amends: [ADR-0001](0001-rust-stage0.md), [ADR-0062](0062-bootstrap-subset.md)
 

@@ -5,6 +5,7 @@
 - Extends: [ADR-0010](0010-memory-optimized-rc.md), [ADR-0086](0086-native-execution-holds-the-performance-gate.md)
   and [ADR-0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md) (the pass they
   describe stays as it is; no sentence in them changes)
+- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (where its evidence is retained, and what its population adds)
 - Closes: the [decision point](../../ROADMAP.md#decision-points) on whether inferred borrowing across
   helper calls and closure-set specialization join the WIR-M pass set
 
@@ -229,3 +230,5 @@ calls, or callback dispatch, as a measured cost. Reopen then as a new bounded ex
 compile-work unit restated before any candidate is measured, the population classified from that
 compiler's programs, and the semantic requirement stated at that time. G-109's monomorphized executable
 is the place to look first for lambda-set specialization.
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** The classifier census, both experiments' logs and the prototype commits are retained at the M3 evidence tag named in `docs/declarations/m3.md`, which is where this record's numbers are read. The population's backend artifact store and twelve runtime benchmarks are additions to the corpus of the 2026-09-07 criteria, and the 130 LeetCode drivers stand where its reviewed audit programs stood; both are part of the population's dated reading above.

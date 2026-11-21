@@ -7,7 +7,8 @@
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
   [ADR-0202](0202-four-records-follow-the-m2-audit.md),
   [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
-  [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (`max_evidence` takes `checked`, not `proved`)
+  [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (`max_evidence` takes `checked`, not `proved`),
+  [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the `hashlib` cross-check is retired; see the note of 2026-11-16)
 
 ## Problem
 
@@ -113,8 +114,8 @@ schema is pinned by its `wizzy.registry-v1` name.
 ## Acceptance
 
 `crates/wzi/tests/supply_chain.rs` runs the six drills as tests, each with its success and an abnormal exit
-(an interrupted publish is killed between the artifact write and the index write). `fips_180_4_vectors` in `crates/wizc/src/sha256.rs` pins the
-SHA-256 FIPS vectors; the `hashlib` cross-check was retired on 2026-11-14. The guide's security section states what the lock
+(an interrupted publish is killed between the artifact write and the index write). `scripts/tests` pins the
+SHA-256 cross-check against `hashlib` and the FIPS vectors. The guide's security section states what the lock
 verifies and what it does not. The `max_evidence` and `build_from_source` tests run against a real
 `trusted-native` artifact when G-077 lands (B7).
 
@@ -138,3 +139,5 @@ new transport record, not a change to this identity scheme.
 note), so this record's conditions on `cargo deny` passing are void.
 
 **Amended 2026-11-15.** `max_evidence` takes `checked` where this record writes `proved`, and a package file that writes `proved` is refused naming the new word ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)).
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** The cross-check the Acceptance names was `scripts/test_tree_digest.py`, not a `scripts/tests` directory, which never existed. It was retired on 2026-11-14 in the test cut and no evidence tag holds it, so nothing compares the tree digest with `hashlib` any longer. `fips_180_4_vectors` in `crates/wizc/src/sha256.rs` pins the SHA-256 FIPS vectors.

@@ -22,9 +22,9 @@ names its evidence class in the sentence that claims it. The vocabulary below is
 surface elaboration, and primitive boundary for the shipped language. T1 to T7 are `specified`; none is `argued` or
 `mechanized`.
 
-**Status, 2026-11-15.** T3 and T4, and the transfer and cleanup propositions T10 and T11, are
-`argued` in [formal/arguments.md](../formal/arguments.md); the rest stay `specified`, and none
-is `mechanized`.
+**Current status.** The Proofs row of [STATUS.md](../../STATUS.md) states which propositions
+are `argued` in [formal/arguments.md](../formal/arguments.md) and which stay `specified`, and the
+[theorem table](#theorems) below agrees with it; none is `mechanized`.
 
 The older rule, “each theorem lands before or with the feature it guarantees,” is gone.
 A theorem is a statement about an artifact, and that rule had asked for proofs before the
@@ -142,8 +142,8 @@ confinement will be an explicit premise of the later proof.
 
 Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
 Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
-choice does not upgrade any current result: T2, T3, T4 and T8 to T11 are `argued` on paper in
-[arguments.md](../formal/arguments.md), the others remain `specified`, and none is `mechanized`.
+choice does not upgrade any current result: none is `mechanized`, and the paper arguments in
+[arguments.md](../formal/arguments.md) stay `argued`.
 
 ## No part of this requires an AI
 

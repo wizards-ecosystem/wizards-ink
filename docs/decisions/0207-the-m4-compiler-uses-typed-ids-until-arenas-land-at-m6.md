@@ -2,10 +2,15 @@
 
 - Status: accepted
 - Date: 2026-11-15
-- Amends: [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) in two sentences, stated as
-  readings in the Decision: its Interactions' "the self-hosted compiler ... is written against the
+- Amends: [ADR-0131](0131-identity-lives-in-an-owned-graph-domain.md) in two sentences, in item 5
+  of the Decision: its Interactions' "the self-hosted compiler ... is written against the
   fixed design" and its Acceptance's exit criterion "no user invents untyped integer ids to preserve
-  the RC theorem"
+  the RC theorem", the second stated as an amendment, not a reading, by the note of 2026-11-16
+- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the exit criterion is amended, not read; the bootstrap hop is an extension)
+- Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (once the compiler
+  adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last
+  compiler written without it, and that compiler builds the next; the seed is never refrozen to add a
+  feature)
 - Reaffirms: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the M4 compiler
   is written in the Foundation Baseline's language level) and
   [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (the
@@ -219,3 +224,8 @@ leaves the migration at M6 something to gain: the tag check that the revision fi
   answer, which is evidence that the hand-written check does not hold at the compiler's scale.
 - The M6 migration finds no check or cost it improves, which is evidence about ADR-0131's premise
   that the compiler needs a domain, for a record about domains.
+
+**Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** Two changes.
+
+- The bootstrap hop is a rule of the chain, not a cost of this route alone, and this record extends ADR-0127 with it. Item 6 reads: once the compiler adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last compiler written without the feature, and that compiler builds the next. The seed is never refrozen to add a feature. G-114's acceptance gains that every hop compiler between the seed and the compiler of record is retained and rebuildable from the seed.
+- Item 5's second bullet is an amendment of ADR-0131's exit criterion, and reads: the exit criterion "no user invents untyped integer ids to preserve the RC theorem" is not judged at M4. The M4 compiler's typed id structs are the DIY route ADR-0131's Program describes, with the untyped defect removed and, for removable stores, slot reuse removed; the criterion is judged at G-096, against programs that have `Arena` to choose. Item 5's first bullet gains: ADR-0131's reason for fixing the design at M3 is met in part: the M4 compiler is written against its laws, and its API is first used by the M6 migration of item 4.

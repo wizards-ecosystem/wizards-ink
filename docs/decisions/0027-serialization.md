@@ -4,6 +4,7 @@
   [ADR-0071](0071-identity-payloads-require-data.md)
 - Date: 2026-08-24
 - Extends: [ADR-0024](0024-derived-traits.md)
+- Extended by: [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (the encodings of `Handle`, `Link`, `Arena` and `Graph`)
 - Amended on 2026-10-10 by [ADR-0159](0159-json-preserves-optional-states.md): optional layers whose payload codec can emit `null` use a tag; integers remain exact, bytes are octet arrays, and raw floats require finite conversion. Amended on 2026-10-17 by [ADR-0161](0161-json-encodings-are-derived-where-std-json-is-imported.md): a type has an encoding only when its declaring module imports `std.json`. Derived JSON is implemented over an ordinary `std.json`; the bound is spelled `T: json.Json` and the document type is `json.Value`.
 
 ## Problem
