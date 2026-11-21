@@ -2,6 +2,14 @@
 
 - Status: accepted
 - Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (graph domains have no `deterministic` scope to be admitted in)
+- Amended by: [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md)
+  (a handle is a tag, a slot and a generation, and resolves only in a domain of equal tag; a write is
+  the index place `a[h]`, with no scoped-update call; a handle encodes as its three numbers anywhere,
+  and remapping is ordinary code; `Graph` is a prelude type because a library cannot define an index
+  place; a domain has no form at the component boundary; the seven sentences are quoted in its item 15)
+- Amended by: [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) ("written
+  against the fixed design" means its laws, not its API, and typed id structs are not the "untyped
+  integer ids" of the exit criterion)
 - Date: 2026-09-04
 - Supersedes: [ADR-0032](0032-shared-acyclic.md) "Regions are powerful and are a second
   memory model" (lines 90 to 95) and its Revisit if (lines 112 to 117)

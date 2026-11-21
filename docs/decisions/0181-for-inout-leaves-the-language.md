@@ -4,6 +4,7 @@
 - Date: 2026-11-02
 - Supersedes: [ADR-0106](0106-mutating-iteration-is-an-exclusive-element-projection.md)
 - Amends: [ADR-0018](0018-research-pass-refinements.md) (its `for inout x in &xs` clause)
+- Extended by: [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (the place question this record left to G-096's design is answered: no call yields a place)
 
 ## Problem
 

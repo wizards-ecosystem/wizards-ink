@@ -106,10 +106,73 @@ handles ([ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md
 route beside the refused collector and the regions that remain not taken. A domain retires
 as one owned value; the physical reclamation of its payloads is a drain like every other
 and keeps the per-turn bound of
-[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md). The
-laws the M3 design must settle before the baseline, from handle identity across
-value-semantic copies to reclamation accounting, are a decision point in
-[ROADMAP.md](../../ROADMAP.md#decision-points).
+[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md). Its
+surface and laws are fixed in [Graph domains](#graph-domains) below.
+
+## Graph domains
+
+A graph domain is an `Arena<T>`: one value that owns a set of slots, read and written through
+handles. This section is the design fixed at M3 by
+[ADR-0206](../decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md).
+It is `specified` and not built: the types arrive as prelude types at M6 with G-096, and the
+specification describes them only then. The compiler's route until then is
+[ADR-0207](../decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md).
+
+**A handle is a checked position.** `Handle<T>` is three `Uint32` values: the tag of the domain
+that issued it, a slot and a generation. The tag is an argument the program chooses,
+`Arena<Symbol>(tag: 7)`, and 0 when omitted. A handle is live in a domain when the tags are
+equal, the slot exists, and the slot is live at the handle's generation; every access checks the
+three in that order. `get`, `contains` and `remove` answer `None`, `false` and `None` for a handle
+that is not live, and `a[h]` panics naming the failed check.
+
+| Operation | Does |
+| --- | --- |
+| `Arena<T>(tag: Uint32 = 0)` | An empty domain with that tag |
+| `a.insert(v) -> Handle<T>` | Stores `v` in the lowest vacant slot at its current generation, or appends a slot at generation 1 |
+| `a.remove(h) -> T?` | Moves the payload out and advances the slot's generation; a slot that cannot advance retires and is never reused |
+| `a.get(h) -> T?` | Copies the payload out; needs `T: Copy` |
+| `a.contains(h)`, `a.len()`, `a.handles()` | Liveness, the live count, the live handles in ascending slot order |
+| `a[h]` | The index place, with the rules of `xs[i]`: a copy as a value, `a[h] = v`, a path, or `&a[h]` |
+| `for (h, node) in a` | The live nodes in ascending slot order; consumes a linear domain |
+| `Graph<N, E>(tag: Uint32 = 0)` | Two arenas, nodes and links, under one tag; links are `Link<N, E>`; `add_node`, `remove_node`, `connect`, `disconnect`, `source`, `target`, `outgoing`, `incoming`, and the places `g[n]` and `g[l]` |
+
+`Handle` and `Link` are sealed prelude types, with no constructor, fields or patterns, and are
+`Copy`, `Data`, `Transfer`, `Eq`, `Ord`, `Hash` and `Show` whatever their payload. `Arena` and
+`Graph` have each trait their payloads have except `Ord`, and are linear when a payload is.
+
+**What copies cannot tell apart.** `let b = a` copies every coordinate. A handle issued before the
+copy resolves in both; a handle one copy issues afterwards does not resolve in the other unless the
+other filled the same coordinate. Two copies that each insert once fill the same lowest vacant slot
+at the same generation, so their handles are equal: under value semantics nothing tells the two
+apart, and no pure design could. The tag separates domains the program built apart, such as a
+module's symbols rebuilt for a new revision; untagged domains of one payload type share one
+coordinate space.
+
+**Why a stale handle stays stale.** Generations only advance, from 1 to 2^32 - 1, and a slot that
+would pass the maximum retires. Allocation is canonical, lowest vacant slot first, so a domain's
+state, and therefore its equality and its encoded slot table, does not depend on the order of
+earlier removals.
+
+**Where the work goes.** Releasing a domain's last owner retires it in one step and counts
+`domains_retired`. Its slots then drain through the per-task deferred queue as a cursor, one budget
+unit per occupied slot, counted in `domain_slots_reclaimed`, on scheduler turns and ADR-0140's
+synthetic turns alike. A linear domain closes its live payloads in descending slot order when it is
+abandoned.
+
+**Persistence.** A domain encodes whole: its tag, then every slot with its generation and, when
+live, its payload. A handle encodes as its three numbers wherever it appears. Decoding rejects a
+malformed image with a path, such as a vacant slot at generation 1, and does not verify handles,
+because every access checks them. A program that merges a loaded domain into a live one remaps its
+handles through a `Map<Handle<T>, Handle<T>>`.
+
+| Operation | Semantic complexity | Note |
+| --- | --- | --- |
+| `insert`, `remove` | O(log v), v the number of vacant slots | Plus one copy of the slot table when the domain's storage is shared |
+| `get`, `contains`, `a[h]` | O(1) | A write through `a[h]` on shared storage copies the slot table once, one count per payload |
+| Copying a domain | O(1) | Storage is shared until the first write |
+| `connect`, `disconnect`, `remove_node` | O(degree) of the endpoints, plus `insert` or `remove` | Adjacency is kept in ascending link-slot order |
+| Encoding, decoding | O(slots + payload) | Decoding a graph also checks every link's endpoints |
+| Reclamation | O(slots) in total, at most the per-turn budget per turn | |
 
 ## Engine design
 

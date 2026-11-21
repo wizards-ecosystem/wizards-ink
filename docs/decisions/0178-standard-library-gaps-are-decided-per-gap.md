@@ -6,6 +6,8 @@
 - Extends: [ADR-0051](0051-ranges-are-values.md) (a `Range` gains a descending companion, not a
   direction)
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below)
+- Extended by: [ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) (item 3's place question is answered: no call yields a place)
+  and [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) (how G-112 obtains graph domains)
 
 ## Problem
 
