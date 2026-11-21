@@ -47,7 +47,7 @@ impl<'input> Walk<'input> {
                 ast::StmtKind::Expr(expr) => {
                     walk.expr_statement(expr)?;
                 }
-                ast::StmtKind::Loop(loop_kind) => walk.loop_statement(&loop_kind)?,
+                ast::StmtKind::Loop(loop_kind) => walk.loop_statement(checker, &loop_kind)?,
                 ast::StmtKind::RejectedFunction(function) => walk.rejected_function(function)?,
                 ast::StmtKind::Assert { condition, message } => {
                     walk.assert_statement(condition, message)?;
@@ -302,7 +302,11 @@ impl<'input> Walk<'input> {
         self.infer(expr, None)
     }
 
-    fn loop_statement(&mut self, kind: &ast::LoopKind) -> CheckResult<()> {
+    fn loop_statement(
+        &mut self,
+        checker: &Checker<'input>,
+        kind: &ast::LoopKind,
+    ) -> CheckResult<()> {
         match *kind {
             ast::LoopKind::Iter {
                 pat,
@@ -316,7 +320,7 @@ impl<'input> Walk<'input> {
                         checker.pop_scope()?;
                         Ok(())
                     })?;
-                    walk.loop_body(body)?;
+                    walk.loop_body(body, false)?;
                     walk.rejected_pattern_children(pat)
                 })?;
                 self.infer(iterable, None)?;
@@ -330,11 +334,14 @@ impl<'input> Walk<'input> {
                         checker.ast.expr(condition).span,
                         "a `while` condition",
                     )?;
-                    walk.loop_body(body)
+                    walk.loop_body(body, false)
                 })?;
                 self.infer(condition, None)?;
             }
-            ast::LoopKind::Infinite { body } => self.loop_body(body)?,
+            ast::LoopKind::Infinite { body } => {
+                let diverges = !checker.breaks_out(body)?;
+                self.loop_body(body, diverges)?;
+            }
         }
         Ok(())
     }
@@ -435,7 +442,7 @@ impl<'input> Walk<'input> {
         })
     }
 
-    fn loop_body(&mut self, body: ExprId) -> CheckResult<()> {
+    fn loop_body(&mut self, body: ExprId, diverges: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let depth = checker
                 .body()
@@ -447,7 +454,11 @@ impl<'input> Walk<'input> {
                 let ty = walk.take()?;
                 checker.discard_loop_body(body, ty)?;
                 checker.set_loop_depth(checker.body().loop_depth - 1)?;
-                walk.result(materialize::unit_type(checker.budget)?)
+                walk.result(if diverges {
+                    materialize::never_type(checker.budget)?
+                } else {
+                    materialize::unit_type(checker.budget)?
+                })
             })?;
             walk.infer(body, None)
         })
@@ -455,6 +466,37 @@ impl<'input> Walk<'input> {
 }
 
 impl Checker<'_> {
+    /// Whether a `break` in `body` leaves this loop rather than one nested inside it.
+    fn breaks_out(&self, body: ExprId) -> CheckResult<bool> {
+        let mut pending = vec![body];
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            match &self.ast.expr(expr).kind {
+                ExprKind::Break => return Ok(true),
+                ExprKind::Block(block) => {
+                    for statement in &block.statements {
+                        self.budget.work(1)?;
+                        match &statement.kind {
+                            ast::StmtKind::Loop(
+                                ast::LoopKind::Iter {
+                                    iterable: entry, ..
+                                }
+                                | ast::LoopKind::While {
+                                    condition: entry, ..
+                                },
+                            ) => pending.push(*entry),
+                            ast::StmtKind::Loop(ast::LoopKind::Infinite { .. }) => {}
+                            _ => pending.extend(statement.expression_children_in(self.budget)?),
+                        }
+                    }
+                    pending.extend(block.tail);
+                }
+                _ => pending.extend(self.ast.expression_children_in(self.budget, expr)?),
+            }
+        }
+        Ok(false)
+    }
+
     /// A loop body's tail value is discarded every pass.
     fn discard_loop_body(&mut self, body: ExprId, ty: Ty) -> CheckResult<()> {
         if let ExprKind::Block(block) = &self.ast.expr(body).kind

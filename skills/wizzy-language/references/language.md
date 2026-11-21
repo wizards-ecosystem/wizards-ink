@@ -467,7 +467,7 @@ alan is 41
 ada: 36
 ```
 
-Lists also have `pop`, `remove`, `contains`, `index_of`, `sort` and `sort_by_key` (in
+Lists also have `pop`, `remove`, `truncate`, `extend`, `contains`, `index_of`, `sort` and `sort_by_key` (in
 place), `sorted`, `reversed`, `sum`, `min`, `max`, `count`, `any`, `all` and `concat`; maps
 have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`.
 
@@ -1021,7 +1021,7 @@ function that calls it declares the module's effect.
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
-| prelude | `print`, `panic`, `exit`, `List`, `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive`, `revocable` | `io` for `print`, otherwise none |
+| prelude | `print`, `panic`, `exit`, `List` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive`, `revocable` | `io` for `print`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line`, `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |

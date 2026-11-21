@@ -130,3 +130,13 @@ over one `Range`, `for` walks it downward on the VM, the tree walker and the nat
 reversed range in a `for` head builds no value on the VM. `pow` has `checked_pow`, `num.wrapping_pow`
 and `num.saturating_pow` partners under ADR-0090. The exponent is a `Uint32` (owner decision
 2026-11-10), so a negative power is a type error rather than a trap and ADR-0090's list needs no new entry.
+
+**Amended 2026-11-21.** The compiler written in Wizzy needs two more `List` operations, and each gets
+the smallest answer, as `remove` did: two prelude functions written in Wizzy, so every backend runs
+them with no new primitive. `truncate(items: inout List<T>, length: Int)` pops from the back until
+`length` remain, abandoning each removed element as the list's own cleanup plan would, back to front,
+so a removed resource is closed and the caller's row carries its `close`; a `length` at or past the
+end changes nothing, and a negative one panics. `extend(items: inout List<T>, more: List<T>)` pushes
+`more`'s elements in order. `more` is an ordinary by-value argument, so a temporary moves, a named
+list of copyable elements is shared and copied only if written, and a named list of resources moves
+and is dead afterwards. Neither takes a range, a count from the end or a second spelling.

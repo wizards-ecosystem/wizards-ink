@@ -1,0 +1,29 @@
+// run
+// rules: R-DROP
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3, 4, 5]
+    let tail = [6, 7]
+    xs.extend(tail)
+    xs.extend([8])
+    print("{xs} {tail}")
+    xs.truncate(3)
+    print("{xs}")
+    xs.truncate(10)
+    print("{xs.len()}")
+
+    var books = [Ledger(name: "a"), Ledger(name: "b")]
+    let more = [Ledger(name: "c"), Ledger(name: "d")]
+    books.extend(more)
+    books.truncate(1)
+    print("kept {books.len()}")
+}

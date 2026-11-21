@@ -422,7 +422,10 @@ body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `
 `(key, value)` tuple for a `Map`, `Fixed(u8)` for `Bytes` and `Int` for a `Range` or `Stride`;
 a `Heap` is not iterable; a linear iterable is consumed and each element is moved
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
-entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
+entry condition. `break`, `continue`, and `return` have `Never`. `loop(infinite, body)` has
+`Never` when `body` holds no `break` outside a `loop` nested in it, and every other loop
+has `Unit`. A `block` whose `()` tail elaboration supplied for an absent one has `Never`
+when one of its statements has `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
 
 `[S-CLOSURE]` A closure captures `FV(body) - parameters`. A parameter of a declared function

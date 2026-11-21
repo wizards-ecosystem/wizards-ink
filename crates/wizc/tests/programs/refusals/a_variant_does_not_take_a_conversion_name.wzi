@@ -1,0 +1,16 @@
+// check-fail
+enum TokenKind {
+    Int(String) //~ ERROR reserved-variant-name
+    Float //~ ERROR reserved-variant-name
+    Bool(Bool)
+    Plus
+}
+
+fn width(byte: Byte) -> Int {
+    Int(byte)
+}
+
+fn main() uses io {
+    let kinds = [TokenKind.Plus, TokenKind.Bool(true)]
+    print("{kinds.len()} {width(0x41)}")
+}

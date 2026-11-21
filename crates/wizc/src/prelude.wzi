@@ -124,6 +124,21 @@ pub fn remove<resource T>(items: inout List<T>, at: Int) -> T {
     items.pop().unwrap()
 }
 
+pub fn truncate<resource T>(items: inout List<T>, length: Int) {
+    if length < 0 {
+        panic("length {length} is negative")
+    }
+    while items.len() > length {
+        let _ = items.pop()
+    }
+}
+
+pub fn extend<resource T>(items: inout List<T>, more: List<T>) {
+    for item in more {
+        items.push(item)
+    }
+}
+
 pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {
     var out = List<T>()
     for item in items {

@@ -321,6 +321,12 @@ as `Shape.Circle(2.0)` always works.
 
 Two in-scope enums that expose the same bare variant make every bare use
 `ambiguous-variant`, even under an expected type; qualification is the only selection.
+A variant never takes the name of a built-in conversion or constructor, `Int`, `Float`,
+the sized numbers, `List`, `Map`, `Set`, `Deque`, `Heap` and `Bytes`: those calls have no
+qualified spelling, so a bare variant would silently take `Int(x)` in its module and in
+every module that imports its enum. The declaration is `reserved-variant-name`
+([ADR-0221](../decisions/0221-a-variant-never-takes-a-built-in-call.md)). A type name with
+no such call stays available, as in `json.Value.Bool`.
 When one struct and one variant share a name, explicit field labels or shorthand select
 the struct even when the variant is labeled, qualification selects the variant, `Name()` selects a zero-field struct, and
 a positional payload call selects the variant when the struct shape rejects it. A bare
@@ -461,7 +467,12 @@ operator works on `Result`; failure handling belongs to `try`
   `max()` (→ `T?`), `last()` (→ `T?`), `reversed()` (the elements back to front, as a
   value), `remove(i)` (takes the element at `i` out of the `var` list, moves every later
   element down one place and answers the element; an `i` outside the list panics as
-  indexing does), `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
+  indexing does), `truncate(n)` (shortens the `var` list to its first `n` elements,
+  abandoning the rest back to front as the list's own cleanup would, so a removed resource
+  is closed; an `n` at or past the length changes nothing and a negative `n` panics),
+  `extend(ys)` (pushes every element of `ys` onto the `var` list in order; `ys` is taken by
+  value, so a named list of copyable elements is copied and a list of resources moves),
+  `to_set()`, `count(f)` (how many elements `f` accepts), `all(f)` (whether `f`
   accepts every element, stopping at the first it refuses, and `true` for an empty list),
   `any(f)` (whether `f` accepts an element, stopping at the first it accepts, and `false`
   for an empty list),

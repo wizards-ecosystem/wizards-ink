@@ -1,0 +1,17 @@
+// check-fail
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) {
+    match ledger {
+        Ledger(name: _) => {}
+    }
+}
+
+fn main() {
+    var books = [Ledger(name: "a")]
+    let more = [Ledger(name: "b")]
+    books.extend(more)
+    books.extend(more) //~ ERROR use-after-move
+}

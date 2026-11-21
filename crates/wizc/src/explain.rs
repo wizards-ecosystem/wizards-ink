@@ -2576,6 +2576,20 @@ import its own name with `as`.
 See docs/spec/09-modules.md.",
     ),
     (
+        "reserved-variant-name",
+        "\
+A variant took the name of a built-in conversion or constructor.
+
+`Int(x)`, `Float(x)`, the sized numbers such as `Uint8(x)`, `Float32(x)`, `List()`,
+`Map()`, `Set()`, `Deque()`, `Heap()` and `Bytes()` are calls the language owns, and
+they have no qualified spelling. A bare variant of the same name would take the call
+in its module and in every module that imports its enum, so `Int(bytes[at])` would
+silently build the variant instead of converting. Name the variant for what it means,
+such as `IntLiteral`.
+
+See docs/spec/03-types.md.",
+    ),
+    (
         "duplicate-field",
         "\
 A struct, or a labeled enum variant, declares one field name twice.

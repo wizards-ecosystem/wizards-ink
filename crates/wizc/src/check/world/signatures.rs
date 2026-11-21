@@ -446,6 +446,20 @@ impl World {
                 )?;
                 continue;
             }
+            meter.work(meter.add(variant.name.text.len(), 1)?)?;
+            if self.is_prelude_builtin(&variant.name.text) {
+                let name = &variant.name.text;
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "reserved-variant-name",
+                    variant.name.span,
+                    format_args!(
+                        "variant `{}.{name}` would take `{name}(...)` from the built-in `{name}`",
+                        def.name.text
+                    ),
+                )?;
+            }
             let mut payload = materialize::vector(meter)?;
             let mut payload_capacity = 0;
             for ty in &variant.payload {

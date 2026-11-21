@@ -1,0 +1,27 @@
+// check-fail
+fn scan(xs: List<Int>) -> Int { //~ ERROR type-mismatch
+    var at = 0
+    loop {
+        if at == xs.len() {
+            break
+        }
+        if xs[at] < 0 {
+            return at
+        }
+        at += 1
+    }
+}
+
+fn spin(xs: List<Int>) -> Int { //~ ERROR type-mismatch
+    while true {
+        for x in xs {
+            if x < 0 {
+                return x
+            }
+        }
+    }
+}
+
+fn main() uses io {
+    print("{scan([1])} {spin([-1])}")
+}

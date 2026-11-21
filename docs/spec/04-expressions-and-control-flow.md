@@ -14,7 +14,10 @@ statements.
 ## Blocks
 
 A block `{ ... }` evaluates its statements in order; its value is the value of its final
-expression, or the unit value `()` if it ends with a statement.
+expression, or the unit value `()` if it ends with a statement. A block with a statement
+that never completes, one of type `Never` such as `return x` or a `loop` with no `break`
+of its own, has type `Never` when it ends with a statement, since its end is never reached
+([ADR-0045](../decisions/0045-never-expressions.md)).
 
 ```wzi
 let y = {
@@ -171,6 +174,22 @@ is now out of bounds. A copy of the list made before the loop stays unchanged.
 
   A `Never` expression in statement position is not a discarded value, so
   `unused-result` does not apply to one.
+- A `loop` whose body holds no `break` of its own never completes, so it has type `Never`
+  and a body that ends with it needs no value after it. A `break` inside a nested `for`,
+  `while` or `loop` belongs to that loop. `for`, `while` and `while let` always have type `()`,
+  because each can finish:
+
+  ```wzi
+  fn first_negative(xs: List<Int>) -> Int {
+      var at = 0
+      loop {
+          if xs[at] < 0 {
+              return at
+          }
+          at += 1
+      }
+  }
+  ```
 - They carry no value of their own and take **no labels**. A label, `'outer: loop` or
   `outer: for` before a loop and `break 'outer` or `continue outer` after a jump, is
   `no-loop-labels`; a value after `break` or `continue`, or a loop where an expression

@@ -1,0 +1,43 @@
+// run
+// rules: S-CONTROL
+fn first_negative(xs: List<Int>) -> Int {
+    var at = 0
+    loop {
+        if xs[at] < 0 {
+            return at
+        }
+        at += 1
+    }
+}
+
+fn countdown(from: Int) -> String {
+    var n = from
+    loop {
+        if n == 0 {
+            return "liftoff at {from}"
+        }
+        while n > 5 {
+            n -= 1
+            if n == 7 {
+                break
+            }
+        }
+        n -= 1
+    }
+}
+
+fn sign(n: Int) -> String {
+    if n < 0 {
+        "negative"
+    } else {
+        loop {
+            return if n == 0 { "zero" } else { "positive" }
+        }
+    }
+}
+
+fn main() uses io {
+    print("{first_negative([3, 1, -4, 1])}")
+    print(countdown(9))
+    print("{sign(-2)} {sign(0)} {sign(5)}")
+}

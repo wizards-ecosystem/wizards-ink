@@ -424,6 +424,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate |
+| `prelude` | `extend` | `fn extend<resource T>(inout List<T>, List<T>) -> ()` | Wizzy | none | forwards cleanup T |
 | `prelude` | `filled` | `fn filled<T>(Int, T) -> List<T>` | Wizzy | none | none |
 | `prelude` | `filter` | `fn filter<T>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | none | forwards callback |
 | `prelude` | `first_entry` | `fn first_entry<T: Hash, U>(Map<T, U>) -> Option<(T, U)>` | primitive | none | none |
@@ -546,6 +547,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none |
 | `prelude` | `trim` | `fn trim(String) -> String` | primitive | none | none |
+| `prelude` | `truncate` | `fn truncate<resource T>(inout List<T>, Int) -> ()` | Wizzy | none | forwards cleanup T |
 | `prelude` | `union` | `fn union<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `unwrap` | `fn unwrap<resource T, resource U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U |
 | `prelude` | `unwrap` | `fn unwrap<resource T>(Option<T>) -> T` | primitive | none | none |

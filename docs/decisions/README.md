@@ -228,6 +228,7 @@ decision instead.
 | [0215](0215-standard-output-and-input-are-exact-byte-streams.md) | `io.write`, `io.write_bytes`, `io.flush` and `io.read_bytes(n)` (exactly `n` bytes, fewer only at end of input, `None` once it ended), ambient and through `Console`, make standard output and input exact byte streams; `print` is unchanged |
 | [0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) | From M3 on the integrator holds rows, milestones and gates without an owner declaration, once every clause runs green at one revision, the evidence is at an `evidence-*` tag and the page names it, with the audit, the diff review and the limitations part of holding; a requirement for outside people is met by fresh agents on clean environments, stated as weaker evidence; `declare_rows.py` leaves the tree |
 | [0219](0219-a-request-meter-is-charged-in-thread-local-batches.md) | A thread charges a request's `work` and `storage` from an allowance of at most 1,024 units and 65,536 bytes, never past the limits, so refusal stays at the unit and usage is exact; a stop raised on another thread is seen within one batch |
+| [0221](0221-a-variant-never-takes-a-built-in-call.md) | A variant named after a built-in conversion or constructor (`Int`, `Float`, the sized numbers, `List`, `Map`, `Set`, `Deque`, `Heap`, `Bytes`) is `reserved-variant-name` at its declaration, because those calls have no qualified spelling and the variant would silently take them in every importer |
 
 ## Researched and not taken
 

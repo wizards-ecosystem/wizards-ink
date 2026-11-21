@@ -400,6 +400,9 @@ impl World {
     }
 
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
+        if self.is_prelude_builtin(name) {
+            return Vec::new();
+        }
         let mut found = self.modules[module.0 as usize]
             .variants
             .get(name)
@@ -434,6 +437,11 @@ impl World {
         });
         found.dedup();
         found
+    }
+
+    /// A built-in conversion or constructor such as `Int` or `List`, which no variant may take ([ADR-0221]).
+    pub fn is_prelude_builtin(&self, name: &str) -> bool {
+        matches!(self.prelude_values.get(name), Some(ValueDef::Builtins(set)) if !set.is_empty())
     }
 
     pub fn option_of(&self, ty: Ty) -> Ty {
