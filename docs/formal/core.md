@@ -36,14 +36,11 @@ cancellation, panic, resource-limit outcomes, driver effects, and process termin
 and user trait implementations are outside this version, and so are package resolution and
 the install diff, which [§9](#9-deliberate-boundary) bounds.
 
-**Fixtures.** Each rule ends with the corpus program that exercises it: a `run` program in
-`examples/` or `crates/wizc/tests/programs/`, which `crates/wizc/tests/corpus.rs` runs on the
-bytecode VM and the native tier and compares with its recorded output, or, for a static rule,
-a `check-fail` program whose refusals it compares. The names are reviewed at a release, not
-tested. What is tested is coverage: `corpus.rs` maps every AST variant, through one exhaustive
-`match`, to the rules that give it meaning, and fails when a rule it names is exercised by no
-corpus program ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
-A rule whose fixture is a Rust test names it, because no single-file program can reach it.
+**Fixtures.** The corpus programs that exercise a rule claim it in a `// rules:` header, and
+`crates/wizc/tests/corpus.rs` fails while any rule is claimed by no passing program, a rule
+other than an `S-` rule only by a `run` program, except `G-EVIDENCE` and `R-DIRTY`, which it
+names as reached by `crates/wizc/tests/native_binding.rs`
+([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
 ---
 
@@ -90,9 +87,6 @@ compiler-owned resource it is the primitive `close` whose one parameter is `d`: 
 `Close[d](v)` that names a primitive is a `[P-CAP]`, `[P-PROCESS]` or `[P-NET]` step, and
 holds no guest-call permit.
 
-Fixtures: `examples/v0.2/resources.wzi` (a declared close), `examples/v0.3/capabilities.wzi` (the
-primitive close of a `Revoker`).
-
 `[G-TYPE]` Closed Core types are:
 
 ```text
@@ -100,7 +94,7 @@ tau ::= Int | Fixed(k) | Float | Raw(w) | Bool | String | Bytes | Unit | Never |
       | Tuple(tau*)
       | DataType(d, tau*)
       | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau) | Heap(tau)
-      | Fn(tau*; inout tau* -> tau ! phi)
+      | Fn(tau* -> tau ! phi)
       | Task(tau) | Channel(tau)
 
 k   ::= i8 | i16 | i32 | i128 | u8 | u16 | u32 | u64 | u128
@@ -128,12 +122,12 @@ type carries only its row.
 
 A declared function or requirement additionally records each parameter's mode, which is
 by-value, `read`, or `inout`. A direct call may resolve to any of these declarations.
-A declaration with a `read` parameter is not a function value: `Fn` contains no borrowed
-parameter mode. A closure may call that declaration directly, but the closure's own
-ordinary parameters remain by-value. This distinction is
-[ADR-0164](../decisions/0164-a-query-reads-its-receiver.md).
-
-Fixtures: `examples/v0.3/checksums.wzi`, `examples/v0.2/effects.wzi`.
+A declaration with a `read` parameter is not a function value (`read-fn-value`), and neither
+is one with an `inout` parameter (`inout-fn-value`): `Fn` has only by-value parameters, so
+every call that lends or passes a place resolves to a declaration or a primitive. A closure may call such a
+declaration directly, but the closure's own parameters remain by-value. The `read` half of
+this distinction is [ADR-0164](../decisions/0164-a-query-reads-its-receiver.md), and the
+`inout` half is [spec/05](../spec/05-functions.md).
 
 ### 1.2 Capture summaries
 
@@ -160,18 +154,26 @@ stores, returns or passes into a position whose row admits it; it is not in `A`,
 calling the function does not exercise it. The source `uses` projection is canonical
 `(A, P, Q)` authority only. Behavior facets and `U` never disappear under projection.
 
-Fixtures: `crates/wizc/tests/programs/core/a_declared_effect_is_reserved_by_a_public_ceiling.wzi`, `examples/v0.2/effects.wzi`.
+Beside `O`, a summary carries `amb(S)`, the authority ids an ambient primitive contributes,
+whatever provenance their origin in `O` later takes: the ambient primitives of the body add
+theirs, an interface-bound call adds every id of the requirement's ceiling, because the
+implementation it reaches may use one, and a call of a known function, a cleanup the term may
+run and every function value the body names, in whatever position it flows to, join theirs. Naming a
+constant, and calling a function with an argument left to its default, join the `amb` of every
+function the constant's initializer or the default's expression names, through each constant it
+names in turn; that adds nothing to `A`, and a call through the value contributes its row as
+`[S-CLOSURE]` states. `amb` grants nothing; `[S-AMBIENT]` and `[E-ROOT]` read it.
 
 `[G-EVIDENCE]` `E` is the evidence set of ADR-0197. A foreign function or component export
 contributes one entry naming its class and itself; a call, an interface-bound call, a stored
 callable and a generic instantiation join the callee's `E` into the caller's by union, so no
 operation removes an entry. A function that creates a function value, and places it in a field,
 a result or an argument, holds the value's `E`; a call that meets a bound with a conformance joins the `E` of that
-conformance's implementations. `checked` is `E = {}`, the headline class of a summary is the
+conformance's implementations. Naming a constant, and calling a function with an argument left
+to its default, join the `E` of every function the constant's initializer or the default's
+expression names, through each constant it names in turn. `checked` is `E = {}`, the headline class of a summary is the
 greatest class in `E` under `checked < component-enforced < trusted-native < opaque-native`, and
 `E` grants nothing: it is not in `A`, and `top(S)` ignores it.
-
-Fixtures: `crates/wizc/tests/native_binding.rs`, `crates/wizc/tests/component.rs`.
 
 ### 1.3 Places, values, patterns, and terms
 
@@ -183,8 +185,6 @@ p ::= local(x) | p.field(i) | p.index(v)
 
 It denotes storage but is never a value, has no type constructor, and cannot be captured
 as a place. Index expressions are evaluated before the place is formed.
-
-Fixture: `examples/v0.1/inout.wzi`.
 
 `[G-VALUE]` Values are:
 
@@ -213,8 +213,6 @@ nondecreasing pop order; it is a semantic value, not an exposed backing-array la
 A closure's `env` captures values and internal cells; cells are machine locations and
 cannot occur inside a guest value.
 
-Fixture: `examples/v0.1/collections.wzi`.
-
 `[G-PATTERN]` Patterns are:
 
 ```text
@@ -227,8 +225,6 @@ left-to-right, constructor and tuple fields left-to-right, and otherwise follows
 structural/literal relation. A wildcard succeeds with no bindings. An integer literal or
 range is compared in the scrutinee's integer domain. Exhaustiveness is a static
 requirement of `match`, so a checked match always selects an arm.
-
-Fixture: `examples/v0.1/pattern_matching.wzi`.
 
 `[G-TERM]` Core terms are:
 
@@ -265,8 +261,6 @@ String interpolation, optional access, `try`, UFCS, labels/defaults, compound as
 ordering chains, `if let`/`while let`, struct updates, and collection constructor syntax
 elaborate into this grammar in section 4.
 
-Fixture: `examples/v0.1/fizzbuzz.wzi`.
-
 ### 1.4 Signals and machine configuration
 
 `[G-SIGNAL]` Abrupt results are data:
@@ -286,8 +280,6 @@ reason retains its own kind and site. For guest depth, `budget = "guest-call-dep
 `site` is a source site or an explicitly unavailable host-entry site. Stack and spawn
 provenance are diagnostic data, not depth. [Spec/07](../spec/07-errors.md#guest-call-depth-budget)
 defines the exact host discriminant and rendering; no guest catch or value channel is added.
-
-Fixture: `crates/wizc/tests/programs/core/a_failing_child_cancels_its_siblings.wzi`.
 
 `[G-MACHINE]` A machine configuration is:
 
@@ -323,8 +315,6 @@ retirement. Suspension and backend transfer preserve those owners and counts.
 
 Machine identifiers are chosen by the least unused natural number. This removes address
 identity and makes allocation choices exact.
-
-Fixture: `examples/v0.2/concurrency.wzi`.
 
 ---
 
@@ -369,10 +359,9 @@ recursively for every tuple, datatype, list, deque, map value, option, or result
 contain a linear value. A map key and a set element cannot be linear because both require
 `Hash`, which implies `Copy`. Because `Task` and `Channel` payloads require `Transfer`, identity-owned
 storage cannot contain functions, task/channel handles, or linear values that lack
-`Transfer`; a `Data` payload crosses by copy, and a linear payload with `Transfer` crosses
-by move, with one owner at every instant.
-
-Fixtures: `examples/v0.1/structs.wzi`, `crates/wizc/tests/programs/secrets/a_secret_is_not_compared_ordered_or_keyed.wzi`.
+`Transfer`; a `Copy` payload crosses by copy, a `Data` value or a `Secret` and whatever holds
+one alike, and any other payload, a linear one with `Transfer` or a `Delegated<C>`, crosses by
+move, with one owner at every instant.
 
 ### 2.2 Typing and ownership judgment
 
@@ -390,8 +379,6 @@ the resulting ownership map and full summary.
 The compositional rules below quantify over operands in written left-to-right order. Their
 summaries join and each operand's output ownership state feeds the next operand.
 
-Fixture: `examples/v0.2/resources.wzi`.
-
 `[S-VALUE]` A literal or constructed value has its structural type. Construction checks
 arity and fields and joins operand summaries. Reading a place requires it live; it leaves
 `L` unchanged when `Copy(tau)` and otherwise is a move. `move(p)` marks precisely the
@@ -405,8 +392,6 @@ No move may select a linear leaf rooted in a `read` parameter. Copyable fields o
 parameter may be read normally; the entire parameter or a field path may be lent to
 another `read` parameter. A read root is neither mutable nor an owner for cleanup.
 
-Fixture: `examples/v0.2/resources.wzi`.
-
 `[S-BIND]` A binding checks its initializer, matches the irrefutable binding pattern, and
 adds its structural leaves to `L`. Assignment requires a mutable/inout root, checks the
 right side before writing, and marks the assigned aggregate live. A linear assignment
@@ -417,8 +402,6 @@ Leaves are enumerated through structs and tuples; any other linear component cou
 moved only when a move at it or above it is recorded. A target with a live linear leaf, a
 borrowed target, or a read root is rejected rather than implicitly abandoned. Branches join only when their live/moved shapes agree; a diverging branch does
 not constrain the continuing branch.
-
-Fixture: `examples/v0.1/inout.wzi`.
 
 `[S-CLOSE]` In the body of `Close[d]`, the first parameter `x : d` is retiring, not an
 ordinary owner ([ADR-0170](../decisions/0170-a-close-takes-its-argument-apart-and-never-closes-it-again.md)).
@@ -433,8 +416,6 @@ rejected (`resource-close-escape`), so every normal path of a checked close take
 apart exactly once. No cleanup plan of the body
 names `x` as an owner; while `x` is live, `[R-UNWIND]` cleans its fields instead.
 
-Fixture: `crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi`.
-
 `[S-CONTROL]` `if` requires `Bool`; `match` checks each reachable guard as `Bool` and each
 body against one result type. `loop(iterate(q, xs), body)` requires `xs` to be `List`,
 `Deque`, `Set`, `Map`, `Bytes`, `Range`, or `Stride`, whose element is the element type, the
@@ -443,8 +424,6 @@ a `Heap` is not iterable; a linear iterable is consumed and each element is move
 to the binder. `loop(pretest(c), body)` requires `c : Bool`; `loop(infinite, body)` has no
 entry condition. `break`, `continue`, and `return` have `Never`. A loop back-edge requires
 every place declared outside it to have its entry ownership state.
-
-Fixtures: `crates/wizc/tests/programs/core/bytes_iterate_in_octet_order.wzi`, `crates/wizc/tests/programs/stride/a_reversed_range_walks_down_from_its_last_value.wzi`.
 
 `[S-CLOSURE]` A closure captures `FV(body) - parameters`. A parameter of a declared function
 is nonescaping when every occurrence of its name in the body is the callee of a direct call
@@ -467,7 +446,19 @@ call through a value of that type has summary `A` as `supplied` origins with eve
 facet, because the type does not say which function the value holds. A `forwarded`
 parameter stays flow-sensitive while the callee only calls it.
 
-Fixture: `examples/v0.2/effects.wzi`.
+A function value flowing into a position whose row is written empty (`[S-SPAWN]`) must also
+hold no capability a crossing clause refuses
+([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)). A closure
+literal records the first of its own captures that meets a crossing clause of `[S-SPAWN]`,
+judged as there, except that the capability clause exempts no `delegate` argument, since the
+closure's body runs later in whichever task calls it, and the function clause applies wherever
+the closure is written. The record flows with the value through bindings, branches and row
+variables; a call joins none, and no enclosing function's summary holds one. A value carrying a
+record is rejected at such a position (`capability-crossing`), after the containment check
+above. Every function value at a position whose row is written empty therefore holds no
+capability: a declared function has no environment, a closure's record follows it through every
+binding, branch and row variable to the position, where it is judged, a forwarded parameter is
+never stored, and a value read back from such a position was judged when it was placed there.
 
 `[S-CALL]` A resolved call checks the callee and every argument, including read arguments
 and inout-place index expressions, in written argument order, and only then begins
@@ -483,57 +474,61 @@ argument evaluates a resource-bearing default. Read loans do not change `L`.
 Inout places must have
 mutable/inout roots and be pairwise nonoverlapping. A value argument may read a place the
 call passes inout, because it is evaluated before access begins; a closure written in a
-value argument may run while the call holds the places, so its captured places must not
-overlap them. Each inout place must be live in the ownership map produced by the last
-argument, so a place an argument moved is rejected as a use after move. The places'
-values are borrowed for ownership checking, not moved. The result summary is the
-call-substitution operation from `[G-SUMMARY]`.
-
-Fixtures: `examples/v0.1/inout.wzi`, `crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.wzi`.
+value argument may run while the call holds the places, so no place of its `Reads`
+(`[S-READS]`) may overlap them (`exclusivity`). Each inout place must be live in the ownership
+map produced by the last argument, so a place an argument moved is rejected as a use after
+move. A place whose type is not `Copy` is taken for the call and a `Copy` one is copied
+in (`[R-CALL]`); for ownership checking neither is moved, and the place is live after the call.
+The result summary is the call-substitution operation from `[G-SUMMARY]`.
 
 `[S-PRIMITIVE]` A primitive call uses its inventory signature and bounds. Its summary is
 the descriptor's authority origins and behavior facets. Collection mutations with an
 inout first parameter obey `[S-CALL]`. `panic` has `Never` but no authority facet. `exit`
 has `Never`, nominal `proc`, and `terminate`.
 
-Fixture: `examples/v0.1/collections.wzi`.
-
 `[S-SPAWN]` `spawn(e)` requires `depth > 0`, checks `e` as if inside a fresh closure, and
 requires its result type `tau` to satisfy `Transfer`. Each capture satisfies `Copy` and is
 copied, or is linear, satisfies `Transfer`, and is moved: the parent's place becomes
 `moved`. A linear capture without `Transfer` is rejected naming the part that cannot
 cross. Authority crosses only inside `Delegated`
-([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md)), so a
+([ADR-0184](../decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md),
+[ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)), so a
 `Copy` capture `x` of `e` is further restricted by the parts its type holds, looking through
 tuples, collections, `Option`, `Result` and the fields and payloads of datatypes, and, for the
 function clause, through function parameter and result types, but never inside
-`Delegated<_>`:
+`Delegated<_>`. An *occurrence* of `x` is a name in `e`, inside a closure written within `e`
+or not, whose capture chain, followed outward through each closure between, reaches `x`; a
+name bound within `e`, a local of a closure written within `e` included, is an occurrence of
+no capture.
 
 - (capability) when `x`'s type holds a delegable capability of `[P-CAP]` or `Revoker`, every
-  occurrence of `x` in `e` must be the argument or receiver of a `delegate` call; any other
-  occurrence is rejected (`capability-crossing`). The call runs in the child, which holds the
-  capability only as the `Delegated<C>` it builds;
+  occurrence of `x` must be the argument or receiver of a `delegate` call; any other
+  occurrence is rejected (`capability-crossing`). `x` is copied into the child's environment
+  like any `Copy` capture, but the only code that names it there is those calls, which the
+  child evaluates, so the child uses the capability only through the `Delegated<C>` they
+  build and the `receive` that unwraps it;
 - (type parameter) when `x`'s type holds a type parameter of the enclosing declaration that
   has no `Transfer` bound, which a capability could instantiate, an occurrence is rejected:
   `missing-bound` when the type is that parameter, and `capability-crossing` when it holds
   one deeper;
 - (function) when `x`'s type holds a function type whose row is not written empty, or one
   whose parameter or result types hold a capability or such a type parameter, `x` is admitted
-  only
-  when its type is that function type, it is a local bound once by `bind(immutable, ...)` to
-  a closure literal none of whose own captures meets any of these three clauses, and no
-  occurrence of `x` lies inside a closure written within `e`; otherwise it is rejected
-  (`capability-crossing`), because a function value of other provenance may hold a
-  capability. A row is written empty when the type that carries it is written in the source
-  without `uses` as a field, payload, result or nested parameter type; the row of a closure
-  literal, of a `let` binding of one whether annotated or not, and of a forwarded parameter
-  counts as not empty, because the clause is judged before rows settle.
+  only when its type is that function type, it is a local of the body enclosing `e` bound
+  once by `bind(immutable, ...)` to a closure literal none of whose own captures meets any of
+  these three clauses, and no occurrence of `x` lies inside a closure written within `e`;
+  otherwise it is rejected (`capability-crossing`), because a function value of other
+  provenance may hold a capability.
+
+A row is written empty when, settled, it is `uses` with no effect: a type written without
+`uses` as a field, payload, result, type argument or nested parameter type has one, while the
+row of a closure literal, of a local `let` whether annotated or not, of a forwarded parameter,
+and any row the body leaves unsettled count as not empty. `[S-CLOSURE]` uses the same
+predicate, so a function value whose type has a row written empty holds no capability, and
+admitting it is the capability clause applied through it.
 
 It has type `Task(tau)`. The spawned expression's summary joins the enclosing
 function summary, and the enclosing function gains the `suspend` facet because its scope
 waits for the task.
-
-Fixtures: `examples/v0.3/capabilities.wzi`, `crates/wizc/tests/programs/core/a_capability_crosses_into_a_task_only_inside_delegated.wzi`, `crates/wizc/tests/programs/capabilities/a_type_parameter_crosses_only_with_a_transfer_bound.wzi`.
 
 `[S-SCOPE]` `scope(e)` checks `e` at `depth + 1` and has its type and summary.
 A value's region is the depth of the innermost scope whose tasks it may
@@ -545,10 +540,8 @@ outside the scope (assignment, `&` argument, mutating receiver), or leave the fu
 `return` or `try` (`task-escapes-scope`). A handle passed to a function value is not
 followed; `[R-JOIN]` defines a join that reaches it after the scope exits.
 
-Fixture: `examples/v0.2/concurrency.wzi`.
-
 `[S-SUPERVISE]` `supervise(p?, e)` checks `e` as `[S-SPAWN]` checks a spawned expression,
-except that no enclosing `scope` is needed (`depth` may be zero) and the function clause of
+judging occurrences as it does, except that no enclosing `scope` is needed (`depth` may be zero) and the function clause of
 the crossing rule does not apply: the body runs inside its owner's extent, so a function value
 of any provenance may cross, while the capability and type-parameter clauses do. It requires its result
 type `tau` to satisfy `Transfer`. It has type `Result(tau, Fault)`, where `Fault` is the
@@ -561,15 +554,11 @@ incarnation. The summary of `e` joins the enclosing function's, and the enclosin
 function gains the `suspend` facet because the domain waits for the body. `supervise` adds
 no authority and no effect; a panic is no more tracked than elsewhere.
 
-Fixtures: `crates/wizc/tests/programs/supervise/restart_runs_the_body_again_and_gives_up_after_its_limit.wzi`, `crates/wizc/tests/programs/core/a_capability_crosses_into_a_task_only_inside_delegated.wzi`.
-
 `[S-MARK]` `mark(tau, children)` checks its retained children in written order without
 imposing the rejected operator's operand or result constraints. It has the expected type,
 joins the children's summaries and sets `U = true`; the mark itself introduces no
 authority. The checker may continue locally, but security, query-safety,
 and compatibility consumers must report the unknown top.
-
-Fixtures: `crates/wizc/tests/programs/resilience/a_rejected_named_function_keeps_its_scope-01.wzi`, `crates/wizc/tests/programs/queries/unfinished_programs_remain_queryable-01.wzi`.
 
 `[S-CONFORM]` `C` is well formed when, for every conformance `c`:
 
@@ -587,8 +576,6 @@ Fixtures: `crates/wizc/tests/programs/resilience/a_rejected_named_function_keeps
   for the call, in `r` and in `f` alike;
 - no other function is attached to `c`.
 
-Fixture: `examples/v0.3/interfaces.wzi`.
-
 `[S-ENTAIL]` `Gamma |- tau : i<sigma*>` holds by exactly one of:
 
 - (bound) `tau` is a type parameter `alpha` and `(alpha : i<sigma*>)` is in `Gamma`;
@@ -598,8 +585,6 @@ Fixture: `examples/v0.3/interfaces.wzi`.
   argument under `[S-TRAITS]` judged from `c`'s own module, and
   `Gamma |- theta(beta) : j<theta(rho*)>` for every interface bound `(beta : j<rho*>)` of
   `c`. No part of the judgment depends on the module that asks.
-
-Fixture: `examples/v0.3/interfaces.wzi`.
 
 `[S-DERIVE]` When the program contains `std.json`, its interface `Json` has, besides the
 conformances `std.json` declares for the standard types, one derived conformance for each
@@ -624,8 +609,6 @@ not a value. A requirement call `r(e0, e*)` where `e0 : alpha` and `(alpha : i<s
 summary is `r`'s ceiling as supplied authority with every behavior facet, because the
 implementation it reaches is chosen by the caller's type argument.
 
-Fixture: `examples/v0.3/config_loader.wzi`.
-
 `[S-BINDING]` A `binding` item `b` is well formed when its header has exactly one each of
 `abi c`, `trust` in {trusted-native, opaque-native}, `affinity` in {any, loader}, `twin` and
 `error`, and each `resource R cleanup "symbol"`, optionally ending `transfer yes`, names a
@@ -646,8 +629,6 @@ function whose first parameter is the value, whose body is a `[P-NATIVE]` step g
 driver's answer, and whose evidence is `{trusted-native via b.f}` (`opaque-native` under that
 trust).
 
-Fixture: `crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi`.
-
 `[S-COMPONENT]` A `component` item is well formed when it has exactly one `world` of the form
 `package:namespace/world`, distinct member names, and signatures whose types are numbers,
 `Bool`, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and its own resources. A
@@ -658,14 +639,14 @@ first parameter is the instance, a linear resource with a `close` and its method
 declared resource, the instance and every resource task-bound and so without `Transfer`, and `instantiate`, which takes one callable per import held to that import's
 row. It introduces no effect.
 
-Fixture: `crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi`.
-
 `[S-USES]` A declared function's `uses` clause, in canonical spelling, is its ceiling `C(f)`,
 an absent clause being empty. The authority projection of the function's own summary, its
 `A` with forwarded positions left symbolic, must be contained in `C(f)` (`missing-effect`). A
 function that is not public must write exactly that projection (`dead-effect` and
-`wrong-effects` otherwise); a public function may write more, which reserves it, and its
-clause must be canonically spelled (`uncanonical-effects`). An interface requirement's clause
+`wrong-effects` otherwise); a public function may write more, which reserves it. Every
+clause must name its set rolled up, a namespace in place of all its children
+(`uncanonical-effects`); its order is not judged, because a set has none, and `wzi fmt` sorts it
+([ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md)). An interface requirement's clause
 is a ceiling of the same kind, checked at each conformance (`[S-CONFORM]`). The wrappers a
 `binding` or `component` declaration generates are not judged: a binding function's summary
 is its contract's row by `[S-BINDING]`, and a component wrapper's is the union of its imports'
@@ -673,23 +654,17 @@ rows by `[S-COMPONENT]`. A call of a known function joins the callee's summary, 
 ceiling (`[G-SUMMARY]`); a public function that flows as a value is held to its ceiling
 (`[S-CLOSURE]`).
 
-Fixtures: `crates/wizc/tests/programs/capabilities/a_narrowed_capability_still_carries_its_effect.wzi`,
-`examples/v0.2/effects.wzi`.
-
 `[S-AMBIENT]` Every module belongs to one package, the root package or a dependency
 ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)). `ambient` is
 a nominal authority id that no primitive carries. A public function whose ceiling holds
 `ambient` has `ambient` in its own `A`, so every call of it carries `ambient` into the caller's
 summary and, through `[E-ROOT]`, into what a launch must grant.
-A public function of a dependency's module whose summary holds an `ambient` origin in `O`,
-including one reached through a private callee, must have `ambient` in its declared ceiling.
-Without it, once the ceiling is canonically spelled and contains the inferred authority, the
-function is rejected (`ambient-across-boundary`). Functions of the root package, private
+A public function of a dependency's module whose summary has a nonempty `amb` (`[G-SUMMARY]`),
+whether through its own body, a private callee, a cleanup, or a function value it creates,
+stores, returns or passes, must have `ambient` in its declared ceiling. Without it, once the
+ceiling is rolled up and contains the inferred authority, the function is rejected
+(`ambient-across-boundary`). Functions of the root package, private
 functions and a body that holds a hole are not judged.
-
-Fixture: none yet. `ambient-across-boundary` needs a dependency package whose public function
-reaches ambient authority, and no test builds one; `crates/wizc/tests/package_interop.rs` holds
-`ambient` in a root package's ceilings, which the rule exempts.
 
 ### 2.3 Total auxiliary functions
 
@@ -699,16 +674,13 @@ closure removes parameters and local binders; every other form is the union of i
 immediate children. `spawn` and `scope` are ordinary children. Pattern guards, assertion
 messages, defaults, and interpolation expressions are children after elaboration.
 
-Fixture: `examples/v0.2/effects.wzi`.
-
-`[S-READS]` `Reads` is the analogous structural function returning places that may be
-read. `read(p)` and `loan(p)` contribute `p` plus reads in indices. `move(p)` and an assignment target
-contribute index reads but not the target value. A closure value contributes captured
-places used by its body. All immediate children of calls, guards, assertions, scopes, and
+`[S-READS]` `Reads` is the analogous structural function returning the places a term may
+access. `read(p)`, `move(p)`, `loan(p)`, a place argument `p` and an assignment target `p`
+contribute `p` plus the places read in its indices, so a write counts as an access of its
+target. A closure value contributes every place its body, and every closure written in it,
+accesses through a capture. All immediate children of calls, guards, assertions, scopes, and
 spawn thunks are visited. This definition is total because `[G-TERM]` has no residual
 case.
-
-Fixture: `crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.wzi`.
 
 `[S-OVERLAP]` Two places with one root overlap unless, at the first position where their
 paths differ, both select a field and the fields are distinct; so a place overlaps every place
@@ -716,8 +688,6 @@ it is a prefix of, and two indices into the same collection always overlap, lite
 because an index is a value and the relation does not evaluate one to decide whether a
 program is legal ([spec/05](../spec/05-functions.md)). Different roots do not overlap. Index expressions
 are evaluated before this relation is asked.
-
-Fixture: `crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.wzi`.
 
 `[S-CLEANUP-PLAN]` `cleanup(v, tau)` is a sequence of leaf calls:
 
@@ -735,8 +705,6 @@ joins into its summary the summary of every `Close[d]` that `cleanup(-, tau)` ca
 primitive that forwards cleanup of a type parameter (`send`, `receive`, `join`) contributes it
 through `Q` at its call. A generic function's `Q` positions are exactly the type
 parameters for which this function may instantiate a nonempty plan.
-
-Fixture: `examples/v0.3/pipeline.wzi`.
 
 ---
 
@@ -778,8 +746,6 @@ These chapters define algorithms and exceptional cases, not implementation latit
 example, a map's keys are returned in insertion order and `fs.list_dir` is not in this
 pure relation.
 
-Fixtures: `examples/v0.1/strings.wzi`, `crates/wizc/tests/programs/supervise/nested_supervisors_report_to_the_outer.wzi`.
-
 `[P-BYTES]` Byte primitives are pure steps over `bytes(o_0 ... o_(n-1))`:
 
 - `index(bytes, i)` is `fixed(u8, o_i)` when `0 <= i < n` and otherwise panics with the
@@ -806,8 +772,6 @@ window over its source's storage and separate shared storage before a write, pro
 every value keeps exactly the octets this relation gives it. How much storage a slice
 retains and how many octets a separating write copies are cost observations
 ([design/memory.md](../design/memory.md#cost-model)), not part of the relation.
-
-Fixtures: `examples/v0.3/archive.wzi`, `examples/v0.3/checksums.wzi`.
 
 `[P-DRIVER]` A driver request is one of:
 
@@ -877,8 +841,6 @@ pending ticket removes it and reports it once as cancelled. A handle with a pend
 operation is not closed. Every implementer states which families it serves; a family it
 does not serve is refused by name, never answered with a default.
 
-Fixture: `examples/v0.1/read_file.wzi`.
-
 `[P-HOST]` Guest mapping is exact:
 
 - stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
@@ -914,8 +876,6 @@ Fixture: `examples/v0.1/read_file.wzi`.
 - `exit(n)` accepts exactly `0 <= n <= 255`, records the request, and produces
   `terminate(n)`; another integer panics without requesting exit.
 
-Fixture: `examples/v0.1/read_file.wzi`.
-
 `[P-NATIVE]` A binding call `b.f(v*)` is two steps. The first is the driver request
 `native("b.f", d)`, where `d` is the digest of the argument values: the reply is `library` under
 production and `twin` under simulation, a `ScriptedFault` on `native:b.f` panics, and `twin` for a
@@ -929,9 +889,12 @@ the length of its first `inout Bytes`, a `handle` that is not null, a retained c
 violated check panics `native contract violated: ...`. A C error value is mapped by `returns` to
 `Err(E.from_code(c))`, never a panic. Inside the call every thunk entry is `[R-DIRTY]`, and its
 failure is raised at this step's site on return. The step is not a checkpoint and not a park, and
-is defined only on the bytecode VM.
-
-Fixtures: `crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi`, `crates/wizc/tests/native_binding.rs`.
+is defined only on the bytecode VM. Under production, before the entry runs, the launch opens
+and hashes every declared binding's library and looks up its symbols, and refuses with
+`native-unlocked`, `native-library-invalid`, `native-digest-mismatch` or
+`native-symbol-missing` ([spec/15](../spec/15-foreign-boundaries.md)); like a restricted
+launch's refusal, that happens outside this relation. A binding's `trust` class names its entry
+in `E` and grants nothing.
 
 `[P-CAP]` A capability is a value of a sealed nominal that only its minting function
 builds: `Caps`, `process.Runner`, `fs.Dir`, `fs.File`, `env.Vars`, `time.Clock`, `random.Source`,
@@ -964,8 +927,6 @@ creates a file only its owner can open: mode 0600 on Unix, and on Windows a prot
 DACL of one entry for the caller, set at creation; a host that cannot do that answers
 `Unsupported`. `env-vars` lists, and traces, only the names the capability may see.
 
-Fixtures: `examples/v0.3/capabilities.wzi`, `examples/v0.3/narrowed_ambient.wzi`.
-
 `[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
 each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock
 and then checks its world. It yields a fresh instance `m` whose store holds `g_1 ... g_n` and
@@ -981,8 +942,6 @@ checkpoint, and `m` is not re-entered while it runs. A trap in the guest yields
 `m` succeeds. An entry that yields a panic or a resource limit `r` traps the guest, and the
 call yields `r` itself. `close(m)` drops the store, and closing a resource of `m` runs its
 destructor once.
-
-Fixtures: `crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi`, `crates/wizc/tests/component.rs`.
 
 `[P-NET]` A `net.Host` is a sealed value `(name, rights, chain, ports)` and `net.host(caps, name)`
 builds it without a request: `rights` is the subset of `{connect, listen}` that the root holds
@@ -1009,8 +968,6 @@ the requested port unless that was 0. A socket or listener is a resource: closin
 completes with at most `max` octets and the empty sequence at end of stream; `net-write`
 completes with the count accepted. `net.Host`, `net.Listener` and `net.Socket` come from per-run
 handle counters, so replay is byte-equal.
-
-Fixture: `crates/wizc/tests/host_net.rs`.
 
 `[P-PROCESS]` A `process.Runner` is a sealed value `(bound, restricted, r)`, and
 `process.runner(caps)` builds it without a request: `bound` is the set of executables the
@@ -1040,14 +997,15 @@ if any; it is empty when `r` is minted.
 - `close(child)` removes the child, with its identity, from `children`, and issues
   `process-close` for its handle and for each pipe handle still in it; closing a taken pipe
   issues `process-close` for that handle once. `read`, `write` and `wait` park on
-  `pipe-read`, `pipe-write` and `child-wait` as `[P-HOST]` states.
+  `pipe-read`, `pipe-write` and `child-wait` as `[P-HOST]` states. `wait` takes the child by
+  value and writes nothing back, so once it finishes, whatever its outcome, the child is an
+  argument remainder of the primitive (`[R-CALL]`) and is closed as `close(child)` is: it
+  leaves `children(r)`, and `liveness` and `terminate` on its identity answer `Err(Denied)`.
 
 Premise (`assumed`): a child runs with the host's authority, not the runner's. No rule of
 this relation confines what a child does, so a claim about a program that starts children
 holds only as far as the host isolates them; a restricted launch that permits `process` says
 so on stderr before the entry runs (`unconfined-child`).
-
-Fixtures: `crates/wizc/tests/programs/core/a_runner_refuses_an_identity_it_did_not_start.wzi`, `crates/wizc/tests/host_process.rs`.
 
 `[P-SECRET]` A secret is a value of the sealed nominal `Secret`, which holds a sequence of
 octets and is `Copy` and `Transfer`, with no `Eq`, `Ord`, `Hash`, `Data` or `Json` bound.
@@ -1070,8 +1028,6 @@ text already in the sequence is not added again, and adding one to a full sequen
 forgets the oldest. Octets given to `wrap_bytes` or taken by `expose_bytes` are not
 remembered.
 
-Fixtures: `examples/v0.3/session_token.wzi`, `crates/wizc/tests/programs/secrets/a_secret_is_not_compared_ordered_or_keyed.wzi`.
-
 ---
 
 ## 4. Total surface elaboration
@@ -1090,7 +1046,15 @@ grant, or the effect of a scoped grant, covers it in the effect tree (`fs` cover
 `fs.read`), so `--deny-all` with no `--allow` permits none. Before the entry runs, a
 restricted launch is refused, naming each effect, when the entry's ground effects hold one it
 does not permit, or when the entry reaches an effect through an ambient primitive that only a
-scoped grant covers: the scoped bound limits a capability, and an ambient form carries none.
+scoped grant covers (an id of `amb`, `[G-SUMMARY]`): the scoped bound limits a capability, and
+an ambient form carries none. It is also refused, naming each binding and its class, when the
+entry's `E` holds a `trusted-native` or `opaque-native` entry whose binding no
+`--allow native:<module>.<binding>` grant names, and when a `native:` grant names no binding in
+the entry's `E`; an admitted launch announces each granted binding with its class
+(`unconfined-native`). `native` is no effect and adds nothing to the root
+([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)).
+A `wzi test` launch judges the union of its selected blocks: one refused block refuses the
+whole run before any block runs.
 `fn main(caps: Caps)` receives the root an admitted launch makes: the entry's ground effects
 as a sorted set, and one `(effect, target)` bound per scoped grant covering an effect that no
 unscoped grant covers; an open launch has no bounds. A `test "name" (caps: Caps)` block
@@ -1099,8 +1063,6 @@ made the same way from the block's own ground effects; the form with no paramete
 unchanged and no other expression makes a `Caps`. `--audit` decorates the driver to record
 admissions; it changes what is observed, never what is permitted, and is outside this
 relation.
-
-Fixtures: `examples/v0.3/root_capability.wzi`, `examples/v0.3/capabilities.wzi`.
 
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
@@ -1113,8 +1075,6 @@ remains. Interfaces populate `I` and conformances populate `C`; both are static 
 no runtime value. A `conform` item's functions populate `F` like any function. A call
 through an interface bound elaborates by `[E-REQUIRE]`.
 
-Fixtures: `examples/v0.1/enums.wzi`, `crates/wizc/tests/programs/core/a_constant_is_forced_before_its_reader.wzi`.
-
 `[E-REQUIRE]` In an instance whose type arguments are closed, a requirement call
 `r(e0, e*)` on a parameter `alpha` bound to `i<sigma*>` elaborates to
 `call(f[theta], E(e0), E(e*))`, where `c` is the conformance `[S-ENTAIL]` selects for
@@ -1123,8 +1083,6 @@ parameters to the head's arguments. `[S-CONFORM]` makes `c` unique, so no user d
 remains, and the call is an ordinary `[R-CALL]`. How a backend reaches `f` is not part of
 the relation: the backends pass a call's conformances after its arguments and call the
 implementation the conformance names, and must agree with this elaboration.
-
-Fixture: `examples/v0.3/interfaces.wzi`.
 
 `[E-DERIVE]` A derived conformance's functions elaborate as written functions do. For a
 struct `d(f_1: tau_1 .. f_n: tau_n)` with external names `k_1 .. k_n` (a field's
@@ -1140,23 +1098,17 @@ is `refuse`. `absent(at)` is `missing(at)` and `emits_null()` is `false`. Every 
 is an ordinary call of a public `std.json` function or, through a bound, an
 `[E-REQUIRE]` requirement call; no reflection or encoding setting remains.
 
-Fixture: `examples/v0.3/config_loader.wzi`.
-
 `[E-TYPE]` A path type becomes its resolved nominal/intrinsic type, with `Int64` as `Int`
 and `Byte` as `Fixed(u8)`; `T?` becomes `Option<T>`; tuples map componentwise; a function
 type maps componentwise and takes the row `[G-TYPE]` assigns to its position, a written
 row resolving to its canonical authority set; a missing or rejected node becomes `Error`.
 Type arguments are already complete and direct.
 
-Fixture: `examples/v0.2/effects.wzi`.
-
 `[E-PATTERN]` Missing patterns become `_`; wildcard recovery arguments elaborate then are
 discarded; resolved binding/constructor paths become `bind`/`ctor`; tuple, literal, range,
 and `or` patterns map componentwise. Labels, on a struct or on a labeled enum variant,
 reorder constructor fields into declaration order before Core, and a label written alone
 is the binding of that field; a terminal `..` supplies wildcards.
-
-Fixture: `examples/v0.1/pattern_matching.wzi`.
 
 `[E-PLACE]` A resolved local name denotes `local(x)`. A resolved field or index whose base
 is a place extends it with `.field(i)` or `.index(E(index))`; index expressions elaborate
@@ -1168,8 +1120,6 @@ For a `read` argument, a linear binding or field path through a binding instead 
 `loan(p)` without a move; every other expression becomes `owned_read(E(e))`. The caller
 owns this temporary until the call's outcome is delivered. A default supplied to a read
 parameter follows the same rule. No borrowed value type is introduced.
-
-Fixture: `examples/v0.1/inout.wzi`.
 
 `[E-EXPR]` Every lowered expression variant maps as follows:
 
@@ -1202,8 +1152,6 @@ Fixture: `examples/v0.1/inout.wzi`.
 | `supervise p? { e }` | `supervise(E(p)?, closure-thunk(E(e)))`: the body is a no-argument closure, as a `spawn` operand is |
 | list, map, tuple | componentwise constructors in written order |
 
-Fixtures: `examples/v0.1/options.wzi`, `examples/v0.3/job_queue.wzi`, `crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi`.
-
 `[E-STMT]` `let`/`var` become `bind`; plain/compound assignment becomes one assignment
 whose old value is read exactly once for the compound operation; an expression statement
 becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compiler's
@@ -1225,14 +1173,10 @@ A function declared inside a body is refused (`local-named-function`) and recove
 stays bound for the code after it, its body is checked with its parameters bound, and the
 mark sets `U` (`[S-MARK]`), so the program never runs.
 
-Fixtures: `examples/v0.1/fizzbuzz.wzi`, `crates/wizc/tests/programs/resilience/a_rejected_named_function_keeps_its_scope-01.wzi`.
-
 `[E-SUGAR]` Collection literals/constructors, UFCS, constructor shorthand, bare variants,
 explicit type application, defaults, and formatting specs have no residual runtime
 choice: the checker records their resolved target/field/type/format data and elaboration
 copies that data into the Core term. A formatter change cannot affect this relation.
-
-Fixture: `examples/v0.1/strings.wzi`.
 
 ---
 
@@ -1275,14 +1219,10 @@ elaboration gives such values typed context-owner places in evaluation order. Th
 ordinary linear owners even though source code did not bind them; transferring a child
 clears its place before establishing the parent owner.
 
-Fixture: `examples/v0.1/inout.wzi`.
-
 `[R-LOCAL]` Replacing `E[e]` by `E[e']` performs the unique local reduction. Constructors
 become values when all children are values. `read(p)` copies its semantic value;
 `move(p)` takes it and writes the internal hole marker. Field/index/range and pure
 primitive results follow `[P-PURE]`. A primitive panic becomes `deliver(panic)`.
-
-Fixture: `examples/v0.1/collections.wzi`.
 
 `[R-MAP]` A fully evaluated map literal inserts its pairs in source order using structural
 hash/equality. A later equal key replaces the stored key and value without changing the
@@ -1290,8 +1230,6 @@ first insertion position. The displaced values form context-owned explicit aband
 in collision order. Before delivering the map, their cleanup plans run in reverse order.
 The map remains a pending owned result; if a displaced-value cleanup fails, its plan runs
 before that failure propagates.
-
-Fixture: `crates/wizc/tests/programs/core/a_duplicate_map_key_closes_the_displaced_value.wzi`.
 
 `[R-CONTROL]` `if(true,a,b) -> a`, `if(false,a,b) -> b`. A match chooses the first arm
 whose pattern succeeds and guard evaluates true, extends the environment with its
@@ -1318,8 +1256,6 @@ pass. In either kind, `break` returns `()` and other abrupt signals propagate. C
 scopes left by any signal follows `[R-CLEAN]` and `[R-UNWIND]` before the signal reaches
 the enclosing loop frame.
 
-Fixtures: `crates/wizc/tests/programs/core/bytes_iterate_in_octet_order.wzi`, `crates/wizc/tests/programs/stride/a_reversed_range_walks_down_from_its_last_value.wzi`.
-
 ### 5.2 Calls, constants, and writeback
 
 `[R-CALL]` Evaluate the callee and arguments in written order. A read loan keeps its
@@ -1329,11 +1265,12 @@ temporaries and previously acquired by-value argument owners in reverse acquisit
 order. Read loans themselves have no cleanup owner. After callee, value arguments and
 defaults are values and place indices are fixed:
 
-1. check every inout place left-to-right, then take each one left-to-right, leaving a
-   hole; a place an argument made invalid, such as an index now out of range, panics at
+1. check every inout place left-to-right; then, left-to-right, take each place whose type is
+   not `Copy`, leaving a hole, and copy each `Copy` place's value into the call, leaving the
+   place unchanged, as spec/05's call-by-value-result says; a place an argument made invalid, such as an index now out of range, panics at
    its check, before any place is taken, and the evaluated arguments enter structural
    cleanup, so nothing is written back;
-2. allocate a frame with value parameters, non-owning read parameters, taken inout values,
+2. allocate a frame with value parameters, non-owning read parameters, the taken or copied inout values,
    locals, return site, writeback places, and its static cleanup plan; read parameters are
    excluded from that plan;
 3. perform the admission transition below, then evaluate the body if admitted;
@@ -1341,8 +1278,9 @@ defaults are values and place indices are fixed:
    final inout parameters back left-to-right, retire the frame and its permit, then retire
    read temporaries in reverse acquisition order and deliver `v`;
 5. on break/continue escaping the frame, produce a panic (static checking prevents this);
-6. on panic/resource-limit/cancel/terminate, do not write back: the taken values are owned by this frame
-   and its structural cleanup closes them while the caller is also unwinding. Release the
+6. on panic/resource-limit/cancel/terminate, do not write back: a copied place still holds the
+   value it had at step 1, and the taken values are owned by this frame, whose
+   structural cleanup closes them before the caller's frame builds its plans. Release the
    read loans and retire caller-owned read temporaries after the callee's cleanup.
 
 A successful result stays owned until the caller's read-temporary cleanup finishes. If
@@ -1389,14 +1327,13 @@ inout writeback leave that owner; every argument remainder enters structural cle
 reverse parameter order before the outcome is delivered. The result remains an owned
 intermediate until delivery, so a cleanup failure cleans a still-pending linear result
 before propagating the failure. An inout primitive also follows steps 1, 4, and 6: a
-failure outcome retains every taken value in the call owner and performs no writeback.
+failure outcome retains every taken value in the call owner, leaves every copied place
+as it was, and performs no writeback.
 Here, failure outcome means an abnormal Core signal (panic, resource-limit, cancellation,
 or termination), not an ordinary `Result.Err` value returned by a primitive.
 Dropping a host representation is never a Core transition. Other primitive behavior
 follows `[P-PURE]`, `[P-DRIVER]`, or the concurrency rules. Function-entry fuel and
 cancellation obey the atomic ownership/admission boundary above.
-
-Fixture: `examples/v0.1/inout.wzi`.
 
 `[R-CONST]` Forcing an uninitialized constant evaluates dependencies in `K` order and then
 its initializer in a scheduler-atomic root frame. The first value is cached. A first
@@ -1404,8 +1341,6 @@ panic is cached and re-raised at every later force. A contextual resource-limit 
 neither cached as a value nor converted into a cached panic. The synthetic evaluator is
 not a guest call; checked constant/default expressions still forbid user-function and
 builtin calls. A recursive force is impossible in a checked program; a recovery program raises the recorded constant-cycle panic.
-
-Fixture: `crates/wizc/tests/programs/core/a_constant_is_forced_before_its_reader.wzi`.
 
 ### 5.3 Normal structural cleanup and unwind
 
@@ -1417,8 +1352,6 @@ of `[R-CALL]`; its guest body may consume fuel, cross the driver, spawn inside a
 scope, or suspend. Ordinary helper calls remain budgeted. On success the original value
 continues after the plan empties. The first cleanup failure replaces normal continuation;
 later failures are suppressed and remaining cleanup continues under `[R-UNWIND]`.
-
-Fixture: `examples/v0.2/resources.wzi`.
 
 `[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
 for every still-live owner in frames from inner to outer. This includes operands already
@@ -1436,16 +1369,12 @@ affected frame/scope is
 quiescent, the primary signal resumes propagation. Retiring each admitted call owner
 releases its permit once; exempt or refused owners release none.
 
-Fixture: `crates/wizc/tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi`.
-
 `[R-DROP]` Explicit abandonment (`let _`, a wildcard, including those a terminal `..`
 supplies, an unvisited part of a consuming
 iterator, or a value displaced by `[R-MAP]`) invokes the same plan and transition, not a
 separate destructor path. Its owner is cleared before cleanup begins, so cleanup failure
 cannot cause a second cleanup of the same value. Assignment never supplies this transition
 for a live linear place; `[S-BIND]` rejects that program.
-
-Fixture: `crates/wizc/tests/programs/core/a_duplicate_map_key_closes_the_displaced_value.wzi`.
 
 ---
 
@@ -1461,8 +1390,6 @@ refuelled, and descheduled. Loop back-edges decrement fuel and check level-trigg
 cancellation. Function entries obey `[R-CALL]`'s atomic ownership/admission boundary. Fuel
 is renewable scheduling state, not the immutable depth allowance; resumption never
 re-admits an already-live semantic call.
-
-Fixture: `examples/v0.2/concurrency.wzi`.
 
 `[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked `Copy` captures,
 moves the linear `Transfer` captures out of their places into the prepared child,
@@ -1484,8 +1411,6 @@ the existing unwind, including first-primary/suppression rules inside cleanup. T
 is reachable at `L = 0`: exempt close for arguments already transferred into a refused
 host entry can attempt a spawn. Neither the refused host-entry body nor child thunk runs.
 
-Fixture: `examples/v0.2/concurrency.wzi`.
-
 `[R-JOIN]` Joining a retired successful task returns its result: a semantic copy when the
 result type has `Copy`, and otherwise the result itself, which moves out of the task.
 Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
@@ -1499,8 +1424,6 @@ value. A joiner woken into cancellation, or one whose join fails, owns any resul
 delivered to it and closes it as it unwinds; one that never took the result leaves it with
 the scope. A cancelled handle has no guest-observable
 result; its owning failed scope propagates first.
-
-Fixture: `crates/wizc/tests/programs/core/a_join_after_its_scope_exits_panics.wzi`.
 
 ### 6.2 Scopes, failure, and cancellation
 
@@ -1535,8 +1458,6 @@ its children, only when nothing can run at all and no delivered result is left t
 A lexical task cannot outlive either transition, and no result is closed by any task but
 its scope's owner.
 
-Fixture: `crates/wizc/tests/programs/core/an_unjoined_result_closes_when_its_scope_exits.wzi`.
-
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
 siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
 Because the machine takes one task step at a time and cancellation is level-triggered,
@@ -1544,8 +1465,6 @@ later sibling failures arise only from shielded cleanup and are suppressed on th
 After every child retires, the owner unwinds with the stored failure, unless the scope is a
 domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is an
 ordinary value and does not trigger this rule.
-
-Fixture: `crates/wizc/tests/programs/core/a_failing_child_cancels_its_siblings.wzi`.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
 It begins `[R-UNWIND]`. Cancelling a task blocked in a send, a receive or a join, or
@@ -1561,8 +1480,6 @@ continues the cleanup; cancellation is delivered again after the shield falls un
 task retires. Cancellation alone is swallowed by the scope that requested it; its
 non-cancellation suppressed cleanup failures are attached to the scope's primary failure.
 
-Fixture: `crates/wizc/tests/programs/core/a_failing_child_cancels_its_siblings.wzi`.
-
 `[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
 policy; `restart(limit: n)` panics for `n < 0`). It then allocates the least scope id and
 pushes on its owner's open scope stack a scope marked as a domain, and starts `e` as that
@@ -1572,8 +1489,6 @@ the spawning expression's own resource-limit failure. The owner then waits for t
 retire its child, as `[R-SCOPE]` does for a body that completes, and the domain is left
 under `[R-DOMAIN-FAIL]` or `[R-SCOPE]`. A child that returns `v` gives the value `Ok(v)` and
 the scope is left under `[R-SCOPE]`.
-
-Fixture: `crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi`.
 
 `[R-DOMAIN-FAIL]` The failure `[R-CHILD-FAIL]` stores in a domain scope is not raised at
 the owner. Once the child has retired, with the shielded unwind of `[R-UNWIND]` complete
@@ -1590,8 +1505,6 @@ deadlock is not a fault and is raised at the owner as `[R-CHILD-FAIL]` raises it
 cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, the domain
 retires under `[R-UNWIND]`, and the expression has no value.
 
-Fixtures: `crates/wizc/tests/programs/supervise/nested_supervisors_report_to_the_outer.wzi`, `crates/wizc/tests/programs/core/a_deadlock_is_not_a_fault.wzi`.
-
 `[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
 increments the count, starts the thunk again as a fresh child of the same domain scope
 with the incarnation number advanced and its captures replaced by fresh copies of the ones
@@ -1600,8 +1513,6 @@ again. The scope is quiescent when the next child starts, so incarnations never 
 and nothing the previous incarnation performed is replayed. With the count equal to `n`,
 `[R-DOMAIN-FAIL]` returns the last incarnation's fault. There is no clock, window or
 backoff.
-
-Fixture: `crates/wizc/tests/programs/supervise/restart_runs_the_body_again_and_gives_up_after_its_limit.wzi`.
 
 `[R-DIRTY]` A foreign call holding task `t` may enter a callable `g` whose summary has no
 `suspend` and no `U`. The entry runs `g` to completion as ordinary `[R-CALL]` steps of `t`,
@@ -1613,8 +1524,6 @@ unwind crosses the foreign frame. A deadlock or an outer scope's failure is not 
 inside the entry, and a `g` that tries to park ends the entry with a panic. A cancellation requested before or during the entry is
 still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
-Fixture: `crates/wizc/tests/native_binding.rs`.
-
 ### 6.3 Channels
 
 `[R-CHANNEL]` `channel(n)` panics for `n < 0`; otherwise it allocates the least channel id
@@ -1623,22 +1532,16 @@ queued value. When the last value reaching channel `i` is cleaned or overwritten
 retires and the task performing that step abandons the queued values in FIFO order under
 `[R-DROP]` before its next step.
 
-Fixture: `examples/v0.2/concurrency.wzi`.
-
 `[R-SEND]` Sending to a closed channel panics. If a receiver waits, the value transfers
 atomically to the oldest receiver and both tasks become runnable. Otherwise, when queue
 length is below capacity, append the moved value and return `()`. Otherwise enqueue the
 sender with ownership of the value and block. At capacity zero only the receiver-handoff
 case succeeds.
 
-Fixture: `examples/v0.3/pipeline.wzi`.
-
 `[R-RECEIVE]` If the queue is nonempty, remove its front value; if a sender waits, move the
 oldest sender's value into the newly free queue slot and wake it. Return `Some(value)`. If
 the queue is empty and a rendezvous sender waits, transfer and wake it. If empty and
 closed, return `None`. Otherwise enqueue the receiver and block.
-
-Fixture: `examples/v0.3/pipeline.wzi`.
 
 `[R-CLOSE-CHANNEL]` Closing marks the channel closed; closing again succeeds. It wakes all
 receivers: queued values are assigned FIFO, remaining receivers receive `None`. Waiting
@@ -1649,8 +1552,6 @@ receive or join that fails or is cancelled while it holds a payload hands that p
 its task's unwind: a sender owns its value unless the send already completed, and a
 receiver owns a value already delivered to it. Every linear payload therefore has exactly
 one owner and one cleanup.
-
-Fixture: `examples/v0.2/concurrency.wzi`.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic
@@ -1663,8 +1564,6 @@ it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its 
 before the machine reports. Its unwind may itself unblock cleanup work; the machine
 reports only after that unwind reaches quiescence.
 
-Fixture: `crates/wizc/tests/programs/core/a_deadlock_is_not_a_fault.wzi`.
-
 ### 6.4 Process termination
 
 `[R-TERMINATE]` The first `terminate(code)` from any task becomes `primary`. Every task is
@@ -1672,8 +1571,6 @@ marked globally cancelled, including the root, except that the initiating task c
 its active unwind. Open scopes cancel and wait; all tasks run shielded structural cleanup.
 Later termination requests and cleanup panics or resource-limit causes are suppressed on
 `primary`, retaining each typed cause. Only when all tasks/scopes retire does the machine finish.
-
-Fixture: `crates/wizc/tests/programs/core/an_exit_from_a_task_unwinds_the_whole_machine.wzi`.
 
 `[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` finishes with code 1
 and `entry-error = Show(e)` after ordinary root cleanup; it emits no driver stderr or exit
@@ -1684,8 +1581,6 @@ resource-limit; an already nonzero code is preserved. Suppressed causes retain t
 types and are rendered. The driver's `finish` check runs exactly once before the
 result is returned. The production frontend writes an entry error to host stderr; the
 compiler library returns the result as data and never terminates its host process.
-
-Fixture: `crates/wizc/tests/programs/core/an_entry_error_is_the_programs_outcome.wzi`.
 
 ---
 
@@ -1713,8 +1608,9 @@ others have no proof, and none has a proof artifact.
 - **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
   Core observation: values contain no guest-observable mutable location.
 - **T4 Exclusivity.** A checked transition never reads the internal hole left by an
-  inout call's take; `[S-READS]`, `[S-OVERLAP]`, and `[S-CALL]` exclude every overlapping
-  access in that window.
+  inout call's take of a place whose type is not `Copy`; `[S-READS]`, `[S-OVERLAP]`, and
+  `[S-CALL]` exclude every overlapping access to a place the call takes or copies while its
+  window is open.
 - **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
   access to the same mutable guest place: spawn copies `Copy` captures and moves `Transfer`
   linear ones, a capability crosses only as `[S-SPAWN]` admits it, and
@@ -1734,9 +1630,12 @@ others have no proof, and none has a proof artifact.
   minting step's result holds no right, name, port or subtree its argument lacks, and its chain
   extends its argument's. (3) *Revocation*: after a `Revoker` closes, every capability-taking
   step on a value whose chain holds it answers `Denied` and issues no request, the check and the
-  request being one step. (4) *Confinement*: every authority step a spawned task performs on a
-  capability or handle uses one it received inside `Delegated` and unwrapped, a handle that
-  moved into it, or one it minted from those; a supervised body is part of its owner's extent.
+  request being one step. (4) *Confinement*: every capability-taking step a spawned task
+  performs, with or without authority, other than the `delegate` of a capture, uses a capability or handle it received inside
+  `Delegated` and unwrapped, a handle that moved into it, or one it minted from those; and a
+  capability reaches a spawned task only inside `Delegated<C>`, as a value, or as the argument
+  of a `delegate` the task evaluates (`[S-SPAWN]`); a supervised body is part of its owner's
+  extent.
   `argued`.
 - **T9 Manifest soundness.** The authority steps attributed to a call of a public function of
   a dependency package perform authority within its ceiling (`[S-USES]`) joined with what its
@@ -1770,6 +1669,9 @@ Tests are conformance evidence, not proofs of these propositions.
   `[P-NET]` and `process` has `[P-PROCESS]`; the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
+- Program limits (`nesting-limit`, `type-size-limit`, `compiler-program-limit`,
+  [spec/09](../spec/09-modules.md)) are refusals of a checker profile, outside this relation:
+  a program a limit refuses has no Core program, and one it admits is related as written.
 - Packages, the install diff, build plugins and program identity are tooling over this
   relation. A package contributes modules and the package each belongs to (`[S-AMBIENT]`), a
   build plugin is a restricted launch under `[E-ROOT]`, and a manifest's soundness is T9, over

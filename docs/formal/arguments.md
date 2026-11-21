@@ -6,14 +6,16 @@ This page holds the paper arguments that raise a proposition of [Wizzy Core](cor
 machine-checked artifact: the argument is mathematics a reader can check line by line, it
 is not a test, and it is only as strong as its premises.
 
-Each case has the same five parts. The **proposition** is quoted exactly as `core.md`
-section 8 states it. The **premises** are everything the argument rests on beyond the rules
+Each case has the same five parts. The **proposition** is the one `core.md` section 8 states,
+quoted, or restated in this page's notation with any sentence the restatement adds marked as
+the argument's own. The **premises** are everything the argument rests on beyond the rules
 of `core.md`, each with its own evidence class; an `assumed` premise is named as one. The
 **argument** is an invariant over machine configurations and its preservation by every
 transition that can affect it, case by case, citing rule ids. **What it does not cover**
 bounds the claim. The **matrix** names the corpus programs under
-`crates/wizc/tests/programs/laws/` that pressure the argument; each runs on the bytecode VM
-and the native tier, and the corpus runner compares both with the recorded output. A
+`crates/wizc/tests/programs/` (laws 2 and 3 keep theirs in `laws/`) and the Rust tests that
+pressure the argument; a `run` program's `main` runs on the bytecode VM and the native tier, and
+the corpus runner compares both with the recorded output. A
 passing matrix is `tested` evidence about the implementation; it is not part of the proof,
 and the proof is not evidence that the implementation follows the rules.
 
@@ -57,8 +59,9 @@ listener's or socket's rights and chain. The other capabilities have no content 
 nominal.
 
 **T2 (authority soundness).** In every execution of `P` from `e`, every authority step performs
-authority contained in `proj(S_e)`. A foreign call performs, at the Core level, the authority of
-its binding function's row or its component imports' rows, which is contained the same way.
+authority contained in `proj(S_e)`. (This page adds: a foreign call performs, at the Core level,
+the authority of its binding function's row or its component imports' rows, which is contained
+the same way.)
 
 **T8 (capability safety).** In every execution of `P` from `e`:
 
@@ -75,11 +78,14 @@ its binding function's row or its component imports' rows, which is contained th
    capability-taking primitive step on a value whose chain holds `r` answers `Err(Denied)` and
    issues no driver request. The check and the request are one step, so no step of any task
    falls between them.
-4. *Confinement.* Let `t` be a task created by `spawn`. Every authority step `t` performs on a
-   capability or handle uses a value that `t` received as `Delegated<C>` and unwrapped with
-   `receive`, a handle that moved into `t`, or a value minted in `t` from those. The body of a
-   `supervise` is not such a task: it is part of its owner's extent (`[S-SUPERVISE]`), and its
-   authority steps are its owner's.
+4. *Confinement.* Let `t` be a task created by `spawn`. Every capability-taking step `t`
+   performs, an authority step or not (`net.read`, `net.write` and `net.shutdown_write` carry no
+   authority and are covered), other than the `delegate` of a capture, uses a value that `t`
+   received as `Delegated<C>` and unwrapped with `receive`, a handle that moved into `t`, or a
+   value minted in `t` from those; and a capability reaches `t` only inside `Delegated<C>`, as a
+   value, or as the argument of a `delegate` that `t` evaluates. The body of a `supervise` is
+   not such a task: it is part of its owner's extent (`[S-SUPERVISE]`), and its steps are its
+   owner's.
 
 **T9 (manifest soundness).** Let `f` be a public function of a dependency package, with
 ceiling `C(f)` (`[S-USES]`). In every execution of any program that imports `f`, the authority
@@ -95,15 +101,15 @@ it over-approximates what a call can do through Core.
 | --- | --- | --- |
 | P1, honest driver | The driver answers each request with a reply of its declared type, performs a request only when one is issued, and resolves a directory path beneath its handle without following a link out of it, or answers `Escape` or `Unsupported` (`[P-DRIVER]`, `[P-CAP]`) | `assumed` |
 | P2, host isolation | The host operating system keeps the Wizzy process's memory its own and gives a child process, a native library and a Wasm runtime no channel into the machine state of Core other than the driver and the foreign-call returns `[P-NATIVE]` and `[P-COMPONENT]` define | `assumed` |
-| P3, opaque-native excluded | A summary whose evidence set holds `opaque-native` is full-authority-equivalent (`[G-EVIDENCE]`), and a restricted launch refuses an entry whose summary holds one before the entry runs, whatever its rows say | `assumed` here; it is the behaviour of the fix for finding F1 in [1.7](#17-findings), not of the implementation at this revision |
+| P3, native reach named | A summary whose evidence set holds `opaque-native` is full-authority-equivalent (`[G-EVIDENCE]`), and a restricted launch refuses, before the entry runs, an entry whose `E` holds a `trusted-native` or `opaque-native` entry that no `native:` grant names, whatever its rows say; `E` joins through calls, stored callables, constants and default arguments | `specified` by `[E-ROOT]` and `[G-EVIDENCE]` ([ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)); `tested` by `capability_threats.rs` `callbacks_cannot_launder_authority_past_the_launch_filter` and `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin` |
 | P4, trusted contract | A `trusted-native` binding function performs on the host only what its contract's row names, and a component guest reaches the host only through the callables handed to `instantiate` (`[S-BINDING]`, `[S-COMPONENT]`) | `assumed`; the component half rests on wasmtime's isolation, `cited` by ADR-0196 |
 | P5, one step at a time | The machine performs one task step per transition (`[R-SCHEDULE]`), so a primitive step is atomic with respect to every other task | `specified` by `[G-MACHINE]` and `[R-SCHEDULE]` |
 | P6, a child is outside | A child process runs with the host's authority, not its runner's (`[P-PROCESS]`) | `assumed`; nothing below claims anything about what a child does |
 
 P3 matters to T2 only through what native code does beneath the Core step; T2's own statement
 is about Core steps and holds without it. P3 matters to the launch corollary of T2 and to T9's
-report: without P3, a restricted launch can admit an entry that calls an `opaque-native`
-function, whose native code then acts with the host's authority.
+report: without it, a restricted launch could admit an entry whose native code acts with the
+host's authority. P4 is then needed only for a binding a `native:` grant names.
 
 ### 1.3 Definitions
 
@@ -308,8 +314,10 @@ configuration, and every authority step performs `auth(b) ⊆ B(φ) ⊆ proj(S_e
 
 **Launch corollary.** Under `[E-ROOT]`, a restricted launch admits `e` only when every effect of
 `proj(S_e)` is permitted, so every authority step of an admitted execution performs a permitted
-effect. With P3, an entry that can reach `opaque-native` code is also refused, so no native code
-acts beneath an admitted restricted launch except under a `trusted-native` contract (P4).
+effect. With P3, an entry that can reach native code is also refused unless a grant names each
+binding it reaches, so no native code acts beneath an admitted restricted launch except a
+binding a `native:` grant names, which the launch announces (`unconfined-native`); P4 bounds a
+granted `trusted-native` one, and nothing bounds a granted `opaque-native` one.
 
 ### 1.5 The argument for T8
 
@@ -395,33 +403,42 @@ come from four sources: the captures of `e`, a channel receive, a join, and the 
   and no task-bound handle satisfies `Transfer`; a `Delegated<C>` and the handles `fs.File`,
   `net.Listener`, `net.Socket` do. So a value received or joined holds capabilities only inside
   `Delegated`, and handles that move.
-- *Captures.* By `[S-SPAWN]`, a capture whose type holds a capability outside `Delegated` occurs
-  in `e` only as the argument of `delegate`, so every use of it in `t` is that `delegate` step,
-  whose result `t` can use only after `receive`. A capture whose type is a type parameter without
-  `Transfer` is refused. A capture whose type holds a function type with a row not written empty,
-  or a signature that mentions a capability, crosses only when it is a closure literal bound once
-  immutably whose own captures hold no capability and no such function. What remains is a
-  capture of a function type written with an empty row and a signature with no capability, such
-  as a field `work: fn() -> Int`. Such a value may carry a capability in its environment. By Lemma V its body's projection is empty, so every
-  frame entered through it performs no authority step (T2 applied to that frame: its budget is
-  empty), and its result type holds no capability. Through it `t` can run only authority-free
-  primitives on the carried capability: a narrowing, `revocable`, `delegate`. What those produce
-  leaves the closure only as a result, which holds no capability, or through a channel, which
-  carries it inside `Delegated`.
+- *Captures of a capability type.* By `[S-SPAWN]`'s capability clause, every occurrence of such a
+  capture in `e`, inside closures `e` writes included, is the argument of `delegate`. The capture
+  is copied into `t`'s environment bare, but no other code of `t` names it, so the only step of `t`
+  that takes it is that `delegate`, whose result `t` can use only after `receive`. This is the
+  sense in which it crosses inside `Delegated`: it is present in `t`'s machine state, and it is
+  usable there only through the `Delegated<C>` that `t` itself builds. A capture whose type is a
+  type parameter without `Transfer` is refused.
+- *Captures of a function type.* A capture whose type holds a function type with a row not
+  written empty, or a signature that mentions a capability, crosses only when it is a closure
+  literal bound once immutably whose own captures meet no crossing clause, so its environment
+  holds no capability and no such function. What remains is a capture of a function type whose
+  row is written empty, such as a field `work: fn() -> Int`. By `[S-CLOSURE]`'s last paragraph
+  ([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)) such a value
+  holds no capability: a closure literal is judged where it meets the position, without the
+  `delegate` exemption, and a value read from the position was judged when it was placed. Its
+  environment therefore holds no capability, and its parameter and result types hold none
+  either, by the function clause. So the frames entered through it name no capability of `φ`.
 - *Results of `t`'s own steps* are native to `t` when their arguments are.
 
-Now take an authority step of `t` using capability or handle `v`. The step runs in a frame of
-`t` with nonempty budget, so the frame is not one entered through an empty-row function value.
-The code of that frame names `v` through a variable bound in `t`, so `v` is a capture of `e`, a
-receive or join result, or a result of a step of `t`. It is not a bare capture, because the only
-uses of those are `delegate` arguments, and a `delegate` step is not an authority step. A receive
-result holds capabilities only inside `Delegated`, from which `t` reaches `v` only by `receive`.
-A handle moved in. A step result is native by induction on the steps of `t`, the base being the
-cases just listed. So `v` is native to `t`. ∎
+Now take a capability-taking step of `t`, other than the `delegate` of a capture, using a
+capability or handle `v`. The code of the frame that performs it names `v` through a variable
+bound in `t` or through the environment of a closure `t` runs, so `v` is a capture of `e`, a
+receive or join result, or a result of a step of `t`, or it came from such a closure's
+environment. It is not a capture of a capability type, because the only uses of those are
+`delegate` arguments. It did not come from the environment of a captured function value, which by
+the case above holds none, nor from a closure `t` wrote, whose environment holds values `t`
+already had. A receive result holds capabilities only inside `Delegated`, from which `t` reaches
+`v` only by `receive`. A handle moved in. A step result is native by induction on the steps of
+`t`, the base being the cases just listed. So `v` is native to `t`, for an authority step and for
+an authority-free one such as `net.read` or `net.write` on a socket alike, since the induction
+never asks whether the step carries authority. The second half of the clause is the capture
+cases: the only capability values that enter `t` other than inside `Delegated<C>` are the
+`delegate` arguments. ∎
 
-The clause bounds what `t` can *exercise*. It does not say a capability value never enters
-`t`'s machine state bare: a `delegate` argument is copied into `t` before it is wrapped, and an
-empty-row function value can carry one in its environment. Finding F2 records the second.
+Finding F2 recorded the variant this argument once had to allow, a capability carried in an
+empty-row function value; ADR-0211 closed it.
 
 ### 1.6 The argument for T9
 
@@ -436,16 +453,21 @@ authority step by that set: T9's first part. A close of a value `f` returns is n
 the call, because Lemma C names the caller, which owns the value, as its absorber; this matches
 what a caller pays for when it holds `f`'s result.
 
-For the second part, an ambient primitive reached from `f`'s body contributes an `ambient`
-origin to `S_f`'s `O`, including through a private callee, because a call joins the callee's
-summary. `[S-AMBIENT]` then refuses `f` unless `ambient ∈ C(f)`. An origin reached through a
+For the second part, an ambient primitive reached from `f`'s body puts its id in `amb(S_f)`
+(`[G-SUMMARY]`), whether it is reached through a private callee, a cleanup, a constant or
+default that holds a function, or a function value `f` creates, stores, returns or passes, since
+each of those joins its `amb` whatever provenance the origin takes in `O`. A step attributed to a
+call of `f` that runs an ambient primitive runs in a frame whose code is reached from `f`'s body
+in one of these ways or through a forwarded argument, whose ambient primitive is the argument's
+supplier's, not `f`'s. `[S-AMBIENT]` then refuses `f` unless `ambient ∈ C(f)`. An origin reached through a
 public callee of another package is that callee's own obligation, and the callee's `ambient`,
 in its `A`, is joined into `S_f` and so into `C(f)` by `[S-USES]`.
 
 The manifest reports `C(f)` and `f`'s evidence set. By `[G-EVIDENCE]`, a call joins the callee's
 evidence and no operation removes an entry, so if any attributed step can reach native or
-component code, `f`'s evidence holds that class, and with P3 an `opaque-native` entry is reported
-full-authority-equivalent. ∎
+component code, `f`'s evidence holds that class, including through a constant or a default
+(`[G-EVIDENCE]`), and with P3 an `opaque-native` entry is reported full-authority-equivalent and
+any native entry needs a `native:` grant under a restricted launch. ∎
 
 What T9 does not say: it bounds authority through Core steps, not what a `trusted-native` library
 does beneath its contract (P4), and it is about public functions of dependency packages; the
@@ -454,32 +476,31 @@ root package's functions are bounded by T2 and the launch.
 ### 1.7 Findings
 
 **F1. A restricted launch runs an opaque-native binding that declares no `uses`.** Under
-`--deny-all`, a program whose entry calls a `trust opaque-native` binding function with no `uses`
-row is admitted and the native code runs with the host's authority. The launch corollary of T2
-and T9's report need P3, which this implementation does not satisfy. The fix, which refuses such
-an entry before `main`, is on another branch; this argument states P3 as that fix's behaviour.
-It changes what a program means under a restricted launch and so needs its own record.
+`--deny-all`, a program whose entry called a `trust opaque-native` binding function with no `uses`
+row was admitted and the native code ran with the host's authority, so the launch corollary of T2
+and T9's report rested on P3 as an assumption. Closed on 2026-11-16: ADR-0208 refuses the reach,
+and ADR-0212 extends the refusal to `trusted-native` bindings and to constants and defaults that
+hold a binding's function, so P3 is now `[E-ROOT]`'s rule and the implementation's behaviour.
 
-**F2. An empty-row function value carries a capability into a task.** Spec/11 admits a spawn
-capture of any function value whose type has an empty written row, and the checker follows it.
+**F2. An empty-row function value carries a capability into a task.** Spec/11 admitted a spawn
+capture of any function value whose type has an empty written row, and the checker followed it:
 `crates/wizc/tests/programs/capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi`
-runs on both engines: `main` stores `fn() -> Int { pass_on(caps, out) }` in a field typed
-`work: fn() -> Int`, spawns `(job.work)()`, and the child narrows the root it never received
-through `delegate` and sends a delegated console back, which a second task uses. The first child
-performs no authority step, so T8's clause 4 holds as stated; but "a capability crosses into a
-task only as `delegate(...)`" (ADR-0184, spec/11) is false of values. The same closure bound by
-`let`, with or without an annotation, is refused
-(`an_unannotated_closure_holding_a_capability_does_not_cross.wzi`), because the checker judges
-the binding's inferred row. Making the stronger statement
-true would refuse programs the spec admits, which needs an ADR; the owner decides whether the
-value-level reading is wanted.
+stored `fn() -> Int { pass_on(caps, out) }` in a field typed `work: fn() -> Int`, and the child
+narrowed a root it never received through `delegate`. T8's clause 4 held as then stated, but "a
+capability crosses into a task only inside `Delegated`" (ADR-0184) was false of values. Closed on
+2026-11-16 by [ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md):
+a closure takes a type whose row is written empty only when it captures nothing a crossing clause
+refuses, and the program is now `check-fail`.
 
 **F3. `[S-SPAWN]`'s function clause was stated over settled rows.** Core said a function type
 "whose row is not `row({})`" makes a capture subject to the closure test. The checker judges the
 clause before rows settle, so the row of a closure literal, or of a `let` binding of one even
 with an annotation, counts as not empty when it settles empty, and such a capture holding a
 capability is refused.
-Core admitted it. Corrected in `core.md`; the unannotated program above is the fixture.
+Core admitted it. Corrected in `core.md`, and since ADR-0211 the same predicate, a row written
+empty once settled, serves the store site and the spawn site;
+`capabilities/an_unannotated_closure_holding_a_capability_does_not_cross.wzi` and
+`capabilities/a_function_whose_row_is_unsettled_does_not_cross.wzi` are the fixtures.
 
 **F4. `[S-AMBIENT]` said a call contributes a callee's ceiling.** The checker adds `ambient` to a
 public function's own authority when its ceiling holds `ambient`, and a call joins the callee's
@@ -501,7 +522,8 @@ Each row is one clause and one channel. "Corpus" programs are under
 | T2 | a narrowed capability still needs its effect | corpus `capabilities/a_narrowed_capability_still_carries_its_effect.wzi` |
 | T2, launch | an ambient use under a scoped grant | `capability_threats.rs` `a_scoped_grant_refuses_every_ambient_path_to_its_effect` |
 | T2, launch | a target outside the grammar | `capability_threats.rs` `a_target_beyond_the_grammar_is_refused_before_execution` |
-| T2, launch | an opaque-native binding under `--deny-all` | none at this revision: finding F1, fixed with its own test on another branch |
+| T2, launch | a native binding of either class, reached directly, through a constant or through a default, under `--deny-all`, granted, and an unmatched grant | `capability_threats.rs` `callbacks_cannot_launder_authority_past_the_launch_filter` (ADR-0212); `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin`, through a closure, a generic function and a constant's field to a dependency's binding |
+| T2, launch | an ambient path through a constant or a default under a scoped grant | `capability_threats.rs` `a_scoped_grant_refuses_every_ambient_path_to_its_effect` |
 | T2 | an export that omits an effect its body needs | `package_interop.rs` `an_effect_the_declaration_omits_is_stopped_by_the_language_check` |
 | T2 | the audit agrees with the static manifest | `wzi/tests/cli.rs` `an_audit_records_each_admission_with_its_enforcer_and_matches_the_manifest` |
 | T8.1 | constructing or destructuring a sealed nominal | corpus `capabilities/no_program_forges_a_capability.wzi` |
@@ -523,16 +545,21 @@ Each row is one clause and one channel. "Corpus" programs are under
 | T8.4 | a capability as a task result or on a channel | corpus `capabilities/a_capability_is_never_a_task_result_or_a_channel_payload.wzi`; `capability_threats.rs` `capabilities_cannot_cross_a_data_channel` |
 | T8.4 | a generic `T` without `Transfer` | corpus `capabilities/a_type_parameter_crosses_only_with_a_transfer_bound.wzi`, `capabilities/a_capability_is_never_a_task_result_or_a_channel_payload.wzi` |
 | T8.4 | a closure holding a capability, unannotated | corpus `capabilities/an_unannotated_closure_holding_a_capability_does_not_cross.wzi`; `capability_threats.rs` `a_function_value_that_may_hold_a_capability_cannot_be_spawned` |
-| T8.4 | a closure in a field typed without `uses`, carrying a capability | corpus `capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi` (finding F2) |
+| T8.4 | a closure holding a capability meets a type written without `uses`: a field, a named closure stored later, an `Option` payload, a list element, a generic `Box`, a returned closure, a generic capture of `T`, a stored `delegate` | corpus `capabilities/a_function_type_with_no_uses_holds_no_capability.wzi`, `capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi` (both `check-fail`, finding F2) |
+| T8.4 | the neighbours kept: the capability as a parameter, a `uses` row, a held free closure, a console delegated first and handed over | corpus `capabilities/a_function_type_with_no_uses_takes_its_capability_as_a_parameter.wzi` |
+| T8.4 | an unsettled row, in an unannotated `Box` or under a local annotation, is refused where it would cross | corpus `capabilities/a_function_whose_row_is_unsettled_does_not_cross.wzi` |
+| T8.4 | a parent's capability or function value in a closure nested in the task, a free-closure slot collision; the task's own locals in nested closures admitted | corpus `capabilities/a_nested_closure_carries_no_capability_into_a_task.wzi` (`check-fail`), `capabilities/a_task_closes_over_its_own_locals_in_nested_closures.wzi` |
 | T8.4 | delegation, and a recipient after the sender retires | `examples/v0.3/capabilities.wzi`; `capability_threats.rs` `a_read_only_recipient_cannot_write_and_keeps_its_root_after_the_sender_retires`, `delegating_a_capability_is_one_audit_event_and_no_trace_event` |
 | T8.4 | a supervised body naming a capability | corpus `core/a_capability_crosses_into_a_task_only_inside_delegated.wzi`; `capability_threats.rs` `a_supervised_body_follows_the_crossing_rule` |
 | T8.4 | a runner terminating another runner's child | `host_process.rs` `a_runner_probes_and_terminates_only_children_it_started` |
-| T9 | a public function reaching ambient authority across a package | none: no test builds a dependency that does; `[S-AMBIENT]`'s fixture names the gap |
+| T9 | a public function of a path dependency reaching ambient authority | corpus project `fixits/ambient_in_a_dependency/` (`ambient-across-boundary` in the dependency, the fix withheld from the importer); `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin`, whose `--deny-all` launch is refused for a dependency's `uses ambient` |
+| T9 | ambient authority held by a function value a dependency returns | none: the M3 audit's probe (a dependency's `speaker()` returning a closure that prints) is refused by the checker, and no corpus program pins it |
 | T9 | a component or native reach is stopped by the class its evidence names | `package_interop.rs` `each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins` |
 
-Three rows have no evidence at this revision: F1's, which its fix brings; the runner's
-executable bound, which needs a bounded launch; and the cross-package `ambient` row, which needs
-a dependency package the tests do not build. None is a gap in the argument; each is a gap in the
+Three rows have no evidence: the runner's executable bound, which needs a bounded launch; the
+returned closure of the `ambient` row; and a driver operation parked across a revoke, which
+clause 3 says completes or is abandoned (`a_revocation_reaches_a_task_parked_before_it.wzi`
+parks on a channel, not on the driver). None is a gap in the argument; each is a gap in the
 evidence that the implementation follows it.
 
 ### 1.9 What this does not cover
@@ -555,8 +582,9 @@ From [core.md section 8](core.md#8-stated-propositions):
 - **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
   Core observation: values contain no guest-observable mutable location.
 - **T4 Exclusivity.** A checked transition never reads the internal hole left by an
-  inout call's take; `[S-READS]`, `[S-OVERLAP]`, and `[S-CALL]` exclude every overlapping
-  access in that window.
+  inout call's take of a place whose type is not `Copy`; `[S-READS]`, `[S-OVERLAP]`, and
+  `[S-CALL]` exclude every overlapping access to a place the call takes or copies while its
+  window is open.
 
 A Core *observation* is the sequence of labelled transitions a run makes with the outside
 world: every `[P-DRIVER]` request with its reply, including each `choose` reply, and the
@@ -580,7 +608,9 @@ temporary, a channel queue slot, a waiting sender's record, a task's result slot
 captures of a prepared child. A place `p = local(x).s_1 ... s_k` (each `s_i` a `field(j)` or
 an `index(v)`) names the subtree reached from `x`'s root along the path `s_1 ... s_k`. The
 *hole* is the internal marker `[R-LOCAL]` writes for `move(p)` and `[R-CALL]` step 1 writes
-for a taken `inout` place; `[S-CLEANUP-PLAN]` gives it the empty plan ("moved leaf").
+for a taken `inout` place, which is always a place whose type is not `Copy`: step 1 copies
+every `Copy` place in and leaves it unchanged. `[S-CLEANUP-PLAN]` gives the hole the empty plan ("moved
+leaf").
 
 A frame φ *names* a root when its code contains a place expression whose root resolves to
 it: a local of φ, or a cell in φ's closure environment. A declared function has no free
@@ -596,9 +626,10 @@ with these changes and no others:
 
 - `read(p)` at a `Copy` type returns the reference at `p` and increments its count, instead
   of building a copy (this is the only place `core.md` copies a value, `[R-LOCAL]`); copies
-  made by `[R-SPAWN]`, `[R-JOIN]`, `[R-SEND]` of a `Data` payload and `[S-CLOSURE]` capture
-  are the same operation;
-- `move(p)` moves the reference and writes the hole;
+  made by `[R-SPAWN]`, `[R-JOIN]`, `[R-SEND]` of a `Copy` payload, `[S-CLOSURE]` capture and
+  `[R-CALL]` step 1's copy of a `Copy` `inout` place are the same operation;
+- `move(p)`, and `[R-CALL]` step 1's take of any other `inout` place, move the reference and
+  write the hole, in place, into the node that held it;
 - a write at a place, which is assignment (`[S-BIND]`), an `inout` write-back (`[R-CALL]`
   step 4), or a primitive's `inout` result (`[P-PURE]`, `[P-BYTES]`), first walks the path
   from the root and, at every node `n` on it with `rc(n) > 1`, replaces the edge into `n`
@@ -612,8 +643,17 @@ with these changes and no others:
 The relation `R(M, σ)` between a Core configuration `M` and a sharing configuration `σ`
 holds when (R1) every root of `σ` holds a reference whose unfolding is the value at the
 corresponding root of `M`, a hole for a hole, and cells, task ids, channel ids and the driver
-state are identical; and (R2) for every node, `rc(n)` is at least the number of edges into
-`n` from roots and nodes.
+state are identical; (R2) for every node, `rc(n)` is at least the number of edges into
+`n` from roots and nodes; and (R3) a node whose count is above 1, and every node reachable from
+one, represents a value of a `Copy` type, the type of the position it occupies (`[E-PROGRAM]`
+leaves every runtime body a typed instance).
+
+(R3) rests on `[S-TRAITS]`: `Copy` is structural, so a tuple, datatype, collection, option or
+result has it only when every part does, a resource never does, and the types that have it
+without their parts saying so hold no node of another type (`Fn` holds only `Copy` captures or
+cells, which are roots, a `Channel` handle holds an id and not its queue, and a public opaque
+non-resource's representation is `Copy`). So every ancestor, along a place, of a node whose type
+is not `Copy` has a type that is not `Copy` either.
 
 ### Argument for T3
 
@@ -651,7 +691,18 @@ most decrements one.
 
 - `read(p)` at a `Copy` type: `M` places a copy `v` of the value at `p`; `σ` places the
   reference `r` at `p`, with `[[r]] = v` by (R1), and increments `rc(r)` for the new edge.
-- `move(p)`: both machines move the value or reference and write the hole.
+  (R3) is kept, because the node shared is of a `Copy` type and so is everything it reaches.
+  The copying walk of a write keeps (R3) too: the fresh copy has count 1, the children whose
+  counts it raises lie below a node of count above 1, and after the walk the path is reached
+  from no such node (Lemma 1), so the value written there may have any type.
+- `move(p)` and the take of an `inout` place: both machines move the value or reference and
+  write the hole. The type at `p` is not `Copy` (`[E-PLACE]` and `[R-CALL]` step 1 move only
+  such a place), so by (R3) and the remark after it every node on
+  the path from the root `ρ` to `p` has count 1 and is reachable from no node of count above 1;
+  as in Lemma 1, no root other than `ρ` reaches them, and writing the hole in place changes the
+  unfolding at `ρ` alone, as `M'` does. (R3) is kept: the reference moved keeps its count, and
+  the hole is no node.
+- The copy-in of a `Copy` `inout` place is a `read(p)` at a `Copy` type, the case above.
 - A write at `p` of `w`: by Lemma 2 the walk preserves (R1) and (R2). By Lemma 1 the
   in-place change of `n_k` is invisible from every root other than `ρ`, so their unfoldings
   equal those in `M'`, where `[R-LOCAL]`, `[S-BIND]` and `[R-CALL]` change only the value at
@@ -689,10 +740,13 @@ the written storage is reached from one root only.
 ### Argument for T4
 
 Fix a reachable configuration `M` and a task `t`. The *window* of an `inout` call `c` made
-by frame ψ in `t` runs from `[R-CALL]` step 1 taking the places `p_1 ... p_k` until step 4
-puts them back or step 6 begins. During it, each `p_i` holds the hole. A step *reads* a place
-`q` when it evaluates `read(q)`, `move(q)`, establishes `loan(q)`, evaluates an index
-expression or assignment target whose base is `q`, or passes `q` to a primitive. `q` and
+by frame ψ in `t` runs from `[R-CALL]` step 1 taking or copying the places `p_1 ... p_k` until
+step 4 writes them back or step 6 begins. During it, each `p_i` whose type is not `Copy` holds
+the hole and every other `p_i` holds the value it had at step 1, which the callee's copy no
+longer shares. A step *reads* a place `q` when it evaluates `read(q)`, `move(q)`, establishes
+`loan(q)`, evaluates an index expression or assignment target whose base is `q`, or passes `q`
+to a primitive or as a place argument. Reading a copied `p_i` reads no hole, but a write through
+an overlapping place would be lost at step 4's write-back, so the claim covers both kinds. `q` and
 `p_i` *overlap* when one is a prefix of the other; reading such a `q` reads the hole or a
 place inside it.
 
@@ -710,12 +764,18 @@ whose window is open.
    either. So φ cannot name a root of `t`.
 2. *The caller.* ψ itself runs no code while `c` is in its window: its continuation is the
    context `E[call(...)]` of `[R-CONTEXT]`, which resumes only at step 4 or step 6. Under
-   step 6 ψ runs `[R-UNWIND]`, which computes plans from values and finds the hole's plan
-   empty; that is not a read.
+   step 6 ψ runs `[R-UNWIND]` after the window has closed and after the callee frame φ_c has
+   cleaned its own owners (frames retire inner to outer), and it computes plans from values.
+   A hole lies only at a place whose type is not `Copy`, and `resource-field` refuses taking
+   such a place from beneath a resource (spec/12: a declared resource is one linear leaf), so
+   every hole is a structural leaf of tuples, datatypes that are not resources, collections and
+   options, whose plans concatenate their children's and give the hole the empty plan. A copied
+   place beneath a resource, such as `&h.tag` for a resource `h`, holds its pre-call value, and
+   the `Close` of `h` reads that value, not a hole.
 3. *Frames above ψ.* Every frame of `t` pushed during the window descends from the callee
-   frame φ_c of `c`. φ_c is a frame of a declared function: `[S-CALL]` resolves an `inout`
-   call to a declaration, and `[G-TYPE]`'s `Fn` values carry no `inout` mode the checker
-   admits (spec/05, `inout-fn-value`). So φ_c names its own parameters and locals only, and
+   frame φ_c of `c`. φ_c is a frame of a declared function: `[G-TYPE]` gives `Fn` only
+   by-value parameters and refuses a declaration with an `inout` parameter as a value
+   (`inout-fn-value`), so a call that passes a place resolves to a declaration. So φ_c names its own parameters and locals only, and
    the taken values are its parameters, not ψ's places. A descendant frame names ψ's roots
    only through a cell, and a root of ψ that a cell holds is a `var` that ψ or a frame
    enclosing ψ declared. By (V3) a closure holding that cell was written as a closure
@@ -727,7 +787,7 @@ whose window is open.
    The arguments of `c` are evaluated in ψ before the window opens; a closure literal among
    them is checked by `[S-CALL]` ("its captured places must not overlap them"), with
    `[S-READS]` contributing every place the closure's body, including closures nested in it,
-   may read; a closure-valued argument that is not a literal is a name, a field, an index or
+   may access through a capture, assignment targets and place arguments included; a closure-valued argument that is not a literal is a name, a field, an index or
    a call result in ψ, and by (V3) none of those holds a cell, since a parameter passed on is
    escaping and a stored or returned closure captures copies.
 4. *Read loans and later arguments.* `[S-CALL]` rejects an `inout` argument that overlaps a
@@ -746,8 +806,9 @@ whose window is open.
    callback-taking collection operations are prelude functions in Wizzy, so they are case 3.
 6. *Failure inside the window.* A panic, resource limit, cancellation or termination in φ_c
    or a descendant takes step 6: nothing is written back, φ_c's own cleanup closes the taken
-   values, and ψ unwinds with the hole in place, which is case 2. A failure during ψ's later
-   cleanup cannot reach the hole either, because plans hold values (`[S-CLEANUP-PLAN]`).
+   values, and ψ unwinds with each taken place holding the hole and each copied place its
+   pre-call value, which is case 2. A failure during ψ's later cleanup cannot reach a hole
+   either, because plans hold values (`[S-CLEANUP-PLAN]`) and a hole's plan is empty.
 
 So in every case the step does not read an overlapping place. Because the window is the
 only interval in which a call's take leaves a hole in a place a guest can name, and `move`
@@ -783,6 +844,7 @@ refusals are compared by code and line.
 | Nested partial paths | `nested_paths_are_separate_only_at_distinct_fields` (`check-fail`) | a place overlaps every place it is a prefix of; a closure reading the taken place, a prefix of it or the whole value is refused, a sibling field is admitted |
 | Element `inout` while iterating | `iterating_a_list_sees_the_value_it_started_with` | `for` iterates the value the list had when the loop began; `inout` writes and pushes during the loop change the list only |
 | Read loan overlapping an `inout` | `a_read_loan_and_an_inout_never_share_a_place` (`check-fail`) | a loan and an `inout` of the same place are refused in either order (`resource-borrow-conflict`); disjoint fields are admitted; a closure that would write a loaned place is refused because it captures a linear value (`resource-captured`) |
+| A copied place keeps its value on failure | `a_failed_inout_call_leaves_a_copied_place_as_it_was` | an `Int` field of a resource, of a resource inside a struct and of a resource as a map value, and a `String` field, each passed `inout` to a call that changes it and then panics, reaches its limit or is cancelled: the resource's `close` reads the pre-call value; a call that returns writes the change back |
 | Panic inside the window | `a_panic_inside_an_inout_call_writes_nothing_back` | the callee's frame closes its working copy, with the callee's change; the caller closes its other owners newest first and not the taken place |
 | Cancellation inside the window | `a_cancellation_inside_an_inout_call_writes_nothing_back` | a task cancelled while it holds `&list[1]` closes element 1 as the callee left it, then elements 2 and 0 from the list, then its other owner, once each |
 | Resource limit inside the window | `a_resource_limit_inside_an_inout_call_writes_nothing_back` | a limit reached below an `inout` call closes the callee's copy; an `inout` call refused at the limit closes the value it was given, unchanged by the refused body, exactly once |

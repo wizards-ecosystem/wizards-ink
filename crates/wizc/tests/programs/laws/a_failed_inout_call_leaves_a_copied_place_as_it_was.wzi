@@ -1,0 +1,135 @@
+// run
+// rules: R-CALL, R-UNWIND
+resource Holder {
+    name: String
+    tag: Int
+}
+
+fn close(h: Holder) uses io {
+    match h {
+        Holder(name: name, tag: tag) => print("closing {name}, its tag is {tag}")
+    }
+}
+
+struct Shelf {
+    label: String
+    holder: Holder
+}
+
+fn fail_after(t: inout Int) {
+    t += 5
+    panic("inside the window")
+}
+
+fn rename_then_fail(n: inout String) {
+    n = "renamed"
+    panic("inside the window")
+}
+
+fn deepen(t: inout Int) {
+    t += 1
+    deepen(&t)
+}
+
+fn park(t: inout Int, gate: Channel<Int>) {
+    t += 5
+    let _ = gate.receive()
+}
+
+fn bump(t: inout Int) {
+    t += 5
+}
+
+fn in_a_resource() uses io {
+    var h = Holder(name: "a resource", tag: 7)
+    fail_after(&h.tag)
+}
+
+fn in_a_struct() uses io {
+    var s = Shelf(label: "shelf", holder: Holder(name: "a resource in a struct", tag: 7))
+    fail_after(&s.holder.tag)
+}
+
+fn as_a_map_value() uses io {
+    var m = ["a": Holder(name: "a map value", tag: 7)]
+    fail_after(&m["a"].tag)
+}
+
+fn a_string_field() uses io {
+    var h = Holder(name: "the original name", tag: 7)
+    rename_then_fail(&h.name)
+}
+
+fn at_the_limit() uses io {
+    var h = Holder(name: "a resource at the limit", tag: 7)
+    deepen(&h.tag)
+}
+
+fn parked(gate: Channel<Int>) uses io {
+    var h = Holder(name: "a cancelled task's resource", tag: 7)
+    park(&h.tag, gate)
+}
+
+fn fail() {
+    panic("a sibling fails")
+}
+
+fn cancelled() uses io {
+    let gate: Channel<Int> = channel(0)
+    scope {
+        let a = spawn parked(gate)
+        let b = spawn fail()
+        a.join()
+        b.join()
+    }
+}
+
+fn returned() uses io {
+    var h = Holder(name: "a returned call", tag: 7)
+    bump(&h.tag)
+}
+
+fn report(outcome: Result<(), Fault>) uses io {
+    match outcome {
+        Ok(_) => print("returned")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+}
+
+fn main() uses io {
+    report(
+        supervise {
+            in_a_resource()
+        },
+    )
+    report(
+        supervise {
+            in_a_struct()
+        },
+    )
+    report(
+        supervise {
+            as_a_map_value()
+        },
+    )
+    report(
+        supervise {
+            a_string_field()
+        },
+    )
+    report(
+        supervise {
+            at_the_limit()
+        },
+    )
+    report(
+        supervise {
+            cancelled()
+        },
+    )
+    report(
+        supervise {
+            returned()
+        },
+    )
+}

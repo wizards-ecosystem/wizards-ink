@@ -1,0 +1,14 @@
+closing a resource, its tag is 7
+failed: inside the window
+closing a resource in a struct, its tag is 7
+failed: inside the window
+closing a map value, its tag is 7
+failed: inside the window
+closing the original name, its tag is 7
+failed: inside the window
+closing a resource at the limit, its tag is 7
+failed: resource limit reached: guest-call-depth (limit 65536, attempted 65537)
+closing a cancelled task's resource, its tag is 7
+failed: a sibling fails
+closing a returned call, its tag is 12
+returned
