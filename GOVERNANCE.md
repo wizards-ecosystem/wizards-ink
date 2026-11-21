@@ -1,7 +1,10 @@
 # Governance
 
-Before 1.0, the language owner decides language design, roadmap scope, compatibility
-baselines, and releases. Acceptance depends on evidence and the recorded design, not a vote.
+Before 1.0, the language owner decides language design, roadmap scope, releases, and the
+public compatibility baselines releases create. From M3 on, the integrator holds milestones
+and gates, the internal Foundation Baseline among them, on retained evidence
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+Acceptance depends on evidence and the recorded design, not a vote.
 
 This policy implements [ADR-0125](docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
 and the staged stability of
@@ -22,9 +25,7 @@ preserve all observable contracts do not need an ADR.
 
 A question only the owner can answer is raised on the pull request that needs it, with the
 choice, the evidence, a recommendation, and what waits on it. The owner answers the open
-questions together at the weekly sitting where rows are declared
-([Releases and publication](#releases-and-publication)) and records each answer in the file
-that owns it
+questions together at the weekly sitting and records each answer in the file that owns it
 ([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)). A
 security report follows [SECURITY.md](SECURITY.md) and never waits for the sitting.
 
@@ -69,32 +70,47 @@ One integrator owns `main`: the owner, or a contributor the owner names in
 [docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, once a day, by merging
 reviewed pull requests after the merge tier passes on the combined tree
 ([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
-conflicts and returns a failing branch to its author, and decides nothing the owner decides,
-except the M1 declarations
+conflicts and returns a failing branch to its author. It also owns the completion and
+verification of the work and holds milestones (next section). It decides nothing else the
+owner decides. Through M2 it declared only as the release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
-and the M2 declarations
-[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
-delegate to it as release delegate.
+and [ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+named.
 
 ## Releases and publication
 
-Only the owner, or a named release delegate, declares a milestone held, creates a language
-level, publishes an artifact, changes repository visibility, or makes a release claim.
-The declaration binds one source revision to the required tests, retained evidence,
-limitations, compatibility promise, artifacts, and public wording. Planned behavior is
-never published as shipped behavior. The owner declares roadmap rows at a weekly sitting,
-and the integrator also declares them as the release delegate
-[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)
-names for M1 and
-[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
-names for M2: one record may declare every row whose acceptance holds at the declared revision, each row
-with its own evidence, and that evidence may be the merge and nightly runs already retained
-at the revision rather than runs made for the declaration
+Only the owner publishes an artifact, places a `v*` tag, changes repository visibility, or
+makes a release claim. Planned behavior is never published as shipped behavior.
+
+From M3 on, the integrator named in [docs/lanes.md](docs/lanes.md) holds roadmap rows,
+delivery stages, milestones and gates, with no separate owner declaration
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+Holding Gate 1 creates the first supported internal language level. A milestone or gate is
+held when three things are true:
+
+- every clause of its acceptance has run green at one revision on the reference host;
+- the evidence is retained at an annotated `evidence-*` tag on a commit outside `main`;
+- its page in `docs/declarations/` names the revision, the rows, the record and the tag.
+
+Holding also includes three pieces of verification:
+
+- an adversarial audit of the record's claims, read again by a fresh agent that did not write
+  the work;
+- a review of the cumulative diff since the last evidence tag;
+- the record's list of known limitations.
+
+The record binds the revision to the required tests, retained evidence, limitations,
+compatibility promise, artifacts, and public wording, row by row. One record may hold every
+row whose acceptance holds at its revision, and its evidence may be the merge and nightly
+runs already retained there
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
-`scripts/declare_rows.py draft` verifies readiness and evidence, copies the reports outside the
-tree and writes there the record, which carries these bindings row by row, for the declarer to
-complete; `apply` then sets the rows `held` and adds to the milestone's page in
-`docs/declarations/` a section that identifies the record.
+The integrator writes the record by hand from the retained manifests. A row holds on its
+acceptance as written, and only a record changes an acceptance.
+
+The owner may overturn any holding by a record. Holding Gate 2 makes a candidate eligible
+for release, but the release itself is the owner's act. M0 was declared by the owner, and M1
+and M2 by the release delegates named above. Their records say "declared", which reads as
+"held".
 
 Security reports follow [SECURITY.md](SECURITY.md) and do not wait for roadmap priority.
 A public preview cannot ship until its release record names a private reporting route,

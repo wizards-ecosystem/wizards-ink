@@ -6,6 +6,8 @@
   ready, [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) in its migration status
   (when explicit interfaces may start), and the program map of
   [ROADMAP.md](../../ROADMAP.md#program-map) in how `Depends on` reads
+- Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (what checks a held row's edges once `scripts/declare_rows.py` is gone)
 
 ## Problem
 
@@ -149,3 +151,5 @@ A row started on its start edges had to be substantially rewritten when a hold e
 That edge was a design dependency, and the superseding record marks it `start` again rather
 than removing the marker. Also revisit if `scripts/lanes.py` needs a transitive closure to
 answer either question, which would mean the two relations no longer reduce to one step.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** `scripts/declare_rows.py` left the tree on this date, and the tag `evidence-2026-11-15-m2` keeps it. No tool now refuses a held row with an open edge. The rule is unchanged. The integrator checks every edge, start and hold alike, while writing a record by hand, and the milestone's review reads the check again. Nothing fails if both miss an open edge. `scripts/lanes.py` still computes readiness from start edges.

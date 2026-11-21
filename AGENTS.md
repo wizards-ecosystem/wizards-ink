@@ -58,9 +58,8 @@ contributor, human or AI. Design docs are law:
   inside a task. They run unattended; read their retained results.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.
-- Rows are declared held at the owner's weekly sitting, or by the release delegate ADR-0167
-  names for M1 and ADR-0200 names for M2, many per record, from retained runs.
-  Do not prepare a declaration per row.
+- From M3 on the integrator holds rows and milestones, many per record, from retained runs
+  (ADR-0218). Do not prepare a record per row.
 
 ## Task boundaries
 

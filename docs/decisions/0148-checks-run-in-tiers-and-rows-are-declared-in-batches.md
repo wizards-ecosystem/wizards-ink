@@ -3,7 +3,9 @@
 - Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the merge tier runs)
 - Date: 2026-09-27
 - Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
-  [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+  [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
+  [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (who holds rows from M3 on, and the removal of `scripts/declare_rows.py`)
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in how a declaration is made, and the
   commit rule in `AGENTS.md`
 - Reaffirms: [ADR-0144](0144-concurrent-work-is-partitioned-by-lane.md) in keeping task
@@ -129,3 +131,5 @@ A defect reaches `main` that the old per-commit suite would have caught and the 
 did not, or locating a merge-tier or nightly failure regularly costs more time than
 the per-commit suite saved. Either would mean a tier boundary is in the wrong place, and the
 superseding record moves that boundary rather than restoring the per-commit suite wholesale.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** From M3 on, rows are not declared by the owner at a weekly sitting. The integrator named in [docs/lanes.md](../lanes.md) holds them, many to a record, from the merge and nightly runs retained at one revision. The batching and the per-row bindings this record sets are unchanged. `scripts/declare_rows.py` left the tree on this date, and the tag `evidence-2026-11-15-m2` keeps it. The integrator writes a record by hand from the manifests that `scripts/check.py` and `scripts/nightly.py` retain.

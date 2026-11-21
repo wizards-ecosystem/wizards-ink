@@ -6,7 +6,7 @@ commit tier, then Clippy with the `stack-profile` feature and for WebAssembly, t
 `wzi` build, the platform seam's static check, and the site's install and build. The WebAssembly Clippy pass needs the
 `wasm32-unknown-unknown` target installed, which rustup does from `rust-toolchain.toml`.
 
-`--report DIR` writes a manifest a declaration can cite; it binds a revision only when
+`--report DIR` writes a manifest a milestone record can cite; it binds a revision only when
 the tree is clean.
 """
 

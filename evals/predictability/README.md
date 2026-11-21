@@ -4,7 +4,10 @@ This directory holds the materials for the semantic-predictability study: sixtee
 Wizzy programs, the questions readers answer about them, the fixed answer keys, and the
 protocol that runs the sessions. Roadmap row G-030 holds on the keys agreeing with every
 admitting backend; the six-reader sessions are row G-136, a public-preview gate
-([ADR-0166](../../docs/decisions/0166-the-reader-study-gates-the-public-preview.md)). The
+([ADR-0166](../../docs/decisions/0166-the-reader-study-gates-the-public-preview.md)). Their
+readers are six fresh agent sessions, not people
+([ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)),
+so a result will show whether agents predict Wizzy, not whether programmers do. The
 sessions have not run; no result is recorded here. Nothing here is language law: `docs/decisions/` and `docs/spec/`
 remain authoritative, and a snippet that disagrees with them is evidence for the owner.
 

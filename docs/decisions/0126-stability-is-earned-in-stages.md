@@ -14,6 +14,8 @@
 
 - Amended by: [ADR-0160](0160-private-progress-snapshots-preserve-incubation.md)
   (private source-and-evidence progress snapshots do not create a compatibility baseline)
+- Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (the integrator, not the owner, holds the Foundation language level)
 
 ## Problem
 
@@ -251,3 +253,5 @@ exist is an unbounded one.
 - The supported window in law 5 proves wrong in public: a preview transition that strands
   pinned projects, or a window so wide the compiler carries dead levels. The first public
   compatibility transition is the evidence, and it reopens the number, not the staging.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** The stage table's "The owner declares a tested internal language level" now reads as follows. The integrator named in [docs/lanes.md](../lanes.md) holds that level when it holds Gate 1, on the terms ADR-0218 sets, and the gate record names the level. The level, the baseline it creates and the baseline's promise are unchanged. The owner may overturn the holding by a record.

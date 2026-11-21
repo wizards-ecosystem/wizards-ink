@@ -1,8 +1,13 @@
 # Launch readiness and timing
 
 These three gates define the Foundation baseline, the first public preview, and 1.0
-stability. Each requires its stated evidence at the candidate revision; only the owner
-or named release delegate declares it held under [governance](../../GOVERNANCE.md).
+stability. Each requires its stated evidence at the candidate revision. The integrator named
+in [docs/lanes.md](../lanes.md) holds it under [governance](../../GOVERNANCE.md#releases-and-publication)
+and [ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).
+Holding a gate releases nothing: a release, a `v*` tag and a visibility change stay the
+owner's acts. The project has no outside reviewers. Where a box below names a reader or a
+review, fresh agents on the project's clean environments meet it. That is weaker evidence than
+independent people, and each such box says what it cannot show.
 
 Private source-and-evidence snapshots under
 [ADR-0160](../decisions/0160-private-progress-snapshots-preserve-incubation.md)
@@ -45,8 +50,10 @@ roadmap. It says which completed engineering state is eligible for public attent
 Gate 1 is internal. It closes milestone M3 and creates the first compatibility baseline
 ([ADR-0126](../decisions/0126-stability-is-earned-in-stages.md)): serious first-party
 Wizzy code, the production self-hosted compiler, and durable libraries begin only after
-its record lands. The owner declares the baseline only when every box below is held at
-one immutable commit. Nothing about Gate 1 is a public action.
+its record lands. The integrator holds the baseline, and with it the first supported internal
+language level, only when every box below is held at one immutable commit
+([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+Nothing about Gate 1 is a public action.
 
 ### Law and surface
 
@@ -122,8 +129,20 @@ itself.
   `6af4707` ([declaration](../declarations/m2.md)), and re-held at the candidate only by the Gate 1
   record.
 - [ ] The self-hosting rehearsal compiles and runs at the Foundation Baseline's language level.
-- [ ] External private reviewers complete install and use tasks without maintainer
-  rescue.
+- [ ] Fresh agents complete install and use tasks without maintainer rescue
+  ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+  On the laptop, in a clean home directory, an agent session given only the candidate's
+  published setup instructions makes a clean checkout of the candidate SHA and builds `wzi` from
+  source as CONTRIBUTING.md says. In WSL on the desktop, in a clean distribution or as a clean
+  user, a second session installs the release `wzi` binary the laptop reference host built at the
+  candidate revision, checks it against its recorded SHA-256, and builds nothing. Each session
+  then creates, checks, tests and runs a project, installs a package from a local directory
+  registry, reads its authority diff, and runs the program with an ungranted operation denied.
+  Nothing reaches a session after its prompt, a task it cannot finish is a recorded failure, and
+  the prompts, transcripts, exit codes and final projects are retained at the evidence tag. The
+  WSL session shows that the artifact runs away from the machine that built it; it does not show
+  a build from source on a second machine. This is weaker than independent people: an agent
+  shares its model's blind spots, and it does not show that people can install or learn Wizzy.
 
 ### Stability
 
@@ -267,13 +286,18 @@ moves alone. Flipping visibility is therefore one change, not a setting:
   transcripts tested against the candidate.
 - [ ] The [Codex and Claude Code rehearsal](../../evals/agents/README.md) passes for the
   candidate source and advertised levels. Its full evidence commit SHA is pinned for the
-  tag workflow, and its archive digest and human review are retained.
+  tag workflow, and its archive digest and transcript review are retained. A reviewing fresh
+  agent makes that review, which shares its model's blind spots.
 - [ ] The press kit and claims matrix are complete and link to evidence, not screenshots
   alone.
-- [ ] G-136: six independent experienced programmers complete the
+- [ ] G-136: six fresh agent sessions complete the
   [predictability study](../../evals/predictability/protocol.md), and its required repairs
   and follow-up are recorded
-  ([ADR-0166](../decisions/0166-the-reader-study-gates-the-public-preview.md)).
+  ([ADR-0166](../decisions/0166-the-reader-study-gates-the-public-preview.md),
+  [ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+  The result shows whether agents predict Wizzy, not whether programmers do. Before the first
+  counted session, this gate decides how many distinct models make the six independent, how the
+  protocol's reader rules read for an agent, and what wording the result supports.
 
 ### Contributor and community readiness
 
@@ -336,8 +360,9 @@ prominent and the core path is still excellent:
   from the README and docs, Markdown routes for docs pages, an `AGENTS.md` in the
   `wzi new` template, and the regenerated agent primer
   (adoption).
-- [ ] Two external technical readers complete installation and the authority demo
-  without maintainer intervention, and their friction results are fixed or documented.
+- [ ] Two fresh agents complete installation and the authority demo on clean environments
+  without maintainer intervention, as Gate 1's install box runs them, and their friction results
+  are fixed or documented. Agents do not show that people can do the same.
 - [ ] Editor installation is one command or one marketplace action on the supported
   editor, with LSP failure behavior documented.
 - [ ] Package publishing, yanking, provenance, and compromise response are rehearsed.
@@ -378,8 +403,8 @@ Create a retained launch record beside the release notes. It must contain:
 | Runtime tests | VM/native/backend matrix and unsupported paths |
 | Benchmarks | retained raw records and links, with no headline aggregate |
 | Docs | link check, snippet extraction test, claims review approver |
-| Agent rehearsal | tested source SHA, separate retained evidence SHA, archive digest, validation result, and human review of synthetic transcripts and graders |
-| External rehearsal | anonymized task results and friction issues, only with reviewer consent |
+| Agent rehearsal | tested source SHA, separate retained evidence SHA, archive digest, validation result, and a reviewing fresh agent's review of synthetic transcripts and graders |
+| Fresh-agent rehearsal | each agent's environment, prompt, transcript, task results and friction issues |
 | Known limitations | open soundness and correctness issues, absent scopes, experimental boundaries |
 
 ## Release-day stop conditions

@@ -4,7 +4,7 @@ Runs every nightly job at the clean HEAD, one after another, each command under 
 deadline, and writes `<out>/<revision>/manifest.json`: the revision, host, toolchain,
 each command's exit and time, and the SHA-256 of every retained file. A job's own reports
 are deleted before it runs and copied beside its logs after; build trees are not.
-A revision that already passed is not run again. `scripts/declare_rows.py` cites the
+A revision that already passed is not run again. A milestone record cites the
 manifest. `JOBS` is the one definition of the tier: the nightly jobs in
 `.github/workflows/ci.yml` install the tools and run `--job <name>`.
 

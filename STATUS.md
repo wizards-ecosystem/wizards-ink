@@ -26,7 +26,9 @@ corpora, so this tree runs those surfaces under the toolchain at `0.3.0`. A crat
 gate it corresponds to ([tooling](docs/design/tooling.md)); `0.3.0` is the Foundation Baseline
 candidate and nothing is published at it. M0 and M1 are
 milestones in the [program map](ROADMAP.md#program-map), as is M2, a G-number is one row of its tables,
-and a row or milestone is held when its acceptance has been declared met.
+and a row or milestone is held when its record states its acceptance met at one revision. M0 to M2
+were declared by the owner or a release delegate; from M3 on the integrator holds them
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 
 ## Implemented and tested
 
@@ -76,9 +78,12 @@ copy (WZA-011); slicing a list whose elements may be linear is refused, so spec/
 holds wherever a slice is allowed
 ([ADR-0179](docs/decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)).
 G-029, G-092, G-110 and G-120 keep their later delivery stages open. G-030's acceptance is the
-study's executable answer keys; the six-reader study is G-136, a Gate 2 item
-([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no
-predictability result is claimed until it holds.
+study's executable answer keys; the six-reader study is G-136, a Gate 2 item whose readers are
+fresh agent sessions
+([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md),
+[ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+No predictability result is claimed until it holds, and its result will not show that
+programmers predict Wizzy.
 
 - **Native tier.** Cranelift lowering executes hot regions inside a VM run and is covered
   by VM/native differential tests. Only tests and the benchmark and allocation runners reach
@@ -190,8 +195,9 @@ compiler that builds the compiler. The gate it waits on is Gate 1, the Foundatio
 ([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md),
 [ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md),
 [readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)), and that
-gate is not declared: the owner declares it when every Gate 1 item holds, and no commit
-creates it by the passage of time.
+gate is not held: the integrator holds it when every Gate 1 item holds at one revision
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)),
+and no commit creates it by the passage of time.
 
 ## Accepted and not yet specified
 
@@ -294,5 +300,9 @@ point; every Gate 2 blocker passes at one immutable candidate SHA before public 
 This is the one place that states current status; the roadmap states sequence and gates.
 The status block between the `status:start` and `status:end` markers is staged into the
 site, and [README.md](README.md) summarizes it in one paragraph. Any change that marks a milestone or gate held updates this page, the matching
-claims-matrix rows, and the readiness boxes in the same change. A human claim review is
-required at every candidate SHA.
+claims-matrix rows, and the readiness boxes in the same change. A claim review is required
+at every candidate SHA. A fresh agent that did not write the change makes it, reading the
+documentation at that SHA
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+That review is weaker than one by an independent person, because the agent shares its
+model's blind spots.

@@ -3,7 +3,9 @@
 - Status: accepted
 - Date: 2026-10-24
 - Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
-  [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
+  [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
+  [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (the line that later milestones need their own naming)
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) (releases and publication),
   [ADR-0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) (who declares a
   batch), [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md) (who declares a
@@ -21,7 +23,7 @@ delegate has been named.
 
 ## Program
 
-[scripts/declare_rows.py](../../scripts/declare_rows.py) drafts one batched declaration:
+[scripts/declare_rows.py](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/scripts/declare_rows.py) drafts one batched declaration:
 it refuses a row whose dependencies are not held, binds every evidence manifest to the
 declared revision by digest, and writes a record whose judgment cells read `FILL` until
 the declarer completes them. `apply` then sets the rows `held`, and
@@ -90,3 +92,5 @@ GOVERNANCE.md already describes.
 
 A delegated declaration is reopened because its evidence did not hold, or the owner wants
 declarations back at the weekly sitting.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** The Interactions line "M2 and later need their own naming" is answered once for every milestone from M3 on. The integrator named in [docs/lanes.md](../lanes.md) holds rows, stages, milestones and gates, Gate 1's baseline included, with no owner declaration and no per-milestone delegation, on the terms ADR-0218 sets. This record's M1 declarations stand as made, and "declared" in them reads as "held". `scripts/declare_rows.py` left the tree on this date, and its link above points at the tag `evidence-2026-11-15-m2`.

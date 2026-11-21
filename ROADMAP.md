@@ -42,10 +42,13 @@ decision that carries the item or `none yet` where the item is engineering under
 law, and **Acceptance** as the condensed test. The G-020 and G-021 records are written in
 their own slices.
 
-A row is `held` when the owner, or the release delegate
+A row is `held` when its acceptance is met and its Acceptance links the declaration page, whose
+record binds the revision and the limitations; every other row is `open`. Through M2 the owner, or
+the release delegate
 [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for M1 and
-[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2, has declared its acceptance met, and its Acceptance links
-the declaration page, whose record binds the revision and the limitations; every other row is `open`.
+[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2,
+declared it. From M3 on, the integrator holds it on retained evidence with no owner declaration
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 There is no third value. Blocked is not a status but a reading of two columns: a row is
 ready when it is `open` and every unmarked dependency is `held`, and blocked when it is
 `open` and one is not. A row may be declared `held` only when every dependency, marked or
@@ -387,7 +390,9 @@ gate, is checked as [ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustiv
 states: every variant of every AST enum maps to the Core rules that give it meaning, and
 every Core rule is claimed by a passing corpus program or named as reached by a Rust test; the gate
 record is immutable and names commit, toolchain, language level, corpus, evidence status,
-known limitations, and migration policy.
+known limitations, and migration policy. The integrator holds the gate, with no owner
+declaration, once every box holds at one revision
+([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 
 The internal migration rehearsal is a disposable candidate-corpus exercise using real
 diagnostic fixes, before/after compiler checks, and transactional rollback evidence. It
@@ -399,7 +404,7 @@ fixtures do not create an earlier compatibility epoch
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| G-111 | open | The Foundation and Bootstrap Baseline is declared once every M0 record is reconciled, M1 and M2 hold, Core covers every shipped construct, the major claims are audited, one internal migration rehearsal has run, and all four crucibles pass | G-070, G-071, G-072, G-073, G-074, G-075, G-076, G-077, G-078, G-079, G-081, G-082, G-083, G-090, G-098, G-134 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | An immutable gate record naming commit, toolchain, language level, corpus, evidence status, limitations, and migration policy |
+| G-111 | open | The Foundation and Bootstrap Baseline is declared once every M0 record is reconciled, M1 and M2 hold, Core covers every shipped construct, the major claims are audited, one internal migration rehearsal has run, and all four crucibles pass | G-070, G-071, G-072, G-073, G-074, G-075, G-076, G-077, G-078, G-079, G-081, G-082, G-083, G-090, G-098, G-134 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) | An immutable gate record naming commit, toolchain, language level, corpus, evidence status, limitations, and migration policy |
 | G-116 | open | Language levels and migrations exist before the preview: manifest level, toolchain pin, old-level parser and checker mode, `wzi fix` migration, ordered `wzi migrate` only where needed, cross-level package policy, compatibility corpus | G-111 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | The self-hosted compiler or a comparably large corpus migrates through a rehearsed synthetic breaking change |
 | G-121 | open | Central laws rise above `specified` before strong claims, in order: authority and manifest soundness, value semantics and exclusivity, transfer and cleanup, supervision and quiescence, T5 under multicore, simulation adequacy; no theorem blocks a preview by existing on the list | none | [ADR-0042](docs/decisions/0042-theory-sequencing.md) | A public formal claim waits for its evidence level; central preview claims get a retained `argued` case and an adversarial test matrix, and the `mechanized` class gates the strongest wording |
 
@@ -469,7 +474,7 @@ through a named language-level transition with a migration or a targeted error.
 | G-132 | open | The homepage and tour lead with code: hero, program, three technical differences, compiler demo, concise status, call to action; limitations in separate callouts | G-130 | none yet | Visitors meet the language before the evidence, and the evidence stays one click away |
 | G-133 | open | Contributor lanes exist before the reveal: fuzzing, transactions, runtime TCB, formal arguments, package security, drivers, native bindings, components, algorithms, docs, editors | G-117 | none yet | Every starter task is bounded, names files, tests, and an exit criterion, and has a maintainer response path |
 | G-139 | open | Hosted platform qualification: the host-dependent acceptance of M2 reruns on Windows and macOS, which the project can run only where hosted runners exist | G-073, G-077, G-081, G-098 | [ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) | The same package graph and the pinned standalone package without Rust (G-073), the native library loaders (G-077), the target matrix (G-081) and the runtime benchmark records (G-098) each pass on a Windows and a macOS runner at one revision, with the records retained |
-| G-136 | open | A six-reader semantic-predictability study: independent experienced programmers predict calls, copies, moves, suspension, cleanup, authority, and UFCS resolution on unfamiliar snippets | G-030 | [ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md) | Six independent experienced programmers predict behavior on 16 unfamiliar snippets with fixed executable answer keys, first from source and then with normal tools; record calls, copies/moves, effects, suspension, cancellation, cleanup and transfer, confidence, reasoning and disagreements. Two independently repeated material misconceptions, or one reproducible unsafe conclusion surviving normal tooling, require a documented repair and follow-up before sign-off; prefer simpler defaults, diagnostics and hover, with semantic changes following the ADR process, or the migration law after the Foundation Baseline |
+| G-136 | open | A six-reader semantic-predictability study: six fresh agent sessions predict calls, copies, moves, suspension, cleanup, authority, and UFCS resolution on unfamiliar snippets; the result shows whether agents predict Wizzy, not whether programmers do | G-030 | [ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md), [ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) | Six fresh agent sessions, each in a clean environment with only the snippets and the reader sheet, predict behavior on 16 unfamiliar snippets with fixed executable answer keys, first from source and then with normal tools, and their transcripts are retained; record calls, copies/moves, effects, suspension, cancellation, cleanup and transfer, confidence, reasoning and disagreements. Two independently repeated material misconceptions, or one reproducible unsafe conclusion surviving normal tooling, require a documented repair and follow-up before sign-off; prefer simpler defaults, diagnostics and hover, with semantic changes following the ADR process, or the migration law after the Foundation Baseline |
 | G-137 | open | The [agent bet](docs/vision.md#the-bet) is measured: the [agent rehearsal](evals/agents/README.md)'s tasks are also written in Python, TypeScript, Go and Rust on the same hosts and models, and three areas are compared: first-run check and test results, repair turns to a green run, and authority or out-of-root violations | none | none yet | Paired records are retained outside the tree under [ADR-0174](docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md) and reported as comparisons on named hosts and models with no pass mark ([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)); losses are published beside wins, and no public sentence about coding agents outruns them |
 
 ## After the preview (M6)

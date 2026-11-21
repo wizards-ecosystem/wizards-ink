@@ -10,6 +10,8 @@
   [ROADMAP.md](../../ROADMAP.md)
 - Reaffirms: [ADR-0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md),
   [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
+- Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (the line that M3 and later need their own naming, and the `declare_rows.py` tooling)
 
 ## Problem
 
@@ -114,3 +116,5 @@ a milestone that cannot close.
 
 A delegated M2 declaration is reopened because its evidence did not hold, or a Windows or macOS host
 becomes available before M5, in which case G-139 can hold early.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** ADR-0218 gives the naming that the Interactions line "M3 and later need their own naming" asks for. It is standing, not per milestone. The integrator named in [docs/lanes.md](../lanes.md) holds every row, stage, milestone and gate from M3 on, with no owner declaration. Decision 2's evidence bar is the bar ADR-0218 holds against. This record's M2 declarations stand as made, and "declared" in them reads as "held". `scripts/declare_rows.py` left the tree on this date, so the Tooling line describes the tool as it was. The tag `evidence-2026-11-15-m2` keeps the script.

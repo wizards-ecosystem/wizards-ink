@@ -67,7 +67,7 @@ paths one contributor may write ([docs/lanes.md](docs/lanes.md)).
 
 `python scripts/check.py` runs the commit tier; `--tier merge` runs the merge tier;
 `--dry-run` prints either without running it, `--keep-going` runs every check after a
-failure, and `--report DIR` writes a manifest a declaration can cite. On Linux,
+failure, and `--report DIR` writes a manifest a milestone record can cite. On Linux,
 `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and writes a manifest
 with the digest of every retained report. That script is the authority for the nightly
 tier: it runs unattended on the laptop Linux runner, outside Actions. The
@@ -108,8 +108,8 @@ same jobs for each new `main`. No hosted runner has executed them, so they suppl
 ([M1 declaration](docs/declarations/m1.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
-A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is
-fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
+A merge-tier failure blocks the merge. A nightly failure blocks the next holding of a row or
+milestone and is fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
 
 ## Handing work to main
 

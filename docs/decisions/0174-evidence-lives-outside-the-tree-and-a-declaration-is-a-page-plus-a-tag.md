@@ -13,7 +13,8 @@
 - Amended by: [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md) in
   decision 5 and the `core_law.rs` sentence of its acceptance, and [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) in decision 6
   (a record changes only by a retargeted link, a header line and a dated note) and the restore
-  sentence of its Interactions
+  sentence of its Interactions, and [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  in who the declarer of decisions 2 and 4 is and in the `declare_rows.py` sentence of its Interactions
 
 ## Problem
 
@@ -123,3 +124,5 @@ a tag link stops being a stable way to reach a large file. The superseding recor
 to a release asset, not back into the tree.
 
 **Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** Beyond decision 6's retargeted link, an accepted record changes only by a header line naming the record that amends it and a dated amendment note at its end that points at that record; no sentence is rewritten in place. `scripts/restore_evidence.py` left the tree on 2026-11-15, so the Interactions' "CI and the merge tier restore first and fail if the tag cannot be fetched" and the skip on a machine without the data describe nothing that exists: no CI step, tier or test restores or reads retained evidence, and a reader reaches it by its link at the tag. The tests this record's Acceptance names were retired on 2026-11-14; what they held is kept by review at each milestone ([ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) item 3).
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** From M3 on, "the declarer" in decisions 2 and 4 is the integrator named in [docs/lanes.md](../lanes.md), who holds the milestone with no separate owner declaration. A page's claim is now that these rows were held at this revision, on this date, by the integrator, under this record. The page and the annotated `evidence-*` tag are unchanged, and ADR-0218 reaffirms them. `scripts/declare_rows.py` left the tree on this date, so the Interactions' tooling sentence describes the tool as it was. The integrator writes the record by hand from the retained manifests, outside the tree, and writes the page's section itself.

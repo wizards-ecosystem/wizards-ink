@@ -7,6 +7,14 @@ against fixed executable answer keys. It fixes who may take part, how sessions r
 is recorded, when a wrong answer counts as a material misconception, and what a
 misconception obliges the project to do before the row is signed off.
 
+The project has no outside readers. Under
+[ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md),
+the six readers are fresh agent sessions. Each session works in a clean environment with only
+the snippets and the reader sheet. Its result shows whether agents predict Wizzy, not whether
+programmers do. The reader, independence and timing rules below are written for people. Before
+the first counted session, Gate 2 decides how they read for an agent and how many distinct
+models make the six independent.
+
 The row cannot start until G-030 holds
 ([ADR-0149](../../docs/decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
 These materials may be prepared and piloted before then; no counted session runs before

@@ -4,6 +4,8 @@
 - Date: 2026-10-24
 - Amends: [ROADMAP.md](../../ROADMAP.md) row G-030, the M1-S6 and M1-S8 exits and the
   M1 completion order; [Gate 2](../launch/readiness.md#gate-2-public-preview)
+- Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+  (G-136's readers are fresh agents)
 - Reaffirms: [ADR-0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md),
   [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md)
 
@@ -90,3 +92,5 @@ study exists to support.
 Independent readers become available before M5, in which case G-136 can run and hold
 earlier, or the study's results require a semantic change after the Foundation Baseline,
 which then follows the migration law.
+
+**Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** On 2026-11-21 the owner decided that the project will have no outside reviewers. G-136's readers are therefore six fresh agent sessions, not six independent experienced programmers. Each session reads only the snippets and the reader sheet, first from source and then with normal tools, in a clean environment with no project context. The snippets, the fixed executable keys, the recorded facts and the repair-and-follow-up rule are unchanged. The result is weaker than the study this record decided. It shows whether agents predict Wizzy, and it does not show whether programmers do: an agent shares its model's training and blind spots, and sessions of one model are not independent. No claim that programmers predict Wizzy follows from it. The Rejected bullet "only readers can measure it" still holds for human readability, which this study no longer measures. Before the first counted session, Gate 2 decides how many distinct models make the six sessions independent, how [protocol.md](../../evals/predictability/protocol.md)'s reader, independence and timing rules read for an agent, and what public wording, if any, the result supports.

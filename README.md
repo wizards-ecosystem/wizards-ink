@@ -144,7 +144,7 @@ benchmark runners; a standalone native executable is planned and not built
 | `evals` | Larger programs that press on the language: the algorithm comparison suite, the package and interop application, the backend artifact store |
 | `benchmarks` | Runtime, memory and compiler-scale measurements |
 | `fuzz` | Fuzz targets and seeds |
-| `scripts` | The check tiers (`check.py`, `nightly.py`) and the release and declaration tools |
+| `scripts` | The check tiers (`check.py`, `nightly.py`), the release tools, and the lane and task-contract checks |
 | `site` | The documentation site, built from this repository and not published |
 | `skills` | The portable agent skill for writing Wizzy |
 

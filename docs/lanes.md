@@ -30,9 +30,13 @@ A lane owns only the few tracked paths above, so the paths a task
 writes beyond them are granted by the owner in that task's contract.
 
 For the M3 round the owner named the session overseeing M3, working under the owner's account,
-integrator: it merges reviewed work to `main` once the merge tier passes. No record names it a
-release delegate, and only the owner declares
-[Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline).
+integrator: it merges reviewed work to `main` once the merge tier passes. Since 2026-11-21 it
+also holds M3 and every later milestone and gate, starting with
+[Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline), with no owner declaration
+and on the terms
+[ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+sets. It owns their completion and verification, and the owner may overturn any holding by a
+record.
 
 For the M1 completion round the owner named one contributor integrator, working under the
 owner's account, and that contributor was the release delegate
@@ -112,9 +116,9 @@ left unaccounted for.
 | G-029, G-092, G-110 | Standing rows whose M1 stages are declared; each later stage arrives with the row the [later-stages table](../ROADMAP.md#later-stages-of-m1-obligations) names, and none has a lane before one of those starts |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
-| G-136 | The six-reader study needs six independent experienced readers, whom the owner recruits; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) |
+| G-136 | The study's readers are six fresh agent sessions, and Gate 2 first decides how the protocol's reader rules read for an agent; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) and [ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) |
 | G-137 | The agent comparison runs on the rehearsal's hosts and models, which the owner operates, like the agent rehearsal itself |
-| G-111 | The baseline is a gate record only the owner declares, not work a lane builds; the claim audit and the migration rehearsal it waits on were done in the M3 round without a lane |
+| G-111 | The baseline is a gate record the integrator holds under ADR-0218, not work a lane builds; the claim audit and the migration rehearsal it waits on were done in the M3 round without a lane |
 | G-139 | The Windows and macOS runs need hosted runners the project does not have yet ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 
