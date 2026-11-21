@@ -1,0 +1,119 @@
+// The Wizzy line for each habit the compiler refuses, marked with the refusal's code.
+import std.io
+
+enum Light {
+    Red
+    Green
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Item {
+    name: String
+    count: Int
+}
+
+struct Speaker {
+    speak: fn() uses io // #capability-crossing
+}
+
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+conform Point to Describe {
+    // #no-user-traits
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+fn norm(p: Point) -> Int {
+    // #method-syntax
+    p.x * p.x + p.y * p.y
+}
+
+fn reset(p: inout Point) {
+    p.x = 0
+}
+
+fn bump(n: inout Int) {
+    // #no-pointers
+    n += 1 // #no-increment
+}
+
+fn fetch(id: Int) -> String {
+    // #async
+    "page {id}"
+}
+
+fn doubled(text: String) -> Result<Int, ParseError> {
+    let n = try text.parse_int() // #bare-question
+    Ok(n * 2)
+}
+
+fn first_even(grid: List<List<Int>>) -> Int? {
+    for row in grid {
+        for n in row {
+            if n % 2 == 0 {
+                return Some(n) // #no-loop-labels
+            }
+        }
+    }
+    None // #null
+}
+
+fn sign(n: Int) -> String {
+    if n < 0 {
+        "negative"
+    } else {
+        // #else-on-its-own-line
+        "not negative"
+    }
+}
+
+fn main(caps: Caps) uses io {
+    let light = Light.Red // #no-path-colons
+    let stopped = light == Light.Red
+    let go = !stopped && light != Light.Green // #no-word-operators
+    var n = 0 // #immutable
+    bump(&n) // #no-pointers
+    n += 1
+    print("total: {n}, go: {go}") // #no-string-plus
+    var p = Point(x: 3, y: 4)
+    print("{p.describe()} has norm {p.norm()}") // #method-syntax
+    reset(&p)
+    var items = [Item(name: "fig", count: 1), Item(name: "pear", count: 2)]
+    for i in 0..items.len() {
+        // #immutable-binder
+        items[i].count += 1 // #immutable-binder
+    }
+    items.swap(0, 1) // #exclusivity
+    print("{items[0].name} {items[0].count}, {items[1].name} {items[1].count}, {p.x}")
+    let initial = items[0].name.slice(0..1) // #no-string-index
+    print(initial)
+    let double = fn(x: Int) -> Int { x * 2 } // #local-named-function
+    let add_ten = fn(total: Int) -> Int { total + 10 } // #escaping-capture
+    print(
+        "{double(4)} {add_ten(n)} {doubled("21")} {first_even([[1, 3], [4]]) ?? 0} {sign(-1)}",
+    )
+    scope {
+        // #spawn-outside-scope
+        let page = spawn fetch(1) // #spawn-outside-scope
+        print(page.join()) // #await
+    }
+    let console = io.console(caps)
+    let speaker = Speaker(
+        speak: fn() { io.print(console, "the closure's type says uses io") },
+    )
+    (speaker.speak)()
+}
+
+test "the idioms compute what they say" {
+    assert doubled("21") == Ok(42)
+    assert first_even([[1], [3, 6]]) == Some(6)
+    assert sign(0) == "not negative"
+}

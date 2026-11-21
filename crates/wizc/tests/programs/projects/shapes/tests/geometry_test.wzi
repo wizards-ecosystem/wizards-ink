@@ -1,0 +1,5 @@
+import geometry
+
+test "a square's area is its side squared" {
+    assert geometry.square(5).area() == 25
+}

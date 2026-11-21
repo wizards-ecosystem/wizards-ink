@@ -278,10 +278,10 @@ fn project(root: &Path, name: &str) -> Result<(), Failure> {
     let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
     let agents = "# Wizzy project\n\n\
 <!-- wzi-project-instructions: 1 -->\n\n\
-Run `wzi --version` before changing code and use the machine-documentation index for that\n\
-toolchain at `https://wizzylang.org/versions/<toolchain-semver>/llms.txt`; use\n\
-`https://wizzylang.org/llms.txt` only when no released toolchain matches. Verify the\n\
-language level in the snapshot metadata.\n\n\
+Wizzy is new: write it from its reference and the compiler, not from other languages.\n\
+The reference is `references/language.md` in the `wizzy-language` agent skill.\n\
+`wzi explain <code>` prints the long form of a diagnostic and `wzi --help` lists the\n\
+commands.\n\n\
 - Treat compiler diagnostics and queries as the authority on Wizzy.\n\
 - Run `wzi fmt --check`, `wzi check --deny-warnings`, and `wzi test`.\n\
 - Inspect `wzi capabilities` before execution. Never broaden authority without explicit\n\

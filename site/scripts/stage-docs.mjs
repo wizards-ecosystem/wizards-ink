@@ -23,6 +23,10 @@ import {
   runnableExamples,
 } from "../examples-manifest.mjs";
 import {
+  expandIncludes,
+  reference,
+} from "../../scripts/generate_agent_reference.mjs";
+import {
   warnUnmappedMarkdown,
   buildRouteManifest,
   githubBlobBase,
@@ -389,9 +393,12 @@ export async function stageDocs() {
       generatedDocs,
       ...`${entry.route}.md`.split("/"),
     );
+    const text = await readFile(sourcePath, "utf8");
     const transformed = await transformMarkdown(
       entry.source,
-      await readFile(sourcePath, "utf8"),
+      entry.source === reference
+        ? await expandIncludes(text, reference)
+        : text,
       routes,
     );
     await mkdir(path.dirname(outputPath), { recursive: true });

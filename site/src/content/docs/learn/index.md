@@ -11,7 +11,11 @@ the scope that started them, and that a launch grants all the authority the whol
 needs. That last check runs before `main` starts and is not a sandbox: the ambient forms
 (`fs.read_text(path)`) still reach the host, and a collaborator handed a narrowed
 capability holds only that. A scoped grant such as `--allow fs.read:./data` refuses a program
-that reaches the same effect through an ambient form. Read these pages in order:
+that reaches the same effect through an ambient form.
+
+To write a working program fast, read [Writing Wizzy](./writing-wizzy/): one page with
+every form, the standard library, the commands, and the habits from other languages the
+compiler refuses. Otherwise read these pages in order:
 
 1. The [10-minute tour](./tour/) shows each of those checks on a short program.
 2. [Installation](./installation/) builds the `wzi` toolchain from a source checkout.

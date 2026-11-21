@@ -15,6 +15,8 @@ import { sitePath } from "../lib/urls";
 
 export const prerender = true;
 
+const startHere = "learn/writing-wizzy";
+
 export async function buildLlmsIndex(
   origin: URL | undefined,
   version?: string,
@@ -52,10 +54,19 @@ export async function buildLlmsIndex(
     "the accepted decisions and specification are language law over both.",
     "",
   ];
+  const start = pages.find((page) => page.id === startHere);
+  if (!start) throw new Error(`llms.txt needs its first page: ${startHere}`);
+  lines.push(
+    "## Start here",
+    "",
+    `- [${start.title}](${absolute(start.id)}): ${start.description}`,
+    "",
+  );
 
   for (const section of agentDocSections) {
     const members = pages.filter(
-      (page) => firstSegment(page.id) === section.prefix,
+      (page) =>
+        page.id !== startHere && firstSegment(page.id) === section.prefix,
     );
     if (members.length === 0) continue;
     lines.push(`## ${section.title}`, "");

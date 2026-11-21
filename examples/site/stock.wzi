@@ -1,0 +1,79 @@
+// file: examples/site/stock.txt pear 2, fig 5, pear 3, plum lots, fig 1
+import std.env
+import std.fs
+
+struct Order {
+    item: String
+    count: Int
+}
+
+enum StockError {
+    Unreadable(String)
+    BadOrder(String)
+}
+
+conform fs.Error to ConvertsTo<StockError> {
+    fn convert(error: fs.Error) -> StockError {
+        StockError.Unreadable("{error}")
+    }
+}
+
+fn parse_order(entry: String) -> Result<Order, StockError> {
+    let words = entry.trim().split(" ")
+    if words.len() != 2 {
+        return Err(StockError.BadOrder(entry.trim()))
+    }
+    match words[1].parse_int() {
+        Ok(count) => Ok(Order(item: words[0], count))
+        Err(_) => Err(StockError.BadOrder(entry.trim()))
+    }
+}
+
+fn load(path: String) -> Result<List<String>, StockError> uses fs.read {
+    let text = try fs.read_text(path)
+    Ok(text.split(","))
+}
+
+fn parse_all(entries: List<String>) -> List<Result<Order, StockError>> {
+    scope {
+        var tasks: List<Task<Result<Order, StockError>>> = []
+        for entry in entries {
+            tasks.push(spawn parse_order(entry))
+        }
+        tasks.map(fn(task) { task.join() })
+    }
+}
+
+fn tally(orders: List<Order>) -> Map<String, Int> {
+    var totals = Map<String, Int>()
+    for order in orders {
+        totals[order.item] = (totals[order.item] ?? 0) + order.count
+    }
+    totals
+}
+
+fn main() -> Result<(), StockError> uses env, fs.read, io {
+    let path = env.args().get(1) ?? "examples/site/stock.txt"
+    var orders: List<Order> = []
+    for parsed in parse_all(try load(path)) {
+        match parsed {
+            Ok(order) => orders.push(order)
+            Err(StockError.BadOrder(entry)) => print("skipped `{entry}`")
+            Err(error) => return Err(error)
+        }
+    }
+    for (item, count) in tally(orders) {
+        print("{item:<6}{count:3}")
+    }
+    Ok(())
+}
+
+test "an order is an item and a count" {
+    assert parse_order(" fig 5") == Ok(Order(item: "fig", count: 5))
+    assert parse_order("plum lots").is_err()
+}
+
+test "a tally adds the counts of one item" {
+    let totals = tally([Order(item: "pear", count: 2), Order(item: "pear", count: 3)])
+    assert (totals["pear"] ?? 0) == 5
+}

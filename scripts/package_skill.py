@@ -43,15 +43,12 @@ def build_skill_archive(
         shutil.copytree(source, staged)
         language_path = staged / "references" / "language.md"
         language = language_path.read_text(encoding="utf-8")
-        language_scope = (
-            "This reference tracks the unreleased repository head. The matching compiler and\n"
-            "accepted decisions remain authoritative over this summary."
-        )
+        language_scope = "This copy tracks the unreleased repository head."
         if language_scope not in language:
             raise ValueError("current language reference has no release scope marker")
         language = language.replace(
             language_scope,
-            f"This reference tracks Wizzy toolchain {version}, language level {language_levels[0]}.\nThe matching compiler and accepted decisions remain authoritative over this summary.",
+            f"This copy tracks Wizzy toolchain {version}, language level {language_levels[0]}.",
         )
         language_path.write_text(language, encoding="utf-8", newline="\n")
         compatibility_path = staged / "references" / "compatibility.md"

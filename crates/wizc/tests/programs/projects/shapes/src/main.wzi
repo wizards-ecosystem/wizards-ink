@@ -1,0 +1,8 @@
+import geometry
+import geometry.Rect
+
+fn main() uses io {
+    let room = Rect(width: 3, height: 4)
+    print("{room.area()} square metres")
+    print("{geometry.square(2).area()} for the square")
+}

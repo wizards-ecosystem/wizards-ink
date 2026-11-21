@@ -1,0 +1,25 @@
+// check-fail
+struct Item {
+    name: String
+    count: Int
+}
+
+fn label(name: String) -> String {
+    "item: " + name //~ ERROR no-string-plus
+}
+
+fn restock(items: List<Item>) -> List<Item> {
+    var stock = items
+    for item in stock {
+        item.count += 1 //~ ERROR immutable
+    }
+    stock
+}
+
+fn nickname() -> String? {
+    null //~ ERROR unknown-name
+}
+
+fn initial(name: String) -> String {
+    name[0] //~ ERROR no-string-index
+}

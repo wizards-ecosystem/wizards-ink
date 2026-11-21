@@ -53,7 +53,10 @@ retired; the [positioning document](launch/positioning.md) lists the vocabulary 
 
 **Examples.** Use checked sources. Site pages embed programs from `examples/site/`; spec
 chapters use `wzi` fences, with `wzi no-parse` for a deliberately invalid fragment, and
-review parses them. For anything runnable, state the working directory, the
+review parses them. [Writing Wizzy](wizzy.md) types no code: a link to a corpus file alone
+on its line, or in a table row, is replaced by the file's text, and `#name` narrows it to
+the lines marked `// #name`, the line refused with that code, or the items so named.
+For anything runnable, state the working directory, the
 inputs, the command, and the result, and quote the result from a run rather than from
 memory. Mark omitted context in an excerpt.
 

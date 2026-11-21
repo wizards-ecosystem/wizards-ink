@@ -42,7 +42,7 @@ Load only the references relevant to the task:
 
 | Task | Read first | Then consult in the matching docs index |
 | --- | --- | --- |
-| Write or review ordinary `.wzi` | [language.md](references/language.md) | Tour, specification, standard library |
+| Write or review ordinary `.wzi` | [language.md](references/language.md): every form, the standard library, the commands, and the refused habits | Specification, prelude inventory |
 | Fix a diagnostic or typed hole | [diagnostics-and-repair.md](references/diagnostics-and-repair.md) | Diagnostics and compiler-query reference |
 | Change effects, imports, resources, or execution | [authority-and-execution.md](references/authority-and-execution.md) | Effects, capabilities, authority, resources |
 | Configure MCP, LSP, CI, or CLI use | [tooling.md](references/tooling.md) | Tooling reference and agent guide |

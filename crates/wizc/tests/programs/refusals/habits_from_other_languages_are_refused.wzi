@@ -1,0 +1,28 @@
+// check-fail
+struct Point {
+    x: Int
+    y: Int
+}
+
+async fn fetch(id: Int) -> String { //~ ERROR expected-item
+    "page {id}" //~ ERROR expected-item
+} //~ ERROR expected-item
+
+fn load() -> String {
+    await fetch(1) //~ ERROR expected
+}
+
+fn doubled(text: String) -> Result<Int, ParseError> {
+    let n = text.parse_int()? //~ ERROR bare-question
+    Ok(n * 2)
+}
+
+impl Point { //~ ERROR no-user-traits
+    fn norm(self) -> Int {
+        self.x * self.x + self.y * self.y
+    }
+}
+
+fn bump(n: &mut Int) { //~ ERROR no-pointers
+    *n += 1 //~ ERROR no-pointers
+}

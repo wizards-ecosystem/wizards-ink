@@ -4,6 +4,8 @@ export const runnableExamples = [
   { name: "concurrency" },
   { name: "resources" },
   { name: "query_target" },
+  { name: "stock" },
+  { name: "idioms" },
 ];
 
 export const diagnosticExamples = [

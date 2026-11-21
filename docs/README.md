@@ -8,6 +8,7 @@ to them instead of becoming another source of truth.
 
 | Task | Start here | Continue with |
 | --- | --- | --- |
+| Write Wizzy | [Writing Wizzy](wizzy.md) | [Specification](spec/README.md), [prelude inventory](spec/prelude-inventory.md) |
 | Learn Wizzy | [Tour](../site/src/content/docs/learn/tour.mdx) | [Specification](spec/README.md), [running examples](../examples/v0.1/) |
 | Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
@@ -55,6 +56,7 @@ or teaches around it without restating it.
 | --- | --- | --- |
 | Identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The thesis paragraph is copied byte for byte into the README and positioning |
 | What a program means | [spec/](spec/README.md) | Design pages give rationale and yield to the chapter where they differ |
+| How to write Wizzy correctly and idiomatically | [wizzy.md](wizzy.md) | It yields to the spec where they differ, and includes its samples from corpus files by path; the skill's `language.md`, the site's Writing Wizzy page and its Markdown twin are generated from it |
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
 | How the architecture works and how features interact | [design/](design/) and [design/interactions.md](design/interactions.md) | Teaching pages may explain a mechanism; they may not carry an implementation status |
 | The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
