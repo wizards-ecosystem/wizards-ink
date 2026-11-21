@@ -13,8 +13,9 @@ Readability is not the reason to choose Wizzy. It is a non-negotiable constraint
 
 ## Status
 
-Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The repository is
-private, and there is no released toolchain and no published site.
+Wizzy is **experimental, source-only, and not for production use.** The workspace version is
+`0.3.0`, the Foundation Baseline candidate; the repository is private, and there is no released
+toolchain and no published site.
 
 Three milestones are declared held: M0 (the accepted decisions, the spec and the roadmap
 reconciled), M1 (compiler repairs and the last language surface before the Foundation Baseline)
@@ -71,7 +72,7 @@ caller's variable explicitly. The compiler infers moves and reuse, and copy-on-w
 not change what a program means. `tested`: corpus programs run the behavior on the VM and the native
 tier, and a `check-fail` program pins each refusal it rests on, such as `exclusivity`,
 `escaping-capture` and `use-after-move`. For Wizzy Core the same statement is `argued` in
-[the argued cases](docs/formal/arguments.md), where repairs from the M3 audit are in progress
+[the argued cases](docs/formal/arguments.md), with the M3 audit's repairs made
 ([status](STATUS.md)), and that the two engines implement Core's sharing is `assumed`.
 
 **Errors as values.** Fallible functions return `Result<T, E>`, and prefix `try` returns an `Err`
@@ -93,8 +94,8 @@ operations remain, a child process runs with host authority, and none of this is
 `tested` on Linux; that a program exercises only the authority its summary names and that
 capability values cannot be forged, widened, used after revocation or exercised by another task
 unless handed over as `Delegated` is `argued` for Wizzy Core, under the premises
-[the argument](docs/formal/arguments.md#law-1-authority-and-manifest-soundness) names; repairs from
-the M3 audit to that argument are in progress ([status](STATUS.md)).
+[the argument](docs/formal/arguments.md#law-1-authority-and-manifest-soundness) names, with the M3
+audit's repairs to that argument made ([status](STATUS.md)).
 
 **Scoped concurrency.** `spawn` starts a green task, a lightweight thread the runtime schedules,
 inside a `scope`; leaving the scope waits for its tasks. Any function may suspend, without `async`

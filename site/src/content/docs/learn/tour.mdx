@@ -49,11 +49,15 @@ in the acceptance corpus uses all four, and
 ## The compiler knows what a function may do
 
 An effect is a kind of authority a function may exercise: `io` for the console, `fs.read`
-for reading files, `net` for the network. A function's `uses` clause names the effects
+for reading files, `net.connect` for opening a network connection. A function's `uses` clause names the effects
 it may use. The compiler infers the true set across every call, so a clause that says
 less than the body does is an error. A signature with no clause is a checked promise that
-the function exercises no authority at all. `wzi fix` writes and updates the clauses, so
-nobody maintains them by hand.
+the function exercises no authority at all. `wzi fix` writes and updates the clauses of
+the root package's functions, so nobody maintains them by hand; the one thing it does not
+write is the row of a function type such as `fn() -> Int uses io`, which is written by hand.
+A function type with no `uses` holds no capability either, so a closure that captures
+`caps` cannot be stored in one
+([ADR-0211](../../design/decisions/0211-a-function-type-with-no-uses-holds-no-capability/)).
 
 <WizzyExample name="authority" title="authority.wzi" />
 
@@ -66,9 +70,10 @@ Because the compiler knows every program's authority, it can report and check it
 the program runs. `wzi capabilities examples/site/authority.wzi` prints the report, and
 `wzi run examples/site/authority.wzi --allow io` refuses this program because it also needs
 `fs.read`. A launch that is permitted hands
-`fn main(caps: Caps)` a root capability that no expression can construct. Nothing
-narrows that root yet, and no standard-library operation takes one, so authority below
-the entry is still ambient. Read [Authority](../../concepts/authority/) before treating
+`fn main(caps: Caps)` a root capability that no expression can construct. The
+standard-library modules narrow that root into capability values such as `fs.Dir`, but
+the ambient forms of their operations remain, so a program that takes no `Caps` is still
+ambient. Read [Authority](../../concepts/authority/) before treating
 any of this as a security control.
 
 ## Tasks stay inside their scope
@@ -101,9 +106,8 @@ memory until the host aborts the process.
 
 `record(&ledger, 42)` borrows the ledger with `inout`; `close(ledger)` consumes it.
 `wzi run examples/site/resources.wzi`
-prints `closed audit with 1 entries`. The standard library ships no resource
-types yet, so `Ledger` stands in for the file handles and sockets that will use the same
-rule.
+prints `closed audit with 1 entries`. `fs.File`, `net.Socket` and the other standard-library
+handles are resources under the same rule.
 
 ## Ask the compiler what goes here
 

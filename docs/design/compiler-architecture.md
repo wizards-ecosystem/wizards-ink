@@ -729,7 +729,7 @@ Diagnostic { code, severity, span, labels, message,
 The **applicability** field decides what `wzi fix` may do, as in Rust: only
 `MachineApplicable` suggestions are auto-applied, and everything else stays a suggestion.
 One diagnostic serves the terminal, an editor, CI and coding tools, including the effect
-fix-its (`write uses io`). `wzi capabilities` marks a `proc` requirement "full-authority
+fix-its (`write uses io`). `wzi capabilities` marks a `process` requirement "full-authority
 equivalent"; a review summary of what a change adds is designed with package diffs
 ([authority.md](authority.md#layer-4-manifests-computed-never-promised)). Message style:
 state the fact, show the code, list concrete fixes; never bare codes. `--format sarif` is

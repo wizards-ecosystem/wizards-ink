@@ -70,7 +70,7 @@ social card. This controls indexing; it does not restrict access to a deployed s
 A promoted build sets `SITE_PUBLIC=1` and requires all of:
 
 - `public/social-card.png` at exactly 1200 by 630;
-- `WIZZY_TOOLCHAIN_VERSION`, a semantic toolchain version;
+- `WIZZY_DOCS_VERSION`, a semantic toolchain version;
 - `WIZZY_LANGUAGE_LEVEL`, the released language level;
 - `WIZZY_SOURCE_COMMIT`, the full 40-character source commit.
 

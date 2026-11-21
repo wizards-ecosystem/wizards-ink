@@ -13,7 +13,7 @@ to them instead of becoming another source of truth.
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
 | Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |
 | Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [declaration page](declarations/m1.md) and the record it links for implementation evidence |
-| Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), declarations ([M0](declarations/m0.md), [M1](declarations/m1.md)), and [release gates](launch/readiness.md) |
+| Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), declarations ([M0](declarations/m0.md), [M1](declarations/m1.md), [M2](declarations/m2.md)), and [release gates](launch/readiness.md) |
 | Review evidence | [M1 declaration](declarations/m1.md) | Each page identifies a declaration and links its record at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11) that keeps the records |
 | Write documentation or public copy | [Writing guide](writing.md) | [Claims matrix](launch/claims.md), [positioning](launch/positioning.md), then the canonical owner below |
 
@@ -48,8 +48,8 @@ placeholder policies would not satisfy it.
 
 ## Who owns which fact
 
-A fact has one owner. Every other page links to the owner, stages a copy that a test binds
-to it, or teaches around it without restating it.
+A fact has one owner. Every other page links to the owner, stages a copy of it,
+or teaches around it without restating it.
 
 | Fact | Owner | Everyone else |
 | --- | --- | --- |

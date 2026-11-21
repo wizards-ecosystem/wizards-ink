@@ -12,7 +12,8 @@ summary and its authority projection, with
 Design and rationale: [design/effects.md](../design/effects.md).
 
 An **effect** in source is a nominal authority kind a function may exercise: `io`,
-`fs.read`, `fs.write`, `env`, `time`, `random`, `secrets`, `net.connect` and `net.listen`
+`fs.read`, `fs.write`, `env`, `time`, `random`, `secrets`, `net.connect`, `net.listen`,
+`proc` and `process`
 ([chapter 9](09-modules.md#standard-surface-inventory)). A function's `uses` clause names
 the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all. `random` is the authority to draw
@@ -79,7 +80,8 @@ its ceiling, as `inferred` and `declared` relate for every other effect
 ## `wzi fix` maintains clauses
 
 `wzi fix` inserts a missing clause, deletes a dead one, and rewrites one that is spelled
-uncanonically. The compiler always knows the inferred authority projection, so the diagnostic for a wrong
+uncanonically, in the root package only, and writes nothing if a fix would introduce an error
+([ADR-0205](../decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)). The compiler always knows the inferred authority projection, so the diagnostic for a wrong
 clause is one keystroke from correct.
 
 `uses` is written into source because a caller depends on it, even though the compiler
@@ -161,6 +163,9 @@ written:
 | The top of a declared by-value or `read` parameter's type | Whatever the argument does: the parameter is capture-polymorphic and forwards its argument's summary |
 | An `inout` parameter, a struct field, an enum payload, a result, a type argument, a constant's annotation, anywhere nested | The empty row: authority-free |
 | An annotation inside a body | A row the compiler infers from the function values that reach it |
+
+A function type with an empty row also holds no capability: a closure that captures one cannot
+take the type ([ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)).
 
 An `inout` parameter is a place its caller keeps, not a forwarded position
 ([ADR-0169](../decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)): the caller's
@@ -486,10 +491,8 @@ checked whole and in pieces.
   today under [ADR-0034](../decisions/0034-effect-versioning.md)'s headroom, and a
   capability value *is* a thing that performs an effect, so v0.3, or a component boundary
   ([ADR-0026](../decisions/0026-interop-components.md)) that provides one, needs no
-  further rule for it. The same wait blocks two other things:
-  [ADR-0039](../decisions/0039-ambient-boundary.md)'s obligation to promote a
-  capability-passing program into the running corpus, and `examples/future/ai.wzi`, which
-  declares `effect ai` and hands a capability to a client.
+  further rule for it. The same wait blocks `examples/future/ai.wzi`, which declares
+  `effect ai` and hands a capability to a client.
 - **Capability-value mocking.** `with time = FakeClock(start: 0) { ... }` left the design:
   an opaque `time.Clock` cannot be user-constructed, and the simulation driver is the
   substitute ([design/effects.md](../design/effects.md)).

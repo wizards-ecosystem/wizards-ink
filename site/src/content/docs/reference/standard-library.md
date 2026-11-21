@@ -48,6 +48,7 @@ effect its operations carry, which is what appears in a `uses` clause and in the
 | `std.random`  | Seedable random draws, replayable by the runner                                          | `random`                    |
 | `std.secrets` | Tokens, keys and bounded integers from the host's secure source, held as `Secret` values | `secrets`                   |
 | `std.net`     | TCP connections and listeners, admitted at the address each one reaches                  | `net.connect`, `net.listen` |
+| `std.process` | Starting child processes and reading and writing their pipes                             | `process`                   |
 
 Two modules hold the numeric operations most programs never call. They need no effect, and
 each call names the value as its first argument:
@@ -124,8 +125,8 @@ and under the same prefix. The error is `RateLimited(retry_after_ms)`, `Timeout`
 
 The exact signature of every prelude function and module operation, with its effect and
 behavior facts, is in the generated [prelude inventory](../spec/prelude-inventory/),
-which a test keeps equal to the compiler's own tables.
+which is regenerated from the compiler's own tables, not compared with them by a test.
 
-Not in the library today: resource types such as file handles (`fs.read_text` and
-`fs.read_bytes` open and close in one call), TLS, and package APIs. Each arrives with its effect namespace at the milestone named on the
+`fs.File`, `process.Child`, `process.Pipe`, `net.Listener` and `net.Socket` are resources, and
+`fs.read_text` and `fs.read_bytes` open and close in one call. Not in the library today: TLS and package APIs. Each arrives with its effect namespace at the milestone named on the
 [roadmap](../../project/roadmap/).

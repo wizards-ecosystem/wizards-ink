@@ -22,4 +22,5 @@ around them:
 
 For what holds today, read [Project status](../project/status/). Dated studies and raw
 evidence stay outside the tree at the evidence tag the
-[declarations](../project/declarations/m1/) name.
+declarations name ([M0](../project/declarations/m0/), [M1](../project/declarations/m1/),
+[M2](../project/declarations/m2/)).

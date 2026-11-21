@@ -6,7 +6,9 @@ contributor, human or AI. Design docs are law:
 - `docs/decisions/`: every design decision (ADRs). Never contradict one; supersede it
   (process in `CONTRIBUTING.md`).
 - `docs/spec/`: the v0.1 language spec. `docs/design/`: decided architecture.
-- `examples/v0.1/` is the acceptance corpus: every program there must work.
+- `examples/v0.1/` is the acceptance corpus: every program there must work. Examples are
+  design tests: if new syntax reads badly in an example, the syntax is wrong, not the
+  example.
 - `docs/declarations/`: one page per milestone, naming the revision, rows, record and
   evidence tag; evidence lives outside the tree
   ([ADR-0174](docs/decisions/0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)).
@@ -92,5 +94,3 @@ contributor, human or AI. Design docs are law:
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, canonical
   `for`/`while`/`loop`, UFCS, `{}` interpolation, no string `+`, no `++`.
-- Examples are design tests: if new syntax reads badly in an example, the syntax is
-  wrong, not the example.

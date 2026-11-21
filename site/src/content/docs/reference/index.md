@@ -9,14 +9,14 @@ Use these pages for exact language rules, tool commands, and architectural contr
 Design pages also describe accepted work that is not implemented; each names its boundary:
 
 - [Language specification](./spec/): the normative rules for syntax and semantics, in
-  thirteen chapters.
-- [CLI reference](./cli/): every `wzi` command, pinned to `wzi --help` by a test.
+  fifteen chapters.
+- [CLI reference](./cli/): every `wzi` command, reviewed against `wzi --help` at each release.
 - [Diagnostics](./diagnostics/): human, JSON, and SARIF output, fix-its, and
   explanations.
-- [Standard library](./standard-library/): the prelude and the five host modules.
+- [Standard library](./standard-library/): the prelude and the host modules.
 - [Effects](./effects/): the design behind `uses` clauses and what is not built yet.
 - [Capabilities](./capabilities/): what the compiler reports, what a launch enforces,
-  and what the root capability does not yet do.
+  and what the root capability holds.
 - [Tooling](./tooling/): the `wzi` commands as designed, the query service, and
   distribution.
 - [Portable bytecode](./portable-bytecode/): the closed scalar contract that `wzi build`

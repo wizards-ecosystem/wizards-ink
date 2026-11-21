@@ -33,8 +33,8 @@ carry effect rows (§Function types). The later piece is capability-value mockin
 ## The model
 
 An **effect** in source is a nominal authority kind running a function may exercise:
-`io`, `fs.read`, `fs.write`, `env`, `proc`, `time`, `random`, `secrets`, and, as designed and not yet
-declared, `net` and `ambient` ([authority.md](authority.md)). Authority is transitive: a function has the union of its
+`io`, `fs.read`, `fs.write`, `env`, `proc`, `process`, `time`, `random`, `secrets`, `net.connect`,
+`net.listen`, and the `ambient` marker ([authority.md](authority.md)). Authority is transitive: a function has the union of its
 own exercised kinds and those of everything it calls, including kinds reached through a
 handed capability. `random` is the replayable generator; the secure source is `std.secrets`
 under the sibling effect `secrets`, decided by

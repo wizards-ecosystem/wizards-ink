@@ -9,8 +9,6 @@ accepted decisions remain authoritative over this summary.
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, canonical
   `for`/`while`/`loop`, UFCS, `{}` interpolation, no string `+`, no `++`.
-- Examples are design tests: if new syntax reads badly in an example, the syntax is
-  wrong, not the example.
 
 ## Verified example: intro
 

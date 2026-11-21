@@ -351,7 +351,7 @@ declaration, the query API carries `callable.evidence`, and `wzi capabilities
 | `trusted-native` | The wrapper is checked against the contract; the callee is not | The contract's `uses` row, trusted | Stops at the call; the declared twin answers under simulation | None; the library shares the address space | None; a native crash is FD-13 |
 | `opaque-native` | Nothing is claimed about the callee | Full-authority-equivalent, whatever the contract says | Stops at the call; a `twin none` is refused under simulation | None | None; a native crash is FD-13 |
 
-`opaque-native` is reported as full-authority-equivalent, as `proc.spawn` is: `wzi capabilities`
+`opaque-native` is reported as full-authority-equivalent, as `process.spawn` is: `wzi capabilities`
 lists it among the inferred requirements as `opaque-native (full-authority equivalent)` with the
 bindings reached. A class describes what is checked about a reach and claims no proof; these four are
 not the evidence classes of [design/formal.md](../design/formal.md). A class grants no authority: a

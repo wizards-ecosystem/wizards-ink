@@ -38,7 +38,7 @@ export async function buildLlmsIndex(
         `level ${identity.languageLevel}, at source commit ${identity.sourceCommit}.`,
       ]
     : [
-        "Wizzy is experimental, pre-0.1, and source-only in this build. Programs run,",
+        "Wizzy is experimental and source-only in this build. Programs run,",
         "but this build does not advertise released artifacts or a package ecosystem.",
       ];
   const lines = [

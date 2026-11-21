@@ -74,9 +74,10 @@ target". `--allow process:<executable>` bounds which program `process.spawn` may
 
 ## What the check does and does not do
 
-The launch check compares the compiler's whole-program report against the flags. It does
-not narrow by path or hostname, nothing in the standard library yet consumes the root
-capability that a permitted launch hands to `main`, and none of this replaces
+The launch check compares the compiler's whole-program report against the flags, effect by
+effect. Narrowing by path or hostname comes from a scoped grant such as `--allow fs.read:/tmp`
+and from the capability values the standard library takes from the root; a program that takes
+no `Caps` still reaches the host through the ambient forms, and none of this replaces
 process-level sandboxing. The normative rules are in the [effects reference](../../reference/effects/);
 the enforcement boundary is described in [Capabilities and current enforcement](../../reference/capabilities/).
 

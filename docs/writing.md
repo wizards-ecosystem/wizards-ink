@@ -52,8 +52,8 @@ a command name, and a spec term are spelled as the tool spells them. A retired t
 retired; the [positioning document](launch/positioning.md) lists the vocabulary to avoid.
 
 **Examples.** Use checked sources. Site pages embed programs from `examples/site/`; spec
-chapters use `wzi` fences that the build syntax-checks, with `wzi no-parse` for a
-deliberately invalid fragment. For anything runnable, state the working directory, the
+chapters use `wzi` fences, with `wzi no-parse` for a deliberately invalid fragment, and
+review parses them. For anything runnable, state the working directory, the
 inputs, the command, and the result, and quote the result from a run rather than from
 memory. Mark omitted context in an excerpt.
 
@@ -109,8 +109,7 @@ Technical vocabulary and correct punctuation are never defects.
 6. Every heading names its subject.
 7. No sentence only praises the design.
 8. Normative words are unchanged.
-9. The owning file was edited, and the views regenerated.
-10. The views are regenerated (`node scripts/generate_agent_reference.mjs` for the agent reference).
+9. The owning file was edited, and the views regenerated (`node scripts/generate_agent_reference.mjs` for the agent reference).
 
 ## Before and after
 
@@ -122,9 +121,10 @@ Technical vocabulary and correct punctuation are never defects.
 | Incomplete procedure | Commands without a starting directory or result | State the working directory, run the commands, and quote the observed output. |
 | Process in a tutorial | "CI compares the two backends." | Explain what the example prints. Put the verification procedure in contributor documentation. |
 
-A shorter caveat must keep the same boundary. For example: "Holding the root is not yet
-an enforcement mechanism. No standard-library operation asks for it, so authority below
-the entry is still ambient." Keep that limitation beside any root-capability claim;
+A shorter caveat must keep the same boundary. For example: "Holding the root is not an
+enforcement mechanism by itself. The standard library narrows it into capability values,
+but the ambient forms of its operations remain, so a program that takes no `Caps` is
+still ambient." Keep that limitation beside any root-capability claim;
 [STATUS.md](../STATUS.md) owns the fact and [claims.md](launch/claims.md) governs its use.
 
 ## Passages to leave alone
@@ -138,5 +138,4 @@ These already do what the guide asks, and a future edit should not touch them fo
   Uniqueness inference is an invisible optimization. The first may produce compile errors;
   the second never may." Two mechanisms, one boundary, no adjectives.
 - The status block in [STATUS.md](../STATUS.md): every row states a fact, where it stops,
-  and its evidence, and the wording is pinned by a test because the fact matters more than
-  the phrasing.
+  and its evidence, and the fact matters more than the phrasing.
