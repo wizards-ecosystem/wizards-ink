@@ -111,7 +111,7 @@ epoch ([ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)).
 Task A3 of the M2 plan. `crates/wzi/tests/cli.rs` covers `--audit <path>` on `run`, `test` and `repl`
 with each event kind and its `enforcer`, `--audit` changing no outcome, `wzi --help` matching the
 CLI reference's order, and no launch path reading standard input.
-`crates/wizc/tests/authority.rs` covers the scoped grammar for every effect, including "`time` takes no
+[`crates/wizc/tests/authority.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/authority.rs) covers the scoped grammar for every effect, including "`time` takes no
 target", a union of two scoped grants, and `static` equal to `wzi capabilities --json`. The research gate
 is the NDSS 2025 finding below, which motivates a persisted audit and is not an executable.
 

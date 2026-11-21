@@ -11,7 +11,7 @@ and the arenas' logical capacity stop growing.
 
 ## What runs
 
-Nothing in the tree runs this measurement now: its harness, `crates/wizc/tests/retention.rs`,
+Nothing in the tree runs this measurement now: its harness, [`crates/wizc/tests/retention.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/retention.rs),
 left with the test cut, and [RESULTS.md](RESULTS.md) records its last run. The rest of this
 page describes that harness as it ran. It generated synthetic
 projects in a scratch directory and drove them through the public `Session` API, the

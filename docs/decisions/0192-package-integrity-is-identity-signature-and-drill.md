@@ -113,8 +113,8 @@ schema is pinned by its `wizzy.registry-v1` name.
 ## Acceptance
 
 `crates/wzi/tests/supply_chain.rs` runs the six drills as tests, each with its success and an abnormal exit
-(an interrupted publish is killed between the artifact write and the index write). `scripts/tests` pins the
-SHA-256 cross-check against `hashlib` and the FIPS vectors. The guide's security section states what the lock
+(an interrupted publish is killed between the artifact write and the index write). `fips_180_4_vectors` in `crates/wizc/src/sha256.rs` pins the
+SHA-256 FIPS vectors; the `hashlib` cross-check was retired on 2026-11-14. The guide's security section states what the lock
 verifies and what it does not. The `max_evidence` and `build_from_source` tests run against a real
 `trusted-native` artifact when G-077 lands (B7).
 

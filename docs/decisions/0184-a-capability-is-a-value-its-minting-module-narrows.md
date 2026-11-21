@@ -188,7 +188,7 @@ that used `caps.fs.read_only(p)` were never accepted programs. There is no epoch
 ## Acceptance
 
 Task A1 of the M2 plan holds this record to executable checks on both engines.
-`crates/wizc/tests/capabilities.rs` covers a test block that receives its block's canonical root; a
+[`crates/wizc/tests/capabilities.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/capabilities.rs) covers a test block that receives its block's canonical root; a
 read-only recipient that cannot write and keeps reading only within its root after the sender retires;
 `spawn f(dir)` refused naming `Delegated`, `spawn f(delegate(dir))` running with one `delegated` audit
 event, and `Channel<Caps>` still refused; one attenuation emitting exactly one trace event with a

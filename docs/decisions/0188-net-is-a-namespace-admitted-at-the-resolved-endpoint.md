@@ -139,7 +139,7 @@ is the other half.
 ## Migration status
 
 Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). `net` did not exist, so nothing
-that ran changes; `examples/future/http_service.wzi` is promoted from a sketch. There is no epoch
+that ran changes; [`examples/future/http_service.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/examples/future/http_service.wzi) is promoted from a sketch. There is no epoch
 ([ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)).
 
 ## Acceptance

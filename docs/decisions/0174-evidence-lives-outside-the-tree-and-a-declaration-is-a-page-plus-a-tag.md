@@ -81,11 +81,11 @@ annotated tag that reaches its record and evidence. The page identifies; the rec
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
 - **Tooling:** `scripts/declare_rows.py` writes the record and reports to a directory outside the tree
   and only the identifying section to the page in `docs/declarations/`. The audit harness reads retained JSON restored from the tag by
-  `scripts/restore_evidence.py`, and the removed paths are ignored so a restored copy leaves a clean
+  [`scripts/restore_evidence.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/scripts/restore_evidence.py), and the removed paths are ignored so a restored copy leaves a clean
   tree. CI and the merge tier restore first and fail if the tag cannot be fetched; on a developer's
   machine without the data, the tests that read it skip and name the command. The document tests and
   the site read what git lists, so a restored directory cannot fail them.
-  `crates/wizc/tests/leetcode.rs` reads only what stays.
+  [`crates/wizc/tests/leetcode.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/leetcode.rs) reads only what stays.
 - **Native and component boundaries:** none.
 - **Self-hosting:** none.
 
@@ -97,14 +97,14 @@ created. A permalink returns 404 until the repository is public.
 
 ## Acceptance
 
-`the_tree_keeps_no_logs_of_its_work` and its control in `crates/wizc/tests/law.rs` refuse a tracked
+`the_tree_keeps_no_logs_of_its_work` and its control in [`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs) refuse a tracked
 path that left, an unlisted `docs/` directory or root page, a date in a path under `docs/`,
 `benchmarks/` or `evals/`, and a tracked `.log`, `.lcov` or `.gz`.
 `every_roadmap_row_is_well_formed_and_acyclic` and `every_declaration_page_binds_its_rows` in
-`crates/wizc/tests/records.rs` hold every ledger item to a row, a held row to its page, and a page to
-its revision, date, record link and digest, and row ids. `scripts/test_declare_rows.py` holds the tool
+[`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) hold every ledger item to a row, a held row to its page, and a page to
+its revision, date, record link and digest, and row ids. [`scripts/test_declare_rows.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_declare_rows.py) holds the tool
 to writing the record outside the tree, asking for a limitation per row there, and writing only a
-pointer to the page. `scripts/test_restore_evidence.py` holds the restore to failing rather than
+pointer to the page. [`scripts/test_restore_evidence.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_restore_evidence.py) holds the restore to failing rather than
 skipping when the tag cannot be fetched or lacks the data. `core_law.rs` keeps ADR-0085's gate.
 
 ## Rationale

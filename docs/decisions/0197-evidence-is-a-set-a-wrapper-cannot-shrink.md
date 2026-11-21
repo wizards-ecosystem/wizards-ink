@@ -126,10 +126,10 @@ a pinned project has seen changes. No migration epoch
 
 ## Acceptance
 
-- `crates/wizc/tests/foreign_spine.rs` (task C2): a wrapper, a generic function, a closure and a stored
+- `crates/wizc/tests/foreign_spine.rs` (retired on 2026-11-14; no tag holds it) (task C2): a wrapper, a generic function, a closure and a stored
   callable each carry the class of what they reach; two classes in one function render both; a function
   with no foreign reach renders `proved`.
-- `crates/wizc/tests/capabilities.rs`: the third column and `--explain-evidence` render the table, and the
+- [`crates/wizc/tests/capabilities.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/capabilities.rs): the third column and `--explain-evidence` render the table, and the
   table in this record is compared with the output.
 - `crates/wizc/tests/native_binding.rs` and `component.rs`: `callable.evidence`, `wzi doc`, audit mode and
   the lockfile `native` field show the class for the zstd, SQLite and formatter fixtures; an

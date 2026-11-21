@@ -92,7 +92,7 @@ way and is fixed by writing the row on that position.
 
 `an_inout_function_slot_keeps_its_row`, `a_constant_or_default_holds_its_values_to_their_rows`,
 `a_constant_callable_exercises_its_row` and
-`a_constant_callable_runs_in_cleanup_conversion_and_tasks` in `crates/wizc/tests/effects.rs`,
+`a_constant_callable_runs_in_cleanup_conversion_and_tasks` in [`crates/wizc/tests/effects.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/effects.rs),
 with the programs above.
 
 ## Rationale

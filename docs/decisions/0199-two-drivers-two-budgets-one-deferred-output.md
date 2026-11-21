@@ -120,11 +120,11 @@ program's meaning; no migration epoch is needed
 
 ## Acceptance
 
-- `scripts/test_os_handoff_gate.py` (task C6): the budget audit fails on a host-tooling dependency in the
+- [`scripts/test_os_handoff_gate.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_os_handoff_gate.py) (task C6): the budget audit fails on a host-tooling dependency in the
   shipped-runtime crates' closure, and passes on today's graph.
 - `crates/wizrt` tests: `TargetDriver` names exactly the request families above and no environment,
   filesystem-root or wall-clock request, and the witness adapter implements it.
-- `crates/wizc/tests/core_law.rs`: each request has a `[P-DRIVER]` rule and an index row.
+- [`crates/wizc/tests/core_law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/core_law.rs): each request has a `[P-DRIVER]` rule and an index row.
 - Research gate, deferred: the core Wasm module runs on an OS driver with the VM's output, at the milestone
   where the OS owner binds a Bedrock revision and G-109 provides the emitting backend.
 

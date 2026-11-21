@@ -95,7 +95,7 @@ existing program changes meaning. `Stride` is planned, not implemented.
 
 G-083's row: the spellings run on every backend, an empty range reversed runs zero times, a reversed
 inclusive range ending at `Int`'s maximum terminates, and `xs[r.reversed()]` is refused. Until it
-holds, `crates/wizc/tests/program.rs` and `scripts/lanes.py --check` hold the row's place in the
+holds, [`crates/wizc/tests/program.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/program.rs) and `scripts/lanes.py --check` hold the row's place in the
 plan.
 
 ## Rationale

@@ -44,7 +44,7 @@ compiled writebacks, 2,886 have a place plan that differs from the call's plan b
 ## Program
 
 - `defaults_and_named_arguments_keep_source_acquisition_order`
-  (`call_plans/tests.rs`) compiles one
+  ([`call_plans/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/vm/compile/call_plans/tests.rs)) compiles one
   call whose pending plan at the call instruction names the seated argument owners and the
   enclosing scope, while the checker's span plan for the same expression names only the
   enclosing scope. The same instruction runs the first plan if it traps before dispatch and

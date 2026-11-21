@@ -168,9 +168,9 @@ word; a project that had named something `supervise` renames it.
   joins at M6.
 - `evals/backend-artifact-store/main.wzi` and its test: failure injected inside a supervised domain, the
   other requests complete.
-- `crates/wizc/tests/core_law.rs`: `[S-SUPERVISE]`, `[R-SUPERVISE]`, `[R-DOMAIN-FAIL]` and `[R-RESTART]`
+- [`crates/wizc/tests/core_law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/core_law.rs): `[S-SUPERVISE]`, `[R-SUPERVISE]`, `[R-DOMAIN-FAIL]` and `[R-RESTART]`
   are in `docs/formal/core.md` with `core-index.md` rows; `[G-SIGNAL]` gains `component-trap`.
-- `crates/wizc/tests/program.rs` (`failure_domains_have_one_meaning`) passes with the amended FD cells.
+- [`crates/wizc/tests/program.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/program.rs) (`failure_domains_have_one_meaning`) passes with the amended FD cells.
 
 ## Rationale
 

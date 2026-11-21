@@ -47,7 +47,7 @@ runtime-tcb lane's second contract asked for exactly that, and the lane stopped 
 repair is unsound. `wizc::vm` is a public module. It re-exports `Vm`, and `Vm::new*` and
 `pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value>` are public. `Op::Str` produces
 `Value::interned_str`. `wizc::interp::value::Value` is a public `'static` enum. Safe code in
-another crate, of the kind `crates/wizc/tests/call_depth_defaults.rs` already writes, can
+another crate, of the kind [`crates/wizc/tests/call_depth_defaults.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/call_depth_defaults.rs) already writes, can
 therefore keep a literal `Value`, or a `Vm` over a leaked `Program`, in a `thread_local!`
 of its own. Rust leaves the destruction order of thread-locals unspecified, and its
 documentation makes destructors best effort: they do not run for the main thread under
@@ -294,7 +294,7 @@ order:
 The CI `miri` job is unchanged.
 
 > **Scope note, 2026-09-26.** The CI `miri` job has since changed: by the owner's decision of
-> 2026-09-22 it runs the scoped set that `scripts/miri_scope.py` names, which keeps this
+> 2026-09-22 it runs the scoped set that [`scripts/miri_scope.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/miri_scope.py) names, which keeps this
 > record's literal tests, instead of every `interp::` test, for the reasons in the
 > [runtime TCB record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/runtime-tcb-sanitizers-2026-09-22.md). This note changes
 > nothing this record decides.

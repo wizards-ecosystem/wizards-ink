@@ -232,7 +232,7 @@ path and symlink attacks, DNS rebinding, task transfer, component imports, nativ
 and cleanup after cancellation to prevention, detection, explicit trust, or unsupported
 status; then the policy tests G-074 names: `allow`, `warn`, and `deny` each exercised,
 non-interactive CI, and transitive attribution. What is built today is pinned by
-`crates/wizc/tests/capabilities.rs`
+[`crates/wizc/tests/capabilities.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/capabilities.rs)
 (`a_launch_grants_least_authority`, `both_backends_transport_the_same_root`) and the
 scoped-grant refusal in [crates/wzi/tests/cli.rs](../../crates/wzi/tests/cli.rs).
 

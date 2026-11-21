@@ -71,7 +71,7 @@ accepts programs that were refused; no accepted program changes meaning.
 
 ## Acceptance
 
-`a_value_whose_linear_parts_moved_can_be_replaced` in `crates/wizc/tests/resources.rs`, on
+`a_value_whose_linear_parts_moved_can_be_replaced` in [`crates/wizc/tests/resources.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/resources.rs), on
 all three backends, including its abnormal exit `-02` and its refused `-03` case.
 
 ## Rationale

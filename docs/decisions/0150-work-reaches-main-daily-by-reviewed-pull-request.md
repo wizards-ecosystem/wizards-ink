@@ -19,7 +19,7 @@ branch and merged to `main` in a single push at the checkpoint of 2026-09-28. Th
 
 - **Drift from a change that landed meanwhile.** ADR-0148 landed on `main` as `318ca76` on
   2026-09-27. Its `scripts/nightly.py` copied the Miri job from `main`'s `ci.yml`, which the
-  round had already replaced with the scoped set from `scripts/miri_scope.py`. The check that
+  round had already replaced with the scoped set from [`scripts/miri_scope.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/miri_scope.py). The check that
   the nightly jobs are `ci.yml`'s scheduled jobs failed on the merged tree; `28501cc` fixed it.
 - **A failure found only by the final suite.** A native-tier change left the only `continue`
   in `Vm::schedule` inside a native-only arm, so the WebAssembly Clippy pass of `ci.yml`'s
@@ -48,7 +48,7 @@ branch and merged to `main` in a single push at the checkpoint of 2026-09-28. Th
 ## Program
 
 The gate is the program, as it is for the other process records. The round above is the
-worked case, and `the_hand_off_path_agrees_with_its_record` in `crates/wizc/tests/law.rs`
+worked case, and `the_hand_off_path_agrees_with_its_record` in [`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs)
 holds `CONTRIBUTING.md` and `GOVERNANCE.md` to this record.
 
 ## Decision
@@ -114,7 +114,7 @@ follows SECURITY.md and never waits for the sitting.
 
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
 - **Tooling:** `scripts/check.py` adds the WebAssembly Clippy command to its merge plan and
-  `scripts/test_check.py` covers it; `rust-toolchain.toml` lists `wasm32-unknown-unknown`;
+  [`scripts/test_check.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_check.py) covers it; `rust-toolchain.toml` lists `wasm32-unknown-unknown`;
   the pull-request template drops its private-closeout alternative. No script is added.
 - **Native and component boundaries:** none.
 - **Self-hosting:** none.
@@ -128,11 +128,11 @@ the first daily merge after this record is accepted.
 
 ## Acceptance
 
-`the_hand_off_path_agrees_with_its_record` in `crates/wizc/tests/law.rs`: the hand-off
+`the_hand_off_path_agrees_with_its_record` in [`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs): the hand-off
 section of `CONTRIBUTING.md` names this record, the own worktree and build directory, the
 pull request, review by someone other than the author, the daily merge and `--tier merge`;
 `GOVERNANCE.md` names the integrator as the only writer of `main` and the weekly sitting for
-owner questions. `scripts/test_check.py` holds the merge plan to include the WebAssembly
+owner questions. [`scripts/test_check.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_check.py) holds the merge plan to include the WebAssembly
 Clippy command. The first week after acceptance retains one merge-tier report per revision
 `main` moved to; that item is operational evidence, which begins with the first daily merge
 after this record lands on `main`.

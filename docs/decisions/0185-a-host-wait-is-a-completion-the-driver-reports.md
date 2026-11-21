@@ -124,7 +124,7 @@ Task A2 of the M2 plan. `crates/wizc/tests/host_process.rs` covers two tasks rea
 and stderr while a third sends on a channel and the scheduler advances; partial chunks no larger than
 `max` and an empty read at end of file; cancellation during a parked read abandoning the completion,
 closing the pipe and leaking no handle; scripted children replaying under `--seed`, with the fault
-matrix injecting short reads, a start failure and a delayed exit. `crates/wizc/tests/concurrency.rs`
+matrix injecting short reads, a start failure and a delayed exit. [`crates/wizc/tests/concurrency.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/concurrency.rs)
 covers production `sleep_ms` parking the task and a program with no outstanding host operation still
 reporting a deadlock. The research gate is G-082's "ring I/O with cancel or abandon" shape, which this
 record's contract is the same as.

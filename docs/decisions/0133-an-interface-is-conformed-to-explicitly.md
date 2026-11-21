@@ -64,7 +64,7 @@ The programs that do need the feature are the acceptance crucibles G-046 names, 
 record binds them as G-046's acceptance: a serializer and decoder, a logger sink, a database
 driver, an iterator, error conversion, HTTP middleware, a mock and test implementation, and a
 conditional generic conformance. Each becomes a test in
-`crates/wizc/tests/traits.rs`, beside the derived-trait
+[`crates/wizc/tests/traits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/traits.rs), beside the derived-trait
 tests already there. The sketch below is the iterator crucible; every spelling in it is
 reserved, not frozen.
 
@@ -168,7 +168,7 @@ types moves from a refusal to a resolved conversion, which loosens and never tig
 ## Acceptance
 
 research gate: the eight G-046 crucibles as tests in
-`crates/wizc/tests/traits.rs` at delivery (G-046, M1).
+[`crates/wizc/tests/traits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/traits.rs) at delivery (G-046, M1).
 G-057's acceptance (local and package-defined errors, ambiguous conversions, the
 authority-free conversion requirement, and diagnostic quality) is the error-conversion
 crucible in that file.

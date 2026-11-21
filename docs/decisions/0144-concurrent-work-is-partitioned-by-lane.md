@@ -26,12 +26,12 @@ contributors that is not an edge case.
 
 The gate is the program, as it is for the other process records. Two executable checks:
 
-- `crates/wizc/tests/records.rs` holds the roadmap to six fields and a closed status
+- [`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) holds the roadmap to six fields and a closed status
   vocabulary, refuses a held row whose Acceptance links no declaration record, refuses a
   held row that depends on one that is not held, and refuses a status value the program map
   does not define. Three negative controls prove each defect fires.
 - `python scripts/lanes.py --check` holds [docs/lanes.md](../lanes.md) to a disjoint,
-  complete assignment over the rows that are ready. `scripts/test_lanes.py` gives every
+  complete assignment over the rows that are ready. [`scripts/test_lanes.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_lanes.py) gives every
   invariant a failing case.
 
 ## Decision
@@ -104,7 +104,7 @@ half-migrated table fails its own test.
 
 ## Acceptance
 
-`crates/wizc/tests/records.rs` and `scripts/test_lanes.py`, as the Program section names
+[`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) and [`scripts/test_lanes.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_lanes.py), as the Program section names
 them, plus `python scripts/lanes.py --check` in the `tidy` CI job. The report names every
 ready row and shows none unassigned.
 

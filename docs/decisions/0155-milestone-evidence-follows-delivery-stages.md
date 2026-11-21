@@ -75,7 +75,7 @@ and no language level or migration epoch is introduced.
 ## Acceptance
 
 The roadmap maps each M1 stage to its rows, owner, prerequisites and observable exit,
-and names every deferred boundary's delivery row. `crates/wizc/tests/program.rs` checks
+and names every deferred boundary's delivery row. [`crates/wizc/tests/program.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/program.rs) checks
 the stage graph and rejects a dependency on an M2 stage from an M1 stage. Existing
 row and lane checks continue to enforce the declared prerequisites. This record does
 not qualify any compiler, runtime or human-study result.

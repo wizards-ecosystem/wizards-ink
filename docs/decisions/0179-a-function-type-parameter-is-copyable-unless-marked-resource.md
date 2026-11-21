@@ -134,7 +134,7 @@ were removed, and the compiler fixtures that pass resources through generic func
 
 ## Acceptance
 
-`generic_parameters_say_whether_they_take_a_resource` in `crates/wizc/tests/traits.rs` pins the
+`generic_parameters_say_whether_they_take_a_resource` in [`crates/wizc/tests/traits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/traits.rs) pins the
 call diagnostic and its help, the `copy-bound` fix, the refusals on a type parameter, with a
 `Show` bound and on a slice, and a plain generic function used as a value beside an
 `Iterator<Handle>` conformance. `copyable_generic_bodies_share_their_lists_on_both_tiers` in

@@ -55,9 +55,9 @@ Wizzy and the outcome is the one the readiness record calls a liability.
 this record builds on and does not change: `dashboard` leaves its scope "normally, by
 `return`, or by a panic" only after every task it started has finished, and a failing
 child is re-raised from the `scope` expression, which
-`crates/wizc/tests/concurrency.rs`
+[`crates/wizc/tests/concurrency.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/concurrency.rs)
 (`a_failing_child_cancels_its_siblings_and_re_raises`) and
-`crates/wizc/tests/resources.rs`
+[`crates/wizc/tests/resources.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/resources.rs)
 (`panic_cleanup_keeps_the_primary_and_suppresses_close_failures`) pin.
 
 The shape this record reserves, sketched and not built:
@@ -188,7 +188,7 @@ case and needs no migration epoch ([ADR-0104](0104-unreleased-semantics-need-no-
 ## Acceptance
 
 Now: [docs/design/interactions.md](../design/interactions.md#unified-failure-domain-table)
-carries the sixteen rows with no blank cell, bound by `crates/wizc/tests/program.rs`
+carries the sixteen rows with no blank cell, bound by [`crates/wizc/tests/program.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/program.rs)
 (`failure_domains_have_one_meaning`) in this slice.
 
 Research gate: G-090's fixture set at the milestone that lexes `supervise`: a request

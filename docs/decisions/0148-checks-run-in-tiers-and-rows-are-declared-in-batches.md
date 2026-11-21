@@ -30,7 +30,7 @@ most frequent moment, and repeating a declaration's fixed cost once per row.
 The gate is the program, as it is for the other process records. The G-025 declaration,
 [milestone-declarations-2026-09-22.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-09-22.md),
 is the worked case above, and `the_check_tiers_agree_with_their_record` in
-`crates/wizc/tests/law.rs` holds `AGENTS.md` and `CONTRIBUTING.md` to this record.
+[`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs) holds `AGENTS.md` and `CONTRIBUTING.md` to this record.
 
 ## Decision
 
@@ -51,7 +51,7 @@ owner declares rows in batches from runs already retained.** Four tiers, owned b
 
 > **Scope note, 2026-10-04.** The scheduled jobs include `ci.yml`'s AddressSanitizer job,
 > which the list above omitted. Since 2026-10-04 `scripts/nightly.py` runs it and
-> `scripts/test_nightly.py` holds it, and it covers the native tier's host-drivable paths
+> [`scripts/test_nightly.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_nightly.py) holds it, and it covers the native tier's host-drivable paths
 > as well as the interpreter ([record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-heap-paths-2026-10-02.md)).
 > This note changes nothing this record decides.
 
@@ -101,10 +101,10 @@ targeted diagnostic is created. Held rows and their declaration records are unch
 
 ## Acceptance
 
-`the_check_tiers_agree_with_their_record` in `crates/wizc/tests/law.rs`: the tier section
+`the_check_tiers_agree_with_their_record` in [`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs): the tier section
 of `CONTRIBUTING.md` names this record and all four tiers, and `AGENTS.md` links it and no
-longer carries the per-commit full-suite rule. `scripts/test_check.py`,
-`scripts/test_nightly.py` and `scripts/test_declare_rows.py` cover each script's success
+longer carries the per-commit full-suite rule. [`scripts/test_check.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_check.py),
+[`scripts/test_nightly.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_nightly.py) and [`scripts/test_declare_rows.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_declare_rows.py) cover each script's success
 path and its abnormal exits: a failing check, an interrupt, a command past its deadline,
 source changed during a run, tampered or mismatched evidence, and an unfinished record,
 none of which stamps a pass or changes the roadmap. `test_nightly.py` also holds the

@@ -23,7 +23,7 @@ from 952,417 to 843,550 units of work. The scale gate measures programs that nev
 [examples/v0.3/config_loader.wzi](../../examples/v0.3/config_loader.wzi) imports `std.json`
 and reads a configuration into its own structs; the crucible fixture
 `a_program_without_std_json_derives_nothing` in
-`crates/wizc/tests/traits.rs` is the same shapes
+[`crates/wizc/tests/traits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/traits.rs) is the same shapes
 without the import and pins the bill above.
 
 ## Decision
@@ -70,7 +70,7 @@ program encoded JSON before this rule, so nothing migrates.
 `a_program_without_std_json_derives_nothing` pins the no-import bill and the two derived
 codecs of the importing variant; the refusal fixtures `-15` and `-16` of the crucible
 test name the module without the import; `lower::derive::tests` covers the flag. All in
-`crates/wizc/tests/traits.rs` and the lowering unit
+[`crates/wizc/tests/traits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/traits.rs) and the lowering unit
 tests.
 
 ## Rationale

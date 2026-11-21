@@ -135,25 +135,25 @@ walks those once more at one unit each plus that climb, to charge the ones its k
 
 `declared_limits_refuse_exactly_and_deterministically_on_generated_programs` in
 `crates/wizc/tests/differential.rs` pins a cold request's exact refusal, and
-`crates/wizc/src/compiler_control/tests.rs` pins the stop's code and message. `an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is` in
-`crates/wizc/tests/incremental.rs` pins one program limit answering the same on open, edit and cold, and
-`every_round_of_a_fix_counts_the_edges_of_one_program` in `crates/wzi/tests/compiler_limits.rs` pins it across the
+[`crates/wizc/src/compiler_control/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/compiler_control/tests.rs) pins the stop's code and message. `an_edit_past_the_import_edge_limit_is_refused_as_a_cold_check_is` in
+[`crates/wizc/tests/incremental.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/incremental.rs) pins one program limit answering the same on open, edit and cold, and
+`every_round_of_a_fix_counts_the_edges_of_one_program` in [`crates/wzi/tests/compiler_limits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wzi/tests/compiler_limits.rs) pins it across the
 versions one request looks at, as `an_edit_shared_by_two_programs_counts_the_modules_of_each_alone` does across
 the programs one request admits. `a_program_over_import_edges_stops_while_loading` in
-`crates/wizc/src/project/loading/tests.rs` pins the loader stopping at the same verdict, and
-`a_program_limit_names_one_field_from_a_file_and_from_its_project` in `crates/wzi/tests/compiler_limits.rs`
+[`crates/wizc/src/project/loading/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/project/loading/tests.rs) pins the loader stopping at the same verdict, and
+`a_program_limit_names_one_field_from_a_file_and_from_its_project` in [`crates/wzi/tests/compiler_limits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wzi/tests/compiler_limits.rs)
 pins program order naming one limit from an entry file and from its project. The `diagnostics` limit
 counting one way on open, edit and reopen is pinned by a test beside that fix, and
-`a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in `crates/wzi/tests/compiler_limits.rs` pins
+`a_fix_counts_the_diagnostics_of_the_one_answer_it_gives` in [`crates/wzi/tests/compiler_limits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wzi/tests/compiler_limits.rs) pins
 a request that checks twice counting each answer alone.
 `a_program_is_what_its_entry_reaches_counted_in_program_order` in
-`crates/wizc/src/check/standalone/tests.rs` pins program order where held order differs and a held
+[`crates/wizc/src/check/standalone/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/check/standalone/tests.rs) pins program order where held order differs and a held
 module outside the entry's program, through a supplied program and through
 `check_modules_with_request`. `an_entry_is_charged_only_for_the_answer_it_gives` in
-`crates/wizc/src/repl/tests.rs` pins the REPL's discarded attempts and a committed checker transaction
+[`crates/wizc/src/repl/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/repl/tests.rs) pins the REPL's discarded attempts and a committed checker transaction
 inside them charging no answer limit. `an_editor_probe_is_charged_no_diagnostics` in
-`crates/wizc/src/api/tests.rs` pins a candidate check, a member access cold and repeated, and an
-edit's imports, and the prefix tests in `crates/wizc/src/api/prefix/tests.rs` pin each verdict
+[`crates/wizc/src/api/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/api/tests.rs) pins a candidate check, a member access cold and repeated, and an
+edit's imports, and the prefix tests in [`crates/wizc/src/api/prefix/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/src/api/prefix/tests.rs) pin each verdict
 charging exactly the diagnostics it holds.
 
 ## Rationale

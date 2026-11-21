@@ -22,7 +22,7 @@ the same effect.
 
 That contradicts two things this project already decided.
 [ADR-0029](0029-marked-core.md) adopts the marked-calculus principle that errors are marks
-rather than walls, and `crates/wizc/tests/resilience.rs` exists to enforce that "a broken
+rather than walls, and [`crates/wizc/tests/resilience.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/resilience.rs) exists to enforce that "a broken
 file is still a file the compiler has answers about". The same file already applies the
 principle twice, for reserved words and for patterns whose value is marked, and its own
 comment states the rule: reporting the refusal and then `cannot find x` about `x` is a
@@ -110,7 +110,7 @@ is part of this decision rather than a follow-up to it.
   recovery has choices, and this decision does not license making them.
 
 **Status, 2026-09-06.** The promised query comparison is the test
-`a_rejected_import_answers_every_query_like_the_fixed_one` in `crates/wizc/tests/imports.rs`:
+`a_rejected_import_answers_every_query_like_the_fixed_one` in [`crates/wizc/tests/imports.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/imports.rs):
 hover, definition, allowed effects, the effect tree and the capability manifest of a program
 with a bare import must equal those of the same program with the alias written. Its first
 run found the manifest carrying a "does not check" caveat for the mark, which the

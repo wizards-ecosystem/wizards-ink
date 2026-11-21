@@ -40,7 +40,7 @@ error[mislabelled-version]: 1.2.4 over 1.2.3 widens a public clause
 
 `wzi authority-transition` already compares one function before and after an edit, and the same verdict
 type serves it after this record
-(`crates/wizc/tests/authority_transition.rs`).
+([`crates/wizc/tests/authority_transition.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/authority_transition.rs)).
 
 ## Decision
 
@@ -106,7 +106,7 @@ migration law.
 
 ## Acceptance
 
-`crates/wizc/tests/interface_diff.rs`: each clause of the ADR-0040 table moves in each direction and yields the
+`crates/wizc/tests/interface_diff.rs` (retired on 2026-11-14; no tag holds it): each clause of the ADR-0040 table moves in each direction and yields the
 named verdict; `diff_certificate` renders ADR-0034's sentence; `def_hash` is stable under reformatting and
 carries `scheme = "fmt-1"`; an inferred `fip` change is displayed and leaves the verdict alone; a differential
 test shows `wzi authority-transition` and `interface_diff` agree on the same edit. `crates/wzi/tests/packages.rs`

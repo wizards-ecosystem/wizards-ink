@@ -81,7 +81,7 @@ and "this is proven".
 **4. A test enforces decision 3.** Everything above is a rule about prose, and a rule about
 prose enforced by whoever remembers is the rule this ADR is replacing, in a smaller font:
 "each theorem lands before or with the feature it guarantees" was also a rule, and it went
-unnoticed for a version and a half. `crates/wizc/tests/claims.rs` fails the build when a
+unnoticed for a version and a half. [`crates/wizc/tests/claims.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/claims.rs) fails the build when a
 paragraph in `docs/` uses theorem vocabulary — `mechanized`, `machine-checked`,
 `noninterference`, `race-free`, `race freedom`, `deadlock-free`, `deadlock freedom` —
 without naming one of the four classes in the same paragraph.

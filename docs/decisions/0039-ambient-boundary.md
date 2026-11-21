@@ -87,7 +87,7 @@ capability-passing because it has to be.
   boundary doing two jobs, which is the correct number.
 - A capability-passing program is promoted into the running corpus when the v0.3
   capability runtime lands, and is held to the acceptance gate like every other example.
-  Until then `examples/future/capabilities.wzi` is the sketch.
+  Until then [`examples/future/capabilities.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/examples/future/capabilities.wzi) is the sketch.
 - The standard library's outer ring ([ADR-0028](0028-stdlib-scope.md)) is written against
   this rule, so `std.http` takes its socket rather than reaching for one. That was already
   the design; this makes it the compiler's rule rather than the authors' discipline.

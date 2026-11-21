@@ -171,7 +171,7 @@ lockfile schema is versioned by its header.
 
 `crates/wizc/tests/packages.rs` covers the parser and schema (every key with its validator and consumer, and
 `unknown-package-field`), the lock emitter, and each refusal named above with a success and an abnormal-exit
-case; `crates/wzi/tests/packages.rs` runs the commands; `crates/wzi/src/scaffold/tests.rs` pins the new
+case; `crates/wzi/tests/packages.rs` runs the commands; [`crates/wzi/src/scaffold/tests.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wzi/src/scaffold/tests.rs) pins the new
 scaffold. Two fuzz targets, `package_resolver` (permutation invariance, satisfaction, minimality, lock
 freshness, no panic, budget charged) and `package_file_parser` (parse, emit, parse is a fixpoint; bounded
 allocation), join `fuzz/` and `scripts/fuzz_matrix.py`. A CI job runs the fixture package with only the

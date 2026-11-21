@@ -41,7 +41,7 @@ the bound a statement about execution rather than about the runtime.
 >   the same path.
 >
 > Each runs on the VM in the test of the same name in
-> `crates/wizc/tests/memory.rs`.
+> [`crates/wizc/tests/memory.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/memory.rs).
 
 ## Decision
 
@@ -64,7 +64,7 @@ counter needs to record an exception.
 > its teardown under a heap task of its own, so they retire through the same turns
 > (`teardown_retires_the_machines_own_values_through_bounded_turns` and
 > `a_panicking_program_retires_its_survivors_through_bounded_turns` in
-> `crates/wizc/tests/memory.rs`). And a counter is needed: the unbudgeted drain still
+> [`crates/wizc/tests/memory.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/memory.rs)). And a counter is needed: the unbudgeted drain still
 > exists for values disposed of with no heap task, which is every value the reference
 > interpreter drops and any value dropped outside a machine, so `unbudgeted_drained` is
 > reinstated to count it, and staying zero across a VM run is how the bound on VM paths is
@@ -150,7 +150,7 @@ shutdown are the stress case.
 > **Correction, 2026-09-07:** the change that accepted this record removed
 > `unbudgeted_drained`, so for one day the acceptance named a counter that did not exist.
 > The counter is reinstated with the meaning above, values retired with no heap task to
-> defer to, and every VM case in `crates/wizc/tests/memory.rs` asserts it is zero after
+> defer to, and every VM case in [`crates/wizc/tests/memory.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/memory.rs) asserts it is zero after
 > destruction, beside `deferred` at zero and `max_deferred_batch` at or under the bound.
 > Values the machine holds at teardown, and the abnormal exit of a panicking program, are
 > now cases of their own.

@@ -112,7 +112,7 @@ the M2-S1 stage, starts now.
 
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
 - **Tooling:** `scripts/lanes.py` computes readiness from start edges and lists open hold
-  edges per assigned row; `crates/wizc/tests/records.rs` and `scripts/declare_rows.py` parse
+  edges per assigned row; [`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) and `scripts/declare_rows.py` parse
   the marker and keep checking every edge. [docs/lanes.md](../lanes.md) must assign or park
   G-046 and G-072 in the same change, since `lanes.py --check` refuses a ready row that is
   neither.
@@ -128,11 +128,11 @@ commit, because an unchanged parser reads `G-023 (hold)` as an unknown row.
 
 ## Acceptance
 
-- `crates/wizc/tests/records.rs`: the dependency parser accepts `(hold)` and refuses any
+- [`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs): the dependency parser accepts `(hold)` and refuses any
   other annotation; a held row with an open hold edge is refused, with a negative control.
-- `scripts/test_lanes.py`: a row whose only open edge is a hold edge is ready; a row with an
+- [`scripts/test_lanes.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_lanes.py): a row whose only open edge is a hold edge is ready; a row with an
   open start edge is blocked; an unknown annotation is a registry error.
-- `scripts/test_declare_rows.py`: a draft naming a row with an open hold edge is refused.
+- [`scripts/test_declare_rows.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_declare_rows.py): a draft naming a row with an open hold edge is refused.
 - `python scripts/lanes.py --check` passes with G-046 and G-072 assigned or parked.
 
 ## Rationale

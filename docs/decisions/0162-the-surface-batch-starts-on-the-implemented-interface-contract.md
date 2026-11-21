@@ -83,7 +83,7 @@ and for standing rows the registry's path grants bind as before.
 ## Interactions
 
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
-- **Tooling:** `scripts/lanes.py` and `crates/wizc/tests/records.rs` already read the
+- **Tooling:** `scripts/lanes.py` and [`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) already read the
   marker; [docs/lanes.md](../lanes.md) assigns the sixteen newly ready rows in the same
   change, since `lanes.py --check` refuses a ready row that is neither assigned nor parked.
 - **Native and component boundaries:** none.
@@ -97,7 +97,7 @@ Sequencing only; no pinned project, no source compatibility, no migration epoch.
 ## Acceptance
 
 `python scripts/lanes.py --check` passes with the sixteen rows assigned;
-`crates/wizc/tests/records.rs` keeps refusing a held row with an open hold edge; the lane
+[`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) keeps refusing a held row with an open hold edge; the lane
 report lists each assigned row's open hold edges.
 
 ## Rationale

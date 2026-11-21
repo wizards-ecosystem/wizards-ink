@@ -126,7 +126,7 @@ record keeps its bounds and verdict, and a schema-3 record has neither.
 
 ## Acceptance
 
-`crates/wizc/tests/law.rs`, `thesis.rs` and `records.rs` pass with G-028 and G-031 still held on
+[`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs), `thesis.rs` and `records.rs` pass with G-028 and G-031 still held on
 their declaration. No test runs `benchmarks/memory/run.ps1`. Reading it shows that it compares no
 ratio with any limit and that a checksum disagreement reaches a `throw`, and the release's
 `memory-record` job runs the comparison and retains the record. The next quiet-host memory record is

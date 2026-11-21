@@ -25,7 +25,7 @@ delegate has been named.
 it refuses a row whose dependencies are not held, binds every evidence manifest to the
 declared revision by digest, and writes a record whose judgment cells read `FILL` until
 the declarer completes them. `apply` then sets the rows `held`, and
-`crates/wizc/tests/records.rs` refuses a held row that links no declaration record.
+[`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) refuses a held row that links no declaration record.
 
 ## Decision
 
@@ -75,7 +75,7 @@ the delegation or reopen any delegated declaration at any time.
 
 ## Acceptance
 
-`scripts/test_declare_rows.py` checks that a delegated draft names the delegate, cites this
+[`scripts/test_declare_rows.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_declare_rows.py) checks that a delegated draft names the delegate, cites this
 decision and states the delegate's acceptance, that applying it indexes the release
 delegate's declaration, and that a delegated draft naming a row outside M1 is refused
 without writing anything while the owner may still declare that row.

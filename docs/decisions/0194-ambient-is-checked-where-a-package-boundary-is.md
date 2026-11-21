@@ -103,9 +103,9 @@ marker join the language level.
 
 New package fixtures and tests in `crates/wizc/tests/packages.rs`: a dependency `pub` fn reaching ambient
 authority is refused with both fixes named; the same fn with `uses ambient` is accepted; a `pub` fn reaching
-it through a private callee is refused; the root package and a private fn are exempt; `crates/wizc/tests/fixits.rs`
+it through a private callee is refused; the root package and a private fn are exempt; [`crates/wizc/tests/fixits.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/fixits.rs)
 applies the `uses ambient` fix; a root `main` calling the declared item needs `ambient` in its grant, checked
-by a launch test in `crates/wzi/tests/launch.rs` for `--allow ambient` accepted and `--deny-all` refused
+by a launch test in [`crates/wzi/tests/launch.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wzi/tests/launch.rs) for `--allow ambient` accepted and `--deny-all` refused
 (the refusal is the abnormal case).
 
 ## Rationale

@@ -196,7 +196,7 @@ name this record beside ADR-0128.
 
 ## Acceptance
 
-- `crates/wizc/tests/foreign_spine.rs` (task C2): `enter_dirty` runs a non-suspending callable and
+- `crates/wizc/tests/foreign_spine.rs` (retired on 2026-11-14; no tag holds it) (task C2): `enter_dirty` runs a non-suspending callable and
   refuses a suspending one at check; a panic, a resource limit, and a cancellation requested during and
   delivered after the call each end at the outer call site with the chain intact.
 - `crates/wizc/tests/native_binding.rs` with `fixtures/native/{sqlite,zstd,cb_export}/` (task C3, vendored
@@ -210,7 +210,7 @@ name this record beside ADR-0128.
 - Fuzz target `binding_contract` (the eighth): arbitrary clause text and argument vectors never reach
   the loader outside the table, and every refusal carries a closed reason.
 - Miri scope: `shapes.rs`, `load.rs` and `callbacks.rs` under `crates/wizc/src/foreign/native/` join
-  `FILES` in `scripts/miri_scope.py`, with Rust `extern "C"` callees reaching every `unsafe` block; the
+  `FILES` in [`scripts/miri_scope.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/miri_scope.py), with Rust `extern "C"` callees reaching every `unsafe` block; the
   real-C fixtures run in the nightly `asan` job.
 
 ## Rationale

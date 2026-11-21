@@ -182,12 +182,12 @@ no working program relied on it; nothing migrates.
 
 `a_close_takes_its_argument_apart_only_with_its_constructor`,
 `a_failing_close_never_closes_its_own_argument_again` and
-`a_scope_retires_its_children_before_older_owners` in `crates/wizc/tests/resources.rs`,
+`a_scope_retires_its_children_before_older_owners` in [`crates/wizc/tests/resources.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/resources.rs),
 with the programs above, on the tree walker, the VM and the native tier where each test
 names them. `a_cancelled_child_fails_its_cancellation_boundary_at_its_last_return` in
-`crates/wizc/tests/coverage.rs` and
+[`crates/wizc/tests/coverage.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/coverage.rs) and
 `a_cancelled_child_records_its_cancellation_at_its_last_return` in
-`crates/wizc/tests/runtime_observations.rs` place `-10`'s last-return cancellation at the
+[`crates/wizc/tests/runtime_observations.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/runtime_observations.rs) place `-10`'s last-return cancellation at the
 return of its spawned thunk, and `a_deep_chain_of_stuck_owners_reports_one_deadlock` in
 `crates/wizc/src/vm/exec.rs` wakes a chain of a thousand stuck owners and reports one
 deadlock.

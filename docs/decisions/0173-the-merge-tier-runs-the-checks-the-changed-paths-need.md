@@ -72,7 +72,7 @@ created.
 
 `test_the_merge_plan_follows_what_the_candidate_changes` and
 `test_a_merge_candidate_reads_tracked_paths_and_both_sides_of_a_rename` in
-`scripts/test_check.py` hold the classes above, and `the_check_tiers_agree_with_their_record` in `crates/wizc/tests/law.rs` holds
+[`scripts/test_check.py`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/scripts/test_check.py) hold the classes above, and `the_check_tiers_agree_with_their_record` in [`crates/wizc/tests/law.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/law.rs) holds
 the tier section of `CONTRIBUTING.md` to name this record.
 
 ## Rationale

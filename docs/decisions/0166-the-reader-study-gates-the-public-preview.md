@@ -75,7 +75,7 @@ G-136 is added to M5 with the former acceptance; no language behavior changes.
 G-030 holds when a test runs every snippet on the VM, the native tier and the tree walker
 at the declared revision and compares each run and its effect output with the snippet's
 key, accepting an explicit tree-walker refusal for a snippet that spawns tasks.
-`crates/wizc/tests/records.rs` holds G-136 to the six-field row shape and an acyclic
+[`crates/wizc/tests/records.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/records.rs) holds G-136 to the six-field row shape and an acyclic
 dependency on G-030.
 
 ## Rationale

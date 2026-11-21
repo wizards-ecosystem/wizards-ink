@@ -126,7 +126,7 @@ vocabulary (`allow`, `warn`, `deny`) and the trust-row requirement join the lang
 identical output and exit status; three-deep attribution names the direct dependency; first install shows the
 full set and an upgrade shows deltas; a changed fact invalidates its acknowledgment; an interrupted
 acknowledgment write leaves no half lock (abnormal exit); a plugin without a trust row is refused. The
-corrected sentence in `design/authority.md` is checked by the docs tests (`crates/wizc/tests/links.rs`).
+corrected sentence in `design/authority.md` is checked by the docs tests ([`crates/wizc/tests/links.rs`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-09/crates/wizc/tests/links.rs)).
 
 ## Rationale
 
