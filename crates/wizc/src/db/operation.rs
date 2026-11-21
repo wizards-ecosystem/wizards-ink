@@ -516,6 +516,7 @@ pub(super) fn run<T>(
         .enter(request, bound, role, speculative)?;
     meter.poll()?;
     let result = work();
+    meter.settle();
     drop(entered);
     drop(operating);
     drop(claimed);

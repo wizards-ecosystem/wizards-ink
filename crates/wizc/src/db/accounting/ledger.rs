@@ -124,65 +124,34 @@ impl Ledger {
         Ok(self.commit_begin(prepared))
     }
 
-    #[inline]
-    pub(in crate::db) fn precharge_with(
+    /// Adds what an open phase charged since it last settled, and returns its whole charge.
+    pub(in crate::db) fn settle_with(
         &mut self,
         meter: &impl Budget,
         account: &PhaseAccount,
-        usage: CompilerUsage,
-    ) -> Result<(), CompilerError> {
-        self.precharge_update_with(
-            meter,
-            account,
-            |current| current.checked_add(usage),
-            || meter.charge(usage),
-        )
-    }
-
-    pub(in crate::db) fn precharge_work_with(
-        &mut self,
-        meter: &impl Budget,
-        account: &PhaseAccount,
-        work: u64,
-    ) -> Result<(), CompilerError> {
-        self.precharge_update_with(
-            meter,
-            account,
-            |mut current| {
-                current.work = current.work.checked_add(work)?;
-                Some(current)
-            },
-            || meter.work(work),
-        )
-    }
-
-    pub(in crate::db) fn precharge_storage_with(
-        &mut self,
-        meter: &impl Budget,
-        account: &PhaseAccount,
-        storage: u64,
-    ) -> Result<(), CompilerError> {
-        self.precharge_update_with(
-            meter,
-            account,
-            |mut current| {
-                current.storage = current.storage.checked_add(storage)?;
-                Some(current)
-            },
-            || meter.storage(storage),
-        )
-    }
-
-    pub(in crate::db) fn charged_with(
-        &self,
-        meter: &impl Budget,
-        account: &PhaseAccount,
+        charged: CompilerUsage,
     ) -> Result<CompilerUsage, CompilerError> {
         meter.poll()?;
         if !self.owns_open_entry(account) {
             return invalid(meter);
         }
-        Ok(self.entries[account.index].charged)
+        let entry = &mut self.entries[account.index];
+        entry.charged = entry
+            .charged
+            .checked_add(charged)
+            .ok_or_else(|| meter.overflow_error())?;
+        Ok(entry.charged)
+    }
+
+    /// Records what a phase that ended without finishing charged, so a later admission pays only the rest.
+    pub(in crate::db) fn settle_open(&mut self, account: &PhaseAccount, charged: CompilerUsage) {
+        if !self.owns_open_entry(account) {
+            return;
+        }
+        let entry = &mut self.entries[account.index];
+        if let Some(total) = entry.charged.checked_add(charged) {
+            entry.charged = total;
+        }
     }
 
     pub(in crate::db) fn admit(
@@ -312,26 +281,6 @@ impl Ledger {
         let retained = RetirementPermit::new(budget, 1)?.create(|| Arc::clone(completed));
         budget.poll()?;
         Ok(Some(retained.into_inner()))
-    }
-
-    fn precharge_update_with(
-        &mut self,
-        meter: &impl Budget,
-        account: &PhaseAccount,
-        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
-        admit: impl FnOnce() -> Result<(), CompilerError>,
-    ) -> Result<(), CompilerError> {
-        meter.poll()?;
-        if !self.owns_open_entry(account) {
-            return invalid(meter);
-        }
-        let entry = &mut self.entries[account.index];
-        let Some(next) = update(entry.charged) else {
-            return Err(meter.overflow_error());
-        };
-        admit()?;
-        entry.charged = next;
-        Ok(())
     }
 
     fn owns_open_entry(&self, account: &PhaseAccount) -> bool {

@@ -3,6 +3,7 @@ pub(crate) mod scan;
 mod storage;
 mod text;
 
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -27,7 +28,8 @@ pub(crate) struct PhaseMeter<'db> {
     role: RoleHandle,
     key: PhaseKey,
     account: PhaseAccount,
-    phase_control: CompilerControl,
+    // What this phase charged since its ledger entry last recorded it.
+    unsettled: Cell<CompilerUsage>,
     database: PhantomData<&'db dyn Db>,
 }
 
@@ -35,29 +37,31 @@ impl<'db> PhaseMeter<'db> {
     /// Begins `key`'s phase and admits its publication before any work.
     pub(super) fn begin(db: &'db dyn Db, key: PhaseKey) -> Result<Self, CompilerError> {
         let active = operation::context(db);
-        let phase_control = active.request.control().clone();
-        let meter = Self::begin_with(active, key, phase_control)?;
+        let meter = Self::begin_with(active, key)?;
         meter.work(PUBLICATION_WORK)?;
         meter.nodes(PUBLICATION_NODES)?;
         Ok(meter)
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.bound
-            .ledger()?
-            .precharge_with(&self.phase_control, &self.account, usage)
+        self.control().charge(usage)?;
+        self.record(usage)
     }
 
     pub(crate) fn work(&self, work: u64) -> Result<(), CompilerError> {
-        self.bound
-            .ledger()?
-            .precharge_work_with(&self.phase_control, &self.account, work)
+        self.control().charge_work(work)?;
+        self.record(CompilerUsage {
+            work,
+            ..CompilerUsage::default()
+        })
     }
 
     pub(crate) fn storage(&self, storage: u64) -> Result<(), CompilerError> {
-        self.bound
-            .ledger()?
-            .precharge_storage_with(&self.phase_control, &self.account, storage)
+        self.control().charge_storage(storage)?;
+        self.record(CompilerUsage {
+            storage,
+            ..CompilerUsage::default()
+        })
     }
 
     pub(crate) fn nodes(&self, count: u64) -> Result<(), CompilerError> {
@@ -73,8 +77,7 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
-        self.phase_control.poll()?;
-        self.request.control().poll()
+        self.control().poll()
     }
 
     pub(super) fn resolve_module(
@@ -105,19 +108,15 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn overflow_error(&self) -> CompilerError {
-        self.phase_control.overflow_error()
+        self.control().overflow_error()
     }
 
     pub(crate) fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.phase_control.stop(error.clone());
-        self.phase_control.stop_reason().unwrap_or(error)
+        self.control().stop(error.clone());
+        self.control().stop_reason().unwrap_or(error)
     }
 
-    fn begin_with(
-        active: Active,
-        key: PhaseKey,
-        phase_control: CompilerControl,
-    ) -> Result<Self, CompilerError> {
+    fn begin_with(active: Active, key: PhaseKey) -> Result<Self, CompilerError> {
         let account = active.bound.ledger()?.begin(active.role, key)?;
         Ok(Self {
             request: active.request,
@@ -125,15 +124,42 @@ impl<'db> PhaseMeter<'db> {
             role: active.role,
             key,
             account,
-            phase_control,
+            unsettled: Cell::new(CompilerUsage::default()),
             database: PhantomData,
         })
+    }
+
+    fn control(&self) -> &CompilerControl {
+        self.request.control()
+    }
+
+    #[inline]
+    fn record(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        let unsettled = self
+            .unsettled
+            .get()
+            .checked_add(usage)
+            .ok_or_else(|| self.overflow_error())?;
+        self.unsettled.set(unsettled);
+        Ok(())
     }
 
     fn exclusive(&self) -> Result<CompilerUsage, CompilerError> {
         self.bound
             .ledger()?
-            .charged_with(&self.phase_control, &self.account)
+            .settle_with(self.control(), &self.account, self.unsettled.take())
+    }
+}
+
+impl Drop for PhaseMeter<'_> {
+    fn drop(&mut self) {
+        let unsettled = self.unsettled.take();
+        if unsettled == CompilerUsage::default() || std::thread::panicking() {
+            return;
+        }
+        if let Ok(mut ledger) = self.bound.ledger() {
+            ledger.settle_open(&self.account, unsettled);
+        }
     }
 }
 
@@ -163,7 +189,7 @@ impl Budget for PhaseMeter<'_> {
     }
 
     fn speculation(&self) -> Option<&SpeculationDepth> {
-        self.phase_control.speculation()
+        self.control().speculation()
     }
 }
 

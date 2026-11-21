@@ -7,6 +7,8 @@
   several)
 - Closes: the question the [M1 declaration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-10-29.md)
   left open under G-024, whether the program cell records the check's bill and replays it on a hit
+- Amended by: [ADR-0219](0219-a-request-meter-is-charged-in-thread-local-batches.md) (request
+  meters are charged in thread-local batches; a stop raised on another thread is seen within one batch)
 
 ## Problem
 
@@ -184,3 +186,9 @@ Hostile input escapes the structural limits, which is the trigger for the option
 or shared cache starts serving `wzi check`, since a CLI check then stops being always cold and
 the difference between a cold and a warm answer reaches more callers. Or a person's real program
 meets a program limit: as ADR-0121 says, the limit is then wrong and not the program.
+
+**Amended 2026-11-21.** [ADR-0219](0219-a-request-meter-is-charged-in-thread-local-batches.md) charges
+`work` and `storage` from a per-thread allowance drawn from the request's meter and never past its
+limits. A request limit still refuses at the unit, names the same field and reports exact usage, so the
+Acceptance above stands. A cancellation or other stop raised on another thread is seen at the next poll
+or within one batch of charges, at most 1,024 `work` units or 65,536 `storage` bytes.
