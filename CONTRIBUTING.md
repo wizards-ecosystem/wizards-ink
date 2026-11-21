@@ -79,7 +79,7 @@ evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
 | Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install and build | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
