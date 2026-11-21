@@ -217,9 +217,7 @@ plugins, and `supervise`.
   [audit integration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/audit-suite-integration-2026-09-05.md);
   an unfinished audit does not establish a clean correctness claim.
 - **Compiler stack acceptance.** Source-dependent compiler traversals use worklists,
-  and the CLI and integration harnesses run on ordinary threads, apart from the corpus
-  runner, whose workers still request 256 MiB stacks that the corpus does not need: it
-  passed on default 2 MiB threads on Linux on 2026-11-15. Complete
+  and the CLI, the corpus runner and the integration harnesses run on ordinary threads. Complete
   compiler and service cases pass on ordinary Windows and Linux threads, and G-020 is
   held on those local gates ([declaration](docs/declarations/m0.md)). The hosted
   matrix has never run, and sampled frame-address measurements are observations, not

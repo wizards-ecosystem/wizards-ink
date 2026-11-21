@@ -167,8 +167,8 @@ contributes one entry naming its class and itself; a call, an interface-bound ca
 callable and a generic instantiation join the callee's `E` into the caller's by union, so no
 operation removes an entry. A function that creates a function value, and places it in a field,
 a result or an argument, holds the value's `E`; a call that meets a bound with a conformance joins the `E` of that
-conformance's implementations. `proved` is `E = {}`, the headline class of a summary is the
-greatest class in `E` under `proved < component-enforced < trusted-native < opaque-native`, and
+conformance's implementations. `checked` is `E = {}`, the headline class of a summary is the
+greatest class in `E` under `checked < component-enforced < trusted-native < opaque-native`, and
 `E` grants nothing: it is not in `A`, and `top(S)` ignores it.
 
 Fixtures: `crates/wizc/tests/native_binding.rs`, `crates/wizc/tests/component.rs`.

@@ -632,7 +632,6 @@ fn every_program_behaves_as_recorded() {
     std::thread::scope(|scope| {
         for _ in 0..workers {
             std::thread::Builder::new()
-                .stack_size(256 << 20)
                 .spawn_scoped(scope, || {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
