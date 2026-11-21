@@ -49,6 +49,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Int8` to `Int128`, `Uint8` to `Uint128` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Range` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `Fault` | **✗** | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
+| `Secret` | ✓ (`<redacted>`) | **✗** | **✗** | **✗** | **✗** | ✓ | ✓ |
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |
 | `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
@@ -89,7 +90,8 @@ lie. Deques compare lexicographically from front to back, like lists.
 and anything containing one. A `Data` type is also `Copy`, because identity-free data is
 duplicable. A `Copy` type need not be `Data`: functions and task/channel handles copy but
 may not cross an identity-owned payload. A type is `Data` exactly when it is both `Copy` and
-`Transfer`, so generic code that crosses tasks and keeps its value writes
+`Transfer`, with one exception: a `Secret`, and anything holding one, is `Copy` and `Transfer`
+but not `Data` ([ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md)). So generic code that crosses tasks and keeps its value writes
 `<T: Transfer>`, since a function's parameter is copyable already.
 
 `Transfer` says what may cross to another task. Every `Data` type has it, and crosses by

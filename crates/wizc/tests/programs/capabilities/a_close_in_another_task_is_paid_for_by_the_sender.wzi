@@ -1,0 +1,19 @@
+// check-fail
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn queue() { //~ ERROR missing-effect
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: "queued"))
+}
+
+fn main() uses io {
+    queue()
+}

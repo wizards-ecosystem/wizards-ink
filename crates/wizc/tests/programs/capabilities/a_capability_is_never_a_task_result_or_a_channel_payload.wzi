@@ -1,0 +1,29 @@
+// check-fail
+import std.io
+
+fn mint(handed: Delegated<Caps>) -> io.Console {
+    io.console(receive(handed))
+}
+
+fn relay<T>(item: T) {
+    let ch: Channel<T> = channel(1) //~ ERROR missing-bound ERROR missing-bound
+    ch.send(item)
+}
+
+fn as_a_result(caps: Caps) {
+    scope {
+        let task = spawn mint(delegate(caps)) //~ ERROR missing-bound
+        let _ = task.join()
+    }
+}
+
+fn on_a_channel() {
+    let lines: Channel<io.Console> = channel(1) //~ ERROR missing-bound ERROR missing-bound
+    lines.close()
+}
+
+fn main(caps: Caps) {
+    as_a_result(caps)
+    on_a_channel()
+    relay(1)
+}

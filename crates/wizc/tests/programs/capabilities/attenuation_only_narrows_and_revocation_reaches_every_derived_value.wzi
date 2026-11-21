@@ -1,0 +1,21 @@
+// run
+import std.env
+import std.fs
+
+fn main(caps: Caps) uses env, fs, io {
+    let reader = fs.read_only(caps, ".").unwrap()
+    match fs.read_write(reader, ".") {
+        Ok(_) => print("a reader widened itself to a writer")
+        Err(error) => print("widening refused: {error}")
+    }
+    let vars = env.only(env.vars(caps), ["WZ_KEPT"])
+    let wider = env.only(vars, ["WZ_KEPT", "HOME"])
+    print("names after asking for more: {env.names(wider)}")
+    let (view, revoker) = revocable(reader)
+    let (inner, inner_revoker) = revocable(view)
+    let below = fs.read_only(inner, ".").unwrap()
+    close(revoker)
+    print("inner view after the outer revoke: {inner.exists("x").is_err()}")
+    print("directory opened beneath it: {below.exists("x").is_err()}")
+    close(inner_revoker)
+}

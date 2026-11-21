@@ -1,0 +1,4 @@
+widening refused: Denied(the capability you hold does not include fs.write; it holds fs.read)
+names after asking for more: []
+inner view after the outer revoke: true
+directory opened beneath it: true

@@ -102,8 +102,9 @@ fails while a named rule is exercised by no corpus program
 ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
 `Shared`, actors, information-flow labels, refinements, tagged strings, user trait
-implementations, and graph-domain handles remain outside this Core version, and so do
-package manifests. Each must extend the relation before it ships.
+implementations, and graph-domain handles remain outside this Core version, and so do package
+resolution and the install diff; manifest soundness is stated over a function's ceiling. Each
+must extend the relation before it ships.
 
 ## Theorems
 
@@ -113,12 +114,13 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 | Theorem | Statement | Status | Leans on |
 | --- | --- | --- | --- |
 | Type soundness | well-typed Core programs step, finish, or produce a defined signal | `specified` as [T1](../formal/core.md#8-stated-propositions) | standard progress/preservation; marked recovery |
-| Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `specified` as [T2](../formal/core.md#8-stated-propositions) | Capless, Effekt capability passing |
+| Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `argued` as [T2](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness) | Capless, Effekt capability passing |
+| Capability safety | capabilities are unforgeable, attenuate only downward, stop at revocation, and reach a task's authority steps only through `Delegated` | `argued` as [T8](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness) | object-capability discipline |
 | Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `specified` as [T3/T4](../formal/core.md#8-stated-propositions) | mutable value semantics, FBIP/Perceus |
 | Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-propositions) | DRF-à-la-Mode as a proof template |
 | Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-propositions) | fuel-counted scheduling |
 | Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-propositions) | structured concurrency and shielded cleanup |
-| Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests are outside Core ([§9](../formal/core.md#9-deliberate-boundary)) | capslock's caveats as the negative baseline |
+| Manifest soundness | a public function's ceiling and evidence conservatively describe what a call of it can exercise | `argued` as [T9](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness), under the premise that a restricted launch refuses `opaque-native` reach, which the implementation does not yet meet | capslock's caveats as the negative baseline |
 
 Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is
 imported rather than reproved. The published algorithms' results and the claim that a
@@ -129,8 +131,8 @@ confinement will be an explicit premise of the later proof.
 
 Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
 Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
-choice does not upgrade any current result: T1 to T7 remain `specified`, not `argued` or
-`mechanized`.
+choice does not upgrade any current result: T2, T8 and T9 are `argued` on paper in
+[arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness), the others remain `specified`, and none is `mechanized`.
 
 ## No part of this requires an AI
 

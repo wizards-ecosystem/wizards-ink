@@ -1,0 +1,29 @@
+// run
+import std.net
+
+fn act(h: Delegated<net.Host>, up: Channel<Int>, go: Channel<Int>) uses io, net.connect {
+    let host = receive(h)
+    up.send(1)
+    let _ = go.receive()
+    match net.connect(host, 80) {
+        Ok(socket) => {
+            print("connected after the revocation")
+            close(socket)
+        }
+        Err(error) => print("refused: {error}")
+    }
+}
+
+fn main(caps: Caps) uses io, net.connect {
+    let host = net.host(caps, "example.org").unwrap()
+    let (view, revoker) = revocable(host)
+    let ready: Channel<Int> = channel(0)
+    let go: Channel<Int> = channel(0)
+    scope {
+        let task = spawn act(delegate(view), ready, go)
+        let _ = ready.receive()
+        close(revoker)
+        go.send(1)
+        task.join()
+    }
+}

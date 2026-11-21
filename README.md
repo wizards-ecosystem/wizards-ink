@@ -84,7 +84,10 @@ hands `fn main(caps: Caps)` the root capability, a value no program can construc
 modules for files, environment, clocks, randomness, the console, processes, the network and
 secrets narrow it into capability values that their operations take. The ambient forms of those
 operations remain, a child process runs with host authority, and none of this is an OS sandbox.
-`tested` on Linux.
+`tested` on Linux; that a program exercises only the authority its summary names and that
+capability values cannot be forged, widened, used after revocation or exercised by another task
+unless handed over as `Delegated` is `argued` for Wizzy Core, under the premises
+[the argument](docs/formal/arguments.md#law-1-authority-and-manifest-soundness) names.
 
 **Scoped concurrency.** `spawn` starts a green task, a lightweight thread the runtime schedules,
 inside a `scope`; leaving the scope waits for its tasks. Any function may suspend, without `async`

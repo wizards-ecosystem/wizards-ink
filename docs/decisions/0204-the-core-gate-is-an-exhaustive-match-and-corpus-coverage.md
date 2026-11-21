@@ -1,6 +1,6 @@
 # ADR-0204: The Core gate is an exhaustive match and corpus coverage
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-15
 - Amends: [ADR-0085](0085-the-core-gate-is-an-executable-relation.md) in how its gate is checked,
   [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md) in

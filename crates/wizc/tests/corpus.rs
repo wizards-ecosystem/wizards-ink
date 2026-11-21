@@ -70,7 +70,7 @@ macro_rules! core_rules {
 core_rules!(item_rules, ITEM_RULES, Item, {
     Item::Import(..) => ["E-PROGRAM"],
     Item::Struct(..) | Item::Enum(..) => ["E-PROGRAM", "S-TRAITS"],
-    Item::Fn(..) => ["E-PROGRAM", "R-CALL"],
+    Item::Fn(..) => ["E-PROGRAM", "S-USES", "R-CALL"],
     Item::Const(..) => ["E-PROGRAM", "R-CONST"],
     Item::Test(..) => ["E-PROGRAM", "E-ROOT"],
     Item::Effect(..) => ["E-PROGRAM", "G-SUMMARY"],

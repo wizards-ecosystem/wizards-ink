@@ -1,0 +1,9 @@
+// check-fail
+struct Hook {
+    run: fn()
+}
+
+fn main() {
+    let hook = Hook(run: fn() { print("hidden") }) //~ ERROR escaping-effectful-fn
+    (hook.run)()
+}

@@ -1,0 +1,31 @@
+// run
+import std.io
+
+struct Job {
+    work: fn() -> Int
+}
+
+fn pass_on(caps: Caps, out: Channel<Delegated<io.Console>>) -> Int {
+    out.send(delegate(io.console(caps)))
+    1
+}
+
+fn speak(handed: Delegated<io.Console>) uses io {
+    io.print(receive(handed), "a task that was handed only a closure speaks")
+}
+
+fn main(caps: Caps) uses io {
+    let out: Channel<Delegated<io.Console>> = channel(1)
+    let job = Job(work: fn() -> Int { pass_on(caps, out) })
+    scope {
+        let first = spawn (job.work)()
+        print("the closure returned {first.join()}")
+        match out.receive() {
+            Some(handed) => {
+                let second = spawn speak(handed)
+                second.join()
+            }
+            None => print("nothing was delegated")
+        }
+    }
+}

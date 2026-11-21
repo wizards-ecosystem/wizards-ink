@@ -1,0 +1,42 @@
+// check-fail
+import std.io
+
+struct Holder {
+    console: io.Console
+}
+
+struct Job {
+    work: fn() uses io
+}
+
+fn greet(console: io.Console) uses io {
+    io.print(console, "hello")
+}
+
+fn in_a_field(holder: Holder) uses io {
+    scope {
+        let task = spawn greet(holder.console) //~ ERROR capability-crossing
+        task.join()
+    }
+}
+
+fn in_an_option(maybe: Option<io.Console>) uses io {
+    scope {
+        let task = spawn greet(maybe.unwrap()) //~ ERROR capability-crossing
+        task.join()
+    }
+}
+
+fn in_a_stored_closure(job: Job) uses io {
+    scope {
+        let task = spawn (job.work)() //~ ERROR capability-crossing
+        task.join()
+    }
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    in_a_field(Holder(console: console))
+    in_an_option(Some(console))
+    in_a_stored_closure(Job(work: fn() { greet(console) }))
+}

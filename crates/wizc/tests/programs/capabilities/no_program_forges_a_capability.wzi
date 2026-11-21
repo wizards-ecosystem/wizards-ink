@@ -1,0 +1,11 @@
+// check-fail
+import std.io
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let root = Caps() //~ ERROR unknown-name
+    let wrapped = Delegated(console) //~ ERROR unknown-name
+    let Delegated(value: inner) = delegate(console) //~ ERROR sealed-representation
+    let made = io.Console() //~ ERROR sealed-representation
+    print("{root} {wrapped} {inner} {made}")
+}

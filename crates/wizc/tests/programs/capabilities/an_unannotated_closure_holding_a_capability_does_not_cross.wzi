@@ -1,0 +1,16 @@
+// check-fail
+import std.io
+
+fn pass_on(caps: Caps, out: Channel<Delegated<io.Console>>) -> Int {
+    out.send(delegate(io.console(caps)))
+    1
+}
+
+fn main(caps: Caps) {
+    let out: Channel<Delegated<io.Console>> = channel(1)
+    let work = fn() -> Int { pass_on(caps, out) }
+    scope {
+        let first = spawn work() //~ ERROR capability-crossing
+        let _ = first.join()
+    }
+}

@@ -16,7 +16,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | WebAssembly and native | A Wizzy program instantiates Wasm components and calls native C-ABI libraries through declared bindings, on the VM and on Linux only, held with M2; nothing emits Wasm from Wizzy (CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code), a native aggregate by value is refused, and opaque native code is full-authority-equivalent | [chapter 15](docs/spec/15-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
-| Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
+| Proofs | T2 authority soundness, T8 capability safety and T9 manifest soundness are `argued` on paper; T1 and T3 to T7 are `specified`; none is `mechanized` | [formal design](docs/design/formal.md) |
 | Release | Private [progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
@@ -174,8 +174,8 @@ ahead-of-time native are specified and unbuilt; each sits in its milestone in th
 have no spec chapter yet, and they land at M6, after the first public preview
 ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)); see
 [Accepted and not yet specified](#accepted-and-not-yet-specified).
-Tagged strings are deferred from active scope. The theory track's T1 through T7 are
-`specified`; none is `argued` or `mechanized`.
+Tagged strings are deferred from active scope. On the theory track T2, T8 and T9 are
+`argued` and the other propositions `specified`; none is `mechanized`.
 
 **Wizzy does not compile to Wasm.** CI type-checks `wizc` for
 `wasm32-unknown-unknown` with `cargo clippy` and warnings denied, which keeps target-specific

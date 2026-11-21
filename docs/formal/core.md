@@ -12,9 +12,11 @@ chapters remain normative for syntax and primitive data operations. The generate
 [prelude inventory](../spec/prelude-inventory.md) is the closed primitive signature and
 behavior table used here.
 
-**Evidence status.** The relation and propositions T1-T7 are `specified`: every domain,
-judgment, transition, and elaboration they quantify over is defined below. No proposition is `argued` or `mechanized`; this document
-states propositions and does not claim proofs.
+**Evidence status.** The relation and propositions T1-T9 are `specified`: every domain,
+judgment, transition, and elaboration they quantify over is defined below. T2, T8 and T9 are
+`argued` in [arguments.md](arguments.md#law-1-authority-and-manifest-soundness) under the
+premises stated there; no other proposition is `argued`, and none is `mechanized`. This document
+states propositions and does not hold their proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
@@ -31,8 +33,8 @@ channels and moves between them, supervision, capability values and their crossi
 tasks, the network, child processes and secrets, native bindings and components,
 cancellation, panic, resource-limit outcomes, driver effects, and process termination.
 `Shared`, actors, information-flow labels, refinements, tagged strings, graph-domain handles
-and user trait implementations are outside this version, and so are package manifests,
-which [§9](#9-deliberate-boundary) bounds.
+and user trait implementations are outside this version, and so are package resolution and
+the install diff, which [§9](#9-deliberate-boundary) bounds.
 
 **Fixtures.** Each rule ends with the corpus program that exercises it: a `run` program in
 `examples/` or `crates/wizc/tests/programs/`, which `crates/wizc/tests/corpus.rs` runs on the
@@ -346,7 +348,8 @@ points over the following equations:
 - across its module boundary, an opaque non-resource has only `Copy`, exactly when every
   type argument has it; an opaque resource has none;
 - the compiler's sealed nominals are the exceptions, and each has exactly the set listed:
-  `Secret` has `Show`, `Transfer` and `Copy` and is not `Data`; `Fault` has `Data`, `Transfer`
+  `Secret` has `Show`, `Transfer` and `Copy` and is not `Data` (ADR-0139), and a type holding
+  one is not `Data` either; `Fault` has `Data`, `Transfer`
   and `Copy`; `Delegated<C>` has only `Transfer`, so it is moved, never copied; the
   resources `fs.File`, `process.Child`, `process.Pipe`, `net.Listener` and `net.Socket` have
   only `Transfer`; `Revoker` has none; and each delegable capability of `[P-CAP]` has only
@@ -394,6 +397,10 @@ arity and fields and joins operand summaries. Reading a place requires it live; 
 `L` unchanged when `Copy(tau)` and otherwise is a move. `move(p)` marks precisely the
 selected structural leaves moved. Reconstructing a partially moved aggregate with all
 missing leaves restores it to live.
+A datatype declared opaque cannot be constructed, matched by a constructor pattern
+or have a field read outside its defining module (`sealed-representation`); the capability,
+handle, `Delegated`, `Revoker`, `Secret` and `Fault` nominals are opaque declarations of
+compiler modules no program writes.
 No move may select a linear leaf rooted in a `read` parameter. Copyable fields of that
 parameter may be read normally; the entire parameter or a field path may be lent to
 another `read` parameter. A read root is neither mutable nor an owner for cleanup.
@@ -502,13 +509,17 @@ function clause, through function parameter and result types, but never inside
   has no `Transfer` bound, which a capability could instantiate, an occurrence is rejected:
   `missing-bound` when the type is that parameter, and `capability-crossing` when it holds
   one deeper;
-- (function) when `x`'s type holds a function type whose row is not `row({})`, or one whose
-  parameter or result types hold a capability or such a type parameter, `x` is admitted only
+- (function) when `x`'s type holds a function type whose row is not written empty, or one
+  whose parameter or result types hold a capability or such a type parameter, `x` is admitted
+  only
   when its type is that function type, it is a local bound once by `bind(immutable, ...)` to
   a closure literal none of whose own captures meets any of these three clauses, and no
   occurrence of `x` lies inside a closure written within `e`; otherwise it is rejected
   (`capability-crossing`), because a function value of other provenance may hold a
-  capability.
+  capability. A row is written empty when the type that carries it is written in the source
+  without `uses` as a field, payload, result or nested parameter type; the row of a closure
+  literal, of a `let` binding of one whether annotated or not, and of a forwarded parameter
+  counts as not empty, because the clause is judged before rows settle.
 
 It has type `Task(tau)`. The spawned expression's summary joins the enclosing
 function summary, and the enclosing function gains the `suspend` facet because its scope
@@ -641,17 +652,36 @@ row. It introduces no effect.
 
 Fixture: `crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi`.
 
+`[S-USES]` A declared function's `uses` clause, in canonical spelling, is its ceiling `C(f)`,
+an absent clause being empty. The authority projection of the function's own summary, its
+`A` with forwarded positions left symbolic, must be contained in `C(f)` (`missing-effect`). A
+function that is not public must write exactly that projection (`dead-effect` and
+`wrong-effects` otherwise); a public function may write more, which reserves it, and its
+clause must be canonically spelled (`uncanonical-effects`). An interface requirement's clause
+is a ceiling of the same kind, checked at each conformance (`[S-CONFORM]`). The wrappers a
+`binding` or `component` declaration generates are not judged: a binding function's summary
+is its contract's row by `[S-BINDING]`, and a component wrapper's is the union of its imports'
+rows by `[S-COMPONENT]`. A call of a known function joins the callee's summary, not its
+ceiling (`[G-SUMMARY]`); a public function that flows as a value is held to its ceiling
+(`[S-CLOSURE]`).
+
+Fixtures: `crates/wizc/tests/programs/capabilities/a_narrowed_capability_still_carries_its_effect.wzi`,
+`examples/v0.2/effects.wzi`.
+
 `[S-AMBIENT]` Every module belongs to one package, the root package or a dependency
 ([ADR-0194](../decisions/0194-ambient-is-checked-where-a-package-boundary-is.md)). `ambient` is
-a nominal authority id that no primitive carries, so it enters a summary only through a
-declared ceiling, and a call contributes it like any other authority of the callee's ceiling.
+a nominal authority id that no primitive carries. A public function whose ceiling holds
+`ambient` has `ambient` in its own `A`, so every call of it carries `ambient` into the caller's
+summary and, through `[E-ROOT]`, into what a launch must grant.
 A public function of a dependency's module whose summary holds an `ambient` origin in `O`,
 including one reached through a private callee, must have `ambient` in its declared ceiling.
 Without it, once the ceiling is canonically spelled and contains the inferred authority, the
 function is rejected (`ambient-across-boundary`). Functions of the root package, private
 functions and a body that holds a hole are not judged.
 
-Fixture: `crates/wizc/tests/package_interop.rs`.
+Fixture: none yet. `ambient-across-boundary` needs a dependency package whose public function
+reaches ambient authority, and no test builds one; `crates/wizc/tests/package_interop.rs` holds
+`ambient` in a root package's ceilings, which the rule exempts.
 
 ### 2.3 Total auxiliary functions
 
@@ -692,7 +722,10 @@ Fixture: `crates/wizc/tests/programs/core/overlapping_inout_places_are_refused.w
   took belongs to the task's scope and `[R-SCOPE]` closes it.
 
 Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
-the plan cannot run twice. A generic function's `Q` positions are exactly the type
+the plan cannot run twice. A term that owns, abandons or may unwind a linear value of type `tau`
+joins into its summary the summary of every `Close[d]` that `cleanup(-, tau)` can reach, and a
+primitive that forwards cleanup of a type parameter (`send`, `receive`, `join`) contributes it
+through `Q` at its call. A generic function's `Q` positions are exactly the type
 parameters for which this function may instantiate a nonempty plan.
 
 Fixture: `examples/v0.3/pipeline.wzi`.
@@ -1653,15 +1686,16 @@ the proposition, and M6's design decides what replaces it.
 
 ## 8. Stated propositions
 
-Each statement is `specified` by the cited closed rules. None has a paper proof or proof
-artifact in this repository.
+Each statement is `specified` by the cited closed rules. T2, T8 and T9 have a paper proof in
+[arguments.md](arguments.md#law-1-authority-and-manifest-soundness), so they are `argued` under
+its premises; the others have no proof, and none has a proof artifact.
 
 - **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
   produces a defined panic/resource-limit/cancellation/termination; it does not require an
   undefined rule.
 - **T2 Authority/capture soundness.** Every exercised primitive authority belongs to the
   call-substituted authority projection, unless `U` is true, in which case the answer is
-  explicitly unknown rather than an under-approximation.
+  explicitly unknown rather than an under-approximation. `argued`.
 - **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
   Core observation: values contain no guest-observable mutable location.
 - **T4 Exclusivity.** A checked transition never reads the internal hole left by an
@@ -1669,7 +1703,7 @@ artifact in this repository.
   access in that window.
 - **T5 Data-race freedom.** In this shipped Core (without `Shared`), two tasks never own
   access to the same mutable guest place: spawn copies `Copy` captures and moves `Transfer`
-  linear ones, a capability crosses only inside `Delegated<C>` (`[S-SPAWN]`), and
+  linear ones, a capability crosses only as `[S-SPAWN]` admits it, and
   identity-owned payloads require `Transfer`, so a moved value has one owner on each side of
   the step. This proposition is `specified`, not `argued` or
   `mechanized`.
@@ -1680,6 +1714,20 @@ artifact in this repository.
 - **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
   or process result is produced only after every structural child and cleanup plan it
   owns has retired.
+- **T8 Capability safety.** (1) *Unforgeability*: every capability or handle in a
+  configuration is the root `[E-ROOT]` made, the result of a minting step of `[P-CAP]`,
+  `[P-NET]` or `[P-PROCESS]`, or a copy or move of one present. (2) *Monotone attenuation*: a
+  minting step's result holds no right, name, port or subtree its argument lacks, and its chain
+  extends its argument's. (3) *Revocation*: after a `Revoker` closes, every capability-taking
+  step on a value whose chain holds it answers `Denied` and issues no request, the check and the
+  request being one step. (4) *Confinement*: every authority step a spawned task performs on a
+  capability or handle uses one it received inside `Delegated` and unwrapped, a handle that
+  moved into it, or one it minted from those; a supervised body is part of its owner's extent.
+  `argued`.
+- **T9 Manifest soundness.** The authority steps attributed to a call of a public function of
+  a dependency package perform authority within its ceiling (`[S-USES]`) joined with what its
+  forwarded arguments supply, and `ambient` is in the ceiling when any is reached through an
+  ambient primitive (`[S-AMBIENT]`). `argued`.
 
 Tests are conformance evidence, not proofs of these propositions.
 
@@ -1692,10 +1740,10 @@ Tests are conformance evidence, not proofs of these propositions.
   `[P-NET]` and `process` has `[P-PROCESS]`; the ambient primitives keep exercising nominal authority.
 - Information flow is a separate per-value/program-counter relation under ADR-0084. No
   authority result in this Core is presented as flow evidence.
-- Packages, manifests, the install diff, build plugins and program identity are tooling
-  over this relation. A package contributes modules and the package each belongs to
-  (`[S-AMBIENT]`), and a build plugin is a restricted launch under `[E-ROOT]`; manifest
-  soundness has no rule here.
+- Packages, the install diff, build plugins and program identity are tooling over this
+  relation. A package contributes modules and the package each belongs to (`[S-AMBIENT]`), a
+  build plugin is a restricted launch under `[E-ROOT]`, and a manifest's soundness is T9, over
+  the ceilings of `[S-USES]`; resolution and the install diff have no rule here.
 - `Shared`, actors, refinements, tagged strings, graph-domain handles and user trait
   implementations are not shipped and have no placeholder rule.
   Their ADR must extend this grammar and its rules before implementation can claim the gate.

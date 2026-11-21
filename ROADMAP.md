@@ -532,8 +532,9 @@ or with its feature) is superseded, because it was unmeetable as written: a theo
 about an artifact, and the artifact did not exist. The closed relation exists
 ([docs/formal/core.md](docs/formal/core.md)), and its coverage of the shipped surface is
 checked by an exhaustive match over the AST and the corpus
-([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)). T1 to T7 are `specified`;
-nothing is `argued` or `mechanized`.
+([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)). T2, T8 and T9, law 1,
+are `argued` in [docs/formal/arguments.md](docs/formal/arguments.md); the others are
+`specified`, and nothing is `mechanized`.
 
 - **Gates M2: Wizzy Core executable relation (held)**
   ([docs/formal/core.md](docs/formal/core.md)).
@@ -542,8 +543,9 @@ nothing is `argued` or `mechanized`.
   vocabulary, covering what has *shipped*. No proof assistant was required
 - **Then, in track order, gating nothing**: proofs of T1 type soundness, T2
   authority/capture soundness, T3/T4 value semantics and exclusivity, T5 race freedom,
-  T6 production preemption, and T7 scope/termination quiescence. All six rows are
-  `specified`; none is `argued` or `mechanized`. G-121 fixes the order in which they rise,
+  T6 production preemption, and T7 scope/termination quiescence, beside T8 capability
+  safety and T9 manifest soundness. T2, T8 and T9 are `argued`; the rest are `specified`, and
+  none is `mechanized`. G-121 fixes the order in which they rise,
   and a retained `argued` case is a page in `docs/formal/` beside the relation
   ([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md))
 - **Every guarantee names its evidence class where it is claimed**: `implemented`,
@@ -556,9 +558,9 @@ nothing is `argued` or `mechanized`.
   against the repository in one command
 - **Fuel scheduling**: the production FIFO bound is `specified` as T6; a proof and broader
   latency/starvation analysis remain unwritten
-- **Manifest soundness**: not yet `specified`, because package manifests are outside Core
-  ([§9](docs/formal/core.md#9-deliberate-boundary)); G-121 puts it first, beside authority
-  soundness
+- **Manifest soundness**: `argued` as T9 over a public function's ceiling, with authority
+  soundness and capability safety (law 1 of G-121), under the premise that a restricted launch
+  refuses `opaque-native` reach
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
 

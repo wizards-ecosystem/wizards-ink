@@ -1,0 +1,32 @@
+// check-fail
+import std.io
+
+pub enum HookError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> HookError {
+    HookError.Failed(code)
+}
+
+binding hooks from "libhooks" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error HookError
+
+    fn each(visit: fn(io.Console) -> Int) -> Int64 //~ ERROR unsupported-boundary
+        symbol "hooks_each"
+        returns value
+        callbacks visit via 1 abort 0
+        reentrancy none
+}
+
+component plugin from "plugin.wasm" {
+    world "wizzy:example/plugin"
+    import grab() -> io.Console //~ ERROR unsupported-boundary
+    fn run(n: Int32) -> Int32
+}
+
+fn main() {}
