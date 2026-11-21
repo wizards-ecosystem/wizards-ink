@@ -219,6 +219,7 @@ decision instead.
 | [0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) | A graph domain is a value whose handles carry a tag the program names, a slot and a generation, checked on every access; copies share coordinates, exhausted slots retire, a domain encodes whole and a merge remaps explicitly, `Graph<N, E>` is a prelude type, and no call yields a place |
 | [0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) | The M4 compiler holds its graphs in `List<T>` tables indexed by typed id structs and in maps keyed by never-reused serials, and adopts `Arena<T>` at M6 where the tag check and removal pay |
 | [0208](0208-two-corrections-close-the-claims-audit.md) | The empty evidence class is spelled `checked`, not `proved`; a restricted launch runs an `opaque-native` binding only under `--allow native:<module>.<binding>` and warns `unconfined-native` |
+| [0210](0210-neither-borrowing-across-helper-calls-nor-closure-set-dispatch-joins-the-pass-set.md) | Neither inferred borrowing across helper calls nor closure-set dispatch joins the WIR-M pass set: E-5 stopped at two qualifying programs of the three required, E-6 failed its compile-work ceiling with no measurable runtime gain; the liveness pass with reference-counting fallback stays |
 
 ## Researched and not taken
 

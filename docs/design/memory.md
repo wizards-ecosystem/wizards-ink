@@ -249,16 +249,17 @@ after that pass. Reviewed source controls and corrected corpus, codec, runtime-c
 and measured-cost results are `tested` in
 [the WIR-M record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/wirm-plans-2026-09-22.md#2026-10-09-corrected-stage-5-evidence).
 Pointwise classes remain trusted typed facts, and ordered cleanup is tested separately.
-Borrow inference today remains that pass: liveness
+Borrow inference is that pass: liveness
 turns a last use into a transfer, parameters, closure cells, borrowed roots and
 unwind-owned slots are protected, and a projection borrows a stable local base through a
-conservative scan that stops at control flow and redefinition. Inferring an owner's
-lifetime across helper calls, the borrows-with-lifetimes result of Brandon and others
-(OOPSLA 2026, `cited`), is the bounded experiment E-5 of the
-[frontier integration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/frontier-review-integration-2026-09-07.md#bounded-experiments),
-with this pass as its semantics-preserving fallback: a failure to infer keeps the explicit
-duplicate and never rejects a program or asks for an annotation, which is the rule
-[resources.md](resources.md) already states. Dead exact-type nodes may be retained only by
+conservative scan that stops at control flow and redefinition. A failure to infer keeps
+the explicit duplicate and never rejects a program or asks for an annotation, which is the
+rule [resources.md](resources.md) already states. Inferring an owner's lifetime across
+helper calls, the borrows-with-lifetimes result of Brandon and others (OOPSLA 2026,
+`cited`), was the bounded experiment E-5. It stopped for lack of population: of 1,863
+locals seated into helper calls in 183 programs, 1,807 are already lent or moved, and two
+programs have a copy a candidate could remove, against the three the criteria require
+([ADR-0210](../decisions/0210-neither-borrowing-across-helper-calls-nor-closure-set-dispatch-joins-the-pass-set.md)). Dead exact-type nodes may be retained only by
 the activation that released them; that frame owns and destroys its bounded pool. A literal
 string is an immortal node published once per process into the literal root, which owns
 it until the process exits. Every machine on every host thread that loads the same text
