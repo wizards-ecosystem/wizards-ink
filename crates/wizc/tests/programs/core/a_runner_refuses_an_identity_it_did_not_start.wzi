@@ -1,0 +1,15 @@
+// run
+import std.process
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    let stranger = process.Identity(pid: 1, start: 0, token: "")
+    match process.terminate(runner, stranger) {
+        Ok(_) => print("terminated a process this runner never started")
+        Err(error) => print("refused: {error}")
+    }
+    match process.liveness(runner, stranger) {
+        Ok(_) => print("probed a process this runner never started")
+        Err(error) => print("refused: {error}")
+    }
+}

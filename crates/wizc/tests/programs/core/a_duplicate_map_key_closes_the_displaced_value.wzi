@@ -1,0 +1,19 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn main() uses io {
+    let map = [
+        1: Ledger(name: "first"),
+        1: Ledger(name: "second"),
+        1: Ledger(name: "third"),
+    ]
+    print("built a map of {map.len()}")
+}

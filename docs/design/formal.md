@@ -45,7 +45,7 @@ external source rather than a claim that Wizzy reproduced it.
 | `implemented` | The named behavior exists in the source at the cited revision; no broader correctness claim follows |
 | `tested` | Executable retained evidence checks the named behavior in its stated scope |
 | `specified` | A closed rule or proposition states the behavior precisely; it has not thereby been proved |
-| `argued` | A retained review or proof argument covers the stated premises without a machine-checked artifact |
+| `argued` | A retained review or proof argument covers the stated premises without a machine-checked artifact; for a Core proposition it is a page in `docs/formal/` beside the relation ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)) |
 | `mechanized` | A checked proof artifact establishes the stated proposition under its recorded assumptions |
 | `assumed` | The claim is a design premise or dependency not established by retained project evidence |
 | `cited` | An external source reports the result; Wizzy imports the fact without claiming to have reproduced it |
@@ -75,7 +75,7 @@ names.
 **[formal/core.md](../formal/core.md).** The pre-extension relation gate is held. It covers
 the following behavior; the ADR-0137 budget amendment and the M1 surface forms
 ([ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)) have their
-own rules and conformance fixtures, indexed beside it:
+own rules, and every rule names the corpus program that exercises it:
 
 - values, `let`/`var`, blocks, nominal data with labeled variants and struct updates,
   generics, patterns with `if let` and `while let`, ordering chains, fixed-width integers,
@@ -88,17 +88,22 @@ own rules and conformance fixtures, indexed beside it:
 - interfaces, conformances, and `try` conversion through `ConvertsTo`;
 - resources, structural ownership, partial moves, normal cleanup, and re-entrant unwind;
 - `spawn`, scopes, tasks, channels, derived `Transfer` and moves
-  between tasks, fuel scheduling, cancellation, and child failure;
+  between tasks, fuel scheduling, cancellation, child failure, and supervised domains;
+- capability values, their attenuation and revocation, and their crossing into tasks only
+  inside `Delegated<C>`; the network, child processes and secrets; the launch modes;
+- native bindings and components, their evidence sets, and the dirty entry;
 - one runtime-driver relation for host effects, simulation, replay, process termination,
   and `main` results.
 
 Surface-to-Core elaboration is total for every shipped lowered construct. An exhaustive
-Rust match and the indexed surface table make a new AST variant fail the gate until its
-Core treatment and fixtures are added.
+Rust match in `crates/wizc/tests/corpus.rs` maps every AST variant to the Core rules that
+give it meaning, so a new variant does not compile until it names them, and the corpus test
+fails while a named rule is exercised by no corpus program
+([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
-Capability values, `Shared`, components, information-flow labels, refinements, tagged
-strings, user trait implementations, and graph-domain handles remain outside this Core
-version. Each must extend the relation and index before it ships.
+`Shared`, actors, information-flow labels, refinements, tagged strings, user trait
+implementations, and graph-domain handles remain outside this Core version, and so do
+package manifests. Each must extend the relation before it ships.
 
 ## Theorems
 
@@ -113,7 +118,7 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 | Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-propositions) | DRF-à-la-Mode as a proof template |
 | Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-propositions) | fuel-counted scheduling |
 | Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-propositions) | structured concurrency and shielded cleanup |
-| Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests and capability values are outside Core | capslock's caveats as the negative baseline |
+| Manifest soundness | derived package capabilities conservatively describe runtime and public API reachability | not yet `specified`; package manifests are outside Core ([§9](../formal/core.md#9-deliberate-boundary)) | capslock's caveats as the negative baseline |
 
 Memory-engine correctness (Perceus garbage freedom, drop-guided reuse, and TRMC) is
 imported rather than reproved. The published algorithms' results and the claim that a

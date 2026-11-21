@@ -1,0 +1,20 @@
+// check-fail
+struct Pair {
+    a: Int
+    b: Int
+}
+
+fn swap(a: inout Int, b: inout Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() {
+    var pair = Pair(a: 1, b: 2)
+    swap(&pair.a, &pair.b)
+    var xs = [1, 2]
+    swap(&xs[0], &xs[1]) //~ ERROR exclusivity
+    var n = 3
+    swap(&n, &n) //~ ERROR exclusivity
+}

@@ -1,0 +1,5 @@
+panic: before
+  --> a_failing_close_never_closes_its_own_argument_again.wzi:19:9
+  in close at a_failing_close_never_closes_its_own_argument_again.wzi:26:19
+  in main at a_failing_close_never_closes_its_own_argument_again.wzi:26:1
+

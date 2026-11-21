@@ -1,0 +1,28 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("retired {name}")
+    }
+}
+
+fn make(gate: Channel<Int>) -> Ledger uses io {
+    let _ = gate.receive()
+    print("task finishes")
+    Ledger(name: "a")
+}
+
+fn main() uses io {
+    scope {
+        {
+            let gate: Channel<Int> = channel(1)
+            let _ = spawn make(gate)
+            gate.send(1)
+        }
+        print("main lets go")
+    }
+    print("after")
+}

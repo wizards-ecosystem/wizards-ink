@@ -1,0 +1,29 @@
+// run
+resource Inner {
+    n: Int
+}
+
+resource Outer {
+    name: String
+    inner: Inner
+}
+
+fn close(i: Inner) uses io {
+    let Inner(n: n) = i
+    print("closed inner {n}")
+}
+
+fn close(o: Outer) uses io {
+    print("closing {o.name}")
+    if o.name == "o" {
+        panic("before")
+    }
+    match o {
+        Outer(name: n, inner: _) => print("closing {n}")
+    }
+}
+
+fn main() uses io {
+    let o = Outer(name: "o", inner: Inner(n: 1))
+    print("made {o.name}")
+}

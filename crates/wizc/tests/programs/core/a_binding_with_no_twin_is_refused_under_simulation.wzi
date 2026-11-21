@@ -1,0 +1,28 @@
+// run
+pub enum ClockError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> ClockError {
+    ClockError.Failed(code)
+}
+
+binding clock from "libclock" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error ClockError
+    resource Timer cleanup "clock_timer_free" transfer yes
+
+    fn ticks() -> Int64
+        symbol "clock_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn main() uses io {
+    print("asking the clock")
+    print("{clock.ticks()}")
+}

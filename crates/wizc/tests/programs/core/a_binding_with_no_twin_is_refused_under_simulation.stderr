@@ -1,0 +1,5 @@
+panic: error[native-twin-none]: binding `clock` declares `twin none`, and a simulated run never loads native code
+  --> a_binding_with_no_twin_is_refused_under_simulation.wzi:10:9
+  in ticks at a_binding_with_no_twin_is_refused_under_simulation.wzi:27:13
+  in main at a_binding_with_no_twin_is_refused_under_simulation.wzi:25:1
+

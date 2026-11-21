@@ -1,0 +1,9 @@
+// run
+fn main() uses io {
+    let data = "Wiz".encode_utf8()
+    var seen: List<Int> = []
+    for octet in data {
+        seen.push(Int(octet))
+    }
+    print("{seen}")
+}

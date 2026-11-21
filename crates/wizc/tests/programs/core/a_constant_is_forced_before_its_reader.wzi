@@ -1,0 +1,10 @@
+// run
+let limit = 3
+
+let doubled = limit * 2
+
+fn main() uses io {
+    for n in 0..limit {
+        print("{n} of {doubled}")
+    }
+}

@@ -286,11 +286,11 @@ channel that is dropped with messages still buffered closes each resource it hol
 its last handle goes, in the task that drops that handle. A task result no one joins is
 held by the scope that started the task, which closes it when it exits, in the scope's
 own task. Nothing closes a value twice
-and nothing leaves one unclosed. These rules are `implemented` and `tested` on the VM and
-the native tier against an independent model of the four states a moved value passes
-through, sender-owned, in flight, receiver-owned and retired, in which a task result in
-flight is owned by its scope; no proof is claimed, and the tree walker refuses concurrent
-programs.
+and nothing leaves one unclosed. These rules are `implemented`, and `tested` on the VM and
+the native tier by the corpus programs that move resources between tasks, such as
+`examples/v0.3/pipeline.wzi`; the independent model of the four states a moved value passes
+through, sender-owned, in flight, receiver-owned and retired, is no longer in the tree, no
+proof is claimed, and the tree walker refuses concurrent programs.
 
 `send`, `receive`, and `join` close the payload they are left holding when they fail, so
 like any operation whose cleanup depends on its type argument they are called, not passed

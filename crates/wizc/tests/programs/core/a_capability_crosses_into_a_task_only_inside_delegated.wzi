@@ -1,0 +1,25 @@
+// check-fail
+import std.io
+
+fn greet(console: io.Console) uses io {
+    io.print(console, "hello")
+}
+
+fn run(work: fn() uses io) uses io {
+    work()
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    scope {
+        let task = spawn greet(console) //~ ERROR capability-crossing
+        task.join()
+    }
+    scope {
+        let task = spawn run(fn() { greet(console) }) //~ ERROR capability-crossing
+        task.join()
+    }
+    let _ = supervise {
+        greet(console) //~ ERROR capability-crossing
+    }
+}

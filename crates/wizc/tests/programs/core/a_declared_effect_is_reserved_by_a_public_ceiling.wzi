@@ -1,0 +1,10 @@
+// run
+pub effect ledger
+
+pub fn reserve(n: Int) -> Int uses ledger {
+    n + 1
+}
+
+fn main() uses io {
+    print("ledger is declared and reserved")
+}

@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-08-27
-- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md)
+- Amended by: [ADR-0174](0174-evidence-lives-outside-the-tree-and-a-declaration-is-a-page-plus-a-tag.md),
+  [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)
 - Amends: [ADR-0042](0042-theory-sequencing.md)
 
 ## Problem

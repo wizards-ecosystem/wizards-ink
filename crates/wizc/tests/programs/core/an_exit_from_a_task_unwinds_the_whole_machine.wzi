@@ -1,0 +1,35 @@
+// run
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn wait(ready: Channel<Int>, hold: Channel<Int>) uses io {
+    let held = Marker(name: "waiting")
+    ready.send(1)
+    let _ = hold.receive()
+    print("{held.name} woke")
+}
+
+fn stop() uses io, proc {
+    let held = Marker(name: "stopping")
+    print("{held.name} exits")
+    exit(6)
+}
+
+fn main() uses io, proc {
+    let root = Marker(name: "root")
+    let ready: Channel<Int> = channel(0)
+    let hold: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn wait(ready, hold)
+        let _ = ready.receive()
+        let _ = spawn stop()
+    }
+    print("{root.name} finished")
+}

@@ -233,7 +233,7 @@ the same contract; they do not replace or retroactively certify M1 evidence.
 | `G-029` cost model | Assignment, passing, sends, transfer, slicing, strings, hashing, maps, spawn, suspension, cleanup and current fallback | G-070 attenuation; G-077/G-078 foreign calls and boundary fallback; G-090 supervision and G-094 actors; each adds documented semantic complexity and observed optimization costs |
 | `G-092` handoff matrix | Current rendezvous/buffered channels, spawn and task results, including abandonment | G-070 delegated capabilities; G-077/G-078 native/component resources; G-090 supervisor failure and retirement; G-094 mailboxes; all extend the four-state model and abnormal-exit corpus |
 | `G-110` permanent crucibles | Algorithms, compiler rehearsal and executable backend artifact program | M2-S5: actual package and interop application; M4: production self-hosting and fixed point; all four continue judging later features |
-| `G-120` Core | Every M1 lowered construct before accepted-corpus admission | G-070 attenuation, G-077/G-078 foreign evidence, G-090 supervision, G-094 actors and G-096 graph handles; each adds rules, fixtures and index coverage before it ships |
+| `G-120` Core | Every M1 lowered construct before accepted-corpus admission | G-070 attenuation, G-077/G-078 foreign evidence, G-090 supervision, G-094 actors and G-096 graph handles; each adds rules and corpus coverage before it ships |
 
 ### M2: Authority, package, and interop vertical slice
 
@@ -381,8 +381,10 @@ migration; nothing before it owes anyone a migration.
 
 **Gate:** [Gate 1: Foundation and Bootstrap Baseline](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline).
 The former v0.3 exit gate enters it as one checkbox: the M2 package slice held. The
-prerequisite Core half already satisfies
-[ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md); the gate
+prerequisite Core half, [ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md)'s
+gate, is checked as [ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)
+states: every AST variant maps to the Core rules that give it meaning, and the corpus
+exercises each of them; the gate
 record is immutable and names commit, toolchain, language level, corpus, evidence status,
 known limitations, and migration policy.
 
@@ -527,8 +529,10 @@ inheritance.
 [ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md),
 [docs/design/formal.md](docs/design/formal.md)). The old rule (each theorem lands before
 or with its feature) is superseded, because it was unmeetable as written: a theorem is
-about an artifact, and the artifact did not exist. The closed relation and executable
-index now exist ([docs/formal/core.md](docs/formal/core.md)). T1 to T7 are `specified`;
+about an artifact, and the artifact did not exist. The closed relation exists
+([docs/formal/core.md](docs/formal/core.md)), and its coverage of the shipped surface is
+checked by an exhaustive match over the AST and the corpus
+([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)). T1 to T7 are `specified`;
 nothing is `argued` or `mechanized`.
 
 - **Gates M2: Wizzy Core executable relation (held)**
@@ -539,7 +543,9 @@ nothing is `argued` or `mechanized`.
 - **Then, in track order, gating nothing**: proofs of T1 type soundness, T2
   authority/capture soundness, T3/T4 value semantics and exclusivity, T5 race freedom,
   T6 production preemption, and T7 scope/termination quiescence. All six rows are
-  `specified`; none is `argued` or `mechanized`. G-121 fixes the order in which they rise
+  `specified`; none is `argued` or `mechanized`. G-121 fixes the order in which they rise,
+  and a retained `argued` case is a page in `docs/formal/` beside the relation
+  ([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md))
 - **Every guarantee names its evidence class where it is claimed**: `implemented`,
   `tested`, `specified`, `argued`, `mechanized`, or `assumed`, with `cited` marking an
   imported result; the closed vocabulary lives in
@@ -550,8 +556,9 @@ nothing is `argued` or `mechanized`.
   against the repository in one command
 - **Fuel scheduling**: the production FIFO bound is `specified` as T6; a proof and broader
   latency/starvation analysis remain unwritten
-- **M2**: manifest-soundness theorem (derived capability categories are conservative
-  over-approximations; capture tracking graduates scopes)
+- **Manifest soundness**: not yet `specified`, because package manifests are outside Core
+  ([§9](docs/formal/core.md#9-deliberate-boundary)); G-121 puts it first, beside authority
+  soundness
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
 

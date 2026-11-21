@@ -10,6 +10,8 @@
   its lines that `apply` indexes the record and that a delegated record is a `declaration` record in
   the research index, and [ADR-0171](0171-quiet-host-measurements-run-on-the-laptop-runner.md) in
   retaining `gate-<date>.json` under `benchmarks/`
+- Amended by: [ADR-0204](0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md) in
+  decision 5 and the `core_law.rs` sentence of its acceptance
 
 ## Problem
 

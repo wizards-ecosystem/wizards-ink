@@ -6,14 +6,19 @@
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
+//!
+//! Every AST variant names the Core rules (`docs/formal/core.md`) that give it meaning, and every rule named is
+//! exercised: by a `run` program, or for a static `S-` rule also by a `check` or `check-fail` program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
+use wizc::ast::ForeignKind::{Binding, Component};
+use wizc::ast::{self, ExprKind, ForeignDef, Item, LoopKind, PatKind, StmtKind, TypeRefKind};
 use wizc::authority::Launch;
 use wizc::check::Checked;
 use wizc::diagnostics::{Diagnostic, Severity};
@@ -50,10 +55,112 @@ struct Case {
 
 type Found = (usize, &'static str, &'static str);
 
+macro_rules! core_rules {
+    ($rules:ident, $named:ident, $ty:ty, { $($pattern:pat => [$($rule:literal),+]),+ $(,)? }) => {
+        fn $rules(value: &$ty) -> &'static [&'static str] {
+            match value {
+                $($pattern => &[$($rule),+]),+
+            }
+        }
+
+        const $named: &[&str] = &[$($($rule),+),+];
+    };
+}
+
+core_rules!(item_rules, ITEM_RULES, Item, {
+    Item::Import(..) => ["E-PROGRAM"],
+    Item::Struct(..) | Item::Enum(..) => ["E-PROGRAM", "S-TRAITS"],
+    Item::Fn(..) => ["E-PROGRAM", "R-CALL"],
+    Item::Const(..) => ["E-PROGRAM", "R-CONST"],
+    Item::Test(..) => ["E-PROGRAM", "E-ROOT"],
+    Item::Effect(..) => ["E-PROGRAM", "G-SUMMARY"],
+    Item::Interface(..) => ["E-PROGRAM", "S-CONFORM"],
+    Item::Conform(..) => ["S-CONFORM", "S-ENTAIL", "E-REQUIRE"],
+    Item::Foreign(ForeignDef { kind: Binding, .. }) => ["S-BINDING", "P-NATIVE"],
+    Item::Foreign(ForeignDef { kind: Component, .. }) => ["S-COMPONENT", "P-COMPONENT"],
+});
+
+core_rules!(expr_rules, EXPR_RULES, ExprKind, {
+    ExprKind::Missing(..) | ExprKind::Hole => ["E-EXPR", "S-MARK"],
+    ExprKind::Break | ExprKind::Continue | ExprKind::Return(..) => ["E-EXPR", "R-CONTROL"],
+    ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(..) => ["E-EXPR", "S-VALUE"],
+    ExprKind::Str(..) => ["E-EXPR", "E-SUGAR", "P-PURE"],
+    ExprKind::Name(..) | ExprKind::Field { .. } => ["E-EXPR", "E-PLACE"],
+    ExprKind::MethodCall { .. } => ["E-EXPR", "E-SUGAR", "S-CALL", "R-CALL"],
+    ExprKind::Call { .. } => ["E-EXPR", "S-CALL", "R-CALL"],
+    ExprKind::Index { .. } => ["E-EXPR", "E-PLACE", "P-PURE"],
+    ExprKind::Range { .. } | ExprKind::Chain { .. } => ["E-EXPR"],
+    ExprKind::Unary { .. } | ExprKind::Binary { .. } => ["E-EXPR", "P-PURE"],
+    ExprKind::If { .. } => ["E-EXPR", "S-CONTROL", "R-CONTROL"],
+    ExprKind::Match { .. } => ["E-EXPR", "G-PATTERN", "S-CONTROL", "R-CONTROL"],
+    ExprKind::Block(..) => ["E-EXPR", "R-CLEAN"],
+    ExprKind::Closure { .. } => ["E-EXPR", "S-CLOSURE"],
+    ExprKind::Try(..) => ["E-EXPR", "S-ENTAIL"],
+    ExprKind::Spawn(..) => ["E-EXPR", "S-SPAWN", "R-SPAWN"],
+    ExprKind::Scope { .. } => ["E-EXPR", "S-SCOPE", "R-SCOPE"],
+    ExprKind::Supervise { .. } => ["E-EXPR", "S-SUPERVISE", "R-SUPERVISE"],
+    ExprKind::List(..) | ExprKind::Tuple(..) => ["E-EXPR", "E-SUGAR"],
+    ExprKind::MapLit(..) => ["E-EXPR", "R-MAP"],
+});
+
+core_rules!(stmt_rules, STMT_RULES, StmtKind, {
+    StmtKind::RejectedFunction(..) => ["E-STMT", "S-MARK"],
+    StmtKind::Let { .. } | StmtKind::Assign { .. } => ["E-STMT", "S-BIND"],
+    StmtKind::Expr(..) | StmtKind::Assert { .. } => ["E-STMT"],
+    StmtKind::Loop(LoopKind::Iter { .. }) => ["E-STMT", "S-CONTROL", "R-CONTROL"],
+    StmtKind::Loop(LoopKind::While { .. } | LoopKind::Infinite { .. }) => ["E-STMT", "R-CONTROL"],
+});
+
+core_rules!(pat_rules, PAT_RULES, PatKind, {
+    PatKind::Missing(..) => ["E-PATTERN", "S-MARK"],
+    PatKind::Wildcard(..)
+    | PatKind::Path { .. }
+    | PatKind::Tuple(..)
+    | PatKind::LitInt(..)
+    | PatKind::LitBool(..)
+    | PatKind::LitStr(..)
+    | PatKind::Range { .. }
+    | PatKind::Or(..) => ["E-PATTERN", "G-PATTERN"],
+});
+
+core_rules!(type_rules, TYPE_RULES, TypeRefKind, {
+    TypeRefKind::Missing => ["E-TYPE", "S-MARK"],
+    TypeRefKind::Path { .. }
+    | TypeRefKind::Tuple(..)
+    | TypeRefKind::Optional(..) => ["E-TYPE", "G-TYPE"],
+    TypeRefKind::Fn { .. } => ["E-TYPE", "G-TYPE", "S-CLOSURE"],
+});
+
+fn rules_written(module: &ast::Module) -> BTreeSet<&'static str> {
+    let written = |span| !module.is_derived_span(span) && !module.is_wrapped_span(span);
+    let mut rules = BTreeSet::new();
+    for item in module.written_items() {
+        rules.extend(item_rules(item));
+    }
+    for expr in module.exprs.iter().filter(|expr| written(expr.span)) {
+        rules.extend(expr_rules(&expr.kind));
+        if let ExprKind::Block(block) = &expr.kind {
+            for statement in &block.statements {
+                rules.extend(stmt_rules(&statement.kind));
+            }
+        }
+    }
+    for pat in module.pats.iter().filter(|pat| written(pat.span)) {
+        rules.extend(pat_rules(&pat.kind));
+    }
+    for ty in module.types.iter().filter(|ty| written(ty.span)) {
+        rules.extend(type_rules(&ty.kind));
+    }
+    rules
+}
+
+static RULES_EXERCISED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
 struct Analysis {
     modules: Vec<ModuleData>,
     checked: Option<Checked>,
     found: Vec<Found>,
+    rules: BTreeSet<&'static str>,
 }
 
 struct Built {
@@ -252,12 +359,14 @@ fn found_of(source: &str, diagnostics: &[Diagnostic]) -> Vec<Found> {
 fn analyze(case: &Case) -> Analysis {
     let module = project::analyze_source(&case.name, &case.file, case.source.clone())
         .expect("the program analyzes");
+    let rules = rules_written(module.ast());
     let syntax = module.syntax_diagnostics();
     if !syntax.is_empty() {
         return Analysis {
             modules: Vec::new(),
             checked: None,
             found: found_of(&case.source, &syntax),
+            rules,
         };
     }
     let modules = project::with_prelude(vec![module]).expect("the prelude loads");
@@ -273,6 +382,7 @@ fn analyze(case: &Case) -> Analysis {
         modules,
         checked: Some(checked),
         found,
+        rules,
     }
 }
 
@@ -435,6 +545,12 @@ fn check_case(case: &Case, bless: bool) -> Vec<String> {
         return vec!["syntax tree is not lossless".to_string()];
     }
     let analysis = analyze(case);
+    RULES_EXERCISED.lock().unwrap().extend(
+        analysis
+            .rules
+            .iter()
+            .filter(|rule| case.mode == Mode::Run || rule.starts_with("S-")),
+    );
     if case.mode == Mode::CheckFail {
         let expected = annotated(&case.source);
         let actual: Vec<_> = analysis
@@ -548,6 +664,17 @@ fn every_program_behaves_as_recorded() {
     );
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
+    let exercised = RULES_EXERCISED.lock().unwrap();
+    let unexercised: BTreeSet<_> = [ITEM_RULES, EXPR_RULES, STMT_RULES, PAT_RULES, TYPE_RULES]
+        .concat()
+        .into_iter()
+        .filter(|rule| !exercised.contains(rule))
+        .collect();
+    if !unexercised.is_empty() {
+        failures.push(format!(
+            "no corpus program exercises the Core rules {unexercised:?}"
+        ));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

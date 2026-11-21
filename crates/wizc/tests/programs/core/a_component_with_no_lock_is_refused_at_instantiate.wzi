@@ -1,0 +1,11 @@
+// run
+component tally from "tally.wasm" {
+    world "wizzy:example/tally"
+    fn total(n: Int32) -> Int32
+}
+
+fn main() uses io {
+    print("instantiating")
+    let instance = tally.instantiate()
+    print("{instance.total(2)}")
+}
