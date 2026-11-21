@@ -281,6 +281,26 @@ fn render_transition(
     output.push_str("\nThis compares admitted authority and capture facts; it is not a signature, behavior or package certificate.\n")
 }
 
+/// The opaque-native bindings a category's declarations reach, which a report lists as full-authority-equivalent.
+fn opaque_reaches<'category>(
+    request: &CompilerRequest,
+    category: &'category wizc::authority::ManifestCategory,
+) -> Result<Vec<&'category str>, CompilerError> {
+    let mut opaque: Vec<&str> = Vec::new();
+    for row in &category.declarations {
+        for fact in &row.callable.evidence {
+            request.work(1)?;
+            if fact.class == wizc::foreign::evidence::EvidenceClass::OpaqueNative.name()
+                && !opaque.contains(&fact.via.as_str())
+            {
+                opaque.push(&fact.via);
+            }
+        }
+    }
+    opaque.sort_unstable();
+    Ok(opaque)
+}
+
 fn render_manifest_category(
     request: &CompilerRequest,
     output: &mut CompilerAnswer<'_>,
@@ -288,8 +308,15 @@ fn render_manifest_category(
     category: &wizc::authority::ManifestCategory,
 ) -> Result<(), CompilerError> {
     output.push_format(format_args!("{title}\n  inferred requirements:\n"))?;
-    if category.inferred.is_empty() {
+    let opaque = opaque_reaches(request, category)?;
+    if category.inferred.is_empty() && opaque.is_empty() {
         output.push_str("    nothing: no compiler-reported authority\n")?;
+    }
+    if !opaque.is_empty() {
+        output.push_str("    opaque-native (full-authority equivalent)\n")?;
+        for via in &opaque {
+            output.push_format(format_args!("      via {via}\n"))?;
+        }
     }
     for row in &category.inferred {
         request.work(1)?;
@@ -514,7 +541,7 @@ fn render_evidence(
 ) -> Result<(), CompilerError> {
     output.push_str("      Evidence: ")?;
     if evidence.is_empty() {
-        output.push_str("proved")?;
+        output.push_str("checked")?;
     }
     for (index, fact) in evidence.iter().enumerate() {
         request.work(1)?;

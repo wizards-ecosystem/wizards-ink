@@ -1,0 +1,4 @@
+// check-fail
+fn main(caps: Caps) uses io {
+    print("{caps.granted}") //~ ERROR sealed-representation
+}

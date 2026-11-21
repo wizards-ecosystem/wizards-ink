@@ -1,0 +1,8 @@
+// check-fail
+fn show<resource T: Show>(x: T) -> String { //~ ERROR resource-with-copy-bound
+    "{x}"
+}
+
+fn main() uses io {
+    print(show(1))
+}

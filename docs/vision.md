@@ -12,9 +12,10 @@ Sophisticated compiler.** It explores one connected contract:
 - value semantics make ownership the ordinary case without lifetime syntax;
 - structured concurrency keeps task lifetime and cancellation inside visible scopes;
 - effects make important behavior available to compiler tools;
-- current authority can be reported and narrowed at the whole-program launch boundary;
-- capability attenuation below the root, scoped grants, and package approval are M2 work
-  in the [program map](../ROADMAP.md#program-map).
+- authority is reported, narrowed at the whole-program launch boundary, and attenuated
+  below the root into capability values, with scoped grants and package approval; that
+  work is held with M2 on one Linux host ([declaration](declarations/m2.md)), and
+  [STATUS.md](../STATUS.md) says where it stops.
 
 ## The bet
 
@@ -105,7 +106,7 @@ via Cranelift, which is planned, and WebAssembly, which is designed and not buil
 The language favors **simple source + sophisticated compiler** over sophisticated source +
 simple compiler.
 
-**Determinism is a scoped goal:** reproducible packages are M2 work and the reproducible
+**Determinism is a scoped goal:** packages rebuild offline to the same identity on Linux, held with M2, and the reproducible
 self-hosting fixed point is M4 work in the [program map](../ROADMAP.md#program-map), while
 the current scheduler is reproducible under controlled inputs. Runtime behavior may vary
 through declared host effects, including I/O, filesystem, environment, time, randomness,
@@ -152,7 +153,7 @@ original draft brief. This table lists the decisions, not what is built;
 | Concurrency | Colorless (no async/await); green tasks; `spawn` + structured `scope`; ordinary concurrency is tasks, values, moved resources, and actors, with multicore and synchronization power behind that model ([ADR-0135](decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)) |
 | Strings | Always-on `{}` interpolation; tag prefixes hand structure to libraries |
 | Effects | Machine-maintained `uses` clauses project authority; bare = authority-free, not referentially pure; a public `uses` is a compatibility ceiling and current exercise is reported separately ([ADR-0080](decisions/0080-uses-projects-nominal-captures.md)) |
-| Authority | Compiler reports + whole-program launch allow-list; a permitted launch hands `main` an unforgeable root ([ADR-0123](decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)); a conventional host runs open, audit, or restricted and a build runs sealed ([ADR-0129](decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)); attenuation and package approval are M2 |
+| Authority | Compiler reports + whole-program launch allow-list; a permitted launch hands `main` an unforgeable root ([ADR-0123](decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)); a conventional host runs open, audit, or restricted and a build runs sealed ([ADR-0129](decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)); attenuation and package approval are held with M2 on Linux |
 | Memory | Compiler-optimized RC + reuse analysis (Perceus/Lean engine, Swift surface); the ordinary heap stays acyclic, and identity-rich structure lives in an owned graph domain with typed handles ([ADR-0131](decisions/0131-identity-lives-in-an-owned-graph-domain.md)) |
 | Object model | Structs + ADTs + six structurally derived operation traits/bounds; no classes and no `impl` blocks; user interfaces are explicit ([ADR-0133](decisions/0133-an-interface-is-conformed-to-explicitly.md)) |
 | Foreign code | Two boundaries: isolated, capability-enforced Wasm components and generated, contract-checked native C-ABI bindings; raw links stay refused ([ADR-0128](decisions/0128-there-are-two-foreign-boundaries.md)) |

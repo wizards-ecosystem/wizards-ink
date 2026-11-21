@@ -1,0 +1,8 @@
+// check-fail
+fn twice<T: Copy>(x: T) -> (T, T) { //~ ERROR copy-bound
+    (x, x)
+}
+
+fn main() uses io {
+    print("{twice(1)}")
+}

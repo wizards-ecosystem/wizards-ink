@@ -76,8 +76,10 @@ const structuredData = {
       <p class="section-kicker">What works today</p>
       <h2 id="pillars-title">What the compiler checks for you</h2>
       <p class="section-intro">
-        Wizzy is early. The three groups below are <code>implemented</code> and
-        <code>tested</code> in the current source build, and neither word means
+        Wizzy is early. Everything below is <code>implemented</code> in the
+        current source build. The checks in the first two groups are also
+        <code>tested</code>; of the compiler queries, only the language
+        server's core requests and one MCP tool call are. Neither word means
         proved. The <a href={sitePath("project/status/")}>status page</a> says
         where each one stops.
       </p>
@@ -112,13 +114,17 @@ const structuredData = {
             capability no program can construct, holding exactly the effects the
             entry was checked to need.
           </p>
-          <span class="road-ahead">Road ahead</span>
+          <span class="road-ahead">Where it stops</span>
           <p>
-            Nothing narrows that root and no primitive asks for it yet, so
-            authority below the entry is still ambient. Attenuation,
-            capability-taking operations, scoped grants, package approval, and
-            dependency authority diffs are planned for the roadmap's M2
-            milestone and are not current security claims.
+            The standard modules for files, environment, clocks, randomness,
+            the console, processes, the network and secrets narrow that root
+            into capability values their operations take, and an install shows
+            what authority a dependency adds; both are <code>tested</code> on
+            Linux. The ambient forms of those operations remain, so a program
+            that takes no <code>Caps</code> is still ambient. A child process
+            and a build tool run with host authority, opaque native code runs
+            only when the launch names its binding, and none of this is an
+            operating-system sandbox.
           </p>
         </article>
         <article class="pillar">
@@ -155,7 +161,8 @@ const structuredData = {
             title="typed-hole diagnostic, stored from the CLI"
           />
           <p class="terminal-note">
-            Stored from the real CLI and checked for exact drift in CI.
+            Stored from the real CLI and checked for exact drift by the
+            release workflow.
           </p>
         </div>
       </div>
@@ -179,8 +186,8 @@ const structuredData = {
           <Code code={denialTranscript} lang="text" title="refused launch" />
           <p class="terminal-note">
             The transcript is captured from the current CLI and checked for
-            drift in CI. This is a whole-program check before launch, not an
-            operating-system sandbox.
+            drift by the release workflow. This is a whole-program check before
+            launch, not an operating-system sandbox.
           </p>
         </div>
       </div>

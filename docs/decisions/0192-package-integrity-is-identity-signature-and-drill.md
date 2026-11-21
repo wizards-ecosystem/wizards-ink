@@ -6,7 +6,8 @@
   [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
   [ADR-0202](0202-four-records-follow-the-m2-audit.md),
-  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
+  [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (`max_evidence` takes `checked`, not `proved`)
 
 ## Problem
 
@@ -135,3 +136,5 @@ new transport record, not a change to this identity scheme.
 
 **Amended 2026-11-10.** No licence allow-list gates a dependency any longer (ADR-0141's 2026-11-10
 note), so this record's conditions on `cargo deny` passing are void.
+
+**Amended 2026-11-15.** `max_evidence` takes `checked` where this record writes `proved`, and a package file that writes `proved` is refused naming the new word ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)).

@@ -408,7 +408,7 @@ The root `[policy]` keys bound a graph. Each is checked wherever a lock is made 
 | Key | Values | Refusal | What is read |
 | --- | --- | --- | --- |
 | `require_provenance` | `any` (default), `signed` | `provenance-required` | each registry package has provenance under a pinned key; a path dependency is the root's own tree and is exempt |
-| `max_evidence` | `proved`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence class that begins each entry of a lock row's `native` |
+| `max_evidence` | `checked`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence class that begins each entry of a lock row's `native` |
 | `build_from_source` | `true`, `false` (default) | `prebuilt-artifact` | each registry package holds only `wzi.toml` and `.wzi` files under `src/` |
 
 `max_evidence` bounds a package that declares a `binding` or `component`, and `build_from_source` refuses a registry

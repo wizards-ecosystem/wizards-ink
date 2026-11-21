@@ -335,23 +335,29 @@ signature can reach. The component runtime's other refusals are `component-impor
 ## Evidence
 
 Every callable carries an evidence set, and a class is removed only by removing the reach.
-The classes run from the weakest claim to the strongest hazard: `proved`,
+The classes run from the weakest claim to the strongest hazard: `checked`,
 `component-enforced`, `trusted-native`, `opaque-native`. A callable's set holds one entry
 per foreign function or export it reaches, joined by union through direct calls, interface
 calls and stored callables as capabilities are; the headline class is the highest in the
-set, and an empty set renders as `proved`. `wzi capabilities` prints an `Evidence` line per
+set, and an empty set renders as `checked`. `wzi capabilities` prints an `Evidence` line per
 declaration, the query API carries `callable.evidence`, and `wzi capabilities
 --explain-evidence` prints this table:
 
 | Class | Type | Authority | Simulation | Memory isolation | Crash containment |
 | --- | --- | --- | --- | --- | --- |
-| `proved` | Compiler checked every line | Derived from inferred effects and held under the declared ceiling | Inside; every effect crosses the driver | Value semantics; no foreign memory | A panic is FD-02 and can be supervised |
+| `checked` | Compiler checked every line | Derived from inferred effects and held under the declared ceiling | Inside; every effect crosses the driver | Value semantics; no foreign memory | A panic is FD-02 and can be supervised |
 | `component-enforced` | Checked at the WIT signature; values cross by the canonical ABI | Exactly the callables handed at instantiation; the boundary enforces it | Inside by construction: the handed callables are Wizzy and are replaced | The component's own linear memory and store | A trap is FD-12 and can be supervised; a call is not preemptible |
 | `trusted-native` | The wrapper is checked against the contract; the callee is not | The contract's `uses` row, trusted | Stops at the call; the declared twin answers under simulation | None; the library shares the address space | None; a native crash is FD-13 |
 | `opaque-native` | Nothing is claimed about the callee | Full-authority-equivalent, whatever the contract says | Stops at the call; a `twin none` is refused under simulation | None | None; a native crash is FD-13 |
 
-`opaque-native` is reported as full-authority-equivalent, as `proc.spawn` is. A class
-describes what is proved about a reach; it grants no authority.
+`opaque-native` is reported as full-authority-equivalent, as `proc.spawn` is: `wzi capabilities`
+lists it among the inferred requirements as `opaque-native (full-authority equivalent)` with the
+bindings reached. A class describes what is checked about a reach and claims no proof; these four are
+not the evidence classes of [design/formal.md](../design/formal.md). A class grants no authority, and
+a restricted launch refuses a program that reaches an `opaque-native` binding unless
+`--allow native:<module>.<binding>` names it, printing `warning[unconfined-native]` before `main` when
+it does ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md)). A `trusted-native`
+binding runs under its contract's `uses` row, which the launch compares as it compares any effect.
 
 ## The dirty entry and the failure cause
 

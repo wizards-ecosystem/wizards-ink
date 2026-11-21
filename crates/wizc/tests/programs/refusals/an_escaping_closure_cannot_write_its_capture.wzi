@@ -1,0 +1,7 @@
+// check-fail
+fn main() uses io {
+    var n = 0
+    let add = fn() { n += 10 } //~ ERROR escaping-capture
+    add()
+    print("{n}")
+}

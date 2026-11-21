@@ -86,7 +86,7 @@ pub struct Entry {
     /// For a function: allocates nothing, directly or through any call ([ADR-0193]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fip: Option<bool>,
-    /// The foreign reaches of a function, as `class (binding name.member)`; empty is `proved` ([ADR-0197]).
+    /// The foreign reaches of a function, as `class (binding name.member)`; empty is `checked` ([ADR-0197]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
     pub docs: String,

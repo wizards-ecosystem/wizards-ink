@@ -53,11 +53,12 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         let (modules, checked) = clean(source);
         let denied = Allowance::parse(checked.world(), &[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &denied),
+            Launch::authorize(&checked, &modules, &denied),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
+                    native: Vec::new(),
                 }
             })
         );
@@ -66,7 +67,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
             vec!["io".to_string(), "io".to_string()],
         ] {
             let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-            let launch = Launch::authorize(&checked, &allowance).unwrap();
+            let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
             for vm in [false, true] {
                 let result = execute(&checked, &modules, &launch, vm);
@@ -106,7 +107,7 @@ fn capabilities_cannot_cross_a_data_channel() {
     );
     let (modules, checked) = clean(PURE);
     let denied = Allowance::parse(checked.world(), &[], true).unwrap();
-    let launch = Launch::authorize(&checked, &denied).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &denied).unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
         execute(&checked, &modules, &launch, true),
@@ -160,16 +161,17 @@ fn cleanup_runs_once_on_success_and_panic() {
         let (modules, checked) = clean(source);
         let denied = Allowance::parse(checked.world(), &[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &denied),
+            Launch::authorize(&checked, &modules, &denied),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
                     ambient: Vec::new(),
+                    native: Vec::new(),
                 }
             })
         );
         let allowance = Allowance::parse(checked.world(), &["io".to_string()], false).unwrap();
-        let launch = Launch::authorize(&checked, &allowance).unwrap();
+        let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
         let walked = execute(&checked, &modules, &launch, false);
         let compiled = execute(&checked, &modules, &launch, true);
         assert_eq!(walked, compiled);
@@ -324,10 +326,10 @@ fn a_denial_reads_as_the_right_it_lacked_and_the_right_it_holds() {
 fn a_scoped_grant_bounds_what_the_root_can_narrow() {
     const SCOPED: &str =
         include_str!("fixtures/embedded/programs/capability_threats/scoped-01.wzi");
-    let (_, checked) = clean(SCOPED);
+    let (modules, checked) = clean(SCOPED);
     let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
     let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-    let launch = Launch::authorize(&checked, &allowance).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
     for vm in [false, true] {
         let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
         assert_eq!(run.failure, "");
@@ -514,9 +516,9 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
             "fixtures/embedded/programs/capability_threats/ambient_behind_an_interface-03.wzi"
         ),
     ] {
-        let (_, checked) = clean(ambient);
+        let (modules, checked) = clean(ambient);
         let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-        let refused = Launch::authorize(&checked, &allowance).unwrap_err();
+        let refused = Launch::authorize(&checked, &modules, &allowance).unwrap_err();
         assert!(refused.withheld.effects.is_empty(), "{ambient}");
         assert_eq!(
             refused.withheld.ambient,
@@ -527,11 +529,11 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
             "{ambient}"
         );
     }
-    let (_, checked) = clean(include_str!(
+    let (modules, checked) = clean(include_str!(
         "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
     ));
     let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
-    assert!(Launch::authorize(&checked, &allowance).is_ok());
+    assert!(Launch::authorize(&checked, &modules, &allowance).is_ok());
 }
 
 #[test]

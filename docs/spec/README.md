@@ -30,9 +30,9 @@ Chapters 1 to 9 began as the v0.1 surface; chapters 10 to 13 add v0.2, and chapt
 records amend both sets. A version names a gate, not maturity
 ([ROADMAP](../../ROADMAP.md#program-map)), so a chapter's version label says where its
 surface was first decided, not how finished it is. Every unbuilt promise remains named
-where it belongs; attenuating the root capability and capability-taking operations,
-`Shared`, components, information flow, the install diff, and the outer library ring are future
-chapters rather than hidden exceptions to this surface.
+where it belongs: attenuating the root capability, capability-taking operations, the install diff
+and components are in chapters 13 to 15, and `Shared`, information flow and the outer library ring
+are future chapters rather than hidden exceptions to this surface.
 
 Beyond the language itself:
 

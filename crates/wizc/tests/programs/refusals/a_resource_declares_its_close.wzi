@@ -1,0 +1,11 @@
+// check-fail
+resource Ledger { //~ ERROR resource-without-close
+    name: String
+}
+
+fn main() {
+    let l = Ledger(name: "audit")
+    match l {
+        Ledger(name: _) => {}
+    }
+}

@@ -731,7 +731,7 @@ pub struct FnEffects {
     pub forwards: Vec<String>,
     /// Type parameters whose structural cleanup this function may run.
     pub cleanup_forwards: Vec<String>,
-    /// The foreign reaches of the function ([ADR-0197]); empty means `proved`.
+    /// The foreign reaches of the function ([ADR-0197]); empty means `checked`.
     pub evidence: Vec<EvidenceFact>,
     /// Allocates nothing, directly or through any call, with no unresolved code ([ADR-0193]).
     pub fip: bool,
@@ -748,7 +748,7 @@ pub struct CallableFacts {
     pub reserved: Vec<String>,
     pub forwards: Vec<String>,
     pub cleanup_forwards: Vec<String>,
-    /// The foreign reaches of the callable ([ADR-0197]); empty means `proved`.
+    /// The foreign reaches of the callable ([ADR-0197]); empty means `checked`.
     pub evidence: Vec<EvidenceFact>,
     /// What a function-typed value's row says a call may exercise; absent for a declared function.
     #[serde(skip_serializing_if = "Option::is_none")]

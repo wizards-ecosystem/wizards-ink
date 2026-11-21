@@ -1,0 +1,9 @@
+// check-fail
+fn show(n: Int) uses io {
+    print("{n}")
+}
+
+fn main() uses io {
+    var n = 1
+    show(&n) //~ ERROR ref-not-inout
+}

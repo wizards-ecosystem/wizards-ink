@@ -6,8 +6,11 @@ use std::collections::BTreeSet;
 use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::{EffectSet, FnEffects};
-use crate::check::world::World;
+use crate::check::types::ModuleId;
+use crate::check::world::{STD_MODULES, World};
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
+use crate::foreign::evidence::{EvidenceClass, ForeignId};
+use crate::project::ModuleData;
 
 pub mod audit;
 pub use audit::{AuditDriver, AuditLog, AuditReport, Enforcer};
@@ -55,11 +58,16 @@ pub struct ManifestDeclaration {
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
     scoped: Vec<(String, String)>,
+    /// The opaque-native bindings `--allow native:<module>.<binding>` names, which nothing else grants.
+    natives: Vec<String>,
     #[cfg(not(target_family = "wasm"))]
     components: Option<crate::foreign::sources::Sources>,
 }
 
 const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
+
+/// The grant form of an opaque-native binding, which is no effect: its reach is full-authority-equivalent ([ADR-0208]).
+const NATIVE: &str = "native";
 
 impl Allowance {
     /// Where the program's locked libraries and components are read from; a test launch hands them on.
@@ -78,14 +86,29 @@ impl Allowance {
         }
         let mut effects = BTreeSet::new();
         let mut scoped = Vec::new();
+        let mut natives = Vec::new();
         for grant in allow {
             let Some((effect, target)) = grant.split_once(':') else {
+                if grant == NATIVE {
+                    return Err(AllowanceError::Target {
+                        grant: grant.clone(),
+                        reason: "`native` names one binding: write `native:<module>.<binding>`"
+                            .to_string(),
+                    });
+                }
                 if world.effects.lookup(grant).is_none() {
                     return Err(AllowanceError::Unknown(grant.clone()));
                 }
                 effects.insert(grant.clone());
                 continue;
             };
+            if effect == NATIVE {
+                check_target(grant, effect, target)?;
+                if !natives.iter().any(|held| held == target) {
+                    natives.push(target.to_string());
+                }
+                continue;
+            }
             if NO_TARGET.contains(&effect) {
                 return Err(AllowanceError::NoTarget(effect.to_string()));
             }
@@ -99,12 +122,19 @@ impl Allowance {
             }
         }
         scoped.sort();
+        natives.sort();
         Ok(Self {
             #[cfg(not(target_family = "wasm"))]
             components: None,
             effects: Some(effects),
             scoped,
+            natives,
         })
+    }
+
+    /// The opaque-native bindings this launch grants by name.
+    pub fn natives(&self) -> &[String] {
+        &self.natives
     }
 
     /// Open when no flag narrowed the launch; restricted when any `--allow` or `--deny-all` did ([ADR-0187]).
@@ -135,11 +165,21 @@ impl Allowance {
     }
 
     /// What a program needs and was not given; empty means it may start.
-    /// A scoped grant bounds a capability, so it never covers an ambient use of its effect.
-    pub fn missing(&self, world: &World, needed: &FnEffects) -> Withheld {
+    /// A scoped grant bounds a capability, so it never covers an ambient use of its effect,
+    /// and a restricted launch runs an opaque-native reach only when a flag names its binding.
+    pub fn missing(&self, world: &World, modules: &[ModuleData], needed: &FnEffects) -> Withheld {
         let Some(granted) = &self.effects else {
             return Withheld::default();
         };
+        let mut native: Vec<String> = needed
+            .evidence
+            .iter()
+            .filter(|entry| entry.class == EvidenceClass::OpaqueNative)
+            .map(|entry| binding_path(world, modules, entry.via))
+            .filter(|path| !self.natives.contains(path))
+            .collect();
+        native.sort();
+        native.dedup();
         let mut effects: Vec<String> = needed
             .ground
             .iter()
@@ -168,7 +208,11 @@ impl Allowance {
         }
         ambient.sort();
         ambient.dedup();
-        Withheld { effects, ambient }
+        Withheld {
+            effects,
+            ambient,
+            native,
+        }
     }
 
     /// The bound each needed effect carries: none when an unscoped grant covers it, else the union of the scoped targets that do.
@@ -203,11 +247,25 @@ impl Allowance {
     }
 }
 
-/// What a launch was refused: effects no flag covers, and ambient uses that only a scoped flag covers.
+/// The binding a reach names, as `--allow native:` spells it: its module's path and the declaration's name.
+fn binding_path(world: &World, modules: &[ModuleData], via: ForeignId) -> String {
+    let module = &world.module(ModuleId(via.module)).name;
+    let declared = (via.module as usize)
+        .checked_sub(STD_MODULES)
+        .and_then(|at| modules.get(at))
+        .and_then(|data| data.ast().items.get(via.item as usize));
+    match declared {
+        Some(crate::ast::Item::Foreign(def)) => format!("{module}.{}", def.name.text),
+        _ => format!("{module}.<item {}>", via.item),
+    }
+}
+
+/// What a launch was refused: effects no flag covers, ambient uses that only a scoped flag covers, and opaque-native bindings no flag names.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Withheld {
     pub effects: Vec<String>,
     pub ambient: Vec<AmbientUse>,
+    pub native: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -218,7 +276,7 @@ pub struct AmbientUse {
 
 impl Withheld {
     pub fn is_empty(&self) -> bool {
-        self.effects.is_empty() && self.ambient.is_empty()
+        self.effects.is_empty() && self.ambient.is_empty() && self.native.is_empty()
     }
 
     pub fn absorb(&mut self, other: Self) {
@@ -228,6 +286,9 @@ impl Withheld {
         self.ambient.extend(other.ambient);
         self.ambient.sort();
         self.ambient.dedup();
+        self.native.extend(other.native);
+        self.native.sort();
+        self.native.dedup();
     }
 
     /// The refusal in the words every frontend uses, for a `subject` such as "this program" that `verb`s.
@@ -249,6 +310,11 @@ impl Withheld {
             lines.push(format!(
                 "error: {subject} {verb} {} ambiently, and `--allow {}` bounds only a capability\n  = help: pass a capability to the code that needs {}, or allow `{}` without a target",
                 used.effect, used.grant, used.effect, used.effect
+            ));
+        }
+        for binding in &self.native {
+            lines.push(format!(
+                "error: {subject} {verb} the opaque-native binding `{binding}`, which runs with full host authority, and you did not allow it\n  = help: add --allow native:{binding}, or drop the flags to grant everything it declares"
             ));
         }
         lines.join("\n")
@@ -276,19 +342,27 @@ fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), Allowance
             Some(_) => Ok(()),
         },
         "env" => {
-            for name in target.split(',') {
-                let mut chars = name.chars();
-                let leads = chars
-                    .next()
-                    .is_some_and(|first| first == '_' || first.is_ascii_alphabetic());
-                if !leads || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric()) {
-                    return Err(refuse("`env` takes variable names separated by commas"));
-                }
+            if !target.split(',').all(identifier) {
+                return Err(refuse("`env` takes variable names separated by commas"));
+            }
+            Ok(())
+        }
+        NATIVE => {
+            if !target.contains('.') || !target.split('.').all(identifier) {
+                return Err(refuse("`native` takes a binding as `<module>.<binding>`"));
             }
             Ok(())
         }
         _ => Err(refuse("this effect has no target form yet")),
     }
+}
+
+fn identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
 /// The host and optional port a `net` grant names: `host`, `host:port`, `address` or `[address]:port`.
@@ -368,9 +442,13 @@ pub struct Launch {
 
 impl Launch {
     /// A program with no entry gets an empty root; whether that is a usage error is the caller's call.
-    pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Self, LaunchRefusal> {
+    pub fn authorize(
+        checked: &Checked,
+        modules: &[ModuleData],
+        allowance: &Allowance,
+    ) -> Result<Self, LaunchRefusal> {
         let withheld = required(checked)
-            .map(|needed| allowance.missing(checked.world(), needed))
+            .map(|needed| allowance.missing(checked.world(), modules, needed))
             .unwrap_or_default();
         if !withheld.is_empty() {
             return Err(LaunchRefusal { withheld });

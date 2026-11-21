@@ -1,0 +1,12 @@
+// check-fail
+fn make() -> fn() uses io {
+    fn() { print("hi") }
+}
+
+fn take(f: fn() -> fn()) {
+    let _ = f()
+}
+
+fn main() uses io {
+    take(make) //~ ERROR row-exceeded
+}

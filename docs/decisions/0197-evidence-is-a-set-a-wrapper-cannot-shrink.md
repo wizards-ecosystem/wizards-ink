@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (`Proved` is `Checked`, spelled `checked`)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the four classes get a representation and
   every surface a rendering), [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) (audit
   mode reports the class), [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md) (evidence joins
@@ -156,3 +157,5 @@ and in one way weaker: it does not stop it, which is why `opaque-native` needs a
 A fifth kind of reach appears, such as a hardware-isolated native call that keeps a callee `proved`
 (ADR-0128 names that case), or the table's columns stop describing the cost a reader needs, for example
 if a component gains a cost the "crash containment" column cannot express.
+
+**Amended 2026-11-15.** `EvidenceClass::Proved` is `EvidenceClass::Checked`, and its spelling on every surface, the empty set's rendering and the table's first row included, is `checked` ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)). A restricted launch runs an `opaque-native` reach only when `--allow native:<module>.<binding>` names it, which the `[audit]` acknowledgment still does not grant.

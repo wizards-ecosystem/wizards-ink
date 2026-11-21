@@ -1,0 +1,8 @@
+// check-fail
+fn head<resource T>(xs: List<T>) -> List<T> {
+    xs[0..1] //~ ERROR linear-slice
+}
+
+fn main() uses io {
+    print("{head([1, 2]).len()}")
+}

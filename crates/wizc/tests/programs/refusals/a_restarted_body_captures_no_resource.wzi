@@ -1,0 +1,16 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+fn main() uses io {
+    let t = Token(id: 1)
+    let _ = supervise restart(limit: 2) { close(t) } //~ ERROR restart-needs-copy-captures
+    print("ran")
+}

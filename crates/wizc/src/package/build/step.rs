@@ -128,7 +128,7 @@ pub(super) fn run(
             &error.to_string(),
         )
     })?;
-    let launch = Launch::authorize(checked, &allowance).map_err(|refusal| {
+    let launch = Launch::authorize(checked, &session.modules, &allowance).map_err(|refusal| {
         launch_refused(
             step,
             "exercises more than its `[plugin]` declares",

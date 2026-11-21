@@ -4,10 +4,10 @@ use std::fmt::Write as _;
 use crate::ast::{ForeignDef, ForeignKind, Item, MemberKind};
 use crate::project::ModuleData;
 
-/// What is proved about a reach, from the weakest claim to the strongest hazard (ADR-0197).
+/// What is checked about a reach, from the weakest claim to the strongest hazard (ADR-0197).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum EvidenceClass {
-    Proved,
+    Checked,
     ComponentEnforced,
     TrustedNative,
     OpaqueNative,
@@ -15,7 +15,7 @@ pub enum EvidenceClass {
 
 impl EvidenceClass {
     pub const ALL: [Self; 4] = [
-        Self::Proved,
+        Self::Checked,
         Self::ComponentEnforced,
         Self::TrustedNative,
         Self::OpaqueNative,
@@ -23,7 +23,7 @@ impl EvidenceClass {
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Proved => "proved",
+            Self::Checked => "checked",
             Self::ComponentEnforced => "component-enforced",
             Self::TrustedNative => "trusted-native",
             Self::OpaqueNative => "opaque-native",
@@ -50,7 +50,7 @@ pub struct ForeignId {
     pub method: Option<u32>,
 }
 
-/// One foreign reach of a callable. `Proved` is the empty set, so no entry holds it.
+/// One foreign reach of a callable. `Checked` is the empty set, so no entry holds it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EvidenceEntry {
     pub class: EvidenceClass,
@@ -134,7 +134,7 @@ pub fn headline<'set>(set: impl IntoIterator<Item = &'set EvidenceEntry>) -> Evi
     set.into_iter()
         .map(|entry| entry.class)
         .max()
-        .unwrap_or(EvidenceClass::Proved)
+        .unwrap_or(EvidenceClass::Checked)
 }
 
 const COLUMNS: [&str; 5] = [

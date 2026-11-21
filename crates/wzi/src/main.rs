@@ -228,7 +228,7 @@ enum Command {
         file: Option<PathBuf>,
         #[arg(long)]
         json: bool,
-        /// Print what each evidence class proves instead of reporting a program
+        /// Print what each evidence class checks instead of reporting a program
         #[arg(long, conflicts_with_all = ["file", "json"])]
         explain_evidence: bool,
     },

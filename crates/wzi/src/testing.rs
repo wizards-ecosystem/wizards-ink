@@ -258,10 +258,15 @@ fn tests_permitted(
     })?;
     let mut withheld = wizc::authority::Withheld::default();
     for index in selected {
-        withheld.absorb(allowance.missing(world, &analyzed.checked.effects().tests[*index]));
+        withheld.absorb(allowance.missing(
+            world,
+            &analyzed.modules,
+            &analyzed.checked.effects().tests[*index],
+        ));
     }
     if withheld.is_empty() {
         super::run::warn_unconfined_child(allowance.mode(), allowance.permits(world, "process"));
+        super::run::warn_unconfined_native(allowance.natives());
         return Ok(allowance);
     }
     Err(Failure::Message {

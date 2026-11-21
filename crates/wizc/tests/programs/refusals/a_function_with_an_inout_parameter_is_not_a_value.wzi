@@ -1,0 +1,9 @@
+// check-fail
+fn bump(x: inout Int) {
+    x += 1
+}
+
+fn main() uses io {
+    let _ = bump //~ ERROR inout-fn-value
+    print("taken")
+}

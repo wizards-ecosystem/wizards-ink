@@ -141,7 +141,7 @@ meanings.
 | `origins` | Nominal authority origins and their capture provenance |
 | `forwards` | Parameters whose authority the callable forwards |
 | `cleanup_forwards` | Type parameters whose structural cleanup the callable may run |
-| `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `proved` |
+| `evidence` | The foreign reaches of the callable, each `{class, via}`: the set of [ADR-0197](../decisions/0197-evidence-is-a-set-a-wrapper-cannot-shrink.md), joined through calls; an empty array means `checked` |
 | `row` | For a value of function type, the rule its type's row follows where the type is written: forwarded in a bare parameter, authority-free elsewhere when bare, written, or inferred in a body; absent for a declared function |
 
 An empty `inferred` list with `unknown: true` does not establish authority freedom.
@@ -172,8 +172,8 @@ inferred requirement sets for the entry, loaded public functions and test blocks
 serve and MCP `capabilities` operation returns that report for the program containing a
 `file`, and `wzi capabilities --json` prints the same structure, so every client reads
 `inferred` and `declared` as separate fields. Each declaration also prints an `Evidence`
-line, `proved` unless it reaches foreign code, and `wzi capabilities --explain-evidence`
-prints what each class proves. Installed-package updates are audited by the
+line, `checked` unless it reaches foreign code, and `wzi capabilities --explain-evidence`
+prints what each class checks. Installed-package updates are audited by the
 install diff and `wzi audit` ([chapter 14](../spec/14-packages.md#the-install-diff)).
 
 The `suspend` fact describes possible suspension, not a measured wait. A task may yield
@@ -364,8 +364,9 @@ the answer `unknown`; an exhausted search is never an argument. Budget, cancella
 allocation and stale-revision refusals keep their typed outcome, and no verdict is
 published after one. Each candidate is prepared on the session's database and dropped,
 so the published revision is unchanged. The query, its four answer classes and its
-refusals are `implemented` and `tested` on the typed-hole site program and a truncated
-module of the self-hosting rehearsal.
+refusals are `implemented`. They were `tested` on the typed-hole site program and a truncated
+module of the self-hosting rehearsal until the test cut of 2026-11-14, and no retained test
+queries them now.
 
 Common `unknown` answers have a mechanism behind them: a non-public function whose
 `uses` clause the prefix does not yet exercise is a `dead-effect` diagnostic, and a
@@ -459,10 +460,11 @@ summary. A successful guest
 with a publication failure gives the command a nonzero exit status; the message
 preserves the guest exit status.
 
-The runtime and CLI tests compare enabled and disabled runs for effects, scheduling,
-streams, outcomes, cleanup and value costs, including refusal and abnormal exits.
-This tested boundary does not establish application correctness, complete execution
-coverage or a quantitative latency guarantee.
+The comparison of enabled and disabled runs for effects, scheduling, streams, outcomes,
+cleanup and value costs, including refusal and abnormal exits, is `implemented`: the tests
+that made it left with the test cut of 2026-11-14, and the one retained CLI test runs
+`--observations` and checks who can read the files. None of this establishes application
+correctness, complete execution coverage or a quantitative latency guarantee.
 
 ## Declared execution profile
 

@@ -157,10 +157,18 @@ impl Policy {
         }
         if let Some((text, at)) = fields.string("max_evidence")? {
             policy.evidence = EvidenceClass::parse(text).ok_or_else(|| {
+                if text == "proved" {
+                    return fields.invalid(
+                        at,
+                        format_args!(
+                            "`proved` is now spelled `checked` (ADR-0208): write `max_evidence = \"checked\"`"
+                        ),
+                    );
+                }
                 fields.invalid(
                     at,
                     format_args!(
-                        "`{text}` is not an evidence class: write `proved`, `component-enforced`, `trusted-native` or `opaque-native`"
+                        "`{text}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
                     ),
                 )
             })?;

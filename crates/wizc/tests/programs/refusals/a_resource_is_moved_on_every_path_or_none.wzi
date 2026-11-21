@@ -1,0 +1,20 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+fn maybe(t: Token, done: Bool) {
+    if done {
+        close(t) //~ ERROR resource-not-consumed
+    }
+}
+
+fn main() {
+    maybe(Token(id: 1), true)
+}

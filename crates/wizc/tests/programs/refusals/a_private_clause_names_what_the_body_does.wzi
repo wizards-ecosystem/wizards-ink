@@ -1,0 +1,8 @@
+// check-fail
+fn say() uses time { //~ ERROR wrong-effects
+    print("hi")
+}
+
+fn main() uses io {
+    say()
+}

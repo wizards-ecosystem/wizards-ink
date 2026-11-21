@@ -1,0 +1,4 @@
+// check-fail
+fn main() {
+    let _status: Int = native_call((0, 0)) //~ ERROR native-primitive
+}

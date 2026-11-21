@@ -1,0 +1,18 @@
+// check-fail
+interface Greet {
+    fn greet(value: Self)
+}
+
+struct Person {
+    name: String
+}
+
+conform Person to Greet {
+    fn greet(person: Person) uses io { //~ ERROR ceiling-exceeded
+        print("hello {person.name}")
+    }
+}
+
+fn main() uses io {
+    Person(name: "ada").greet()
+}

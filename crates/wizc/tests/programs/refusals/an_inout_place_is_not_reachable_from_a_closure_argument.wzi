@@ -1,0 +1,12 @@
+// check-fail
+fn twice(x: inout Int, f: fn()) {
+    x += 1
+    f()
+    x += 1
+}
+
+fn main() uses io {
+    var n = 0
+    twice(&n, fn() { n += 10 }) //~ ERROR exclusivity
+    print("{n}")
+}

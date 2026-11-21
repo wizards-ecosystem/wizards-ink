@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (the `native:<module>.<binding>` grant)
 - Amends: [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) (what restricted
   mode mints, the flag grammar, and the audit report), and
   [ADR-0033](0033-information-flow.md) (`--deny <effect>` never existed)
@@ -129,3 +130,5 @@ line shapes nothing but refusal.
 A user needs to subtract one scoped target from a wider allow, which no union of positive grants can
 say, and would justify a deny form with its own precedence rule. Or the first policy file (G-074) needs
 a shape the flag grammar cannot spell, which would move the grammar's owner to the policy format.
+
+**Amended 2026-11-15.** The scoped grammar gains `native:<module>.<binding>`, which grants one `opaque-native` binding and is no effect, so no effect grant covers it ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)).

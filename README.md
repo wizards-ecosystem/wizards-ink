@@ -68,7 +68,9 @@ Neither is a proof.
 **Value semantics.** Assigning or passing a value is a semantic copy, and mutation through one
 name never changes another value. An `inout` parameter and `&place` at the call site update the
 caller's variable explicitly. The compiler infers moves and reuse, and copy-on-write sharing does
-not change what a program means. `tested`.
+not change what a program means. `tested`: corpus programs run the behavior on the VM and the native
+tier, and a `check-fail` program pins each refusal it rests on, such as `exclusivity`,
+`escaping-capture` and `use-after-move`.
 
 **Errors as values.** Fallible functions return `Result<T, E>`, and prefix `try` returns an `Err`
 to the caller. Panics are for bugs and are never caught. `implemented`: the language has no
@@ -79,7 +81,9 @@ the console or `fs.read` for reading files. The compiler infers each function's 
 calls and checks its `uses` clause; `wzi fix` writes those clauses. `tested`.
 
 **Capabilities and launch authority.** `wzi capabilities` reports what a program can do, and
-`wzi run --allow` refuses a program that exceeds its grant before `main` runs. A permitted launch
+`wzi run --allow` refuses a program that exceeds its grant before `main` runs. Opaque native code
+holds the process's full authority, so a restricted launch runs a program that reaches it only when
+`--allow native:<module>.<binding>` names the binding. A permitted launch
 hands `fn main(caps: Caps)` the root capability, a value no program can construct. The standard
 modules for files, environment, clocks, randomness, the console, processes, the network and
 secrets narrow it into capability values that their operations take. The ambient forms of those
@@ -98,8 +102,9 @@ cleanup and returns a structured outcome to the supervisor. Tasks run on one hos
 **Packages.** A project is a directory with a `wzi.toml`. `wzi add` and `wzi update` resolve
 minimal versions into `wzi.lock`, `wzi publish` signs a release into a directory registry, and an
 install shows what authority, native code and build steps a dependency adds, under an `allow`,
-`warn` or `deny` policy. Build plugins run in a declared sandbox. The registry is a local
-directory; nothing fetches over a network. `tested` on Linux.
+`warn` or `deny` policy. A build plugin's Wizzy code runs in a declared sandbox; a tool it starts,
+such as a C compiler, is a child process with host authority, and the build says so. The registry is
+a local directory; nothing fetches over a network. `tested` on Linux.
 
 **Foreign code.** A Wizzy program calls native C-ABI libraries through declared bindings and
 instantiates WebAssembly components, each reach labeled with its evidence class. Opaque native
@@ -110,7 +115,9 @@ Linux.
 compiler model through the CLI, `wzi serve`, `wzi lsp` and `wzi mcp`. A typed hole is `???`, an
 expression not written yet, which the compiler checks as the type its position needs. Generated
 edits face the same checks as human edits, and passing them is not proof of correctness. No LLM
-is needed to parse, compile or run Wizzy. `tested` at the protocol scope of each frontend.
+is needed to parse, compile or run Wizzy. The language server's hover, completion, definition,
+diagnostics and fix-it code action and one MCP tool call are `tested`; the other queries, rename,
+`wzi serve` and MCP version negotiation are `implemented`.
 
 **Engines.** `wzi run`, `wzi test` and the REPL execute on the bytecode VM, so a program runs at
 VM speed today. A Cranelift native tier is `tested` against the VM and reached only by tests and

@@ -1,0 +1,16 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+fn main() {
+    let t = Token(id: 1)
+    close(t)
+    close(t) //~ ERROR use-after-move
+}

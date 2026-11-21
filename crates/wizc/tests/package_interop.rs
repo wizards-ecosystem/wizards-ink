@@ -295,12 +295,7 @@ fn strings(requests: &[&str]) -> Vec<String> {
 }
 
 fn on_thread<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(body)
-        .unwrap()
-        .join()
-        .unwrap()
+    std::thread::spawn(body).join().unwrap()
 }
 
 fn flow() -> (Vec<String>, Vec<String>) {

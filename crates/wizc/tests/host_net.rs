@@ -36,12 +36,12 @@ fn checked(source: &str) -> (Vec<ModuleData>, Checked) {
     (modules, checked)
 }
 
-fn launch(checked: &Checked, flags: &[String]) -> Launch {
+fn launch(checked: &Checked, modules: &[ModuleData], flags: &[String]) -> Launch {
     if flags.is_empty() {
         return Launch::unflagged(checked);
     }
     let allowance = Allowance::parse(checked.world(), flags, false).unwrap();
-    Launch::authorize(checked, &allowance).unwrap()
+    Launch::authorize(checked, modules, &allowance).unwrap()
 }
 
 #[derive(Clone, Default)]
@@ -113,7 +113,7 @@ fn start(source: &str, flags: &[String]) -> Running {
     let handle = std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = launch(&checked, &flags);
+        let launch = launch(&checked, &modules, &flags);
         let (mut stdout, mut stderr) = (sink, Shared::default());
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
         let outcome = vm::run_main_with_profile(
@@ -310,7 +310,7 @@ fn a_socket_from_a_revoked_host_refuses_every_later_operation() {
 fn simulate(source: &str) -> (SimulationDriver, wizc::interp::RunOutcome) {
     let (modules, checked) = checked(source);
     let units = units(&modules);
-    let launch = launch(&checked, &[]);
+    let launch = launch(&checked, &modules, &[]);
     let mut driver = SimulationWorld::default().driver(11, ExecutionProfile::default());
     driver.strategy = ScheduleStrategy::Fifo;
     let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);

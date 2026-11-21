@@ -1,0 +1,15 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+let held = Token(id: 1) //~ ERROR linear-constant
+
+fn main() {
+}

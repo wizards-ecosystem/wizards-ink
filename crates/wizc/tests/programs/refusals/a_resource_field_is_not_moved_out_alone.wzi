@@ -1,0 +1,26 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+resource Holder {
+    token: Token
+}
+
+fn close(h: Holder) {
+    match h {
+        Holder(token: t) => close(t)
+    }
+}
+
+fn main() {
+    let h = Holder(token: Token(id: 1))
+    let t = h.token //~ ERROR resource-field
+    close(t)
+}

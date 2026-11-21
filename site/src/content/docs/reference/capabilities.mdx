@@ -81,6 +81,10 @@ still occur without parking.
 - Scoped grants, which bound what the root may narrow to: `--allow fs.read:<path>`,
   `fs.write:<path>`, `env:<NAME>`, `net.connect:<host>[:<port>]`,
   `net.listen:<host>:<port>` and `process:<executable>`.
+- `--allow native:<module>.<binding>`, the only grant that lets a restricted launch run a
+  program reaching an `opaque-native` binding. Opaque native code holds the process's full
+  authority, so `wzi capabilities` lists it as `opaque-native (full-authority equivalent)`,
+  and a launch that grants it warns `unconfined-native` before `main`.
 - Package authority: the lock records each dependency's declared and inferred authority,
   and an install or update shows what changed under an `allow`, `warn` or `deny` policy
   (see the [packages guide](../../guides/packages/)).

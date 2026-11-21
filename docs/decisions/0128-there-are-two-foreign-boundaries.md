@@ -1,6 +1,6 @@
 # ADR-0128: There are two foreign boundaries
 - Amended by: [ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md) (the `borrow` of the sketch reads `read`; the contract's clauses and call mechanism), [ADR-0196](0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md) (the component runtime) and [ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md) (the four classes form a set joined through calls),
-  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md), [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (the empty class is spelled `checked`)
 
 - Status: accepted
 - Date: 2026-09-04
@@ -234,3 +234,5 @@ ends at an island's shore.
   that narrows it carries the measurement ADR-0026 asked for.
 
 **Amended 2026-11-09.** The section references to [os-userland.md](../os-userland.md) above (sections 3.2, 6.1 and 14, and the two "no FFI" sentences) point into the historical OS-userland study, now on the evidence tag; the page itself has only the sections "Scalar compiler handoff", "Foundation work for the OS" and "Cross-repository evidence", and its foreign-boundaries row already cites this record. The sketch's `borrow Bytes` reads `read Bytes` ([ADR-0195](0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md)). The four evidence classes are held as a set on every callable summary and joined by union through calls, so a wrapper cannot erase one ([ADR-0197](0197-evidence-is-a-set-a-wrapper-cannot-shrink.md)). The fork over a core Wasm module is decided in text and deferred in delivery by [ADR-0199](0199-two-drivers-two-budgets-one-deferred-output.md).
+
+**Amended 2026-11-15.** The class this record calls `proved` is spelled `checked` on every surface ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)): it says the compiler checked every line a callable reaches, and the language claims no proof of it.

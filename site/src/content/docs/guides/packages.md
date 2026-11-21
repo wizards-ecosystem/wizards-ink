@@ -264,9 +264,9 @@ files:
 }
 ```
 
-The identity is the same after a clean rebuild and on every operating system, and it changes when
-anything it covers changes. The repository's CI builds a fixture package this way on each host and
-compares the identities.
+The identity is the same after a clean rebuild, and it changes when anything it covers changes.
+That is `tested` on Linux only: the repository's CI builds a fixture package this way and compares
+the identities, and the comparison across operating systems waits for hosted runners (G-139).
 
 ## When the lock and the package file disagree
 

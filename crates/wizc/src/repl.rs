@@ -375,7 +375,7 @@ impl Repl {
         let mut audit = self.audit.take();
         if let Some(log) = audit.as_mut() {
             log.learn(&units);
-            if let Ok(launch) = Launch::authorize(&checked, &self.allowance) {
+            if let Ok(launch) = Launch::authorize(&checked, &modules, &self.allowance) {
                 log.grown(&launch, checked.entry);
             }
         }
@@ -511,7 +511,7 @@ impl Repl {
         }
         let entry = &inferred.effects.fns[inferred_main.0 as usize];
         let ground = &entry.ground;
-        let withheld = self.allowance.missing(&inferred.world, entry);
+        let withheld = self.allowance.missing(&inferred.world, modules, entry);
         if !withheld.is_empty() {
             let text = prepare_allowance_text(request, &withheld)?;
             return Err(Rejection::bare(text).into());
@@ -1414,6 +1414,19 @@ fn prepare_allowance_text(
         answer.push_str(", or allow `")?;
         answer.push_str(&used.effect)?;
         answer.push_str("` without a target")?;
+    }
+    for (index, binding) in withheld.native.iter().enumerate() {
+        if index != 0 || !withheld.effects.is_empty() || !withheld.ambient.is_empty() {
+            answer.push_str("\n")?;
+        }
+        answer.push_str("error: this entry uses the opaque-native binding `")?;
+        answer.push_str(binding)?;
+        answer.push_str(
+            "`, which runs with full host authority, and the session was not allowed it
+  = help: start the session with --allow native:",
+        )?;
+        answer.push_str(binding)?;
+        answer.push_str(" to grant it")?;
     }
     answer.finish()
 }

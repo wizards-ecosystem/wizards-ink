@@ -192,12 +192,13 @@ fn permitted(
     use wizc::authority::{Allowance, LaunchRefusal};
     let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
         .map_err(|error| format!("error: {}", allowance_error(&error)))?;
-    match Launch::authorize(&analyzed.checked, &allowance) {
+    match Launch::authorize(&analyzed.checked, &analyzed.modules, &allowance) {
         Ok(launch) => {
             warn_unconfined_child(
                 allowance.mode(),
                 allowance.permits(analyzed.checked.world(), "process"),
             );
+            warn_unconfined_native(allowance.natives());
             Ok((launch, allowance.mode()))
         }
         Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
@@ -209,6 +210,15 @@ pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) {
     if mode == Mode::Restricted && grants_process {
         eprintln!(
             "warning[unconfined-child]: this launch grants `process`, and a child process runs with this host's authority; none of the other grants confine it"
+        );
+    }
+}
+
+/// A launch that grants an opaque-native binding says so before anything runs ([ADR-0208]).
+pub(super) fn warn_unconfined_native(natives: &[String]) {
+    for binding in natives {
+        eprintln!(
+            "warning[unconfined-native]: this launch grants the opaque-native binding `{binding}`, which runs with this host's authority; none of the other grants confine it"
         );
     }
 }

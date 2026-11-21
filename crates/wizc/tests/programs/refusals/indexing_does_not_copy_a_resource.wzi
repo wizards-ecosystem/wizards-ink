@@ -1,0 +1,19 @@
+// check-fail
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) {
+    match t {
+        Token(id: _) => {}
+    }
+}
+
+fn main() {
+    let tokens = [Token(id: 1)]
+    let first = tokens[0] //~ ERROR linear-element-copy
+    close(first)
+    for each in tokens {
+        close(each)
+    }
+}

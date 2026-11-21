@@ -26,9 +26,12 @@ grants for `fs`, `env`, `process` and `net`. The audit report is unbuilt M2 work
 
 The [capability-runtime threat model](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-threat-model-2026-10-07.md)
 and [paired fixture contracts](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/capability-runtime-adversarial-fixtures-2026-10-07.md)
-map twenty threats to their enforcers and limits. Current launch, data-boundary and cleanup
-controls are `tested`; target confinement, delegation, revocation and foreign boundaries
-remain `specified` or explicit trust obligations.
+map twenty threats to their enforcers and limits. Launch, data-boundary and cleanup controls,
+target confinement, delegation and revocation are `tested` on Linux
+(`crates/wizc/tests/capability_threats.rs`, `crates/wzi/tests/cli.rs`), and the two foreign
+boundaries are `tested` for what they claim (`crates/wizc/tests/native_binding.rs`,
+`crates/wizc/tests/component.rs`); what native code does once called stays an explicit trust
+obligation.
 
 Each layer has one job. The [authority study](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md) records the
 object-capability and capture-checking research behind their composition:
@@ -118,7 +121,11 @@ error: this program uses io, which you did not allow
 halves of it, and the check happens *before* `main` runs. Nothing the entry can reach is
 outside its inferred ground effect set: receiving a `Caps` adds no effect, and no operation
 turns one into authority the check did not see, so refusing to start covers everything the
-run could do at effect granularity. This is not an OS sandbox. A scoped grant
+run could do at effect granularity. Opaque native code is the one reach the effect set does not
+describe: an `opaque-native` binding is full-authority-equivalent whatever its contract's `uses` row
+says, so a restricted launch refuses a program that reaches one unless
+`--allow native:<module>.<binding>` names it, and a launch that grants one prints
+`warning[unconfined-native]` before `main` ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md)). This is not an OS sandbox. A scoped grant
 (`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has
 no target form is **refused with a message** rather than silently widened. A `net` target
 is a host and an optional port (`--allow net.connect:api.example.com:443`), checked when
@@ -259,7 +266,8 @@ reports as **⊤ full-authority-equivalent**, never as a peer of
 `fs.read`; the NDSS 2025 Deno study (`cited` in
 [research/authority.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/authority.md)) found that gap in Deno's permissions.
 Silencing it in the diff requires an explicit acknowledgment row (`wzi audit --acknowledge`).
-`wzi capabilities` already marks a `process` requirement "full-authority equivalent".
+`wzi capabilities` marks a `process` requirement "full-authority equivalent" and lists an
+`opaque-native` reach as `opaque-native (full-authority equivalent)` with the bindings reached.
 
 Scopes are not built. The install-time diff below is: it reads the package system of
 [chapter 14](../spec/14-packages.md) and writes the lockfile.
@@ -308,7 +316,7 @@ Foreign code is not an escape hatch from the design:
 [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md) gives Wizzy exactly two
 foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked
 native C-ABI binding, and every foreign reach carries one of four evidence classes
-(`proved`, `component-enforced`, `trusted-native`, `opaque-native`) on every surface that
+(`checked`, `component-enforced`, `trusted-native`, `opaque-native`) on every surface that
 reports authority, with `opaque-native` reported as full-authority-equivalent. A `binding`'s class is its header's `trust`, and a wrapper carries it to every caller. `unsafe`
 and `extern` stay shut and there is no `caps.unsafe`, because ordinary source never
 manipulates raw pointers. How a conventional host runs a program by default, and what a

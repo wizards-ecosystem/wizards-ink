@@ -1,0 +1,7 @@
+// check-fail
+struct Node { //~ ERROR unconstructible-type
+    next: Node
+}
+
+fn main() {
+}

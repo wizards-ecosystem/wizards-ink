@@ -1,0 +1,12 @@
+// check-fail
+fn main() uses io {
+    var n = 0
+    scope {
+        let t = spawn {
+            n += 1 //~ ERROR escaping-capture
+            n
+        }
+        print("{t.join()}")
+    }
+    print("{n}")
+}

@@ -1,0 +1,8 @@
+// check-fail
+fn add(a: Int, b: Int) -> Int uses io { //~ ERROR dead-effect
+    a + b
+}
+
+fn main() uses io {
+    print("{add(1, 2)}")
+}

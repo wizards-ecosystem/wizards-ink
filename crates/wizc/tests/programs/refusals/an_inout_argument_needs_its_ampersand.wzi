@@ -1,0 +1,10 @@
+// check-fail
+fn grow(xs: inout List<Int>) {
+    xs.push(0)
+}
+
+fn main() uses io {
+    var items = [1]
+    grow(items) //~ ERROR inout-needs-ref
+    print("{items}")
+}

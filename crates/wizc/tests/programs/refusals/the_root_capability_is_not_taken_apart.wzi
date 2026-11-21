@@ -1,0 +1,6 @@
+// check-fail
+fn main(caps: Caps) uses io {
+    match caps {
+        Caps(granted: g, bounds: _) => print("{g}") //~ ERROR sealed-representation
+    }
+}

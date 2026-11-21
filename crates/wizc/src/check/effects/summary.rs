@@ -76,7 +76,7 @@ pub struct FnEffects {
     /// Bit `n` is set when parameter `n`'s default builds a heap value at every call that omits it; every parameter past 63 shares bit 63.
     pub default_builds: u64,
     pub facets: FacetSet,
-    /// The foreign reaches of the callable, joined by union through every call; empty is `proved`.
+    /// The foreign reaches of the callable, joined by union through every call; empty is `checked`.
     pub evidence: EvidenceSet,
     pub unknown: bool,
 }

@@ -1,0 +1,8 @@
+// check-fail
+fn later() -> fn() {
+    fn() { print("hi") } //~ ERROR escaping-effectful-fn
+}
+
+fn main() {
+    let _ = later()
+}

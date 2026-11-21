@@ -78,37 +78,61 @@ fn key(text: &str) -> String {
     wizc::sha256::sha256_hex(text.as_bytes())
 }
 
+const SQLITE: &str = "sqlite_sys.sqlite_binding.sqlite";
+const GRANTS: [&str; 8] = [
+    "--allow", "io", "--allow", "env", "--allow", "fs", "--allow", "ambient",
+];
+
 #[test]
 fn run_and_test_load_the_locked_libraries_and_the_locked_plugin() {
     let world = built("run");
     let database = world.app.join("notes.db");
     let alpha = key("alpha");
+    let get = format!("get:{alpha}");
+    let operations = [
+        "--",
+        database.to_str().unwrap(),
+        "out",
+        "put:alpha",
+        get.as_str(),
+        "put:a\u{c}b",
+        "put:after",
+    ];
+    let refused = wzi(
+        &world.app,
+        &[&["run"][..], &GRANTS[..], &operations[..]].concat(),
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused));
+    assert!(
+        text(&refused).contains(&format!(
+            "this program uses the opaque-native binding `{SQLITE}`, which runs with full host authority, and you did not allow it"
+        )),
+        "{}",
+        text(&refused)
+    );
+    assert!(!database.exists(), "main ran under a refused launch");
+
+    let native = format!("native:{SQLITE}");
     let ran = wzi(
         &world.app,
         &[
-            "run",
-            "--allow",
-            "io",
-            "--allow",
-            "env",
-            "--allow",
-            "fs",
-            "--allow",
-            "ambient",
-            "--",
-            database.to_str().unwrap(),
-            "out",
-            "put:alpha",
-            &format!("get:{alpha}"),
-            "put:a\u{c}b",
-            "put:after",
-        ],
+            &["run", "--allow", native.as_str()][..],
+            &GRANTS[..],
+            &operations[..],
+        ]
+        .concat(),
     );
     let shown = text(&ran);
     assert!(ran.status.success(), "{shown}");
+    assert!(
+        shown.contains(&format!(
+            "warning[unconfined-native]: this launch grants the opaque-native binding `{SQLITE}`"
+        )),
+        "{shown}"
+    );
     let answers: Vec<&str> = shown
         .lines()
-        .filter(|line| !line.starts_with("formatter:"))
+        .filter(|line| !line.starts_with("formatter:") && !line.starts_with("warning["))
         .collect();
     assert_eq!(answers[0], format!("stored {alpha}"), "{shown}");
     assert_eq!(answers[1], "read alpha", "{shown}");
@@ -195,26 +219,22 @@ fn each_foreign_reach_carries_its_evidence_class_on_capabilities_explain_and_doc
 fn audit_run(world: &World, report: &str) -> (String, serde_json::Value) {
     let database = world.app.join(format!("{report}.db"));
     let path = format!("{report}.json");
+    let native = format!("native:{SQLITE}");
+    let get = format!("get:{}", key("alpha"));
     let ran = wzi(
         &world.app,
         &[
-            "run",
-            "--audit",
-            &path,
-            "--allow",
-            "io",
-            "--allow",
-            "env",
-            "--allow",
-            "fs",
-            "--allow",
-            "ambient",
-            "--",
-            database.to_str().unwrap(),
-            "out",
-            "put:alpha",
-            &format!("get:{}", key("alpha")),
-        ],
+            &["run", "--audit", path.as_str(), "--allow", native.as_str()][..],
+            &GRANTS[..],
+            &[
+                "--",
+                database.to_str().unwrap(),
+                "out",
+                "put:alpha",
+                get.as_str(),
+            ][..],
+        ]
+        .concat(),
     );
     assert!(ran.status.success(), "{}", text(&ran));
     let audit = serde_json::from_slice(&std::fs::read(world.app.join(path)).unwrap()).unwrap();
