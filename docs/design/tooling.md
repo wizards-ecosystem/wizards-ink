@@ -805,10 +805,9 @@ publications are that bootstrap and not a separate errand.
 
 **The crate version names a language gate.** The
 [program map](../../ROADMAP.md#program-map) gives each gate a version: `0.3.0` means the
-v0.3 exit gate holds, and so on. Until the first of them closes the crates sit at `0.0.x`,
-which is also exactly what Cargo reads as "no compatibility is promised between any two of
-these." A published version can never be renumbered or withdrawn, so a version waits for
-its gate.
+v0.3 exit gate holds, and so on. The workspace is at `0.3.0` as the Foundation Baseline
+candidate, the first version a project can name in a toolchain pin. A published version can
+never be renumbered or withdrawn, so nothing is published until its gate is declared held.
 
 The first publication follows dependency order: `wizrt`, `wizc`, `wizrun`, then `wzi`.
 The registry resolves path dependencies by their versions, which are written literally in

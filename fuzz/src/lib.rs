@@ -240,7 +240,7 @@ pub fn check_package_resolution(data: &[u8]) {
             yanked: false,
         })
         .collect();
-    let lock = Lock::new("0.0.1", "root", rows, Vec::new());
+    let lock = Lock::new("0.3.0", "root", rows, Vec::new());
     let text = lock.emit();
     let request = CompilerRequest::new(CompilerProfile::default());
     let parsed = Lock::parse(&request, "wzi.lock", &text).expect("an emitted lock parses");

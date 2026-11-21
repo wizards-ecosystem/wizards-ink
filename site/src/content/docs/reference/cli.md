@@ -1,12 +1,12 @@
 ---
 title: CLI reference
-description: Every command of the source-built wzi 0.0.1 binary, what it does, and the options that matter most.
+description: Every command of the source-built wzi 0.3.0 binary, what it does, and the options that matter most.
 sidebar:
   order: 2
 ---
 
 `wzi` is the one toolchain binary. It is source-built and unreleased, and it reports
-version `0.0.1`. The table lists the commands in `wzi --help` order; run
+version `0.3.0`. The table lists the commands in `wzi --help` order; run
 `wzi <command> --help` for the complete options at your revision.
 
 Inside a project created by `wzi new`, commands with an optional file argument use project defaults:

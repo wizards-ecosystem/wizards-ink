@@ -49,7 +49,7 @@ If you have repository access, build the compiler from source:
    ```
 
    The first command builds in release mode and copies `wzi` to `~/.cargo/bin`, which rustup
-   adds to `PATH`. The second prints `wzi 0.0.1`. Rerun the install after pulling a new
+   adds to `PATH`. The second prints `wzi 0.3.0`. Rerun the install after pulling a new
    revision, because the installed binary does not follow the checkout.
 
 If `cargo build` stops with ``error: linker `cc` not found``, step 2 is missing: install the

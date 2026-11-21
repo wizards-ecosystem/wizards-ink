@@ -237,7 +237,7 @@ bytes:
 
 ```toml
 lock = "wizzy.lock-v1"
-toolchain = { version = "0.0.1" }
+toolchain = { version = "0.3.0" }
 root = { name = "inventory" }
 
 [[package]]

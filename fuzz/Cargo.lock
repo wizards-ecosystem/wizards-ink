@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "wizc"
-version = "0.0.1"
+version = "0.3.0"
 dependencies = [
  "cap-std",
  "cranelift",
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "wizrt"
-version = "0.0.1"
+version = "0.3.0"
 
 [[package]]
 name = "zmij"

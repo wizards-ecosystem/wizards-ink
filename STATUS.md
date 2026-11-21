@@ -5,7 +5,7 @@ This page records implemented behavior, limitations, and evidence for the curren
 [decisions](docs/decisions/) and [specification](docs/spec/) govern both.
 
 <!-- status:start -->
-Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released toolchain artifacts or published site.
+Wizzy is **experimental, source-only, and not for production use.** The workspace version is `0.3.0` (the Foundation Baseline candidate), the repository is private, and there are no released toolchain artifacts or published site.
 
 | Fact | State | Evidence |
 | --- | --- | --- |
@@ -22,9 +22,9 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 Versions name gates, not maturity. Gate versions start at `v0.3`, which M0 to M3 all belong
 to; `v0.1` and `v0.2` are only the names of earlier language surfaces and their example
-corpora, so this tree runs those surfaces while the toolchain is pre-0.1. A crate version, when
-one is spent, names the completed gate it corresponds to ([tooling](docs/design/tooling.md)),
-and none has been spent. M0 and M1 are
+corpora, so this tree runs those surfaces under the toolchain at `0.3.0`. A crate version names the
+gate it corresponds to ([tooling](docs/design/tooling.md)); `0.3.0` is the Foundation Baseline
+candidate and nothing is published at it. M0 and M1 are
 milestones in the [program map](ROADMAP.md#program-map), as is M2, a G-number is one row of its tables,
 and a row or milestone is held when its acceptance has been declared met.
 

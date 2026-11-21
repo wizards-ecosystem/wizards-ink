@@ -258,7 +258,7 @@ files:
 ```json
 "dependencies": {
   "identity": "cefd48307627f4a3de45c6b9bf8e7c91f5676ebaccf670e9c2bc9ff64f66cd84",
-  "toolchain": "0.0.1",
+  "toolchain": "0.3.0",
   "root": "app",
   "packages": [ { "name": "mathx", "version": "0.1.0", "source": "registry:main", "tree": "eac51252..." } ]
 }
