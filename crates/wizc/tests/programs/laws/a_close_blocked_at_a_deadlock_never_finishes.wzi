@@ -1,0 +1,36 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+resource Stuck {
+    gate: Channel<Int>
+    inner: Ledger
+}
+
+fn close(s: Stuck) uses io {
+    print("closing stuck")
+    let _: Int? = s.gate.receive()
+    match s {
+        Stuck(gate: _, inner: inner) => print("never reached with {inner.name}")
+    }
+}
+
+fn main() uses io {
+    let never: Channel<Int> = channel(0)
+    let older = Ledger(name: "older")
+    scope {
+        let t = spawn {
+            let s = Stuck(gate: never, inner: Ledger(name: "inside the blocked close"))
+            let _ = s
+        }
+        t.join()
+    }
+    let _ = older
+}

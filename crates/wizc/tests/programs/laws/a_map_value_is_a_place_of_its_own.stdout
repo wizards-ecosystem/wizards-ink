@@ -1,0 +1,5 @@
+["a": [1, 5], "b": [2, 6]] ["a": [1], "b": [2]]
+absent: no value for this key
+closed x at 6
+closed y at 1
+held: inside the window

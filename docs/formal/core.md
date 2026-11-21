@@ -12,10 +12,10 @@ chapters remain normative for syntax and primitive data operations. The generate
 [prelude inventory](../spec/prelude-inventory.md) is the closed primitive signature and
 behavior table used here.
 
-**Evidence status.** The relation and propositions T1-T9 are `specified`: every domain,
-judgment, transition, and elaboration they quantify over is defined below. T2, T8 and T9 are
-`argued` in [arguments.md](arguments.md#law-1-authority-and-manifest-soundness) under the
-premises stated there; no other proposition is `argued`, and none is `mechanized`. This document
+**Evidence status.** The relation and propositions T1-T11 are `specified`: every domain,
+judgment, transition, and elaboration they quantify over is defined below. T2, T3, T4 and T8
+to T11 are `argued` in [arguments.md](arguments.md) under the premises stated there; no other
+proposition is `argued`, and none is `mechanized`. This document
 states propositions and does not hold their proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
@@ -446,10 +446,18 @@ every place declared outside it to have its entry ownership state.
 
 Fixtures: `crates/wizc/tests/programs/core/bytes_iterate_in_octet_order.wzi`, `crates/wizc/tests/programs/stride/a_reversed_range_walks_down_from_its_last_value.wzi`.
 
-`[S-CLOSURE]` A closure captures `FV(body) - parameters`. A nonescaping closure may retain
-ordinary captured cells in the current task. A stored/returned closure requires every
-capture to satisfy `Copy`; capture copies its value at creation. A spawn thunk captures by
-`[S-SPAWN]`. Concrete closures retain exact `S`. A function value flowing into a position
+`[S-CLOSURE]` A closure captures `FV(body) - parameters`. A parameter of a declared function
+is nonescaping when every occurrence of its name in the body is the callee of a direct call
+outside any closure, spawn or `supervise` body written in that body, and the name is not
+rebound; any other occurrence, including passing it as an argument, storing it or returning
+it, makes it escaping. A closure is nonescaping exactly when it is written directly as the
+argument for a nonescaping parameter of a directly resolved declaration; every other closure,
+a spawn thunk and a `supervise` body included, is escaping. A nonescaping closure may retain
+ordinary captured cells in the current task, so it may write a captured `var`. An escaping
+closure requires every capture to satisfy `Copy`; capture copies its value at creation, and
+writing a captured `var` is rejected (`escaping-capture`). No closure other than a spawn
+thunk or a `supervise` body captures a live linear value (`resource-captured`); those two
+capture by `[S-SPAWN]`. Concrete closures retain exact `S`. A function value flowing into a position
 of type `Fn(...! row(A))` requires `U` false, no forwarded position in `P`, and the
 authority projection of its summary contained in `A`; a public function's declared
 ceiling, not its inferred authority, must be contained. Rows are ordered by inclusion,
@@ -1540,7 +1548,13 @@ ordinary value and does not trigger this rule.
 Fixture: `crates/wizc/tests/programs/core/a_failing_child_cancels_its_siblings.wzi`.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
-It begins `[R-UNWIND]`. A cancelled task that reaches its last return before a checkpoint
+It begins `[R-UNWIND]`. Cancelling a task blocked in a send, a receive or a join, or
+`[R-DEADLOCK]` waking one, removes it from that channel's or task's waiter list and makes it
+runnable in the same step, so no later step hands it a payload as a waiter; it resumes at the
+operation, which delivers `cancel` there unless `cleanup-shield > 0`, when it performs the
+operation again and may block again. A sender still owns its value and a receiver owns a value
+already delivered to it. A task parked on a host operation inside a shielded cleanup stays
+parked. A cancelled task that reaches its last return before a checkpoint
 receives `cancel` there, and its own unwind cleans the result it never delivered. A
 checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup; cancellation is delivered again after the shield falls until the
@@ -1686,9 +1700,9 @@ the proposition, and M6's design decides what replaces it.
 
 ## 8. Stated propositions
 
-Each statement is `specified` by the cited closed rules. T2, T8 and T9 have a paper proof in
-[arguments.md](arguments.md#law-1-authority-and-manifest-soundness), so they are `argued` under
-its premises; the others have no proof, and none has a proof artifact.
+Each statement is `specified` by the cited closed rules. T2, T3, T4 and T8 to T11 also have a
+paper proof in [arguments.md](arguments.md), so they are `argued` under its premises; the
+others have no proof, and none has a proof artifact.
 
 - **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
   produces a defined panic/resource-limit/cancellation/termination; it does not require an
@@ -1728,6 +1742,22 @@ its premises; the others have no proof, and none has a proof artifact.
   a dependency package perform authority within its ceiling (`[S-USES]`) joined with what its
   forwarded arguments supply, and `ambient` is in the ceiling when any is reached through an
   ambient primitive (`[S-AMBIENT]`). `argued`.
+- **T10 Linear ownership.** In every configuration reachable from a checked program, each
+  linear leaf (a value of a resource datatype) that has been built and not yet retired has
+  exactly one owner, and a retired one has none. An owner is a live local or context-owner
+  place, a frame's taken `inout` value, a caller-owned read temporary, a call's transferred
+  argument, an entry of a cleanup plan, a channel queue slot, a waiting sender, a prepared
+  child's captures, or a retired task's result no join took; a leaf inside an owned aggregate
+  is owned through it. A leaf is retired when a constructor pattern takes it apart, when
+  `[R-UNWIND]` cleans the fields of a failing close's live argument, or when a primitive
+  `Close[d]` consumes it.
+- **T11 Single cleanup.** No linear leaf is retired twice, and when the machine finishes,
+  every linear leaf built during the run has been retired exactly once, through normal
+  return, panic, resource limit, cancellation, refused admission, termination, a scope's
+  results no join took, or a retiring channel's queue. The exception is a leaf owned by a
+  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
+  in a channel only such a task reaches: cancellation cannot reach that task, `[R-SCOPE]`
+  leaves it where it is, and the leaf is never retired.
 
 Tests are conformance evidence, not proofs of these propositions.
 

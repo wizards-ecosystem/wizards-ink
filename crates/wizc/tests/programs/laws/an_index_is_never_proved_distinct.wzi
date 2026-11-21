@@ -1,0 +1,44 @@
+// check-fail
+struct Cell {
+    a: List<Int>
+    b: List<Int>
+}
+
+fn both(x: inout List<Int>, y: inout List<Int>) {
+    x.push(1)
+    y.push(2)
+}
+
+fn whole(x: inout Cell, y: inout List<Int>) {
+    x.a.push(y.len())
+}
+
+struct Deep {
+    a: Cell
+}
+
+fn deep(x: inout Cell, y: inout List<Int>) {
+    x.b.push(y.len())
+}
+
+fn apply(x: inout List<Int>, f: fn() -> Int) {
+    x.push(f())
+}
+
+fn main() {
+    var xs = [[1], [2]]
+    let i = 0
+    let j = 1
+    both(&xs[i], &xs[j]) //~ ERROR exclusivity
+    both(&xs[0], &xs[1]) //~ ERROR exclusivity
+    both(&xs[i], &xs[i + 1]) //~ ERROR exclusivity
+    apply(&xs[i], fn() -> Int { xs[j].len() }) //~ ERROR exclusivity
+    var cells = [Cell(a: [], b: [])]
+    var deeps = [Deep(a: Cell(a: [], b: []))]
+    deep(&deeps[0..1][0].a, &deeps[0].a.b) //~ ERROR exclusivity
+    both(&cells[i].a, &cells[j].a) //~ ERROR exclusivity
+    whole(&cells[i], &cells[j].b) //~ ERROR exclusivity
+    both(&cells[i].a, &cells[j].b) //~ ERROR exclusivity
+    both(&cells[0].a, &cells[0].b) //~ ERROR exclusivity
+    apply(&cells[i].a, fn() -> Int { cells[j].b.len() }) //~ ERROR exclusivity
+}

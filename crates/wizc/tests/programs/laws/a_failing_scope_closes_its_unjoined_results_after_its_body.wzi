@@ -1,0 +1,41 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn make(name: String) -> Ledger uses io {
+    print("made {name}")
+    Ledger(name: name)
+}
+
+fn main() uses io {
+    let gate: Channel<Int> = channel(0)
+    let outer = Ledger(name: "outer")
+    let outcome = supervise {
+        let older = Ledger(name: "older")
+        scope {
+            let body = Ledger(name: "body")
+            let _ = spawn make("first")
+            let _ = spawn make("second")
+            let _ = spawn boom()
+            let _: Int? = gate.receive()
+            let _ = body
+        }
+        let _ = older
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+    let _ = outer
+}

@@ -1,0 +1,20 @@
+// run
+fn bump(n: inout Int) {
+    n += 10
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3]
+    for x in xs {
+        bump(&xs[0])
+        xs.push(x)
+        print("{x}")
+    }
+    print("{xs}")
+    var grid = [[1, 2], [3]]
+    for row in grid {
+        grid[0].push(row.len())
+        print("{row}")
+    }
+    print("{grid}")
+}

@@ -1,0 +1,34 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+struct Pair {
+    first: Counter
+    second: Counter
+}
+
+fn fail_after(c: inout Counter) uses io {
+    c.n += 5
+    panic("inside the window")
+}
+
+fn main() uses io {
+    var before = Counter(name: "before", n: 1)
+    var pair = Pair(
+        first: Counter(name: "first", n: 1),
+        second: Counter(name: "second", n: 1),
+    )
+    var after = Counter(name: "after", n: 1)
+    before.n += 1
+    after.n += 1
+    fail_after(&pair.first)
+    print("not reached")
+}

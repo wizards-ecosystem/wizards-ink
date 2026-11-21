@@ -1,0 +1,45 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+fn deep(n: Int) -> Int {
+    deep(n + 1) + 1
+}
+
+fn exhaust_after(c: inout Counter) uses io {
+    c.n += 5
+    let _ = deep(0)
+}
+
+fn sink(c: inout Counter) uses io {
+    c.n += 1
+    sink(&c)
+}
+
+fn main() uses io {
+    let first = supervise {
+        var c = Counter(name: "limited", n: 1)
+        exhaust_after(&c)
+        c.n
+    }
+    match first {
+        Ok(_) => print("not reached")
+        Err(fault) => print("first: {fault.message()}")
+    }
+    let second = supervise {
+        var c = Counter(name: "refused", n: 1)
+        sink(&c)
+    }
+    match second {
+        Ok(_) => print("not reached")
+        Err(fault) => print("second: {fault.message()}")
+    }
+}

@@ -186,6 +186,11 @@ impl Vm<'_> {
                 let owner_reg = (owner - base) as Reg;
                 if state.write_borrowed(reg as Reg, owner_reg) {
                     None
+                } else if matches!(self.regs[owner], Slot::Uninit)
+                    && state.read(owner_reg).is_none()
+                {
+                    // A loan register outlives its call; once the owner has moved it is dead.
+                    continue;
                 } else {
                     state.read(owner_reg).or_else(|| {
                         crate::native::NativeValue::of_guest(&self.read_absolute(owner))

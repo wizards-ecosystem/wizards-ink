@@ -1,0 +1,21 @@
+// run
+import std.bytes
+
+fn grow(b: inout Bytes) {
+    b.push(0xaa)
+    b.push(0xbb)
+}
+
+fn main() uses io {
+    var data = [1, 2, 3, 4, 5].to_bytes()
+    let window = data[1..3]
+    data[1] = 0xff
+    var piece = data[0..2]
+    piece[0] = 0x00
+    grow(&data[1..2])
+    var joint = data
+    bytes.write_uint16_le(&joint, 0, 513)
+    let tail = joint[3..joint.len()]
+    joint[3..5] = [0x10].to_bytes()
+    print("{window} {piece} {data} {joint} {tail}")
+}

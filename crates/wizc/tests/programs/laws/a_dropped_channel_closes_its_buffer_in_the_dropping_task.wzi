@@ -1,0 +1,38 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn fill() uses io {
+    let ch: Channel<Ledger> = channel(3)
+    ch.send(Ledger(name: "a"))
+    ch.send(Ledger(name: "b"))
+    ch.send(Ledger(name: "c"))
+    print("fill returns")
+}
+
+fn main() uses io {
+    fill()
+    print("after fill")
+    scope {
+        let _ = spawn {
+            let mine: Channel<Ledger> = channel(2)
+            mine.send(Ledger(name: "in the child"))
+            print("child returns")
+        }
+    }
+    print("after scope")
+    let last: Channel<Ledger> = channel(2)
+    last.send(Ledger(name: "left in main"))
+    print("main ends")
+}

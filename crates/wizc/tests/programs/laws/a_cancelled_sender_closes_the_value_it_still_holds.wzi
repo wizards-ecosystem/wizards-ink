@@ -1,0 +1,33 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn main() uses io {
+    let ch: Channel<Ledger> = channel(1)
+    let outcome = supervise {
+        scope {
+            let _ = spawn {
+                ch.send(Ledger(name: "buffered"))
+                ch.send(Ledger(name: "waiting"))
+                print("not reached")
+            }
+            let _ = spawn boom()
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+    print("main ends")
+}

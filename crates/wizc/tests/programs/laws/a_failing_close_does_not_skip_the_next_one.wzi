@@ -1,0 +1,47 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => {
+            print("closing {name}")
+            if name == "bad" {
+                panic("close of {name} fails")
+            }
+            scope {
+                let t = spawn "helper for {name}"
+                print(t.join())
+            }
+        }
+    }
+}
+
+fn make(name: String) -> Ledger {
+    Ledger(name: name)
+}
+
+fn main() uses io {
+    let results = supervise {
+        scope {
+            let _ = spawn make("good one")
+            let _ = spawn make("bad")
+            let _ = spawn make("good two")
+        }
+    }
+    match results {
+        Ok(_) => print("results: not reached")
+        Err(fault) => print("results: {fault.message()}")
+    }
+    let buffered = supervise {
+        let ch: Channel<Ledger> = channel(3)
+        ch.send(make("first"))
+        ch.send(make("bad"))
+        ch.send(make("third"))
+    }
+    match buffered {
+        Ok(_) => print("buffered: not reached")
+        Err(fault) => print("buffered: {fault.message()}")
+    }
+}

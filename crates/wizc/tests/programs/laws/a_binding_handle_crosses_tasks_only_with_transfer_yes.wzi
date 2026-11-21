@@ -1,0 +1,45 @@
+// check-fail
+pub enum CellError {
+    Failed(Int)
+}
+
+pub fn from_code(code: Int64) -> CellError {
+    Failed(code)
+}
+
+binding cells from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+    resource Moving cleanup "cell_close" transfer yes
+    resource Bound cleanup "bound_close"
+
+    fn open_moving(n: Int) -> Moving
+        symbol "cell_open"
+        returns handle
+        callbacks none
+        reentrancy none
+
+    fn open_bound(n: Int) -> Bound
+        symbol "bound_open"
+        returns handle
+        callbacks none
+        reentrancy none
+}
+
+fn main() {
+    let ch: Channel<Moving> = channel(1)
+    let moving = cells.open_moving(1)
+    let bound = cells.open_bound(2)
+    scope {
+        let _ = spawn {
+            let _ = moving
+        }
+        let _ = spawn { //~ ERROR resource-captured
+            let _ = bound
+        }
+    }
+    ch.send(cells.open_moving(3))
+}

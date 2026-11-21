@@ -1,0 +1,4 @@
+closed limited at 6
+first: resource limit reached: guest-call-depth (limit 65536, attempted 65537)
+closed refused at 65536
+second: resource limit reached: guest-call-depth (limit 65536, attempted 65537)

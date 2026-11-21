@@ -1,5 +1,25 @@
 # Wizzy Core: argued cases
 
+This page holds the paper arguments that raise a proposition of [Wizzy Core](core.md) from
+`specified` to `argued`. In the closed vocabulary of [design/formal.md](../design/formal.md),
+`argued` means that a retained proof argument covers the stated premises without a
+machine-checked artifact: the argument is mathematics a reader can check line by line, it
+is not a test, and it is only as strong as its premises.
+
+Each case has the same five parts. The **proposition** is quoted exactly as `core.md`
+section 8 states it. The **premises** are everything the argument rests on beyond the rules
+of `core.md`, each with its own evidence class; an `assumed` premise is named as one. The
+**argument** is an invariant over machine configurations and its preservation by every
+transition that can affect it, case by case, citing rule ids. **What it does not cover**
+bounds the claim. The **matrix** names the corpus programs under
+`crates/wizc/tests/programs/laws/` that pressure the argument; each runs on the bytecode VM
+and the native tier, and the corpus runner compares both with the recorded output. A
+passing matrix is `tested` evidence about the implementation; it is not part of the proof,
+and the proof is not evidence that the implementation follows the rules.
+
+Rule ids such as `[R-CALL]` are the tagged rules of `core.md`. The reader is assumed to know
+small-step operational semantics, not this project.
+
 ## Law 1: authority and manifest soundness
 
 This section argues three propositions of [Wizzy Core](core.md#8-stated-propositions): T2,
@@ -525,3 +545,520 @@ evidence that the implementation follows it.
 - The target driver, which has no reply type in Core (`[P-DRIVER]`).
 - Multicore execution: P5 is the single-host-thread runtime's, and T5 under multicore is G-093's.
 - Implementation conformance, which the matrix tests and this page does not argue.
+
+## Law 2: value semantics and exclusivity
+
+### Proposition
+
+From [core.md section 8](core.md#8-stated-propositions):
+
+- **T3 Value semantics.** Replacing semantic copies by COW sharing/reuse does not change a
+  Core observation: values contain no guest-observable mutable location.
+- **T4 Exclusivity.** A checked transition never reads the internal hole left by an
+  inout call's take; `[S-READS]`, `[S-OVERLAP]`, and `[S-CALL]` exclude every overlapping
+  access in that window.
+
+A Core *observation* is the sequence of labelled transitions a run makes with the outside
+world: every `[P-DRIVER]` request with its reply, including each `choose` reply, and the
+final `result` of `[R-MAIN]`. COW is copy-on-write: a copy shares storage until one side
+writes, and the writer copies first.
+
+### Premises
+
+| Premise | Class |
+| --- | --- |
+| (V1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
+| (V2) Ownership soundness: in a reachable configuration, a place the ownership map of `[S-JUDGMENT]` calls `live` holds a value and one it calls `moved` holds the hole marker | `specified` (it is part of T1, which is not argued) |
+| (V3) Cell confinement: a closure holds a cell (a captured `var` it may write) only when it is written directly as the argument for a parameter the callee only calls, by name, in its own synchronous body; any other use of that parameter, including passing it on, makes it escaping, and an escaping closure captures copies. No closure captures a linear value | `specified` by `[S-CLOSURE]`, which states both, and `implemented` in `crates/wizc/src/check/escape.rs` and the linear checker (`resource-captured`) |
+| (V4) The memory engines of the bytecode VM and the native tier are instances of the sharing machine defined below | `assumed`; the corpus agreement of the two engines and the matrix are `tested` evidence for it, not proof. It fails in one place: the VM releases a channel handle at its last use, where the sharing machine keeps the root until its block ends, and the release is observable through the closes channel retirement runs (`a_dropped_channel_closes_its_buffer_in_the_dropping_task`) |
+
+### Definitions
+
+A *root* is a storage slot that holds a value directly: a local slot of a frame, a cell, a
+context-owner place of `[R-CONTEXT]`, a taken `inout` slot of a frame, a caller-owned read
+temporary, a channel queue slot, a waiting sender's record, a task's result slot, and the
+captures of a prepared child. A place `p = local(x).s_1 ... s_k` (each `s_i` a `field(j)` or
+an `index(v)`) names the subtree reached from `x`'s root along the path `s_1 ... s_k`. The
+*hole* is the internal marker `[R-LOCAL]` writes for `move(p)` and `[R-CALL]` step 1 writes
+for a taken `inout` place; `[S-CLEANUP-PLAN]` gives it the empty plan ("moved leaf").
+
+A frame φ *names* a root when its code contains a place expression whose root resolves to
+it: a local of φ, or a cell in φ's closure environment. A declared function has no free
+locals, so a frame of a declared function names only its own parameters and locals.
+
+**The sharing machine.** Let `H` be a heap of nodes. A node is a scalar, a constructor tag
+with a sequence of child references, or a window `(b, lo, hi)` over a sequence node `b` (the
+representation `[P-BYTES]` and list slices permit). Every root holds a reference into `H`,
+and every node `n` carries a count `rc(n)`. The *unfolding* `[[r]]` of a reference is the
+Core value obtained by replacing each reference by the unfolding of its node, a window by
+the subsequence `lo .. hi` of its base. The sharing machine runs the rules of `core.md`
+with these changes and no others:
+
+- `read(p)` at a `Copy` type returns the reference at `p` and increments its count, instead
+  of building a copy (this is the only place `core.md` copies a value, `[R-LOCAL]`); copies
+  made by `[R-SPAWN]`, `[R-JOIN]`, `[R-SEND]` of a `Data` payload and `[S-CLOSURE]` capture
+  are the same operation;
+- `move(p)` moves the reference and writes the hole;
+- a write at a place, which is assignment (`[S-BIND]`), an `inout` write-back (`[R-CALL]`
+  step 4), or a primitive's `inout` result (`[P-PURE]`, `[P-BYTES]`), first walks the path
+  from the root and, at every node `n` on it with `rc(n) > 1`, replaces the edge into `n`
+  by an edge into a fresh shallow copy of `n` (count 1; each child's count incremented) and
+  decrements `rc(n)`; a window whose base has count above 1 is replaced the same way by a
+  fresh sequence holding its subsequence. It then changes the last node in place;
+- a node whose count reaches 0 may be freed, and its storage may be reused for a node
+  built later (reuse, as FBIP and Perceus do);
+- every primitive is computed on the unfoldings of its arguments.
+
+The relation `R(M, σ)` between a Core configuration `M` and a sharing configuration `σ`
+holds when (R1) every root of `σ` holds a reference whose unfolding is the value at the
+corresponding root of `M`, a hole for a hole, and cells, task ids, channel ids and the driver
+state are identical; and (R2) for every node, `rc(n)` is at least the number of edges into
+`n` from roots and nodes.
+
+### Argument for T3
+
+**Lemma 1 (a unique path is private).** In `σ` satisfying (R2), let a write at `p` with
+root `ρ` have finished its copying walk, and let `n_0, ..., n_k` be the nodes on the path.
+Then no root other than `ρ` reaches any `n_i`.
+
+*Proof.* After the walk, `rc(n_i) = 1` for every `i`: each node either had count 1 or is a
+fresh copy with count 1. By (R2) each `n_i` has at most one incoming edge, and it has at
+least one, the path edge: from `ρ` for `n_0`, from `n_(i-1)` for `n_i`. Suppose a root
+`ρ' ≠ ρ` reaches `n_i` by a path `π`. The last edge of `π` is the only edge into `n_i`, so
+`π` passes through `n_(i-1)`, and by induction through `n_0`, whose only incoming edge
+comes from `ρ`. A path from `ρ'` cannot pass through the root `ρ`, since roots have no
+incoming edges, so `π` does not exist. ∎
+
+**Lemma 2 (copying preserves unfoldings).** The copying walk of a write changes no
+unfolding of any root.
+
+*Proof.* Replacing the edge into `n` by an edge into a shallow copy `n'` with the same
+children leaves `[[n']] = [[n]]`, so the unfolding of every root through that edge is
+unchanged, and every other root still reaches `n` with the same unfolding. The count changes
+keep (R2): the copy has exactly one incoming edge and count 1, `n` lost one edge and one
+count, and each child gained one edge and one count. A window replaced by a fresh sequence
+holding the same octets or elements has the same unfolding. ∎
+
+**Lemma 3 (simulation).** If `R(M, σ)` and `M -> M'` with label `l` (a driver exchange or
+none), then `σ -> σ'` with the same label and `R(M', σ')`.
+
+*Proof*, by the transition taken. Every rule of `core.md` sections 5 and 6 other than the
+four operations listed above moves references between roots, builds nodes from references
+it already holds, or reads unfoldings, and the sharing machine performs the same step on
+references; (R1) holds because unfolding commutes with construction and field selection,
+and (R2) holds because each edge added comes with a count increment and an edge removed at
+most decrements one.
+
+- `read(p)` at a `Copy` type: `M` places a copy `v` of the value at `p`; `σ` places the
+  reference `r` at `p`, with `[[r]] = v` by (R1), and increments `rc(r)` for the new edge.
+- `move(p)`: both machines move the value or reference and write the hole.
+- A write at `p` of `w`: by Lemma 2 the walk preserves (R1) and (R2). By Lemma 1 the
+  in-place change of `n_k` is invisible from every root other than `ρ`, so their unfoldings
+  equal those in `M'`, where `[R-LOCAL]`, `[S-BIND]` and `[R-CALL]` change only the value at
+  `ρ`. At `ρ` the unfolding after the change is the tree update of `[[ρ]]` at `p` by `[[w]]`,
+  which is the value `M'` holds there, including a range write of `[P-BYTES]` whose count of
+  octets differs.
+- Freeing and reuse: a node with count 0 has no incoming edge by (R2), so no root reaches it
+  and no unfolding depends on its storage; reusing it for a new node changes no unfolding.
+- A primitive step, including `==`, hashing, ordering, `Show` and every driver request:
+  `[P-PURE]`, `[P-BYTES]`, `[P-DRIVER]` and `[P-HOST]` define the step on values, the sharing
+  machine computes it on the unfoldings, which are those values by (R1), so result, request
+  and reply are equal. No primitive of `core.md` reads a count, an address or whether storage
+  is shared: `[P-BYTES]` states that retained storage and copied octets are cost
+  observations outside the relation.
+- Cells: a closure environment's cell is the same location in both machines and holds a
+  reference related by (R1); reading and writing it is a read and a write at the root that
+  cell is.
+- Scheduling, `[R-SCHEDULE]`: the ready queue, task ids and `choose` are identical by (R1).
+  ∎
+
+By Lemma 3 and induction on the length of a run, the sharing machine started from the
+related initial configuration makes the same labelled transitions as Core, and so the same
+observation, which is the first clause of T3.
+
+**The second clause.** A guest-observable mutable location would be a location two roots
+could reach where a write through one root changes what the other reads. In Core the only
+locations are roots; a value is a tree (`[G-VALUE]`) and contains no root, except that a
+closure's environment may hold a cell. By (V3) a cell-holding closure is never stored in a
+field, a collection, a result, a channel or a capture, so no data value holds a cell; the
+closure exists only as the value of a parameter the callee calls, and a write through the
+cell is a write to the variable the program named, which is the meaning `[S-CLOSURE]` gives
+it in both machines. Lemma 1 is the same statement for the sharing machine: after the walk,
+the written storage is reached from one root only.
+
+### Argument for T4
+
+Fix a reachable configuration `M` and a task `t`. The *window* of an `inout` call `c` made
+by frame ψ in `t` runs from `[R-CALL]` step 1 taking the places `p_1 ... p_k` until step 4
+puts them back or step 6 begins. During it, each `p_i` holds the hole. A step *reads* a place
+`q` when it evaluates `read(q)`, `move(q)`, establishes `loan(q)`, evaluates an index
+expression or assignment target whose base is `q`, or passes `q` to a primitive. `q` and
+`p_i` *overlap* when one is a prefix of the other; reading such a `q` reads the hole or a
+place inside it.
+
+**Claim.** No step of a checked program reads a place that overlaps a place taken by a call
+whose window is open.
+
+*Proof.* Let a step be taken by the top frame φ of some task `t'`.
+
+1. *Other tasks.* If `t' ≠ t`, φ names only roots of `t'`. A task's roots are created in it
+   or received by `[R-SPAWN]`, `[R-SEND]`, `[R-RECEIVE]` and `[R-JOIN]`, which copy or move
+   values and never a root: a spawn thunk is an escaping closure (`[S-SPAWN]`, (V3)), so it
+   holds no cell of its parent, and `[S-TRAITS]` gives `Fn` no `Transfer`, so no closure
+   crosses by a channel or a result. A `supervise` body is a task by `[R-SUPERVISE]` and
+   captures by `[S-SPAWN]`; under (V3) a parameter it calls is escaping, so it holds no cell
+   either. So φ cannot name a root of `t`.
+2. *The caller.* ψ itself runs no code while `c` is in its window: its continuation is the
+   context `E[call(...)]` of `[R-CONTEXT]`, which resumes only at step 4 or step 6. Under
+   step 6 ψ runs `[R-UNWIND]`, which computes plans from values and finds the hole's plan
+   empty; that is not a read.
+3. *Frames above ψ.* Every frame of `t` pushed during the window descends from the callee
+   frame φ_c of `c`. φ_c is a frame of a declared function: `[S-CALL]` resolves an `inout`
+   call to a declaration, and `[G-TYPE]`'s `Fn` values carry no `inout` mode the checker
+   admits (spec/05, `inout-fn-value`). So φ_c names its own parameters and locals only, and
+   the taken values are its parameters, not ψ's places. A descendant frame names ψ's roots
+   only through a cell, and a root of ψ that a cell holds is a `var` that ψ or a frame
+   enclosing ψ declared. By (V3) a closure holding that cell was written as a closure
+   literal directly in an argument position, lexically inside the variable's scope, and
+   reaches the frame that calls it only as the value of a parameter that frame calls and
+   never passes on. Follow the chain of such parameters from the descendant back to the
+   window: the first link is an argument of a call made at or below φ_c, which is code of φ_c
+   or of a descendant and so cannot name ψ's variables, or it is an argument of `c` itself.
+   The arguments of `c` are evaluated in ψ before the window opens; a closure literal among
+   them is checked by `[S-CALL]` ("its captured places must not overlap them"), with
+   `[S-READS]` contributing every place the closure's body, including closures nested in it,
+   may read; a closure-valued argument that is not a literal is a name, a field, an index or
+   a call result in ψ, and by (V3) none of those holds a cell, since a parameter passed on is
+   escaping and a stored or returned closure captures copies.
+4. *Read loans and later arguments.* `[S-CALL]` rejects an `inout` argument that overlaps a
+   read loan of the same call, in either written order, so no loan of `c` reads a taken
+   place. A loan is formed only for a linear place, and no closure captures a linear value
+   (`resource-captured`; spec/12), so no closure argument can write a loaned place while the
+   callee reads it. `[S-CALL]` also rejects a later argument that moves an overlapping
+   place, and it requires the taken places to be pairwise non-overlapping by `[S-OVERLAP]`,
+   so taking `p_j` never reads the hole of `p_i`. The checker treats two places with one
+   root as disjoint only when distinct fields separate them before either path selects an
+   index, which implies `[S-OVERLAP]`'s condition. Index expressions and value arguments run
+   before step 1 (`[G-PLACE]`, `[R-CONTEXT]`), and a place an argument invalidated panics at
+   its check before any place is taken.
+5. *Primitives.* An `inout` primitive (`[S-PRIMITIVE]`) follows the same steps and calls no
+   guest code: no builtin calls back into Wizzy (spec/11, runtime boundary), and the
+   callback-taking collection operations are prelude functions in Wizzy, so they are case 3.
+6. *Failure inside the window.* A panic, resource limit, cancellation or termination in φ_c
+   or a descendant takes step 6: nothing is written back, φ_c's own cleanup closes the taken
+   values, and ψ unwinds with the hole in place, which is case 2. A failure during ψ's later
+   cleanup cannot reach the hole either, because plans hold values (`[S-CLEANUP-PLAN]`).
+
+So in every case the step does not read an overlapping place. Because the window is the
+only interval in which a call's take leaves a hole in a place a guest can name, and `move`
+holes are excluded by the static ownership map under (V2), no checked transition reads a
+hole. ∎
+
+### What the argument does not cover
+
+- That the VM and the native tier implement the sharing machine (V4), or that their
+  reference counts are exact rather than conservative. A leak keeps (R2) and is a cost; an
+  undercount would break Lemma 1 and is exactly what V4 assumes away.
+- Channel retirement timing. When a `Copy` value stops reaching a channel decides
+  when `[R-CHANNEL]` closes its queue, and `core.md` does not define it; the VM and a
+  scope-based reading of Core disagree, which is an observation the implementation changes.
+- Multicore. Counts are updated by one host thread today; T5 under migration (G-093) owns
+  the atomicity premise.
+- Code outside Core: a native binding is lent `Bytes` as a copy for the call and a component
+  receives canonical-ABI copies (`[P-NATIVE]`, `[P-COMPONENT]`), so neither can write a
+  shared node, but the argument does not verify the foreign code.
+- Cost. How much a slice retains and what a separating write copies are outside the relation.
+- T1: premise V2 is part of type soundness, which remains `specified`.
+
+### Matrix
+
+Each row is a corpus program in `crates/wizc/tests/programs/laws/`. A `run` row's recorded
+stdout, stderr and exit code are compared on the VM and the native tier; a `check-fail` row's
+refusals are compared by code and line.
+
+| Row | Program | What Core predicts |
+| --- | --- | --- |
+| Non-literal index overlap | `an_index_is_never_proved_distinct` (`check-fail`) | `[S-OVERLAP]` refuses two `inout` places in one list under literal, computed and equal indices, a field under two indices, a closure argument reading another element, and a place through a slice beside a place through the list (`exclusivity`) |
+| Distinct fields | `distinct_fields_are_separate_places` | two `inout` fields of one value, and a closure argument reading a sibling field, are admitted and write back left to right |
+| Nested partial paths | `nested_paths_are_separate_only_at_distinct_fields` (`check-fail`) | a place overlaps every place it is a prefix of; a closure reading the taken place, a prefix of it or the whole value is refused, a sibling field is admitted |
+| Element `inout` while iterating | `iterating_a_list_sees_the_value_it_started_with` | `for` iterates the value the list had when the loop began; `inout` writes and pushes during the loop change the list only |
+| Read loan overlapping an `inout` | `a_read_loan_and_an_inout_never_share_a_place` (`check-fail`) | a loan and an `inout` of the same place are refused in either order (`resource-borrow-conflict`); disjoint fields are admitted; a closure that would write a loaned place is refused because it captures a linear value (`resource-captured`) |
+| Panic inside the window | `a_panic_inside_an_inout_call_writes_nothing_back` | the callee's frame closes its working copy, with the callee's change; the caller closes its other owners newest first and not the taken place |
+| Cancellation inside the window | `a_cancellation_inside_an_inout_call_writes_nothing_back` | a task cancelled while it holds `&list[1]` closes element 1 as the callee left it, then elements 2 and 0 from the list, then its other owner, once each |
+| Resource limit inside the window | `a_resource_limit_inside_an_inout_call_writes_nothing_back` | a limit reached below an `inout` call closes the callee's copy; an `inout` call refused at the limit closes the value it was given, unchanged by the refused body, exactly once |
+| Failing cleanup at return | `a_failing_cleanup_at_return_cancels_the_write_back` | when a callee's local close fails on the normal return, the call takes step 6: no write-back, the callee closes the taken value with its change, the caller closes only its other owner |
+| `Bytes` slice write separation | `bytes_slices_never_see_each_others_writes` | a slice keeps its octets after the source is written, a write to a slice leaves the source alone, a range `inout` write-back may change the length, and an endian write to a copy leaves the original |
+| Map-value `inout` | `a_map_value_is_a_place_of_its_own` | an `inout` map value updates that entry only and leaves a copy of the map alone; a key an argument removed panics at the check and takes nothing; a failure inside the window closes the callee's copy and the map closes its other value |
+| Copies never share a write | `copies_never_share_a_write` | assignment, struct copies, by-value arguments, an escaping closure's capture, nested map values and a channel send each keep the value they had |
+
+## Law 3: transfer and cleanup
+
+### Proposition
+
+The two propositions this case adds to [core.md section 8](core.md#8-stated-propositions):
+
+- **T10 Linear ownership.** In every configuration reachable from a checked program, each
+  linear leaf (a value of a resource datatype) that has been built and not yet retired has
+  exactly one owner, and a retired one has none. An owner is a live local or context-owner
+  place, a frame's taken `inout` value, a caller-owned read temporary, a call's transferred
+  argument, an entry of a cleanup plan, a channel queue slot, a waiting sender, a prepared
+  child's captures, or a retired task's result no join took; a leaf inside an owned aggregate
+  is owned through it. A leaf is retired when a constructor pattern takes it apart, when
+  `[R-UNWIND]` cleans the fields of a failing close's live argument, or when a primitive
+  `Close[d]` consumes it.
+- **T11 Single cleanup.** No linear leaf is retired twice, and when the machine finishes,
+  every linear leaf built during the run has been retired exactly once, through normal
+  return, panic, resource limit, cancellation, refused admission, termination, a scope's
+  results no join took, or a retiring channel's queue. The exception is a leaf owned by a
+  task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
+  in a channel only such a task reaches: cancellation cannot reach that task, `[R-SCOPE]`
+  leaves it where it is, and the leaf is never retired.
+
+A *linear leaf* is a value `ctor(d, c, v*)` of a resource datatype `d`, a compiler-owned
+resource of `[G-PROGRAM]`'s `Close` included. A `Task` handle is linear when its result is,
+but it is not a leaf: its cleanup plan is empty (`[S-CLEANUP-PLAN]`) and the result it names
+belongs to its task and then its scope.
+
+### Premises
+
+| Premise | Class |
+| --- | --- |
+| (O1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
+| (O2) Ownership soundness, premise V2 of law 2 | `specified` (part of T1) |
+| (O3) Waiter withdrawal: the step that delivers `cancel` to a task blocked in a send, a receive or a join, or that wakes the root under `[R-DEADLOCK]`, makes the task runnable and removes it from that channel's or task's waiter list in the same step, so no later step delivers a payload to it as a waiter | `implemented` (`crates/wizc/src/vm/exec/channels.rs`: a parked operation that fails removes its entry, and each queue skips a task no longer waiting) and `tested` by the matrix; `specified` by `[R-CANCEL]` |
+| (O4) The VM and the native tier implement these rules | `assumed`; the matrix is `tested` evidence for the cases it reaches |
+
+### Ghost identity and owners
+
+Instrument the machine with *tags*: each step that builds a linear leaf (`[R-LOCAL]`
+construction, a primitive that yields a resource such as a `[P-NET]` socket or a
+`[P-PROCESS]` child, a binding's `handle` result of `[S-BINDING]`) attaches a fresh tag `τ`
+to it. Tags change no transition; they only let us count. For a configuration `M` let
+`Own(M)` be the multiset of tags occurring in values held at owners: the roots of law 2's
+definitions and the entries of running cleanup plans, which together are the owners T10 lists
+(a cell holds no linear value, since no closure captures one), counting a leaf inside an aggregate at
+the aggregate's root, and let `Ret(M)` be the set of tags retired so far. The invariant is
+
+> **I.** Every tag ever attached occurs in `Own(M)` exactly once if it is not in `Ret(M)`, and
+> not at all if it is.
+
+T10 is I. The first half of T11, that no leaf is retired twice, follows from I: retiring `τ`
+removes its one occurrence and adds it to `Ret`, and a retirement step needs an occurrence.
+
+**Lemma 4 (no duplication).** No transition places a linear value at a second root while it
+remains at the first.
+
+*Proof.* `[S-TRAITS]` gives a resource only `Transfer`, and any aggregate holding one
+(`Linear`) no `Copy`. The transitions that copy are `read(p)` at a `Copy` type
+(`[S-VALUE]`: a non-`Copy` read is a move), the copied captures of `[S-SPAWN]`,
+`[S-SUPERVISE]` and `[S-CLOSURE]` (`Copy` required), `[R-RESTART]`'s fresh copies (its
+captures are `Copy`, `restart-needs-copy-captures`), `[R-JOIN]` of a `Copy` result, and a
+`Data` payload of `[R-SEND]`. None applies to a linear value. A `Channel` handle is `Copy`,
+but the channel, not the handle, owns the queue (`[R-CHANNEL]`). ∎
+
+**Lemma 5 (no loss).** Every transition that removes a linear value from a root either
+places it at another root in the same step or begins its cleanup plan, which takes it as a
+value whose owner is cleared first (`[R-DROP]`, `[S-CLEANUP-PLAN]`).
+
+The proof is the case analysis below, which is also the proof that I is preserved.
+
+### Preservation of I, case by case
+
+Construction attaches a fresh tag at one root, the context owner of `[R-CONTEXT]`, and keeps
+I. A step that does not touch a linear value keeps I trivially. The remaining steps:
+
+**Sequential evaluation.**
+
+- `move(p)` (`[R-LOCAL]`): the value leaves `p`, which receives the hole, and enters the
+  context owner. One occurrence moves.
+- A constructor, list, map or tuple becoming a value (`[R-LOCAL]`): "transferring a child
+  clears its place before establishing the parent owner" (`[R-CONTEXT]`), so each child's
+  occurrence moves into the aggregate.
+- Map literal collision (`[R-MAP]`): the displaced value becomes a context-owned explicit
+  abandonment and runs its plan before the map is delivered; the map is still an owned
+  result, and if that plan fails, the map's plan runs before the failure propagates.
+- Pattern matching (`[R-CONTROL]`): bindings receive the parts they bind; parts matched by a
+  wildcard are abandoned by `[R-DROP]` in reverse structural order. A guard cannot move a
+  linear value (spec/12), so an arm that is not taken has moved nothing.
+- Binding and assignment (`[S-BIND]`): an assignment target's linear leaves must all be
+  moved, so by (O2) it holds holes and no occurrence is overwritten. A loop iterating a
+  linear collection moves each element to the binder (`[S-CONTROL]`); the unvisited
+  remainder on `break`, `return` or a failure is abandoned under `[R-DROP]`.
+- Retirement: a constructor pattern on a resource in its own module consumes it
+  (`[S-CLOSE]` describes the case in `Close[d]`); `τ` leaves `Own` and enters `Ret`, and the
+  fields, which carry their own tags, move to the bindings.
+
+**Calls** (`[R-CALL]`).
+
+- Argument evaluation: each by-value argument and each `owned_read` temporary is a root of
+  the caller (a context owner or a read temporary) until the call takes it. A failure in a
+  later argument retires those owners in reverse acquisition order, which is the plan case
+  below. A read loan moves nothing.
+- Step 1: taking an `inout` place moves its value to the call and leaves the hole. If a place
+  check panics, no place has been taken, and the evaluated arguments enter structural
+  cleanup.
+- Step 2 and admission: the frame receives the by-value arguments and taken values. If
+  admission is refused, no body runs and the refused owner "must retain transferred values
+  and their ordered cleanup plan", so each occurrence moves from frame to plan.
+- Step 4: the frame's remaining local leaves are cleaned (the plan case), then each `inout`
+  value moves back into its place, replacing the hole, the frame retires, and the result
+  moves to the caller as a pending owned result. If a local's cleanup fails, the normal
+  continuation is replaced (`[R-CLEAN]`) and the call takes step 6 instead, so nothing is
+  written back.
+- Step 6: nothing is written back; the taken values are the frame's own owners and its
+  structural cleanup closes them; the caller's places keep the hole, whose plan is empty. The
+  caller's read temporaries are retired after the callee's cleanup.
+- Primitives own their by-value arguments; a value moved into the result or an `inout`
+  write-back leaves that owner, and every remainder is cleaned in reverse parameter order
+  before the outcome is delivered, the result staying owned until then.
+- An explicit `close(v)` refused at the depth limit has not started, so `v` is cleaned as the
+  argument of a refused call: its plan is `[Close[d](v)]`, whose implicit entry is exempt from
+  admission.
+- `[R-DIRTY]`: a callable entered from foreign code runs as ordinary `[R-CALL]` steps of the
+  same task and its failure unwinds its own frames before the entry yields it; no unwind
+  crosses the foreign frame, so the foreign call's own owners are the caller's.
+
+**Cleanup plans** (`[S-CLEANUP-PLAN]`, `[R-CLEAN]`, `[R-UNWIND]`, `[R-DROP]`).
+
+A plan is computed for every still-live owner of a frame or scope that is being left, newest
+first, and it contains values, not places: taking the plan marks the leaves moved, so the
+owners hold holes and each occurrence is now in exactly one plan entry. A plan entry
+`Close[d](v)` is a call whose first argument moves `v` into the close's frame as its retiring
+argument `x`. By `[S-CLOSE]` every normal path of a checked close takes `x` apart exactly once,
+which retires `τ`. If the close fails before that, `[R-UNWIND]` binds `x` to its constructor
+and cleans the field plans in reverse field order, never `Close[d]` of `x` again, which retires
+`τ` with the fields' own tags still owned once each. If it fails after, the fields are bindings
+of the close's frame and are cleaned like any owner. A failure inside a plan entry is appended
+to the primary's suppressed list, its own plan runs, and the remaining entries continue, so a
+failing close never skips a later one. A primitive `Close[d]` (a `fs.File` or `net.Socket`)
+retires `τ` in its one step.
+
+**Tasks** (`[R-SPAWN]`, `[R-SUPERVISE]`, `[R-JOIN]`, `[R-SCOPE]`, `[R-CHILD-FAIL]`,
+`[R-CANCEL]`).
+
+- Spawn moves each linear `Transfer` capture out of its place into the prepared child in one
+  step. If root admission is refused, the child is never published and its captures follow the
+  refused-call cleanup in the spawning task. Otherwise the child's root frame installs them as
+  its environment (`[R-CALL]`, "Calling a closure first installs its captured values"); a child
+  cancelled before it starts runs `[R-UNWIND]` over that frame and closes them. `supervise`
+  starts its body the same way; a restarted incarnation receives only copies, since its
+  captures are `Copy`.
+- A task that retires with `value(v)` moves `v` into its result slot. A cancelled task never
+  publishes a result: one that reaches its last return before a checkpoint receives `cancel`
+  there and its own unwind cleans the result.
+- Join of a linear result moves it out of the slot to the joiner and consumes the handle; the
+  handle is linear, so no second join exists. A joiner woken into cancellation owns any result
+  already delivered to it and closes it as it unwinds; one that never took it leaves it in the
+  slot. A join after the scope exited panics and closes nothing, because the slot was emptied
+  at scope exit; for a linear result that join is not even reachable, since `[S-SCOPE]` keeps
+  the handle from being written outside the scope and the only path it leaves open, a
+  callback that stores the handle, needs a closure capturing a linear value, which is
+  refused (`resource-captured`).
+- Scope exit, on every path: after every child retires, the owner abandons each result no join
+  took under `[R-DROP]`, in spawn order, as one plan; on an abrupt exit this happens after the
+  body's own owners are cleaned and before the owners older than the scope. Under a deadlock
+  the delivered results are still abandoned at that point.
+- Child failure and cancellation start `[R-UNWIND]` in the affected tasks, which is the plan
+  case; with (O3) a cancelled task blocked in a channel or join operation leaves the waiter list
+  in the same step, so no later handoff targets it.
+
+**Channels** (`[R-CHANNEL]`, `[R-SEND]`, `[R-RECEIVE]`, `[R-CLOSE-CHANNEL]`).
+
+Each of the following is one machine step, so no other step observes a value between two
+roots.
+
+- Send with a waiting receiver: the sender's argument moves to the oldest receiver, whose
+  blocked operation now holds it as a delivered value.
+- Send with room: the argument moves to the queue slot.
+- Send without room: the sender is enqueued holding the value (a waiting-sender record is a
+  root of the sender).
+- Receive from a nonempty queue: the front value moves to the receiver, and if a sender waits,
+  its value moves into the slot just freed in the same step.
+- Receive at a rendezvous: a waiting sender's value moves to the receiver.
+- Close: waiting receivers receive queued values in FIFO order, remaining receivers `None`;
+  waiting senders are woken to take the closed-channel panic and still own their values, which
+  their unwind cleans.
+- A send, receive or join that fails or is cancelled while it holds a payload hands it to its
+  task's unwind: a sender owns its value unless the send completed, a receiver owns a value
+  delivered to it.
+- Retirement: when the last value reaching channel `i` leaves the configuration, the task
+  performing that step abandons the queued values in FIFO order under `[R-DROP]` before its
+  next step. A queue cannot hold a channel handle, because a payload needs `Transfer` and
+  `Channel` has only `Copy`, so reachability of `i` is well founded and the step is defined.
+  The argument uses only that retirement happens once, in one task, and abandons the whole
+  queue; it does not depend on which step drops the last handle. `core.md` does not say when
+  a `Copy` local stops reaching a channel, and the implementation and a scope-based reading
+  disagree about it (the dropped-channel row of the matrix below), which changes when a close prints but
+  not how many times.
+
+**Termination** (`[R-TERMINATE]`). Every task, the root included, is cancelled and runs
+shielded cleanup, so each frame's owners take the plan case, and the machine finishes only
+when all tasks and scopes have retired.
+
+Each case moves an occurrence between roots, retires it once, or moves it into a plan entry
+whose close retires it once, so I holds after every step, and by induction in every reachable
+configuration. ∎ (T10, and the first half of T11.)
+
+### Completion
+
+Let the machine finish, so `result` is present (`[R-MAIN]`). By T7's statement in
+`[R-SCOPE]`, the root's result is produced only after its structural children and cleanup
+plans retire, and `[R-TERMINATE]` finishes only when every task has retired. Take a tag `τ`
+not in `Ret`. By I it occurs at exactly one root. That root is not a frame of a retired task,
+since leaving a frame normally or abruptly computes a plan for every live owner (`[R-CLEAN]`,
+`[R-UNWIND]`) and a retired task has no frames; not a result slot, since scope exit empties
+every slot no join emptied; not a queue slot of a retired channel, since retirement abandons
+the queue. It is therefore held by a task that has not retired, or in a queue of a channel
+that such a task still reaches. When the machine finishes without termination, the only
+nonretired tasks are those `[R-SCOPE]` leaves in the root's scopes when "nothing can run at
+all". Which tasks can those be? `[R-DEADLOCK]` gives the root a panic, and its unwind cancels
+its open child scopes and, through `[R-CHILD-FAIL]`, their descendants (`[R-UNWIND]`). A
+cancelled task blocked in a channel or join operation is made runnable and unwinds (O3),
+closing what it holds. A task whose cancellation is not delivered is one running a cleanup
+plan, where `cleanup-shield > 0` keeps every checkpoint from delivering it (`[R-CANCEL]`).
+So a task left behind is one blocked inside a shielded cleanup plan, typically a `close`
+that waits on a channel nobody will serve, and its owners, including the retiring argument
+of that `close`, are never retired. That is the exception T11 states. ∎
+
+### What the argument does not cover
+
+- A run that does not finish: a task looping forever keeps its owners, and T11 says nothing
+  about it.
+- The second `interrupt` that ends the host process at once (`[P-HOST]`): the process ends
+  outside the relation.
+- Resources a component instance owns in its own store (`[P-COMPONENT]`) and native library
+  state behind a handle: the argument counts the guest's leaves, and a handle's close calls its
+  cleanup symbol once; what the foreign code does with it is outside Core.
+- Spawn admission refusal is reachable only at a declared limit of zero, through the exempt
+  close of a refused host entry (`[R-SPAWN]`); the argument covers it, and the corpus matrix,
+  which runs at the default limit, does not reach it.
+
+### Matrix
+
+Every handoff here is one whole machine transition in Core, so the schedules that matter
+are the orders of those transitions between the parties. Each program forces one order with
+spawn order, a rendezvous or a gate under the production FIFO strategy the corpus runner
+uses. No row needs a seeded schedule, and the deleted exhaustive interleaving explorer was not
+restored: it explored an abstract model of these transitions, not the engines, and each order
+it distinguished is a row here.
+
+| Row | Program | What Core predicts |
+| --- | --- | --- |
+| Cancel during send | `a_cancelled_sender_closes_the_value_it_still_holds` | a sender blocked on a full channel and then cancelled closes the value it holds; the buffered value stays with the channel and is closed when the channel retires |
+| Cancel during receive, before delivery | `a_cancelled_receiver_leaves_the_channel_before_a_later_send` | a receiver cancelled while waiting leaves the channel (O3), so a later rendezvous send reaches the next receiver and the value is closed once, by it |
+| Cancel during receive, after delivery | `a_receiver_cancelled_after_delivery_closes_what_it_was_given` | a receiver handed a value and cancelled before it runs closes the delivered value as it unwinds |
+| Cancel during join | `a_join_interrupted_by_a_failure_closes_the_result_once` | a joiner woken into a scope failure owns the result if it took it, and the scope closes it if not; either way it is closed once |
+| Closed channel with a waiting sender | `a_closed_channel_hands_a_waiting_sender_its_value_back` | closing wakes the blocked sender into the closed-channel panic still owning its value, which it closes; the buffered value drains to a later receive |
+| Rendezvous | `a_rendezvous_hands_over_only_to_a_waiting_receiver` | at capacity zero a send completes only into a waiting receiver, in either arrival order; an unmatched sender cancelled at a scope failure closes its value |
+| Refill from a waiting sender | `a_waiting_sender_refills_the_slot_a_receive_frees` | a receive from a full channel moves the oldest waiting sender's value into the freed slot in the same step; it is closed when the channel retires |
+| Dropped channel with buffered resources | `a_dropped_channel_closes_its_buffer_in_the_dropping_task` | the task that drops the last handle closes the queue oldest first, once; the VM retires the channel at the handle's last use, before the code after it in the same block, which `core.md` does not decide |
+| Unjoined results at a failing scope | `a_failing_scope_closes_its_unjoined_results_after_its_body` | the body's owners close first, then the results no join took in spawn order, then the owners older than the scope |
+| Deadlock with delivered results | `a_deadlock_cancels_blocked_children_before_closing_results` | the root's deadlock panic cancels the blocked child, which closes what it holds; the delivered result is closed next and the root's own owner last |
+| A close blocked at a deadlock | `a_close_blocked_at_a_deadlock_never_finishes` | a task blocked inside a `close` is shielded from cancellation and left where it is; the resource inside the value it was closing is never closed, which is T11's exception |
+| A close that panics or spawns | `a_failing_close_does_not_skip_the_next_one` | among unjoined results and among buffered values, a close that panics does not skip the next close, a close may open a scope and spawn, and the first failure is the primary |
+| Refused admission | `a_refused_call_closes_the_argument_it_was_given` | a by-value argument of a call refused at the depth limit is closed once; an explicit `close` refused at the limit is replaced by the exempt implicit close |
+| Cancelled before start | `a_child_cancelled_before_it_starts_closes_its_capture` | a child cancelled before its first step closes the capture it took |
+| Termination | `an_exit_closes_every_task_and_buffer` | `exit` cancels every task: a blocked child closes what it holds, the root closes its owners and the channel's buffer, and the code is the requested one |
+| Map literal collision | `a_map_literal_closes_the_value_a_repeated_key_displaces` | the displaced value is closed before the map is delivered, the kept values as the loop consumes them |
+| Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | for a linear result the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
+| A `transfer yes` binding handle | `a_binding_handle_crosses_tasks_only_with_transfer_yes` (`check-fail`) | a handle whose clause ends `transfer yes` moves into a task and through a channel; a task-bound handle is refused (`resource-captured`). The corpus loads no native library, so this row is the static half; the run half is not covered |

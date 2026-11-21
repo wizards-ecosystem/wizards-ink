@@ -1,0 +1,36 @@
+// check-fail
+struct Inner {
+    a: List<Int>
+    b: List<Int>
+}
+
+struct Outer {
+    inner: Inner
+    c: Int
+}
+
+fn apply(x: inout List<Int>, f: fn() -> Int) {
+    x.push(f())
+}
+
+fn whole(x: inout Inner, f: fn() -> Int) {
+    x.a.push(f())
+}
+
+fn count(i: Inner) -> Int {
+    i.a.len() + i.b.len()
+}
+
+fn both(x: inout List<Int>, y: inout Inner) {
+    x.push(y.a.len())
+}
+
+fn main() {
+    var o = Outer(inner: Inner(a: [], b: []), c: 1)
+    apply(&o.inner.a, fn() -> Int { o.inner.b.len() })
+    whole(&o.inner, fn() -> Int { o.c })
+    apply(&o.inner.a, fn() -> Int { o.inner.a.len() }) //~ ERROR exclusivity
+    whole(&o.inner, fn() -> Int { o.inner.b.len() }) //~ ERROR exclusivity
+    apply(&o.inner.b, fn() -> Int { count(o.inner) }) //~ ERROR exclusivity
+    both(&o.inner.a, &o.inner) //~ ERROR exclusivity
+}

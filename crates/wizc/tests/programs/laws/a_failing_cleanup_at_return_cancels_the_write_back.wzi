@@ -1,0 +1,37 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => {
+            print("closed {name} at {n}")
+            if name == "bad" {
+                panic("close of {name} fails")
+            }
+        }
+    }
+}
+
+fn touch(c: inout Counter) uses io {
+    let local = Counter(name: "bad", n: 0)
+    c.n += 5
+    let _ = local.n
+}
+
+fn main() uses io {
+    let outcome = supervise {
+        var c = Counter(name: "borrowed", n: 1)
+        let other = Counter(name: "other", n: 1)
+        touch(&c)
+        print("not reached")
+        let _ = other
+        let _ = c
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+}

@@ -1,0 +1,34 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn quit() -> Int uses proc {
+    exit(3)
+}
+
+fn main() uses io, proc {
+    let never: Channel<Int> = channel(0)
+    let ch: Channel<Ledger> = channel(2)
+    ch.send(Ledger(name: "buffered"))
+    let held = Ledger(name: "held by main")
+    scope {
+        let _ = spawn {
+            let mine = Ledger(name: "held by a waiting child")
+            let _: Int? = never.receive()
+            let _ = mine
+        }
+        let _ = spawn quit()
+    }
+    let _ = held
+}

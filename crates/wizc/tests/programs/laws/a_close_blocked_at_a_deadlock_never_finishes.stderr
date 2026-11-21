@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_close_blocked_at_a_deadlock_never_finishes.wzi:33:9
+  in main at a_close_blocked_at_a_deadlock_never_finishes.wzi:25:1
+

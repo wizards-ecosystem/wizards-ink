@@ -70,7 +70,9 @@ name never changes another value. An `inout` parameter and `&place` at the call 
 caller's variable explicitly. The compiler infers moves and reuse, and copy-on-write sharing does
 not change what a program means. `tested`: corpus programs run the behavior on the VM and the native
 tier, and a `check-fail` program pins each refusal it rests on, such as `exclusivity`,
-`escaping-capture` and `use-after-move`.
+`escaping-capture` and `use-after-move`. For Wizzy Core the same statement is `argued` in
+[the argued cases](docs/formal/arguments.md), and that the two engines implement Core's
+sharing is `assumed`.
 
 **Errors as values.** Fallible functions return `Result<T, E>`, and prefix `try` returns an `Err`
 to the caller. Panics are for bugs and are never caught. `implemented`: the language has no

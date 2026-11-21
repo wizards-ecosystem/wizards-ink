@@ -1,0 +1,39 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn descend(l: Ledger, n: Int) uses io {
+    descend(l, n + 1)
+}
+
+fn down(l: Ledger, n: Int) uses io {
+    if n == 65535 { close(l) } else { down(l, n + 1) }
+}
+
+fn main() uses io {
+    let refused = supervise {
+        descend(Ledger(name: "carried down"), 0)
+    }
+    match refused {
+        Ok(_) => print("not reached")
+        Err(fault) => print("descend: {fault.message()}")
+    }
+    let explicit = supervise {
+        down(Ledger(name: "closed at the limit"), 1)
+    }
+    match explicit {
+        Ok(_) => print("down returned")
+        Err(fault) => print("down: {fault.message()}")
+    }
+}

@@ -1,0 +1,32 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn hold(l: Ledger) uses io {
+    print("child runs with {l.name}")
+}
+
+fn main() uses io {
+    let outcome = supervise {
+        scope {
+            let _ = spawn boom()
+            let l = Ledger(name: "captured")
+            let _ = spawn hold(l)
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+}

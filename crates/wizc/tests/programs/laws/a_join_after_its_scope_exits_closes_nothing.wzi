@@ -1,0 +1,36 @@
+// check-fail
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn make(name: String) -> Ledger uses io {
+    print("made {name}")
+    Ledger(name: name)
+}
+
+fn run(keep: fn(Task<Ledger>) -> ()) uses io {
+    scope {
+        let t = spawn make("result")
+        keep(t)
+    }
+    print("scope exited")
+}
+
+fn main() uses io {
+    var kept: List<Task<Ledger>> = []
+    run(fn(t) { kept.push(t) }) //~ ERROR resource-captured
+    for t in kept {
+        let l = t.join()
+        print("joined {l.name}")
+    }
+}

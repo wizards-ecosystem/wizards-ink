@@ -1,0 +1,36 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Ledger> = channel(1)
+    let outcome = supervise {
+        scope {
+            let _ = spawn {
+                ch.send(Ledger(name: "buffered"))
+                ch.send(Ledger(name: "waiting"))
+                print("not reached")
+            }
+            let _ = spawn ch.close()
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+    match ch.receive() {
+        Some(l) => print("drained {l.name}")
+        None => print("nothing")
+    }
+    match ch.receive() {
+        Some(l) => print("drained {l.name}")
+        None => print("closed and empty")
+    }
+}

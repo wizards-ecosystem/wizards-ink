@@ -1,0 +1,5 @@
+closed waiting
+domain failed: sent on a closed channel
+drained buffered
+closed buffered
+closed and empty

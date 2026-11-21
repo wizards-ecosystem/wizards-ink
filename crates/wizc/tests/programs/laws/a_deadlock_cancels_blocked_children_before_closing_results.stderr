@@ -1,0 +1,4 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_deadlock_cancels_blocked_children_before_closing_results.wzi:31:17
+  in main at a_deadlock_cancels_blocked_children_before_closing_results.wzi:21:1
+

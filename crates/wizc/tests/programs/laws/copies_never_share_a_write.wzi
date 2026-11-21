@@ -1,0 +1,35 @@
+// run
+struct Box {
+    xs: List<Int>
+}
+
+fn bump(xs: inout List<Int>) {
+    xs.push(99)
+}
+
+fn appended(xs: List<Int>, v: Int) -> List<Int> {
+    var out = xs
+    out.push(v)
+    out
+}
+
+fn main() uses io {
+    var a = [1, 2]
+    let b = a
+    a.push(3)
+    var box = Box(xs: a)
+    let kept = box
+    bump(&box.xs)
+    let c = appended(a, 4)
+    let f = fn() -> Int { a.len() }
+    a.push(5)
+    var nested = ["k": [[1]]]
+    let shadow = nested
+    nested["k"][0].push(2)
+    let ch: Channel<List<Int>> = channel(1)
+    let sent = a
+    ch.send(sent)
+    a.push(6)
+    let got = ch.receive()
+    print("{a} {b} {box.xs} {kept.xs} {c} {f()} {nested} {shadow} {got}")
+}

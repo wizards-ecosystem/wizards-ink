@@ -1,0 +1,26 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn main() uses io {
+    let m = [
+        "k": Ledger(name: "first"),
+        "j": Ledger(name: "other"),
+        "k": Ledger(name: "second"),
+    ]
+    print("map has {m.len()}")
+    for (key, l) in m {
+        print("{key} holds {l.name}")
+    }
+}

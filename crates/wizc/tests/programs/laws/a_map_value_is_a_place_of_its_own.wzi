@@ -1,0 +1,51 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+fn add(xs: inout List<Int>, v: Int) {
+    xs.push(v)
+}
+
+fn forget(m: inout Map<String, List<Int>>, key: String) -> Int {
+    let _ = m.remove(key)
+    0
+}
+
+fn fail_after(c: inout Counter) uses io {
+    c.n += 5
+    panic("inside the window")
+}
+
+fn main() uses io {
+    var m = ["a": [1], "b": [2]]
+    let snapshot = m
+    add(&m["a"], 5)
+    m["b"].push(6)
+    print("{m} {snapshot}")
+    let absent = supervise {
+        var inner = ["a": [1]]
+        add(&inner["a"], forget(&inner, "a"))
+        inner
+    }
+    match absent {
+        Ok(_) => print("not reached")
+        Err(fault) => print("absent: {fault.message()}")
+    }
+    let held = supervise {
+        var counters = ["x": Counter(name: "x", n: 1), "y": Counter(name: "y", n: 1)]
+        fail_after(&counters["x"])
+        let _ = counters
+    }
+    match held {
+        Ok(_) => print("not reached")
+        Err(fault) => print("held: {fault.message()}")
+    }
+}

@@ -22,6 +22,10 @@ names its evidence class in the sentence that claims it. The vocabulary below is
 surface elaboration, and primitive boundary for the shipped language. T1 to T7 are `specified`; none is `argued` or
 `mechanized`.
 
+**Status, 2026-11-15.** T3 and T4, and the transfer and cleanup propositions T10 and T11, are
+`argued` in [formal/arguments.md](../formal/arguments.md); the rest stay `specified`, and none
+is `mechanized`.
+
 The older rule, “each theorem lands before or with the feature it guarantees,” is gone.
 A theorem is a statement about an artifact, and that rule had asked for proofs before the
 Core artifact existed. The executable relation now provides the stable subject that the
@@ -116,7 +120,8 @@ proposition and everything it quantifies over are closed; it is not a proof clai
 | Type soundness | well-typed Core programs step, finish, or produce a defined signal | `specified` as [T1](../formal/core.md#8-stated-propositions) | standard progress/preservation; marked recovery |
 | Authority/capture soundness | the full summary conservatively covers exercised nominal authority | `argued` as [T2](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness) | Capless, Effekt capability passing |
 | Capability safety | capabilities are unforgeable, attenuate only downward, stop at revocation, and reach a task's authority steps only through `Delegated` | `argued` as [T8](../formal/core.md#8-stated-propositions) in [arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness) | object-capability discipline |
-| Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `specified` as [T3/T4](../formal/core.md#8-stated-propositions) | mutable value semantics, FBIP/Perceus |
+| Value semantics and exclusivity | COW/reuse preserves observations and inout holes cannot be read | `argued` as [T3/T4](../formal/arguments.md#law-2-value-semantics-and-exclusivity); that the VM and native memory engines are instances of the argued sharing machine is `assumed` | mutable value semantics, FBIP/Perceus |
+| Transfer and cleanup | every linear value has one owner at every step and is cleaned exactly once, except one held by a task blocked inside a cleanup at a deadlock | `argued` as [T10/T11](../formal/arguments.md#law-3-transfer-and-cleanup) | linear types, structured concurrency |
 | Data-race freedom | shipped Core without `Shared` gives no two tasks the same mutable guest place | `specified` as [T5](../formal/core.md#8-stated-propositions) | DRF-à-la-Mode as a proof template |
 | Production preemption | FIFO selects a continuously runnable task within one slice per predecessor | `specified` as [T6](../formal/core.md#8-stated-propositions) | fuel-counted scheduling |
 | Scope and termination quiescence | results emerge only after structural children and cleanup plans retire | `specified` as [T7](../formal/core.md#8-stated-propositions) | structured concurrency and shielded cleanup |
@@ -131,8 +136,8 @@ confinement will be an explicit premise of the later proof.
 
 Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
 Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
-choice does not upgrade any current result: T2, T8 and T9 are `argued` on paper in
-[arguments.md](../formal/arguments.md#law-1-authority-and-manifest-soundness), the others remain `specified`, and none is `mechanized`.
+choice does not upgrade any current result: T2, T3, T4 and T8 to T11 are `argued` on paper in
+[arguments.md](../formal/arguments.md), the others remain `specified`, and none is `mechanized`.
 
 ## No part of this requires an AI
 

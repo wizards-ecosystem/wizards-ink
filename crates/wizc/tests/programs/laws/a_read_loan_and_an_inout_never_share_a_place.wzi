@@ -1,0 +1,48 @@
+// check-fail
+resource Ledger {
+    entries: List<Int>
+}
+
+fn close(l: Ledger) {
+    match l {
+        Ledger(entries: _) => {}
+    }
+}
+
+struct Desk {
+    left: Ledger
+    right: Ledger
+}
+
+fn first(a: read Ledger, b: inout Ledger) {
+    b.entries.push(a.entries.len())
+}
+
+fn second(b: inout Ledger, a: read Ledger) {
+    b.entries.push(a.entries.len())
+}
+
+fn whole(a: read Desk, b: inout Ledger) {
+    b.entries.push(a.left.entries.len())
+}
+
+fn poke(l: inout Ledger) {
+    l.entries.push(9)
+}
+
+fn look(l: read Ledger, f: fn() -> ()) {
+    f()
+    assert l.entries.len() == 1
+}
+
+fn main() {
+    var l = Ledger(entries: [1])
+    first(l, &l) //~ ERROR resource-borrow-conflict
+    second(&l, l) //~ ERROR resource-borrow-conflict
+    var d = Desk(left: Ledger(entries: []), right: Ledger(entries: []))
+    first(d.left, &d.right)
+    whole(d, &d.right) //~ ERROR resource-borrow-conflict
+    look(l, fn() { poke(&l) }) //~ ERROR resource-captured
+    let _ = d
+    let _ = l
+}

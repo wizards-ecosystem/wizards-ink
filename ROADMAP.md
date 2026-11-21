@@ -532,9 +532,10 @@ or with its feature) is superseded, because it was unmeetable as written: a theo
 about an artifact, and the artifact did not exist. The closed relation exists
 ([docs/formal/core.md](docs/formal/core.md)), and its coverage of the shipped surface is
 checked by an exhaustive match over the AST and the corpus
-([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)). T2, T8 and T9, law 1,
-are `argued` in [docs/formal/arguments.md](docs/formal/arguments.md); the others are
-`specified`, and nothing is `mechanized`.
+([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)). T2, T8 and T9 (law 1),
+T3 and T4 (law 2) and T10 and T11 (law 3) are `argued` in
+[docs/formal/arguments.md](docs/formal/arguments.md); the others are `specified`, and
+nothing is `mechanized`.
 
 - **Gates M2: Wizzy Core executable relation (held)**
   ([docs/formal/core.md](docs/formal/core.md)).
@@ -544,9 +545,9 @@ are `argued` in [docs/formal/arguments.md](docs/formal/arguments.md); the others
 - **Then, in track order, gating nothing**: proofs of T1 type soundness, T2
   authority/capture soundness, T3/T4 value semantics and exclusivity, T5 race freedom,
   T6 production preemption, and T7 scope/termination quiescence, beside T8 capability
-  safety and T9 manifest soundness. T2, T8 and T9 are `argued`; the rest are `specified`, and
-  none is `mechanized`. G-121 fixes the order in which they rise,
-  and a retained `argued` case is a page in `docs/formal/` beside the relation
+  safety, T9 manifest soundness, and T10/T11 transfer and cleanup. T2, T3, T4 and T8 to T11
+  are `argued`; the rest are `specified`, and none is `mechanized`. G-121 fixes the order in
+  which they rise, and a retained `argued` case is a page in `docs/formal/` beside the relation
   ([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md))
 - **Every guarantee names its evidence class where it is claimed**: `implemented`,
   `tested`, `specified`, `argued`, `mechanized`, or `assumed`, with `cited` marking an

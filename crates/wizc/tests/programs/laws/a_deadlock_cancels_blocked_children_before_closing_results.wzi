@@ -1,0 +1,34 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn make(name: String) -> Ledger uses io {
+    print("made {name}")
+    Ledger(name: name)
+}
+
+fn main() uses io {
+    let never: Channel<Int> = channel(0)
+    let held = Ledger(name: "held by main")
+    scope {
+        let _ = spawn make("delivered")
+        let stuck = spawn {
+            let mine = Ledger(name: "held by the stuck task")
+            let _: Int? = never.receive()
+            let _ = mine
+        }
+        let _ = stuck.join()
+    }
+    let _ = held
+}

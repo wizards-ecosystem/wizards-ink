@@ -1,0 +1,4 @@
+closed carried down
+descend: resource limit reached: guest-call-depth (limit 65536, attempted 65537)
+closed closed at the limit
+down: resource limit reached: guest-call-depth (limit 65536, attempted 65537)

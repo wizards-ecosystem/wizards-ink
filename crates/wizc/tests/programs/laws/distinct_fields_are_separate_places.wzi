@@ -1,0 +1,30 @@
+// run
+struct Inner {
+    a: List<Int>
+    b: List<Int>
+}
+
+struct Outer {
+    inner: Inner
+    c: Int
+}
+
+fn both(x: inout List<Int>, y: inout List<Int>) {
+    x.push(x.len())
+    y.push(y.len() + 10)
+}
+
+fn apply(x: inout List<Int>, f: fn() -> Int) {
+    x.push(f())
+}
+
+fn main() uses io {
+    var o = Outer(inner: Inner(a: [], b: [1]), c: 7)
+    both(&o.inner.a, &o.inner.b)
+    apply(&o.inner.a, fn() -> Int { o.inner.b.len() + o.c })
+    var rows = [Inner(a: [], b: [])]
+    var row = rows[0]
+    both(&row.a, &row.b)
+    rows[0] = row
+    print("{o.inner.a} {o.inner.b} {rows[0].a} {rows[0].b}")
+}

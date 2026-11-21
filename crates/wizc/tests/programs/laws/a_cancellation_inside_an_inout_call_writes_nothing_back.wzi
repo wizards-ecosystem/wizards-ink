@@ -1,0 +1,46 @@
+// run
+resource Counter {
+    name: String
+    n: Int
+}
+
+fn close(c: Counter) uses io {
+    match c {
+        Counter(name: name, n: n) => print("closed {name} at {n}")
+    }
+}
+
+fn wait_after(c: inout Counter, gate: Channel<Int>) uses io {
+    c.n += 5
+    let _: Int? = gate.receive()
+    c.n += 100
+}
+
+fn boom() -> Int {
+    panic("a sibling fails")
+}
+
+fn main() uses io {
+    let gate: Channel<Int> = channel(0)
+    let outcome = supervise {
+        scope {
+            let _ = spawn {
+                var held = Counter(name: "held", n: 1)
+                var list = [
+                    Counter(name: "zero", n: 0),
+                    Counter(name: "one", n: 1),
+                    Counter(name: "two", n: 2),
+                ]
+                wait_after(&list[1], gate)
+                held.n += 1000
+                let _ = held
+                let _ = list
+            }
+            let _ = spawn boom()
+        }
+    }
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("domain failed: {fault.message()}")
+    }
+}

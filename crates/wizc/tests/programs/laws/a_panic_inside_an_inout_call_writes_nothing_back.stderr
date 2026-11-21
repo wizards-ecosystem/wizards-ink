@@ -1,0 +1,5 @@
+panic: inside the window
+  --> a_panic_inside_an_inout_call_writes_nothing_back.wzi:20:5
+  in fail_after at a_panic_inside_an_inout_call_writes_nothing_back.wzi:32:5
+  in main at a_panic_inside_an_inout_call_writes_nothing_back.wzi:23:1
+

@@ -317,9 +317,10 @@ impl<'budget> Exclusivity<'budget> {
 fn disjoint(budget: &dyn Budget, left: &[Seg], right: &[Seg]) -> CheckResult<bool> {
     for (left, right) in left.iter().zip(right) {
         budget.work(1)?;
-        if let (Seg::Field(left), Seg::Field(right)) = (left, right)
-            && !text_eq(budget, left, right)?
-        {
+        let (Seg::Field(left), Seg::Field(right)) = (left, right) else {
+            break;
+        };
+        if !text_eq(budget, left, right)? {
             return Ok(true);
         }
     }
