@@ -564,6 +564,19 @@ impl Launch {
         }
     }
 
+    /// The unflagged launch of a compiled program, from what its image carries.
+    pub fn unflagged_for(program: &crate::vm::Program) -> Self {
+        Self {
+            root: RootGrant {
+                effects: program.entry_effects.clone(),
+                bounds: Vec::new(),
+            },
+            natives: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            components: None,
+        }
+    }
+
     /// Where the program's components are read from and the digest the lock holds for each.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
@@ -625,7 +638,8 @@ pub(super) fn is_full_authority(path: &str) -> bool {
     })
 }
 
-fn granted(checked: &Checked) -> Vec<String> {
+/// The effects the entry needs, canonical and sorted: what an unflagged launch grants.
+pub(crate) fn granted(checked: &Checked) -> Vec<String> {
     required(checked).map_or_else(Vec::new, |needed| {
         canonical(checked.world(), &needed.ground)
     })

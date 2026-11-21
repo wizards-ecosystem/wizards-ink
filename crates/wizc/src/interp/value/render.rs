@@ -2,7 +2,8 @@ use std::fmt::Write as _;
 
 use crate::ast::{Align, FmtKind, FormatSpec};
 use crate::check::types::{EnumId, StructId};
-use crate::check::world::{DENIAL, World};
+use crate::check::world::DENIAL;
+use crate::interp::RunWorld;
 use crate::interp::key::{KeyRef, KeyView};
 
 use super::{MapKey, Value, compare_values};
@@ -15,7 +16,7 @@ enum Piece<'value> {
 }
 
 struct Rendering<'world, 'value> {
-    world: &'world World,
+    world: &'world RunWorld,
     text: String,
     work: Vec<Piece<'value>>,
 }
@@ -73,7 +74,7 @@ impl<'value> Rendering<'_, 'value> {
         let count = count.min(info.fields.len());
         push_delimited(&mut self.work, open, ")", count, |work, index| {
             work.push(element(index));
-            work.push(Piece::Owned(format!("{}: ", info.fields[index].0)));
+            work.push(Piece::Owned(format!("{}: ", info.fields[index])));
         });
     }
 
@@ -85,7 +86,7 @@ impl<'value> Rendering<'_, 'value> {
         element: impl Fn(usize) -> Piece<'value>,
     ) {
         let info = self.world.enum_info(id);
-        let name = &info.variants[variant as usize].0;
+        let name = &info.variants[variant as usize];
         let labels = info.variant_labels(variant);
         if count == 0 {
             self.text.push_str(name);
@@ -178,12 +179,12 @@ impl<'value> Rendering<'_, 'value> {
             }
             Value::Builtin(id) => {
                 self.text.push_str("fn ");
-                self.text.push_str(world.builtin(*id).name);
+                self.text.push_str(world.builtin(*id));
             }
             Value::StructCtor(id) => self.text.push_str(&world.struct_info(*id).name),
             Value::VariantCtor(id, variant) => self
                 .text
-                .push_str(&world.enum_info(*id).variants[*variant as usize].0),
+                .push_str(&world.enum_info(*id).variants[*variant as usize]),
             Value::Closure(_) => self.text.push_str("fn(..)"),
             Value::Task(_) => self.text.push_str("task"),
             Value::Chan(_) => self.text.push_str("channel"),
@@ -195,7 +196,7 @@ impl<'value> Rendering<'_, 'value> {
 }
 
 /// The text of a `{expr:spec}` hole, with spec `[align][sign][0][width][,][.prec][type]`.
-pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
+pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &RunWorld) -> String {
     let (mut core, suffix, negative, numeric) = match value {
         Value::Int(_) | Value::Fixed(_) => {
             let exact = value.as_integer().expect("an integer").exact();
@@ -264,7 +265,7 @@ pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> S
 }
 
 /// Top-level text form: strings appear raw. Used by interpolation holes.
-pub fn render_display(value: &Value, world: &World) -> String {
+pub fn render_display(value: &Value, world: &RunWorld) -> String {
     match value {
         Value::Str(text) => text.to_string(),
         _ => render_debug(value, world),
@@ -273,7 +274,7 @@ pub fn render_display(value: &Value, world: &World) -> String {
 
 /// Nested text form: strings appear quoted. Used inside collections.
 /// Iterative, because a value nests as deep as the program that built it.
-pub fn render_debug(value: &Value, world: &World) -> String {
+pub fn render_debug(value: &Value, world: &RunWorld) -> String {
     let mut rendering = Rendering {
         world,
         text: String::new(),

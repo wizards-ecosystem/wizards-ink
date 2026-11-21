@@ -408,7 +408,7 @@ impl SimulationDriver {
         );
         if spec.stdout == Stdio::Inherit {
             for chunk in std::mem::take(&mut state.stdout) {
-                self.stdout.push_str(&String::from_utf8_lossy(&chunk));
+                self.stdout.extend_from_slice(&chunk);
             }
         }
         if spec.stderr == Stdio::Inherit {

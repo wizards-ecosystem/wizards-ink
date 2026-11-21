@@ -14,13 +14,13 @@ use std::collections::VecDeque;
 
 use crate::ast::BinOp;
 use crate::check::types::ModuleId;
-use crate::check::world::{Builtin, World};
-use crate::interp::Panic;
+use crate::check::world::Builtin;
 use crate::interp::value::{
     Fault, Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string,
     checked_float, compare_values, float_binary, render_debug, render_float, repeat_text,
     slice_string, values_equal,
 };
+use crate::interp::{Panic, RunWorld};
 use crate::numeric::{
     Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
 };
@@ -31,7 +31,7 @@ type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
 
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
-    fn world(&self) -> &World;
+    fn world(&self) -> &RunWorld;
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver;
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
     fn capability_state(&mut self) -> &mut CapabilityState;
@@ -347,7 +347,7 @@ impl dyn Host + '_ {
             B::Print => {
                 let text = args.text(0);
                 self.driver()
-                    .stdout(&format!("{text}\n"))
+                    .stdout(format!("{text}\n").as_bytes())
                     .map_err(|error| {
                         self.panic_at(module, span, format!("stdout failed: {error}"))
                     })?;
@@ -837,6 +837,10 @@ impl dyn Host + '_ {
                 })?;
                 plain(Value::unit())
             }
+            B::IoWrite => self.write_out(args.text(0).as_bytes(), module, span),
+            B::IoWriteBytes => self.write_out(args.bytes(0).as_slice(), module, span),
+            B::IoFlush => self.flush_out(module, span),
+            B::IoReadBytes => self.read_in(args.int(0), module, span),
             B::Exit => self.exit(args, module, span),
             B::FaultKind => {
                 let kind = args.fault(0).kind;
@@ -870,6 +874,37 @@ impl dyn Host + '_ {
 
     fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Panic> {
         self.raise(module, span, message.into())
+    }
+
+    /// Standard output exactly, as `io.write` and `io.write_bytes` give it ([ADR-0215]).
+    fn write_out(&mut self, bytes: &[u8], module: ModuleId, span: Span) -> RawOutcome {
+        self.driver()
+            .stdout(bytes)
+            .map_err(|error| self.panic_at(module, span, format!("stdout failed: {error}")))?;
+        Ok((Value::unit(), None))
+    }
+
+    fn flush_out(&mut self, module: ModuleId, span: Span) -> RawOutcome {
+        self.driver()
+            .flush()
+            .map_err(|error| self.panic_at(module, span, format!("stdout failed: {error}")))?;
+        Ok((Value::unit(), None))
+    }
+
+    /// Exactly `count` bytes of standard input, fewer only where it ends, `None` once it has ended.
+    fn read_in(&mut self, count: i64, module: ModuleId, span: Span) -> RawOutcome {
+        let Ok(count) = usize::try_from(count) else {
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("read_bytes needs a count of zero or more, not {count}"),
+            ));
+        };
+        match self.driver().read_bytes(count) {
+            Ok(None) => Ok((self.none_value(), None)),
+            Ok(Some(bytes)) => Ok((self.some_value(Value::Bytes(WzBytes::new(bytes))), None)),
+            Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
+        }
     }
 
     fn convert(

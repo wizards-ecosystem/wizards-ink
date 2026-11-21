@@ -1,0 +1,157 @@
+# ADR-0214: WIR-M has one image, and the substrate reads it through the verifier
+
+- Status: accepted
+- Date: 2026-11-16
+- Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the seam between
+  the closure and the substrate it lets stay Rust), [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)
+  (what the portable image is not)
+
+## Problem
+
+A compiler written in Wizzy has to hand what it compiles to the Rust substrate that ADR-0127 lets
+stay Rust: the WIR-M verifier, the VM, and later the Cranelift lowering. WIR-M had no serialized
+form. `Program` in `crates/wizc/src/vm/code.rs` was an in-memory value whose closure table was a
+`HashMap`, whose identifiers were the checker's, and which the VM could not run alone: the machine
+read the checker's world for every name it printed, every resource it closed and every prelude type
+it built, and read the loaded modules for every location a panic showed.
+
+The only serialized program in the tree is the portable image of ADR-0114. It carries `Int`, `Bool`,
+`String` and unit in 32 opcodes and no aggregate, closure, generic body or `Bytes`
+([portable-bytecode.md](../design/portable-bytecode.md#version-1-source-boundary)), and it is read by
+`wizrt`, a `no_std` runtime with no dependencies that an OS owner can pin. So the question is whether
+the compiler's output is that image grown to the whole language or a separate seam, and, either way,
+what makes its bytes trustworthy enough to run and stable enough for the fixed point B = C to compare.
+
+## Program
+
+Every program the corpus runner (`crates/wizc/tests/corpus.rs`) executes, from
+`examples/v0.1/hello.wzi` to the [rehearsal compiler](../../generated/selfhost), reaches the VM through
+its image, because compiling a program is lowering it, encoding it and decoding it through the
+verifier; there is no other handoff from the compiler to the VM. Every recorded stdout, stderr (panic
+text and stack included), exit code and cleanup order is therefore an image run's. A sample of the run
+programs must compile to the same image twice, the rehearsal compiler's second time from a copy of its
+project in another directory, and the nightly soak requires the same of every run program.
+
+## Decision
+
+**WIR-M has one serialized form, the WIR-M image: `vm::image::encode` writes it in stage 0,
+`vm::image::decode` reads it in the substrate and returns a program only after the existing WIR-M
+verifier accepts it, and `vm::compile` hands the VM nothing else, so every run is an image run. The VM
+reads nothing from the checker. It is a separate seam from the portable image.** The format is specified in
+[compiler-architecture.md](../design/compiler-architecture.md#the-wir-m-image), precisely enough for an
+encoder written in Wizzy. Everything a run reads is part of the program: the names, shapes, resource
+closes and prelude types of the checked world as `RunWorld`, the entry and the effects it needs (what an
+unflagged launch grants), and each module's shown path and source as `Locations`. A module is shown by
+a path relative to its project, or by its package-qualified name when it lies outside the project, so
+two checkouts of one source give the same bytes. The image is canonical: bodies keep
+the compiler's order, the closure table is written in key order, builtins are named by signature
+rather than by the checker's index, every other identifier is a position in a table the image itself
+carries, and the image holds no absolute path, time, host name or producer identity. The decoder
+accepts only bytes the encoder could have written, so an accepted image re-encodes to itself. The
+image names its format version and a language level, empty for the first level, and the decoder
+refuses either when it does not know it. It checks every count against the bytes that remain before
+allocating, bounds every recursion and every quantity the verifier's work grows with, and checks what
+the verifier takes on trust from the compiler: names that resolve and spans that render. An image is as trusted as the compiler that produced it, and `wzi` never runs
+an image from a source it would not run a native executable from. `wzi build` keeps emitting the
+portable image, and no command reads a WIR-M image from a file yet.
+
+## Rejected
+
+- **The portable image grown to the whole language.** The two have different readers with different
+  budgets ([ADR-0199](0199-two-drivers-two-budgets-one-deferred-output.md)). `wizrt` would have to
+  carry the heap, the scheduler, cleanup plans and every builtin to read a whole-language image, which
+  is the shipped-runtime budget swallowing the host-tooling one. And the portable image's job is a
+  frozen contract that changes only by a versioned migration with a differential and a refusal test,
+  while the WIR-M image changes whenever WIR-M gains an instruction. The two are not one format in two
+  spellings: the portable image is translated from a scalar subset of WIR-M into its own typed
+  instruction set with its own dataflow type verifier, and its future on a target is the core Wasm
+  module of ADR-0199, not growth.
+- **A serialization crate's format (serde with bincode, postcard or CBOR).** The bytes would be
+  whatever a derive makes of Rust's structs, so renaming a field or reordering a variant would change
+  the format silently, and an encoder in Wizzy would have to reproduce a Rust data model. Those formats
+  also accept more than one encoding of a value in places (CBOR's lengths, map order), and the fixed
+  point needs exactly one.
+- **A textual WIR.** It is larger and slower to read, and its whitespace, number spellings and escapes
+  are more canonicalization rules, each a place where two compilers can disagree. A text dump of the
+  image is a tool to add when someone needs to read one.
+- **Wasm as the interchange.** WIR-M's ownership classes, cleanup plans, failure probes and writebacks
+  are what the verifier checks and the VM runs, and Wasm has none of them, so they would travel in
+  custom sections that are this format again inside another. Lowering to Wasm is a backend, which
+  ADR-0199 already decided for the target.
+- **Renumbering the program to what `main` reaches.** The image would be smaller, but every function,
+  constant and builtin reference would be rewritten, and the program a reader sees in the image would
+  stop being the program the compiler built. Every identifier already indexes a table the image
+  carries, which is what self-contained needs.
+- **Wiring `wzi run image.wzm` and `wzi build --image` now.** ADR-0180 item 8 leaves naming how the
+  image is requested to G-109's record. The image already carries what an unflagged launch grants; a
+  launch narrowed by `--allow` still reads the checked program's effect hierarchy and native reaches,
+  which that record adds with the flag.
+- **Keeping an in-memory handoff beside the image.** Two routes from the compiler to the VM would let
+  the image drift from what runs, and the corpus would have to run every program twice to notice.
+
+## Interactions
+
+- **Memory:** none. The image carries the ownership pass's results exactly, and the verifier checks
+  them again. The decoder's allocation is proportional to its input.
+- **Effects:** none. Effects are checked before a program is compiled, and an image is made only from a
+  program that checked clean.
+- **Authority:** the image grants nothing. A launch is authorized before the engine starts. The image
+  carries the effects the entry needs, so `Launch::unflagged_for` makes an unflagged launch from the
+  program alone, which the corpus runner uses.
+- **Concurrency:** none. Tasks, scopes, supervision and channels are instructions like any other.
+- **Tooling:** every compilation goes through the image, the corpus runner samples determinism and
+  the soak sweeps it, and the fuzz matrix gains the `wirm_image` target, seeded from corpus images. A
+  panic in a project now shows the module's path relative to the project, not an absolute one.
+- **Native and component boundaries:** the native tier lowers the decoded program, like the VM runs it;
+  both run only images the toolchain's compiler just wrote. Component and binding declarations travel in
+  the image, and a launch opens libraries from them.
+- **Self-hosting:** this is the seam of ADR-0127. A Wizzy compiler (stage C4) emits images, the Rust
+  verifier is the independent check on each, and B = C compares images byte for byte. Module paths
+  are relative to the project, so images built in two checkouts agree.
+
+## Migration status
+
+Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program changes meaning. A
+panic location in a project prints a project-relative path where it printed an absolute one. The image
+is version 1 and only the toolchain that wrote it reads it.
+
+## Acceptance
+
+`cargo test -p wizc --test corpus`: every run program and project runs through its image with its
+recorded output, and a sample compiles to one image twice, a project's second time from another
+checkout; `every_program_compiles_to_one_image`, ignored and run by the nightly soak, holds that for
+every run program. The `wirm_image` fuzz target, in the nightly matrix: decoding never panics, and
+every accepted image re-encodes to its own bytes.
+
+## Rationale
+
+The prior art that holds up is the one that verifies what it loads. Wasm's binary format is a fixed
+sequence of sections with one encoding per value, and a module is validated before it can run; the
+JVM checks a class file's structure and then verifies its bytecode before linking it. CPython's
+`marshal` is the warning: its documentation says it is "not intended to be secure against erroneous
+or maliciously constructed data", because nothing checks what it loads. This image follows the first
+two as far as the existing verifier goes. That verifier proves structure, initialization, places and
+ownership but not the kind of value a register holds, so an image is trusted as far as types go, and
+the record says so rather than calling the seam a sandbox. rustc's crate metadata and Zig's ZIR show
+the other half: an internal format versioned with the toolchain can change freely, provided nothing
+outside the toolchain pins it, which is why this image is not the portable one. Erlang's BEAM files
+keep a chunked layout so that new chunks can be added; here a fixed order and an exact version are
+simpler, and the version changes when the layout does.
+
+Source read for this record: the [`marshal` module documentation](https://docs.python.org/3/library/marshal.html).
+The WebAssembly [binary format](https://webassembly.github.io/spec/core/binary/index.html) and
+[validation](https://webassembly.github.io/spec/core/valid/index.html), the JVM's
+[class file verification](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10),
+rustc's metadata, ZIR and the BEAM chunk layout are described from prior knowledge and were not
+re-read.
+
+## Revisit if
+
+- Any use of an image from a source the toolchain does not trust as it trusts its own compiler, a
+  registry distributing images or a runtime loading one from a stranger: typed register verification,
+  proving the kind of value each register holds as the JVM's verifier does, is required before that
+  use.
+- The separable runtime of G-109 runs an image without the compiler: the portable image's scalar role
+  on the host then has no reason to stay separate, and G-109's record decides what `wzi build` emits.
+- B = C shows a difference the format causes rather than the compiler, such as an order the encoder
+  does not fix.

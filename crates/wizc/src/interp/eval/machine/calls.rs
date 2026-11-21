@@ -321,8 +321,8 @@ impl Machine<'_, '_> {
                     ordinal as u32,
                 );
                 return self.next_cleanup(Cleanup {
-                    leaves: cleanup_values(owned, self.interp.world()),
-                    tail: cleanup_plan(value, self.interp.world(), &[]),
+                    leaves: cleanup_values(owned, self.interp.run_world()),
+                    tail: cleanup_plan(value, self.interp.run_world(), &[]),
                     retire: Some(call.ownership),
                     ..Cleanup::new(call.module, call.span, AfterCleanup::Signal(*signal))
                 });

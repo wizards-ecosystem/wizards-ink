@@ -285,6 +285,214 @@ ahead-of-time backend would gate on the stack-switching proposal, with Asyncify 
 fallback. Both use linear-memory RC, never WasmGC. Emitted WASI components would carry WIT
 worlds mirroring the capability manifest.
 
+### The WIR-M image
+
+A compiled program has one serialized form, the WIR-M image
+([ADR-0214](../decisions/0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)).
+`wizc::vm::image::encode` writes it from a `Program`, and `wizc::vm::image::decode` reads it
+back and runs the WIR-M verifier before returning, so no caller holds an unverified decoded
+program. `vm::compile` lowers a checked program, encodes it and decodes it, so every program
+the VM runs, in `wzi run`, `wzi test` and the corpus, is a decoded image. The VM reads nothing
+of the checker. What a run needs of the checked world is part of the program: names and shapes,
+the prelude's own types, the entry and the effects it needs as `RunWorld` and the program's
+entry fields, and each module's shown path and source as `Locations`. This is the seam across which a compiler written
+in Wizzy hands its output to the Rust substrate. It is not the
+[portable image](portable-bytecode.md), which stays the closed scalar contract that `wzi build`
+emits and `wizrt` runs.
+
+The image is canonical. The encoder is a function of the program, and the decoder accepts only
+bytes that encoder could have written, so an accepted image re-encodes to itself. The image holds no absolute path, time, host name or producer identity. A module is shown by
+the path it was given when that is relative, by its path relative to the entry's project (the
+entry's directory, or the one above `src/` or `tests/`) when it lies inside it, and otherwise by
+its package-qualified name; panic text shows the same. Two compilations of one program give
+the same bytes, which is what the fixed point B = C compares.
+
+#### Encoding
+
+Every integer is little-endian at a fixed width. The primitives:
+
+| Name | Bytes |
+| --- | --- |
+| `u8`, `u32`, `u64`, `i64` | 1, 4, 8, 8 |
+| `bool` | `u8`, exactly 0 or 1 |
+| `str` | `u32` byte count, then that many bytes of UTF-8 |
+| `seq T` | `u32` count, then each `T` |
+| `opt T` | `u8` 0, or `u8` 1 then a `T` |
+| `span` | `u32` start, `u32` end: byte offsets into the module's source |
+| `item` | `u8` 0 for `main`, or `u8` 1 then `u32` item index |
+| `closure` | `item` owner, `u32` ordinal |
+
+A tag is a `u8` that names a variant by its position in the lists below, counting from 0. A
+tag past its list is refused.
+
+| Name | Tags and what follows them |
+| --- | --- |
+| `int-kind` | `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `Uint8`, `Uint16`, `Uint32`, `Uint64`, `Uint128` |
+| `float-kind` | `Float32`, `Float64` |
+| `ownership` | none, counted, linear |
+| `mode` | copy, move, borrow |
+| `param` | by value, inout, read; then `ownership` |
+| `scalar?` | none; `Int`; `Float`; fixed, then an `int-kind` of at most 64 bits other than `Int64`; raw, then `float-kind`; `Bool`; unit |
+| `root` | local, then `u32` register; capture, then `u32` index |
+| `place` | `root`, `u32` path index |
+| `operand` | `place`, `mode` |
+| `proj` | field, index, key, slice; then `u32` (the field number or a register) |
+| `capture-src` | shared, then `root`; boxed, then `root`; snapshot, then `operand` |
+| `callee` | function, then `u32`; dictionary call, then `u32`; builtin, then `u32` index into the image's builtin table; struct, then `u32`; variant, then `u32` enum and `u32` variant; value, then `u32` register |
+| `num-kind` | integer, then `int-kind`; raw, then `float-kind` |
+| `numeric` | operator `+`, `-`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>`, negate, bit not; then `num-kind` |
+| `number` | fixed, then `int-kind` and the `u64` low and `u64` high halves of its two's-complement bits, every bit above the domain zero; raw, then `float-kind` and `u64` bits, the upper 32 zero for `Float32` |
+| `spec` | `opt` align (left, right, center); `bool` plus; `bool` zero; `opt u32` width; `bool` comma; `opt u32` precision; `opt` kind (`x`, `X`, `b`, `e`, `%`) |
+| `writeback` | `u32` parameter, `operand` source, `ownership`, `span`, `u32` return plan |
+| `plan` | `seq place` vacancies; `seq` entries of `u32` slot and `seq seq u32` moved paths; scope, or pending call then `u32` resume plan; `opt u32` retiring register |
+| `probe` | `u32` site; outcome branch then `bool` failure when taken, signal, or boundary |
+| `failures` | `seq` sites, each a kind (try propagation, panic, assertion, host error, cleanup, cancellation, resource limit, child task failure) and an origin (source, then `u32` module and `span`; or host entry); `seq probe` entry probes; `seq seq probe`, one list per instruction |
+
+#### Sections
+
+An image is these sections in this order, and nothing follows them.
+
+| Section | Layout |
+| --- | --- |
+| Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
+| Format version | `u32`, exactly 1 |
+| Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
+| Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
+| Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
+| Structs | `seq` of `str` name, `seq str` field names, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
+| Enums | `seq` of `str` name, `seq` of `str` variant and `u32` payload arity, `seq seq str` payload labels |
+| Prelude types | `u32` struct indices of `Range`, `Caps` and `Utf8Error`; `u32` enum indices of `Option`, `Result`, `ParseError`, `FsError`, `Desc` and `FaultKind` |
+| Bodies | `seq` body, below |
+| Functions | `seq` of `u32` body and `item` site; a function's name, module and span are its body's |
+| Tests, constants | `seq u32` body, each |
+| Entry | `opt` of `u32` function and its ABI (no parameters, or the root `Caps`) |
+| Entry effects | `seq str`: the effects the entry needs, strictly ascending, empty without an entry; what an unflagged launch grants |
+| Strings, numbers, format specs | `seq str`, `seq number`, `seq spec` |
+| Paths, captures, writebacks | `seq seq proj`, `seq seq capture-src`, `seq seq writeback` |
+| Cleanup plans | `seq plan` |
+| Decompositions | `seq` of `u32` struct and `seq ownership` fields |
+| Dictionary calls | `seq` of `u32` function and `seq param` |
+| Closure sites | `seq` of `u32` module, `closure` and `u32` body, strictly ascending by module, then owner (`main` first, then items by index), then ordinal |
+| Components | `seq` of `u32` module, `u32` item and a declaration |
+| Bindings | `seq` of `u32` module, `u32` item and a binding |
+| Locations | `seq` of `str` shown path, `str` source, `opt u32` start of the derived text, and `seq` of `span` derived block with `opt span` where it is shown |
+
+A body is, in order: `opt failures`; `str` name; `u32` module; `span`; `opt` closure site
+(`u32` module, `closure`); `seq param`; `seq` captures (cell or snapshot, then `ownership`);
+`u32` registers; `seq bool` registers proven to hold immediate scalars; `seq scalar?` register
+types; `seq scalar?` result type of each instruction; `scalar?` result type; `seq ownership`
+result ownership of each instruction; `seq u32` abnormal-exit plan of each instruction; `u32`
+reuse capacity; `seq u32` cell slots; `seq` instructions; `seq span`, one per instruction; and
+`bool`, whether the body is a resource's own `close`.
+
+A component declaration is `str` name, artifact and world; `seq` imports and `seq` functions,
+each `u32` member, `str` name, `seq wit` parameters and `wit` result; and `seq` resources,
+each `u32` member, `str` name and `seq` methods written as functions. A `wit` is `Bool`, an
+integer then `int-kind`, `Float32`, `Float64`, `Float`, text, bytes, unit, a list then `wit`,
+an option then `wit`, a result then two `wit`, a tuple then `seq wit`, own then `str`, or
+borrow then `str`, nested at most 512 deep.
+
+A binding is `str` name and library; evidence class (checked, component-enforced,
+trusted-native, opaque-native); affinity (any, loader); `opt str` twin; `seq` resources of
+`str` name, `str` cleanup symbol and `bool` transfer; and `seq` functions of `str` name, `str`
+symbol, `seq` crossings and a return. A scalar is `Bool`, an integer then `int-kind`, `Float`,
+`Float32` or `Float64`. A crossing is a scalar then the scalar, a view then `bool` writable,
+text, a handle, or a callback then `seq` scalar parameters, `opt` scalar result and `i64` abort
+value. A return is a value then `opt` scalar, a status, size-or-error, a handle, or a nullable
+handle.
+
+#### Instructions
+
+An instruction is its `u8` opcode, then its operands. A register is a `u32`.
+
+| Opcode | Instruction | Operands |
+| ---: | --- | --- |
+| 0 | integer | destination, `i64` |
+| 1 | float | destination, `u64` bits |
+| 2 | number | destination, `u32` number |
+| 3 | boolean | destination, `bool` |
+| 4 | string | destination, `u32` string |
+| 5 | unit | destination |
+| 6 | assign | destination, `operand` |
+| 7 | release | register |
+| 8 | function reference | destination, `u32` function |
+| 9 | builtin reference | destination, `u32` builtin table index |
+| 10 | struct constructor reference | destination, `u32` struct |
+| 11 | variant reference | destination, `u32` enum, `u32` variant |
+| 12 | constant reference | destination, `u32` constant |
+| 13 | load | destination, `operand` |
+| 14 | store | `place`, `operand` |
+| 15 to 19 | `Int` add, subtract, multiply, divide, remainder | destination, left, right |
+| 20 to 24 | the same five with an immediate | destination, source, `i64` |
+| 25 | `Int` negate | destination, source |
+| 26 to 30 | `Float` add, subtract, multiply, divide, remainder | destination, left, right |
+| 31 | `Float` negate | destination, source |
+| 32 | numeric | destination, left, right, `numeric` |
+| 33 | numeric unary | destination, source, `numeric` |
+| 34 | not | destination, source |
+| 35 to 40 | equal, not equal, less, less or equal, greater, greater or equal | destination, left, right |
+| 41 | jump | `u32` target |
+| 42, 43 | jump if false, jump if true | condition, `u32` target |
+| 44 | jump if an `Int` reached its limit | index, limit, `u32` target |
+| 45 | increment an `Int` and jump back | register, `u32` target |
+| 46 | return | source |
+| 47 | cleanup | scratch, `u32` plan |
+| 48, 49 | list, tuple | destination, first, `u32` count |
+| 50, 51 | set, deque | destination |
+| 52 | map literal | destination, first, `u32` pairs, `bool` |
+| 53 | closure | destination, `u32` body, `u32` capture list |
+| 54 | read path | destination, `operand` |
+| 55 | write path | `place`, `operand` |
+| 56 | tuple write | `root`, `u32` path, tuple, `u32` source path, `ownership` |
+| 57 | check place | `root`, `u32` path |
+| 58 | decompose | destination, `operand`, `u32` decomposition |
+| 59 | call | destination, `callee`, first argument, `u32` count, `u32` writeback list |
+| 60 | call default | destination, `u32` body |
+| 61 | concatenate | destination, first, `u32` count |
+| 62 | format | destination, source, `u32` spec |
+| 63 | is variant | destination, source, `u32` enum, `u32` variant |
+| 64 | some | destination, `operand` |
+| 65 | none | destination |
+| 66, 67 | iteration length, iteration advance | destination, source |
+| 68 | iteration element | destination, `operand`, index |
+| 69 | panic | source |
+| 70 | unreachable | none |
+| 71 | spawn | destination, source |
+| 72 | supervise | destination, closure, `opt u32` restart policy |
+| 73, 74 | scope enter, scope exit | none |
+
+#### What the decoder checks
+
+A builtin is named by its signature: each standard module that publishes it, in byte order and
+each followed by a dot, then `name(parameter types) -> result type` with the types as the checker
+shows them. A builtin no standard module publishes, such as a method the prelude resolves by
+receiver, has no module prefix. When several builtins of the catalogue share that text, the
+second and later in catalogue order carry ` #2`, ` #3` and so on. The signature resolves against the substrate's own catalogue. A signature the
+substrate lacks is refused as `UnknownBuiltin`. The struct and enum tables must begin with the
+substrate's built-in types, name for name and variant for variant, because the runtime knows
+those by position. A version or level the decoder does not know is refused by name.
+
+Every count is checked against the bytes that remain before anything is allocated for it, so
+the decoder allocates in proportion to its input. An image is at most 256 MiB. A body has at
+most 1,048,576 registers and 1,048,576 instructions. The sum over bodies of registers times
+(instructions plus one), which the dataflow verifier's state grows with, is at most 2³⁰.
+
+Before the verifier runs, the decoder checks what the verifier takes on trust from the
+compiler. Every struct, enum, variant, number, module and writeback that an instruction or table
+names exists. The prelude types are in the tables. Every function site is distinct. Every span
+of a body, of its failure sites and of its calls' writebacks renders at a character boundary of
+its module's source. A failed check is `ImageError::Malformed` with the byte where reading
+stopped.
+
+The verifier proves structure, initialization, places and ownership. It does not prove what
+kind of value a register holds, so an image is as trusted as the compiler that produced it, and
+`wzi` never runs an image from a source it would not run a native executable from. Today every
+image the VM or the native tier runs is one the toolchain's own compiler just wrote, and none is
+read from a file. On the VM, a hostile image that verifies could stop the run with a host panic; on
+the native tier it could do worse, which is why typed register verification must come before any
+image from elsewhere runs. The `wirm_image` fuzz target checks that decoding never panics and
+that every accepted image re-encodes to its own bytes.
+
 ## Compiler queries
 
 The CLI, editors, CI, static analyzers, and agents share one incremental query database

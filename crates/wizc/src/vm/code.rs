@@ -672,6 +672,10 @@ pub struct Program {
     /// Closure site to body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
+    pub(crate) world: crate::interp::RunWorld,
+    pub(crate) main: Option<crate::check::MainEntry>,
+    /// What the entry needs, so a launch with no narrowing flags is made from the program alone.
+    pub(crate) entry_effects: Vec<String>,
     /// The component declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) components: Vec<ComponentSite>,
@@ -850,6 +854,9 @@ impl Default for Program {
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             closure_bodies: std::collections::HashMap::new(),
             checked_identity: None,
+            world: crate::interp::RunWorld::default(),
+            main: None,
+            entry_effects: Vec::new(),
             locations: crate::interp::Locations::default(),
             #[cfg(not(target_family = "wasm"))]
             components: Vec::new(),

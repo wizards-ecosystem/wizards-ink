@@ -1,0 +1,50 @@
+// run
+// stdin: Content-Length: 4\r\n\r\nping
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn content_length(line: String) -> Int {
+    match line.byte_slice(16..line.byte_count()).parse_int() {
+        Ok(length) => length
+        Err(_) => 0
+    }
+}
+
+fn receive() -> String? uses io {
+    var length = 0
+    loop {
+        match io.read_line() {
+            Some(line) => {
+                if line == "" {
+                    break
+                }
+                if line.starts_with("Content-Length: ") {
+                    length = content_length(line)
+                }
+            }
+            None => return None
+        }
+    }
+    match io.read_bytes(length) {
+        Some(body) => {
+            match body.decode_utf8() {
+                Ok(text) => Some(text)
+                Err(_) => None
+            }
+        }
+        None => None
+    }
+}
+
+fn send(body: String) uses io {
+    io.write("Content-Length: {body.byte_count()}\r\n\r\n")
+    io.write(body)
+    io.flush()
+}
+
+fn main() uses io {
+    match receive() {
+        Some(request) => send("{request} pong")
+        None => io.eprint("no request")
+    }
+}

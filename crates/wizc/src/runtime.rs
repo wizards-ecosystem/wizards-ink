@@ -99,16 +99,43 @@ pub struct HostOccurrence {
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HostRequest {
-    Stdout { text: String },
-    Stderr { text: String },
+    Stdout {
+        text: String,
+    },
+    /// Standard output that is not UTF-8.
+    StdoutBytes {
+        bytes: Vec<u8>,
+    },
+    StdoutFlush,
+    Stderr {
+        text: String,
+    },
     ReadLine,
-    ReadText { path: String },
-    WriteText { path: String, text: String },
-    ReadBytes { path: String },
-    WriteBytes { path: String, bytes: Vec<u8> },
-    ListDirectory { path: String },
+    ReadStdin {
+        count: u64,
+    },
+    ReadText {
+        path: String,
+    },
+    WriteText {
+        path: String,
+        text: String,
+    },
+    ReadBytes {
+        path: String,
+    },
+    WriteBytes {
+        path: String,
+        bytes: Vec<u8>,
+    },
+    ListDirectory {
+        path: String,
+    },
     Fs(FsRequest),
-    Native { call: String, digest: String },
+    Native {
+        call: String,
+        digest: String,
+    },
     Op(HostOp),
     Process(ProcRequest),
 }
@@ -117,8 +144,11 @@ impl HostRequest {
     fn operation(&self) -> String {
         match self {
             Self::Stdout { text } => format!("stdout:{text:?}"),
+            Self::StdoutBytes { bytes } => format!("stdout:{}", hex(bytes)),
+            Self::StdoutFlush => "stdout.flush".to_string(),
             Self::Stderr { text } => format!("stderr:{text:?}"),
             Self::ReadLine => "stdin.read_line".to_string(),
+            Self::ReadStdin { count } => format!("stdin.read_bytes:{count}"),
             Self::ReadText { path } => format!("fs.read:{path:?}"),
             Self::WriteText { path, text } => format!("fs.write:{path:?}:{} bytes", text.len()),
             Self::ReadBytes { path } => format!("fs.read_bytes:{path:?}"),
@@ -265,9 +295,14 @@ pub trait RuntimeDriver {
         Ok(())
     }
 
-    fn stdout(&mut self, text: &str) -> io::Result<()>;
+    /// Writes the bytes to standard output exactly.
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()>;
     fn stderr(&mut self, text: &str) -> io::Result<()>;
+    /// Delivers what standard output holds to the host.
+    fn flush(&mut self) -> io::Result<()>;
     fn read_line(&mut self) -> io::Result<Option<String>>;
+    /// `count` bytes of standard input, fewer only where it ends; `None` once it has ended.
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>>;
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// The names `allowed` admits; the trace holds only those.
@@ -424,9 +459,37 @@ impl fmt::Debug for ProductionDriver<'_> {
 }
 
 impl RuntimeDriver for ProductionDriver<'_> {
-    fn stdout(&mut self, text: &str) -> io::Result<()> {
-        let result = self.stdout.write_all(text.as_bytes());
-        trace!(self, format!("stdout:{text:?}=>{}", io_result(&result)));
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let result = self.stdout.write_all(bytes);
+        trace!(
+            self,
+            format!(
+                "{}=>{}",
+                stdout_request(bytes).operation(),
+                io_result(&result)
+            )
+        );
+        result
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.stdout.flush();
+        trace!(self, format!("stdout.flush=>{}", io_result(&result)));
+        result
+    }
+
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        let result = std::io::stdin()
+            .lock()
+            .take(count as u64)
+            .read_to_end(&mut bytes)
+            .map(|read| (read > 0 || count == 0).then_some(bytes));
+        trace!(
+            self,
+            format!("stdin.read_bytes:{count}=>{}", io_result(&result))
+        );
         result
     }
 
@@ -660,6 +723,8 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 
     fn finish(&mut self) {
+        // The run is over, so a failed final flush has no program left to report to.
+        let _ = self.stdout.flush();
         self.leaked_handles = self.host.finish();
         self.files.release_directories();
     }
@@ -673,10 +738,11 @@ pub struct SimulationDriver {
     pub directories: BTreeSet<String>,
     pub links: BTreeMap<String, String>,
     pub roots: BTreeSet<String>,
-    pub stdin: VecDeque<String>,
+    /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
+    pub stdin: VecDeque<u8>,
     pub scripts: Vec<ScriptedProcess>,
     pub network: ScriptedNetwork,
-    pub stdout: String,
+    pub stdout: Vec<u8>,
     pub stderr: String,
     pub now_ms: i64,
     /// Signals the simulated host sends, each when virtual time reaches its first field.
@@ -704,7 +770,7 @@ pub struct SimulationDriver {
     host_occurrences: Vec<HostOccurrence>,
     host_counts: BTreeMap<String, u64>,
     fault_files: Option<BTreeMap<String, Vec<u8>>>,
-    fault_stdin: Option<Vec<String>>,
+    fault_stdin: Option<Vec<u8>>,
     fault_now_ms: Option<i64>,
     task_priorities: BTreeMap<usize, u64>,
     pct_changes: BTreeSet<u64>,
@@ -729,7 +795,7 @@ impl SimulationDriver {
             stdin: VecDeque::new(),
             scripts: Vec::new(),
             network: ScriptedNetwork::default(),
-            stdout: String::new(),
+            stdout: Vec::new(),
             stderr: String::new(),
             now_ms: 0,
             signals: Vec::new(),
@@ -763,6 +829,32 @@ impl SimulationDriver {
             last_task: None,
             lowest_priority: u64::MAX,
         }
+    }
+
+    /// Standard output as text, with any byte that is not UTF-8 shown as U+FFFD.
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// One line of the input stream, its line end trimmed; a line that is not UTF-8 fails as a host read would.
+    fn stdin_line(&mut self) -> io::Result<Option<String>> {
+        if self.stdin.is_empty() {
+            return Ok(None);
+        }
+        let end = self
+            .stdin
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(self.stdin.len(), |at| at + 1);
+        let line: Vec<u8> = self.stdin.drain(..end).collect();
+        String::from_utf8(line)
+            .map(|line| Some(trim_line_end(line)))
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })
     }
 
     pub fn replay(recording: Recording) -> Self {
@@ -809,7 +901,7 @@ impl SimulationDriver {
         self.fault_files.as_ref()
     }
 
-    pub fn fault_stdin(&self) -> Option<&[String]> {
+    pub fn fault_stdin(&self) -> Option<&[u8]> {
         self.fault_stdin.as_deref()
     }
 
@@ -895,7 +987,7 @@ impl SimulationDriver {
     fn inject_fault(&mut self, index: usize) -> io::Error {
         self.faults[index].fired = true;
         self.fault_files = Some(self.files.clone());
-        self.fault_stdin = Some(self.stdin.iter().cloned().collect());
+        self.fault_stdin = Some(self.stdin.iter().copied().collect());
         self.fault_now_ms = Some(self.now_ms);
         self.host_occurrences
             .last_mut()
@@ -1102,16 +1194,40 @@ impl RuntimeDriver for SimulationDriver {
         }
     }
 
-    fn stdout(&mut self, text: &str) -> io::Result<()> {
-        let request = HostRequest::Stdout {
-            text: text.to_string(),
-        };
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let request = stdout_request(bytes);
         let operation = request.operation();
         let result = if let Some(error) = self.record_host_request(&operation, request) {
             Err(error)
         } else {
-            self.stdout.push_str(text);
+            self.stdout.extend_from_slice(bytes);
             Ok(())
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let request = HostRequest::StdoutFlush;
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+        let request = HostRequest::ReadStdin {
+            count: count as u64,
+        };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None if count > 0 && self.stdin.is_empty() => Ok(None),
+            None => {
+                let taken = count.min(self.stdin.len());
+                Ok(Some(self.stdin.drain(..taken).collect()))
+            }
         };
         self.finish_host(&operation, result)
     }
@@ -1135,7 +1251,7 @@ impl RuntimeDriver for SimulationDriver {
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
-            None => Ok(self.stdin.pop_front().map(trim_line_end)),
+            None => self.stdin_line(),
         };
         self.finish_host(&operation, result)
     }
@@ -1464,7 +1580,7 @@ impl RuntimeDriver for SimulationDriver {
 pub(super) struct MatrixRecord {
     pub host_occurrences: Vec<HostOccurrence>,
     pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
-    pub fault_stdin: Option<Vec<String>>,
+    pub fault_stdin: Option<Vec<u8>>,
     pub fault_now_ms: Option<i64>,
     pub decisions: Vec<usize>,
     pub effects: Vec<EffectEvent>,
@@ -1480,6 +1596,17 @@ fn io_result<T: fmt::Debug>(result: &io::Result<T>) -> String {
     match result {
         Ok(value) => format!("Ok({value:?})"),
         Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+pub(crate) fn stdout_request(bytes: &[u8]) -> HostRequest {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => HostRequest::Stdout {
+            text: text.to_string(),
+        },
+        Err(_) => HostRequest::StdoutBytes {
+            bytes: bytes.to_vec(),
+        },
     }
 }
 

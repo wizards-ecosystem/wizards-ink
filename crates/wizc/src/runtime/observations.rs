@@ -89,8 +89,10 @@ pub enum Supervision {
 #[serde(rename_all = "camelCase")]
 pub enum HostOperation {
     Stdout,
+    Flush,
     Stderr,
     ReadLine,
+    ReadStdin,
     Args,
     EnvVar,
     ReadText,
@@ -983,8 +985,14 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
         self.inner.begin_execution(profile)
     }
-    fn stdout(&mut self, text: &str) -> io::Result<()> {
-        host!(self, Stdout, self.inner.stdout(text), io_outcome)
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
+        host!(self, Stdout, self.inner.stdout(bytes), io_outcome)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        host!(self, Flush, self.inner.flush(), io_outcome)
+    }
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+        host!(self, ReadStdin, self.inner.read_bytes(count), io_outcome)
     }
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         host!(self, Stderr, self.inner.stderr(text), io_outcome)

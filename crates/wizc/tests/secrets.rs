@@ -47,7 +47,7 @@ struct Simulated {
 fn finished(backend: &'static str, driver: &SimulationDriver, outcome: RunOutcome) -> Simulated {
     Simulated {
         backend,
-        lines: driver.stdout.lines().map(str::to_owned).collect(),
+        lines: driver.stdout_text().lines().map(str::to_owned).collect(),
         trace: driver
             .effect_trace()
             .iter()

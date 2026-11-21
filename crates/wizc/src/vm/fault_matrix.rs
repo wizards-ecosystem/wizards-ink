@@ -276,7 +276,14 @@ impl SimulationWorld {
         driver.directories.clone_from(&self.directories);
         driver.links.clone_from(&self.links);
         driver.roots.clone_from(&self.roots);
-        driver.stdin = self.stdin.clone().into();
+        driver.stdin = self
+            .stdin
+            .iter()
+            .flat_map(|line| {
+                let ended = line.ends_with('\n');
+                line.bytes().chain((!ended).then_some(b'\n'))
+            })
+            .collect();
         driver.env.clone_from(&self.env);
         driver.args.clone_from(&self.args);
         driver.scripts.clone_from(&self.processes);
@@ -498,9 +505,10 @@ pub struct CaseFacts {
     pub host_occurrences: Vec<crate::runtime::HostOccurrence>,
     pub files: BTreeMap<String, String>,
     pub fault_files: Option<BTreeMap<String, String>>,
-    pub stdin: Vec<String>,
+    /// The input left unread, and what was left when the fault fired, as text.
+    pub stdin: String,
     pub now_ms: i64,
-    pub fault_stdin: Option<Vec<String>>,
+    pub fault_stdin: Option<String>,
     pub fault_now_ms: Option<i64>,
     pub post_fault_file_changes: Vec<FileChange>,
     pub decisions: Vec<usize>,
@@ -1209,7 +1217,7 @@ fn run_in_vm(
         .map(|refusal| admit_refusal(refusal, ledger))
         .transpose();
     let coverage = vm
-        .take_coverage(subject.units)
+        .take_coverage(subject.checked, subject.units)
         .map_err(|error| error.to_string())?
         .expect("enabled coverage");
     Ok(VmRun {
@@ -1243,9 +1251,8 @@ fn collect_facts(
             .expect("admitted refusal inventory"),
     )?;
     let post_fault_file_changes = post_fault_changes(driver)?;
-    let mut stdin = Vec::new();
-    bounds::reserve(&mut stdin, driver.stdin.len())?;
-    stdin.extend(driver.stdin.drain(..));
+    let stdin: Vec<u8> = driver.stdin.drain(..).collect();
+    let stdin = String::from_utf8_lossy(&stdin).into_owned();
     let applied_faults = driver.applied_faults();
     let record = driver.take_matrix_record();
     let files = bounds::file_texts(&std::mem::take(&mut driver.files))?;
@@ -1257,14 +1264,16 @@ fn collect_facts(
     Ok((
         CaseFacts {
             failure,
-            stdout: std::mem::take(&mut driver.stdout),
+            stdout: String::from_utf8_lossy(&std::mem::take(&mut driver.stdout)).into_owned(),
             stderr: std::mem::take(&mut driver.stderr),
             host_occurrences: record.host_occurrences,
             files,
             fault_files,
             stdin,
             now_ms: driver.now_ms,
-            fault_stdin: record.fault_stdin,
+            fault_stdin: record
+                .fault_stdin
+                .map(|stdin| String::from_utf8_lossy(&stdin).into_owned()),
             fault_now_ms: record.fault_now_ms,
             post_fault_file_changes,
             decisions: record.decisions,
@@ -1338,6 +1347,11 @@ fn copy_target(
             text: bounds::text(text)?,
         },
         HostRequest::ReadLine => HostRequest::ReadLine,
+        HostRequest::StdoutBytes { bytes } => HostRequest::StdoutBytes {
+            bytes: bounds::bytes(bytes)?,
+        },
+        HostRequest::StdoutFlush => HostRequest::StdoutFlush,
+        HostRequest::ReadStdin { count } => HostRequest::ReadStdin { count: *count },
         HostRequest::ReadText { path } => HostRequest::ReadText {
             path: bounds::text(path)?,
         },

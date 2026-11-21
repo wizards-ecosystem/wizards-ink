@@ -248,7 +248,7 @@ fn simulate(name: &str, class: Cell, source: &str) -> Run {
     }
     let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
     Run {
-        stdout: driver.stdout.clone(),
+        stdout: driver.stdout_text(),
         code: outcome.code,
         failure: outcome.failure,
         closes: closes(driver.effect_trace()),

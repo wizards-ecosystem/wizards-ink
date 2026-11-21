@@ -25,11 +25,11 @@ impl Vm<'_> {
         mut primary: Option<Box<Panic>>,
         ownership: CallOwnership,
     ) -> Trap<Option<Value>> {
-        let mut leaves = cleanup_values(owned, &self.checked.world);
+        let mut leaves = cleanup_values(owned, &self.program.world);
         if primary.is_some()
             && let Some(pending) = value.take()
         {
-            leaves.extend(cleanup_plan(pending, &self.checked.world, &[]));
+            leaves.extend(cleanup_plan(pending, &self.program.world, &[]));
         }
         if leaves.is_empty() {
             if let Some(panic) = primary {
@@ -88,7 +88,7 @@ impl Vm<'_> {
         match self.program.resolve_callee(callee) {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
-                let name = self.checked.world.fn_info(id).name.clone();
+                let name = self.program.world.fn_info(id).name.clone();
                 let args = self.collect_slots(base, start, count);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame_slots(
@@ -108,7 +108,7 @@ impl Vm<'_> {
                 Ok(None)
             }
             Callee::Builtin(id) => {
-                let kind = self.checked.world.builtin(id).kind;
+                let kind = self.program.builtins[id.0 as usize].kind;
                 let retain = self.retained_call_args(frame, callee, start, count, writebacks);
                 let mut args = self.collect(base, start, count, scheduling(kind));
                 let target = DeliveryTarget {
@@ -168,7 +168,7 @@ impl Vm<'_> {
         // A scheduling builtin behind a value parks and re-runs this
         // instruction, so its argument window must survive the retry.
         let restartable = matches!(&value, Value::Builtin(id)
-            if scheduling(self.checked.world.builtin(*id).kind));
+            if scheduling(self.program.builtins[id.0 as usize].kind));
         let retain = if matches!(&value, Value::Builtin(_)) {
             self.retained_call_args(frame, callee, start, count, writebacks)
         } else {
@@ -176,7 +176,7 @@ impl Vm<'_> {
         };
         let mut args = self.collect(base, start, count, restartable);
         if let Value::Builtin(id) = &value
-            && let Some(wait) = wait_kind(self.checked.world.builtin(*id).kind)
+            && let Some(wait) = wait_kind(self.program.builtins[id.0 as usize].kind)
         {
             let target = DeliveryTarget {
                 frame,
@@ -346,7 +346,7 @@ impl Vm<'_> {
 
     /// Runs a built-in resource's release outside any frame: it neither parks nor starts a call.
     pub(super) fn run_release(&mut self, id: BuiltinId, value: Value, site: Site) -> Trap<()> {
-        let kind = self.checked.world.builtin(id).kind;
+        let kind = self.program.builtins[id.0 as usize].kind;
         match self.run_builtin(kind, vec![value], &[], site) {
             Ok(_) => Ok(()),
             Err(failure) => Err(failure.panic),
@@ -533,9 +533,9 @@ impl Vm<'_> {
         let Site { module, span } = site;
         match value {
             Value::Fn(value) => {
-                let id = self.checked.world.fn_id(value.module, value.site);
+                let id = self.program.world.fn_id(value.module, value.site);
                 let body = self.program.fns[id.0 as usize];
-                let name = self.checked.world.fn_info(id).name.clone();
+                let name = self.program.world.fn_info(id).name.clone();
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame(
                     body,
@@ -577,7 +577,7 @@ impl Vm<'_> {
                 Ok(None)
             }
             Value::Builtin(id) => {
-                let kind = self.checked.world.builtin(id).kind;
+                let kind = self.program.builtins[id.0 as usize].kind;
                 if let Some(outcome) = self.concurrency(kind, &args, site) {
                     let Err(panic) = outcome else {
                         return outcome;

@@ -66,8 +66,8 @@ impl Vm<'_> {
     fn run_dirty(&mut self, callable: Value, args: Vec<Value>, floor: usize) -> Trap<Value> {
         let (body, captures, name) = match callable {
             Value::Fn(value) => {
-                let id = self.checked.world.fn_id(value.module, value.site);
-                let name = self.checked.world.fn_info(id).name.clone();
+                let id = self.program.world.fn_id(value.module, value.site);
+                let name = self.program.world.fn_info(id).name.clone();
                 (self.program.fns[id.0 as usize], Vec::new(), name)
             }
             Value::Closure(closure) => (

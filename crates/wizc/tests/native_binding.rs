@@ -158,7 +158,7 @@ fn run_with(
             let outcome =
                 vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
             Ran {
-                stdout: driver.stdout.clone(),
+                stdout: driver.stdout_text(),
                 outcome,
             }
         } else {

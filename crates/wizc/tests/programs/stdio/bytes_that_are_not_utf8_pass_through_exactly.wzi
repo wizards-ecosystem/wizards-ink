@@ -1,0 +1,18 @@
+// run
+// stdin: \xff\xfe\x00A
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn main() uses io {
+    match io.read_bytes(4) {
+        Some(bytes) => {
+            match bytes.decode_utf8() {
+                Ok(_) => print("text")
+                Err(_) => print("{bytes.len()} bytes that are not text")
+            }
+            io.write_bytes(bytes)
+            io.write_bytes([0x0a].to_bytes())
+        }
+        None => print("no input")
+    }
+}

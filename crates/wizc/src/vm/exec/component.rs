@@ -100,7 +100,7 @@ impl Vm<'_> {
                 "an import is satisfied by a Wizzy function or closure, one for each declared import",
             ));
         }
-        let package = crate::package::owner_of(&self.checked.world.module(site.module).name);
+        let package = crate::package::owner_of(self.program.world.module(site.module));
         let prepared = self
             .components
             .prepare(package, declaration)
@@ -350,8 +350,8 @@ impl Vm<'_> {
 
     fn component_enums(&self) -> Enums {
         Enums {
-            option: self.checked.world.option,
-            result: self.checked.world.result,
+            option: self.program.world.option,
+            result: self.program.world.result,
         }
     }
 

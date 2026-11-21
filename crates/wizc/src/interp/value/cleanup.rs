@@ -1,19 +1,20 @@
 use std::collections::VecDeque;
 
-use crate::check::world::{Close, World};
+use crate::check::world::Close;
+use crate::interp::RunWorld;
 
 use super::{Capture, Value};
 
 /// The plan of a `close`'s own argument still whole when that `close` fails: its fields', never
 /// the same `close` again.
-pub(crate) fn argument_plan(value: Value, world: &World) -> VecDeque<(Close, Value)> {
+pub(crate) fn argument_plan(value: Value, world: &RunWorld) -> VecDeque<(Close, Value)> {
     let Value::Struct { fields, .. } = value else {
         unreachable!("a close argument is its resource's constructor")
     };
     cleanup_values(fields.to_vec(), world)
 }
 
-pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(Close, Value)> {
+pub(crate) fn cleanup_values(values: Vec<Value>, world: &RunWorld) -> VecDeque<(Close, Value)> {
     let mut leaves = VecDeque::new();
     for value in values.into_iter().rev() {
         leaves.extend(cleanup_plan(value, world, &[]));
@@ -24,7 +25,7 @@ pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(Clo
 /// The resource leaves abandoned by one value, in deterministic cleanup order.
 pub(crate) fn cleanup_plan(
     value: Value,
-    world: &World,
+    world: &RunWorld,
     moved: &[Vec<u32>],
 ) -> VecDeque<(Close, Value)> {
     if moved.iter().any(Vec::is_empty) {
@@ -45,12 +46,8 @@ pub(crate) fn cleanup_plan(
             Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
             Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
             Value::Struct { id, fields } => {
-                let info = world.struct_info(id);
-                if info.resource {
-                    leaves.push_back((
-                        info.close.expect("checked resource close"),
-                        Value::Struct { id, fields },
-                    ));
+                if let Some(close) = world.struct_info(id).close {
+                    leaves.push_back((close, Value::Struct { id, fields }));
                 } else {
                     push_children(&mut work, fields.iter(), &moved);
                 }

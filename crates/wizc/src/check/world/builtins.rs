@@ -236,6 +236,11 @@ pub enum Builtin {
     EnvVar,
     IoReadLine,
     IoEprint,
+    /// Exact standard output and input ([ADR-0215]).
+    IoWrite,
+    IoWriteBytes,
+    IoFlush,
+    IoReadBytes,
     TimeNowMs,
     TimeMonotonicMs,
     TimeSleepMs,
@@ -462,7 +467,11 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
         | B::EnvArgs
         | B::EnvVar
         | B::IoReadLine
+        | B::IoReadBytes
         | B::IoEprint
+        | B::IoWrite
+        | B::IoWriteBytes
+        | B::IoFlush
         | B::TimeNowMs
         | B::TimeMonotonicMs
         | B::TimeSleepMs
@@ -515,6 +524,9 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
                 | CapOp::RandomFloat
                 | CapOp::IoPrint
                 | CapOp::IoEprint
+                | CapOp::IoWrite
+                | CapOp::IoWriteBytes
+                | CapOp::IoFlush
                 | CapOp::Revoke
         ),
         B::Panic
@@ -557,6 +569,9 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         | B::ResIsErr
         | B::Print
         | B::IoEprint
+        | B::IoWrite
+        | B::IoWriteBytes
+        | B::IoFlush
         | B::FsExists
         | B::TimeNowMs
         | B::TimeMonotonicMs
@@ -642,6 +657,7 @@ pub fn builtin_allocates(kind: Builtin) -> bool {
         | B::EnvArgs
         | B::EnvVar
         | B::IoReadLine
+        | B::IoReadBytes
         | B::TaskJoin
         | B::ChanNew
         | B::ChanSend
@@ -711,7 +727,11 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::EnvArgs
             | Builtin::EnvVar
             | Builtin::IoReadLine
+            | Builtin::IoReadBytes
             | Builtin::IoEprint
+            | Builtin::IoWrite
+            | Builtin::IoWriteBytes
+            | Builtin::IoFlush
             | Builtin::TimeNowMs
             | Builtin::TimeMonotonicMs
             | Builtin::TimeSleepMs
@@ -766,13 +786,15 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
 
     match kind {
         B::Cap(op) => driver(op.effects(), op.behavior()),
-        B::Print | B::IoEprint => driver(&["io"], state),
+        B::Print | B::IoEprint | B::IoWrite | B::IoWriteBytes | B::IoFlush => {
+            driver(&["io"], state)
+        }
         B::FsReadText | B::FsReadBytes | B::FsExists | B::FsListDir => {
             driver(&["fs.read"], state_nonportable)
         }
         B::FsWriteText | B::FsWriteBytes => driver(&["fs.write"], state_nonportable),
         B::EnvArgs | B::EnvVar => driver(&["env"], state_nonportable),
-        B::IoReadLine => driver(&["io"], state_suspend),
+        B::IoReadLine | B::IoReadBytes => driver(&["io"], state_suspend),
         B::TimeNowMs | B::TimeMonotonicMs => driver(&["time"], state),
         B::TimeSleepMs => driver(&["time"], state_suspend),
         B::RandomInt | B::RandomFloat => driver(

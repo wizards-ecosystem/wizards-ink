@@ -47,7 +47,7 @@ impl Machine<'_, '_> {
         after: AfterCleanup,
     ) -> Action {
         self.next_cleanup(Cleanup {
-            leaves: cleanup_values(values, self.interp.world()),
+            leaves: cleanup_values(values, self.interp.run_world()),
             ..Cleanup::new(module, span, after)
         })
     }
@@ -61,9 +61,9 @@ impl Machine<'_, '_> {
         signal: Signal,
     ) -> Action {
         self.next_cleanup(Cleanup {
-            leaves: cleanup_values(values, self.interp.world()),
+            leaves: cleanup_values(values, self.interp.run_world()),
             tail: pending.map_or_else(VecDeque::new, |value| {
-                cleanup_plan(value, self.interp.world(), &[])
+                cleanup_plan(value, self.interp.run_world(), &[])
             }),
             ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
         })
@@ -121,9 +121,9 @@ impl Machine<'_, '_> {
                 (frame.take_slot(drop.slot), frame.closing && drop.slot == 0)
             };
             state.leaves = if argument {
-                argument_plan(value, self.interp.world())
+                argument_plan(value, self.interp.run_world())
             } else {
-                cleanup_plan(value, self.interp.world(), &drop.moved)
+                cleanup_plan(value, self.interp.run_world(), &drop.moved)
             };
         }
     }

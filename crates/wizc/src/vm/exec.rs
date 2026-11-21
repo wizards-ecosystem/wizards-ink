@@ -26,7 +26,6 @@ use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, ModuleId};
-use crate::check::{Checked, world};
 use crate::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
 use crate::interp::builtins::Host;
 use crate::interp::heap::{self, FrameContext, TaskContext};
@@ -190,7 +189,6 @@ pub struct Vm<'program> {
     matrix_control: Option<super::fault_matrix::Control>,
     capability_state: crate::interp::builtins::CapabilityState,
     root: Option<Value>,
-    checked: &'program Checked,
     driver: super::coverage::Driver<'program>,
     consts: Vec<Option<Value>>,
     /// Each program string's rooted literal, resolved by its first load.
@@ -448,7 +446,7 @@ impl Vm<'_> {
                 }
             }
             Op::FnRef(dst, id) => {
-                let info = self.checked.world.fn_info(id);
+                let info = self.program.world.fn_info(id);
                 self.set_reg(
                     base,
                     dst,
@@ -461,9 +459,9 @@ impl Vm<'_> {
             Op::BuiltinRef(dst, id) => self.set_reg(base, dst, Value::Builtin(id)),
             Op::StructCtorRef(dst, id) => self.set_reg(base, dst, Value::StructCtor(id)),
             Op::VariantRef(dst, enumeration, variant) => {
-                let empty = self.checked.world.enum_info(enumeration).variants[variant as usize]
-                    .1
-                    .is_empty();
+                let empty = self.program.enum_variant_arities[enumeration.0 as usize]
+                    [variant as usize]
+                    == 0;
                 let value = if empty {
                     Value::Enum {
                         id: enumeration,
@@ -1103,7 +1101,7 @@ impl Vm<'_> {
                     let value = self.read_reg(base, start + offset);
                     match &value {
                         Value::Str(part) => text.push_str(part),
-                        other => text.push_str(&render_display(other, &self.checked.world)),
+                        other => text.push_str(&render_display(other, &self.program.world)),
                     }
                 }
                 self.set_reg(base, dst, Value::str(text));
@@ -1111,7 +1109,7 @@ impl Vm<'_> {
             Op::Format(dst, src, spec) => {
                 let value = self.read_reg(base, src);
                 let spec = self.program.specs[spec as usize];
-                let text = format_value(&value, &spec, &self.checked.world);
+                let text = format_value(&value, &spec, &self.program.world);
                 self.set_reg(base, dst, Value::str(text));
             }
 
@@ -1151,7 +1149,7 @@ impl Vm<'_> {
             ) => {
                 let inner = self.read_reg(base, src);
                 let value = Value::Enum {
-                    id: self.checked.world.option,
+                    id: self.program.world.option,
                     variant: 0,
                     payload: Heap::new(vec![inner]),
                 };
@@ -1170,7 +1168,7 @@ impl Vm<'_> {
             ) => {
                 let inner = self.take_reg(base, src);
                 let value = Value::Enum {
-                    id: self.checked.world.option,
+                    id: self.program.world.option,
                     variant: 0,
                     payload: Heap::new(vec![inner]),
                 };
@@ -1178,7 +1176,7 @@ impl Vm<'_> {
             }
             Op::None(dst) => {
                 let value = Value::Enum {
-                    id: self.checked.world.option,
+                    id: self.program.world.option,
                     variant: 1,
                     payload: Heap::new(Vec::new()),
                 };
@@ -1580,8 +1578,8 @@ impl Drop for Vm<'_> {
 }
 
 impl Host for Vm<'_> {
-    fn world(&self) -> &world::World {
-        &self.checked.world
+    fn world(&self) -> &crate::interp::RunWorld {
+        &self.program.world
     }
 
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {

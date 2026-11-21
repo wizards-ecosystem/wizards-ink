@@ -37,6 +37,7 @@ pub enum Signal {
 
 pub struct Interp<'checked> {
     checked: &'checked Checked,
+    run_world: crate::interp::RunWorld,
     units: &'checked [ModuleUnit<'checked>],
     consts: Vec<Option<Value>>,
     const_failures: Vec<Option<ConstFailure>>,
@@ -59,6 +60,7 @@ impl<'checked> Interp<'checked> {
         driver.begin_execution(profile)?;
         Ok(Self {
             checked,
+            run_world: crate::interp::RunWorld::of(&checked.world),
             units,
             consts: vec![None; checked.world.consts.len()],
             const_failures: vec![None; checked.world.consts.len()],
@@ -74,6 +76,10 @@ impl<'checked> Interp<'checked> {
 
     pub(crate) fn world(&self) -> &'checked crate::check::world::World {
         &self.checked.world
+    }
+
+    pub(crate) fn run_world(&self) -> &crate::interp::RunWorld {
+        &self.run_world
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
@@ -106,7 +112,7 @@ impl<'checked> Interp<'checked> {
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Flow<()> {
-        self.root = Some(crate::interp::root_value(self.checked, launch));
+        self.root = Some(crate::interp::root_value(self.checked.world.caps, launch));
         let test = &self.world().tests[index];
         let (module, body, span) = (test.module, test.body, test.span);
         let mut frame = self.new_frame(module, body);
@@ -256,7 +262,7 @@ impl<'checked> Interp<'checked> {
                     };
                     for index in (0..parts.len()).rev() {
                         if !covered.iter().any(|(field, _)| *field as usize == index) {
-                            leaves.extend(cleanup_plan(parts[index].clone(), self.world(), &[]));
+                            leaves.extend(cleanup_plan(parts[index].clone(), &self.run_world, &[]));
                         }
                     }
                     for (field, sub) in covered {
@@ -1085,8 +1091,8 @@ impl fmt::Debug for Interp<'_> {
 }
 
 impl crate::interp::builtins::Host for Interp<'_> {
-    fn world(&self) -> &crate::check::world::World {
-        &self.checked.world
+    fn world(&self) -> &crate::interp::RunWorld {
+        &self.run_world
     }
 
     fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {

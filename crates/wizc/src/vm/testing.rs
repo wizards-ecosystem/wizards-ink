@@ -1,7 +1,7 @@
 use crate::authority::audit::audited;
 use crate::authority::{Allowance, AuditLog, Launch};
 use crate::check::Checked;
-use crate::interp::{ModuleUnit, TestOutcome, TestRun, render_panic};
+use crate::interp::{ModuleUnit, TestOutcome, TestRun};
 
 use super::fault_matrix::{self, MatrixOptions, MatrixProgram, SimulationWorld, bounds};
 use super::{Vm, compile};
@@ -85,7 +85,12 @@ pub fn run_tests_launched(
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = prepared?;
-        tests.push(test_run(name, &captured, failure_detail, units));
+        tests.push(test_run(
+            name,
+            &captured,
+            failure_detail,
+            &program.locations,
+        ));
     }
     Ok(TestOutcome { tests })
 }
@@ -127,7 +132,7 @@ pub fn run_tests_observed_launched(
                 .map(|failure| *failure);
             Ok::<_, String>((
                 failure,
-                vm.take_coverage(units)
+                vm.take_coverage(checked, units)
                     .map_err(|error| error.to_string())?
                     .expect("enabled coverage"),
             ))
@@ -135,7 +140,12 @@ pub fn run_tests_observed_launched(
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         coverage.merge(report);
-        tests.push(test_run(name, &captured, failure_detail, units));
+        tests.push(test_run(
+            name,
+            &captured,
+            failure_detail,
+            &program.locations,
+        ));
     }
     let subject = MatrixProgram {
         program: &program,
@@ -160,11 +170,11 @@ fn test_run(
     name: String,
     captured: &[u8],
     failure_detail: Option<crate::interp::Panic>,
-    units: &[ModuleUnit<'_>],
+    locations: &crate::interp::Locations,
 ) -> TestRun {
     let failure = failure_detail
         .as_ref()
-        .map(|failure| render_panic(failure, units));
+        .map(|failure| crate::interp::render_with(failure, locations));
     TestRun {
         name,
         output: String::from_utf8_lossy(captured).into_owned(),

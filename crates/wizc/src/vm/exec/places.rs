@@ -134,7 +134,7 @@ impl Vm<'_> {
                     (Some(found), true) => self.project_ref(found, rest, base, site, as_place),
                     (Some(found), false) => {
                         let option = Value::Enum {
-                            id: self.checked.world.option,
+                            id: self.program.world.option,
                             variant: 0,
                             payload: Heap::new(vec![found.clone()]),
                         };
@@ -149,7 +149,7 @@ impl Vm<'_> {
                     }
                     (None, false) => {
                         let option = Value::Enum {
-                            id: self.checked.world.option,
+                            id: self.program.world.option,
                             variant: 1,
                             payload: Heap::new(Vec::new()),
                         };
@@ -163,7 +163,7 @@ impl Vm<'_> {
             }
             (Proj::Slice(range), value) => {
                 let range = self.read_reg(base, *range);
-                let sliced = slice_sequence(value, &range, self.checked.world.range)
+                let sliced = slice_sequence(value, &range, self.program.world.range)
                     .map_err(|message| self.raise_boxed(module, span, message))?;
                 if rest.is_empty() {
                     Ok(sliced)
@@ -218,7 +218,7 @@ impl Vm<'_> {
                     match (map.get(&key), as_place) {
                         (Some(found), true) => found.clone(),
                         (Some(found), false) => Value::Enum {
-                            id: self.checked.world.option,
+                            id: self.program.world.option,
                             variant: 0,
                             payload: Heap::new(vec![found.clone()]),
                         },
@@ -230,7 +230,7 @@ impl Vm<'_> {
                             ));
                         }
                         (None, false) => Value::Enum {
-                            id: self.checked.world.option,
+                            id: self.program.world.option,
                             variant: 1,
                             payload: Heap::new(Vec::new()),
                         },
@@ -238,7 +238,7 @@ impl Vm<'_> {
                 }
                 (Proj::Slice(range), value) => {
                     let range = self.read_reg(base, *range);
-                    slice_sequence(value, &range, self.checked.world.range)
+                    slice_sequence(value, &range, self.program.world.range)
                         .map_err(|message| self.raise_boxed(module, span, message))?
                 }
                 (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
@@ -568,7 +568,7 @@ impl Vm<'_> {
     ) -> Trap<(usize, usize)> {
         let Site { module, span } = site;
         let range = self.read_reg(base, range);
-        range_slice_bounds(&range, self.checked.world.range, len)
+        range_slice_bounds(&range, self.program.world.range, len)
             .map_err(|message| self.raise_boxed(module, span, message))
     }
 

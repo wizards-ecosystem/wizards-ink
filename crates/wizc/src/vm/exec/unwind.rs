@@ -302,7 +302,7 @@ impl Vm<'_> {
         let program = self.program;
         for drop in &program.cleanups[cleanup as usize].entries {
             let value = self.take_cleanup_reg(base, drop.slot);
-            leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
+            leaves.extend(cleanup_plan(value, &self.program.world, &drop.moved));
         }
         let shield_depth = self.task(self.current).open.len();
         let observations = self.cleanup_observations(
@@ -542,7 +542,7 @@ impl Vm<'_> {
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
         let value = self.take_cleanup_reg(base, drop.slot);
-        let leaves = cleanup_plan(value, &self.checked.world, &drop.moved);
+        let leaves = cleanup_plan(value, &self.program.world, &drop.moved);
         self.queue_unwind_leaves(leaves, drop.slot);
         true
     }
@@ -553,7 +553,7 @@ impl Vm<'_> {
         };
         let base = self.frames.last().expect("frame being unwound").base;
         let value = self.take_cleanup_reg(base, reg);
-        let leaves = argument_plan(value, &self.checked.world);
+        let leaves = argument_plan(value, &self.program.world);
         self.queue_unwind_leaves(leaves, reg);
         true
     }
@@ -710,7 +710,7 @@ impl Vm<'_> {
         let Some(value) = pending else {
             return false;
         };
-        let leaves = cleanup_values(vec![value], &self.checked.world);
+        let leaves = cleanup_values(vec![value], &self.program.world);
         if leaves.is_empty() {
             return false;
         }
@@ -797,7 +797,7 @@ impl Vm<'_> {
         let mut leaves = VecDeque::new();
         while heap::retirements_pending() {
             for value in heap::take_retired() {
-                leaves.extend(cleanup_plan(value, &self.checked.world, &[]));
+                leaves.extend(cleanup_plan(value, &self.program.world, &[]));
             }
         }
         leaves
@@ -847,7 +847,7 @@ impl Vm<'_> {
         let mut leaves = VecDeque::new();
         for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
             if declaration.ownership == OwnershipClass::Linear {
-                leaves.extend(cleanup_plan(capture.take(), &self.checked.world, &[]));
+                leaves.extend(cleanup_plan(capture.take(), &self.program.world, &[]));
             }
         }
         leaves
@@ -986,7 +986,7 @@ impl Vm<'_> {
         } = cleanup.after
         {
             ownership.retire(&mut self.task_mut(self.current).depth);
-            let undelivered = cleanup_values(value.into_iter().collect(), &self.checked.world);
+            let undelivered = cleanup_values(value.into_iter().collect(), &self.program.world);
             observations.extend(self.cleanup_observations(
                 self.active_cursor().anchor,
                 crate::vm::coverage::CleanupMode::Delivery,

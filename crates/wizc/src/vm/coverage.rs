@@ -652,14 +652,34 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     ) -> Result<(), crate::execution::ConfigurationError> {
         self.inner.begin_execution(profile)
     }
-    fn stdout(&mut self, text: &str) -> std::io::Result<()> {
-        let result = self.inner.stdout(text);
+    fn stdout(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let result = self.inner.stdout(bytes);
         self.observed(
-            || crate::runtime::HostRequest::Stdout {
-                text: text.to_string(),
-            },
+            || crate::runtime::stdout_request(bytes),
             &result,
             |()| HostResult::Unit,
+        );
+        result
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let result = self.inner.flush();
+        self.observed(
+            || crate::runtime::HostRequest::StdoutFlush,
+            &result,
+            |()| HostResult::Unit,
+        );
+        result
+    }
+    fn read_bytes(&mut self, count: usize) -> std::io::Result<Option<Vec<u8>>> {
+        let result = self.inner.read_bytes(count);
+        self.observed(
+            || crate::runtime::HostRequest::ReadStdin {
+                count: count as u64,
+            },
+            &result,
+            |value| HostResult::Bytes {
+                value: value.clone().unwrap_or_default(),
+            },
         );
         result
     }

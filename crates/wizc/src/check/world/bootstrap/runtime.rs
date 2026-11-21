@@ -14,6 +14,7 @@ pub(super) fn append<M: WorldProducer>(
     results(meter, signatures, capacity)?;
     files(meter, signatures, capacity)?;
     host(meter, signatures, capacity)?;
+    streams(meter, signatures, capacity)?;
     concurrency(meter, signatures, capacity)?;
     faults(meter, signatures, capacity)?;
     components(meter, signatures, capacity)?;
@@ -336,6 +337,51 @@ fn host<M: WorldProducer>(
             sequence![meter; leaf(meter, || Ty::Int)?],
             leaf(meter, || Ty::Never)?,
             B::Exit
+        )?
+    ];
+    Ok(())
+}
+
+fn streams<M: WorldProducer>(
+    meter: &M,
+    signatures: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    append_sequence![
+        meter,
+        signatures,
+        capacity;
+        signature(
+            meter,
+            "write",
+            0,
+            sequence![meter; leaf(meter, || Ty::Str)?],
+            tuple(meter, sequence![meter; ])?,
+            B::IoWrite
+        )?,
+        signature(
+            meter,
+            "write_bytes",
+            0,
+            sequence![meter; leaf(meter, || Ty::Bytes)?],
+            tuple(meter, sequence![meter; ])?,
+            B::IoWriteBytes
+        )?,
+        signature(
+            meter,
+            "flush",
+            0,
+            sequence![meter; ],
+            tuple(meter, sequence![meter; ])?,
+            B::IoFlush
+        )?,
+        signature(
+            meter,
+            "read_bytes",
+            0,
+            sequence![meter; leaf(meter, || Ty::Int)?],
+            nominal(meter, OPTION, sequence![meter; leaf(meter, || Ty::Bytes)?], Ty::Enum)?,
+            B::IoReadBytes
         )?
     ];
     Ok(())

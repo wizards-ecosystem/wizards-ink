@@ -392,7 +392,13 @@ fn compile_validated(
     crate::vm::verify::verify(&program)?;
     crate::vm::memory::optimize(&mut program);
     validate_enum_variant_arities(checked, &program)?;
-    crate::vm::verify::verify(&program)?;
+    let image = crate::vm::image::encode(&program)
+        .map_err(|error| ExecutionError::Image(error.to_string()))?;
+    let mut program = crate::vm::image::decode(&image).map_err(|error| match error {
+        crate::vm::image::ImageError::Unverified(error) => error,
+        error => ExecutionError::Image(error.to_string()),
+    })?;
+    program.checked_identity = Some(std::sync::Arc::clone(checked.execution_identity()));
     Ok(program)
 }
 
@@ -471,11 +477,17 @@ fn new_compiler<'checked>(
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
+            world: crate::interp::RunWorld::of(&checked.world),
+            main: checked.main_entry(),
+            entry_effects: crate::authority::granted(checked),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
             #[cfg(not(target_family = "wasm"))]
             bindings: binding_sites(units),
-            locations: crate::interp::Locations::of(units),
+            locations: crate::interp::Locations::of(
+                units,
+                checked.entry.0 as usize - crate::check::world::STD_MODULES,
+            ),
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),

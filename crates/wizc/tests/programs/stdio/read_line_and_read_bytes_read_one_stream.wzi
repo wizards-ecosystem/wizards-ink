@@ -1,0 +1,34 @@
+// run
+// stdin: first\nsecond line\nrest
+// rules: P-DRIVER, P-HOST, P-CAP
+import std.io
+
+fn text(read: Bytes?) -> String {
+    match read {
+        Some(bytes) => {
+            match bytes.decode_utf8() {
+                Ok(text) => text
+                Err(_) => "?"
+            }
+        }
+        None => "ended"
+    }
+}
+
+fn line(read: String?) -> String {
+    match read {
+        Some(text) => text
+        None => "ended"
+    }
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let first = line(io.read_line(console))
+    let word = text(io.read_bytes(console, 6))
+    let rest_of_line = line(io.read_line(console))
+    let tail = text(io.read_bytes(console, 10))
+    let after = line(io.read_line(console))
+    io.write(console, "[{first}] [{word}] [{rest_of_line}] [{tail}] [{after}]\n")
+    io.flush(console)
+}

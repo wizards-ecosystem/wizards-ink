@@ -34,10 +34,17 @@ impl<'program> Vm<'program> {
         if !program.belongs_to(checked) {
             return Err(crate::interp::ExecutionError::ProgramMismatch);
         }
+        Self::start(program, driver, profile)
+    }
+
+    /// A machine for a program that stands alone: one decoded and verified from an image.
+    pub(crate) fn start(
+        program: &'program Program,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        profile: ExecutionProfile,
+    ) -> Result<Self, crate::interp::ExecutionError> {
         driver.begin_execution(profile)?;
-        Ok(Self::new_validated_with_profile(
-            program, checked, driver, profile,
-        ))
+        Ok(Self::new_validated_with_profile(program, driver, profile))
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -68,6 +75,22 @@ impl<'program> Vm<'program> {
             return Err(crate::interp::ExecutionError::ProgramMismatch);
         }
         let mut vm = Self::new_with_profile(program, checked, driver, profile)?;
+        vm.native = Some(native);
+        Ok(vm)
+    }
+
+    /// [`Self::start`] on the native tier lowered from the same program.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn start_native(
+        program: &'program Program,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        native: &'program crate::native::NativeProgram,
+        profile: ExecutionProfile,
+    ) -> Result<Self, crate::interp::ExecutionError> {
+        if !native.belongs_to(program) {
+            return Err(crate::interp::ExecutionError::ProgramMismatch);
+        }
+        let mut vm = Self::start(program, driver, profile)?;
         vm.native = Some(native);
         Ok(vm)
     }
@@ -134,12 +157,16 @@ impl<'program> Vm<'program> {
 
     pub fn take_coverage(
         &mut self,
+        checked: &Checked,
         units: &[crate::interp::ModuleUnit<'_>],
     ) -> Result<Option<crate::vm::coverage::Report>, crate::interp::ExecutionError> {
         if self.coverage.is_none() {
             return Ok(None);
         }
-        crate::interp::validate_execution(self.checked, units)?;
+        if !self.program.belongs_to(checked) {
+            return Err(crate::interp::ExecutionError::ProgramMismatch);
+        }
+        crate::interp::validate_execution(checked, units)?;
         if let Some(collector) = &mut self.coverage {
             for outcome in std::mem::take(&mut self.driver.outcomes) {
                 collector.host(outcome);
@@ -161,11 +188,7 @@ impl<'program> Vm<'program> {
     }
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
-        let info = self.checked.world.fn_info(id);
-        assert!(
-            info.witnesses.is_empty(),
-            "the host enters no function with an interface bound: no call chooses its conformances"
-        );
+        let info = self.program.world.fn_info(id);
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
@@ -179,15 +202,16 @@ impl<'program> Vm<'program> {
     /// left.
     pub(crate) fn resume_main(
         &mut self,
+        checked: &Checked,
         id: FnId,
         from: usize,
         state: &MainState,
     ) -> Trap<MainState> {
-        let info = self.checked.world.fn_info(id);
+        let info = checked.world.fn_info(id);
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         let registers = self.program.body(body).registers as usize;
-        let slots = self.checked.tables(module).bodies[&info.body].slots as usize;
+        let slots = checked.tables(module).bodies[&info.body].slots as usize;
         assert!(
             info.params.is_empty(),
             "a session renders its own ambient `main`, so nothing is passed to resume"
@@ -272,9 +296,10 @@ impl<'program> Vm<'program> {
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Trap<()> {
-        self.root = Some(crate::interp::root_value(self.checked, launch));
-        let info = &self.checked.world.tests[index];
-        let (module, span) = (info.module, info.span);
+        self.root = Some(crate::interp::root_value(self.program.world.caps, launch));
+        let body = self.program.tests[index];
+        let info = self.program.body(body);
+        let (module, span, name) = (info.module, info.span, info.name.clone());
         #[cfg(not(target_family = "wasm"))]
         if let Err(refusal) = self.link(launch) {
             return Err(self.raise_boxed(
@@ -283,8 +308,6 @@ impl<'program> Vm<'program> {
                 format!("error[{}]: {}", refusal.code, refusal.message),
             ));
         }
-        let name = format!("test \"{}\"", info.name);
-        let body = self.program.tests[index];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
         let result = self.run_root(body, Vec::new());
         Rc::make_mut(&mut self.stack).pop();
@@ -311,7 +334,6 @@ impl<'program> Vm<'program> {
 
     fn new_validated_with_profile(
         program: &'program Program,
-        checked: &'program Checked,
         driver: &'program mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Self {
@@ -325,7 +347,6 @@ impl<'program> Vm<'program> {
                 .map(|body| crate::vm::memory::LinearRegisters::of(program, body))
                 .collect(),
             program,
-            checked,
             driver: crate::vm::coverage::Driver::new(driver),
             coverage: None,
             observed_dispatch: None,
@@ -336,7 +357,7 @@ impl<'program> Vm<'program> {
             matrix_control: None,
             capability_state: crate::interp::builtins::CapabilityState::default(),
             root: None,
-            consts: vec![None; checked.world.consts.len()],
+            consts: vec![None; program.consts.len()],
             literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),
             frames: Vec::new(),

@@ -334,7 +334,7 @@ impl Vm<'_> {
 
     fn none(&self) -> Value {
         Value::Enum {
-            id: self.checked.world.option,
+            id: self.program.world.option,
             variant: 1,
             payload: Heap::new(Vec::new()),
         }
@@ -342,7 +342,7 @@ impl Vm<'_> {
 
     fn some(&self, value: Value) -> Value {
         Value::Enum {
-            id: self.checked.world.option,
+            id: self.program.world.option,
             variant: 0,
             payload: Heap::new(vec![value]),
         }

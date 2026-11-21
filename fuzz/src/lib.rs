@@ -82,6 +82,14 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Decoding an image never panics or overreaches, and an image that decodes and verifies is the one encoding of its program.
+pub fn check_image(data: &[u8]) {
+    if let Ok(program) = vm::image::decode(data) {
+        let encoded = vm::image::encode(&program).expect("a decoded program encodes");
+        assert_eq!(encoded, data, "an accepted image re-encodes to the same bytes");
+    }
+}
+
 /// Parsing a package file is bounded, and what parses emits text that parses to the same thing.
 pub fn check_package_file(data: &[u8]) {
     let text = source(data);

@@ -20,6 +20,7 @@ TARGETS = (
     "backend_differential",
     "package_file_parser",
     "package_resolver",
+    "wirm_image",
 )
 REPLAY_SECONDS = 10
 BUILD_SECONDS = 3600

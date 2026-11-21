@@ -520,7 +520,10 @@ fn simulate(world: &str) -> (SimulationDriver, interp::RunOutcome) {
 fn scripted_children_replay_exactly_under_a_seed() {
     let (first, outcome) = simulate(WORLD);
     assert_eq!(outcome.failure, None);
-    assert_eq!(first.stdout, "err 4 3 \nout 4 3 \nstatus: Exited(3)\n");
+    assert_eq!(
+        first.stdout_text(),
+        "err 4 3 \nout 4 3 \nstatus: Exited(3)\n"
+    );
     assert_eq!(first.outstanding_operations(), 0);
     let recording = first.recording();
     assert!(

@@ -216,6 +216,18 @@ data)` replaces the file with `data`. They carry `fs.read` and `fs.write` and fa
 the same `fs.Error` as `fs.read_text` and `fs.write_text`. `fs.read_text` of a file whose
 bytes are not UTF-8 returns `Err(Other(...))`; read such a file with `fs.read_bytes`.
 
+Standard output and input have exact forms beside `print` and `io.read_line`
+([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md)).
+`io.write(text)` and `io.write_bytes(data)` put exactly those bytes on standard output,
+with no newline added. Output may be held by the host until `io.flush()`, a newline the
+host's line buffering acts on, or the end of the run, so a program that answers a reader
+waiting on its output flushes. `io.read_bytes(n)` returns exactly `n` bytes of standard
+input as `Some(Bytes)`, fewer only when input ends first, and `None` when input has
+already ended; `io.read_bytes(0)` is an empty `Some`, and a negative `n` traps.
+`io.read_line` and `io.read_bytes` read one stream, so a header line followed by a body of
+a stated length is two calls. Each has a `Console` form that takes the capability first,
+and all carry the `io` effect.
+
 An entry point is one of four signatures:
 
 ```wzi no-parse

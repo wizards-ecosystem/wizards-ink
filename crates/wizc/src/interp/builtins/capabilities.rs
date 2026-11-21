@@ -434,7 +434,7 @@ impl dyn Host + '_ {
             C::IoPrint => {
                 self.driver().through("io.Console");
                 let line = format!("{}\n", args.text(1));
-                self.driver().stdout(&line).map_err(|error| {
+                self.driver().stdout(line.as_bytes()).map_err(|error| {
                     self.panic_at(module, span, format!("stdout failed: {error}"))
                 })?;
                 plain(Value::unit())
@@ -452,6 +452,22 @@ impl dyn Host + '_ {
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
             },
+            C::IoWrite => {
+                self.driver().through("io.Console");
+                self.write_out(args.text(1).as_bytes(), module, span)
+            }
+            C::IoWriteBytes => {
+                self.driver().through("io.Console");
+                self.write_out(args.bytes(1).as_slice(), module, span)
+            }
+            C::IoFlush => {
+                self.driver().through("io.Console");
+                self.flush_out(module, span)
+            }
+            C::IoReadBytes => {
+                self.driver().through("io.Console");
+                self.read_in(args.int(1), module, span)
+            }
             C::ProcRunner
             | C::ProcSpawn
             | C::ProcTakeStdin

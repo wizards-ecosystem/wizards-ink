@@ -3,6 +3,7 @@ pub mod eval;
 mod failure;
 pub(super) mod heap;
 mod key;
+mod run_world;
 pub mod value;
 
 use std::fmt::{self, Write as _};
@@ -10,7 +11,7 @@ use std::io::Write;
 
 use crate::ast;
 use crate::authority::Launch;
-use crate::check::types::ModuleId;
+use crate::check::types::{ModuleId, StructId};
 use crate::check::{Checked, MainAbi, MainEntry};
 use crate::execution::{
     ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
@@ -18,6 +19,7 @@ use crate::execution::{
 use crate::span::Span;
 
 use eval::{Interp, Signal};
+pub use run_world::{RunEnum, RunFn, RunStruct, RunWorld};
 use value::{Value, WzList};
 
 /// What the tree-walker says when it meets something only the VM implements.
@@ -47,6 +49,8 @@ pub enum ExecutionError {
     },
     CheckingErrors,
     ProgramMismatch,
+    /// The compiled program did not pass through its image, which is a compiler defect.
+    Image(String),
     InvalidBytecode {
         body: Option<u32>,
         pc: Option<u32>,
@@ -86,6 +90,7 @@ impl fmt::Display for ExecutionError {
             Self::ProgramMismatch => {
                 formatter.write_str("the bytecode program belongs to a different check")
             }
+            Self::Image(reason) => write!(formatter, "the compiled program has no image: {reason}"),
             Self::InvalidBytecode { body, pc, invariant } => {
                 formatter.write_str("internal bytecode invariant failed")?;
                 if let Some(body) = body {
@@ -304,7 +309,7 @@ pub fn run_main_with_profile(
         ));
     };
     let result = Interp::with_profile(checked, units, driver, profile).map(|mut interp| {
-        let args = entry_args(checked, main, launch);
+        let args = entry_args(checked.world.caps, main, launch);
         interp.call_named_fn_with(main.function, args)
     });
     let result = match result {
@@ -319,19 +324,19 @@ pub fn run_main_with_profile(
         Signal::Panic(panic) => Box::new(panic),
         _ => unreachable!("only panics escape a top-level call"),
     });
-    main_outcome(result, checked, units, driver)
+    main_outcome(result, &RunWorld::of(&checked.world), units, driver)
 }
 
 /// What the checked entry ABI takes, the only place a `Caps` is made.
-pub(super) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
+pub(super) fn entry_args(caps: StructId, entry: MainEntry, launch: &Launch) -> Vec<Value> {
     match entry.abi {
         MainAbi::Ambient => Vec::new(),
-        MainAbi::RootCaps => vec![root_value(checked, launch)],
+        MainAbi::RootCaps => vec![root_value(caps, launch)],
     }
 }
 
 /// The one `Caps` a launch makes: from the root it was granted, and nowhere else.
-pub(super) fn root_value(checked: &Checked, launch: &Launch) -> Value {
+pub(super) fn root_value(caps: StructId, launch: &Launch) -> Value {
     let root = launch.root();
     let granted = root.effects().iter().cloned().map(Value::str);
     let bounds = root.bounds().iter().map(|bound| {
@@ -341,7 +346,7 @@ pub(super) fn root_value(checked: &Checked, launch: &Launch) -> Value {
         ]))
     });
     Value::Struct {
-        id: checked.world.caps,
+        id: caps,
         fields: heap::Heap::new(vec![
             Value::List(WzList::from_values(granted)),
             Value::List(WzList::from_values(bounds)),
@@ -351,8 +356,8 @@ pub(super) fn root_value(checked: &Checked, launch: &Launch) -> Value {
 
 pub(super) fn main_outcome(
     result: Result<Value, Box<Panic>>,
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
+    world: &RunWorld,
+    units: &(impl Locate + ?Sized),
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
     let outcome = match result {
@@ -360,8 +365,8 @@ pub(super) fn main_outcome(
             id,
             variant: 1,
             payload,
-        }) if id == checked.world.result => {
-            let text = value::render_display(&payload[0], &checked.world);
+        }) if id == world.result => {
+            let text = value::render_display(&payload[0], world);
             RunOutcome {
                 entry_error: Some(text),
                 ..RunOutcome::exited(1)
@@ -387,7 +392,7 @@ pub(super) fn main_outcome(
                     ..RunOutcome::exited(code)
                 }
             } else {
-                let failure = render_panic(&panic, units);
+                let failure = render_with(&panic, units);
                 RunOutcome {
                     failure_detail: Some(*panic),
                     ..RunOutcome::failed(failure)
@@ -552,12 +557,83 @@ struct Located {
 }
 
 impl Locations {
-    pub(crate) fn of(units: &[ModuleUnit<'_>]) -> Self {
+    pub(crate) fn from_parts(parts: Vec<(String, String, crate::ast::ShownSpans)>) -> Self {
+        Self(
+            parts
+                .into_iter()
+                .map(|(path, source, shown)| Located {
+                    path,
+                    source,
+                    shown,
+                })
+                .collect(),
+        )
+    }
+
+    /// Each module's shown path, source and shown spans, in module order.
+    pub(crate) fn parts(&self) -> impl Iterator<Item = (&str, &str, &crate::ast::ShownSpans)> {
+        self.0.iter().map(|located| {
+            (
+                located.path.as_str(),
+                located.source.as_str(),
+                &located.shown,
+            )
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether rendering `span` of `module` lands on a character of its source.
+    pub(crate) fn locatable(&self, module: ModuleId, span: Span) -> bool {
+        (module.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .and_then(|index| self.0.get(index))
+            .is_some_and(|located| {
+                located
+                    .source
+                    .is_char_boundary(located.shown.shown(span).start as usize)
+            })
+    }
+
+    /// Each module shown by a path that does not depend on where the project is checked out:
+    /// a relative path as given, an absolute one relative to the entry's project, and a module
+    /// outside that project by its package-qualified name.
+    pub(crate) fn of(units: &[ModuleUnit<'_>], entry: usize) -> Self {
+        let root = units
+            .get(entry)
+            .map(|unit| std::path::Path::new(&unit.path))
+            .filter(|path| path.is_absolute())
+            .and_then(std::path::Path::parent)
+            .map(|directory| {
+                let package = ["src", "tests"]
+                    .iter()
+                    .any(|name| directory.file_name().is_some_and(|file| file == *name));
+                match directory.parent() {
+                    Some(root) if package => root,
+                    _ => directory,
+                }
+            });
+        let shown = |unit: &ModuleUnit<'_>| {
+            let path = std::path::Path::new(&unit.path);
+            if !path.is_absolute() {
+                return unit.path.clone();
+            }
+            match root.and_then(|root| path.strip_prefix(root).ok()) {
+                Some(inside) => inside
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                None => unit.name.clone(),
+            }
+        };
         Self(
             units
                 .iter()
                 .map(|unit| Located {
-                    path: unit.path.clone(),
+                    path: shown(unit),
                     source: unit.source.to_string(),
                     shown: unit.ast.shown_spans(),
                 })

@@ -597,7 +597,7 @@ impl Repl {
             None => &mut driver,
         };
         let outcome = match vm::Vm::new_with_profile(program, checked, observed, self.profile) {
-            Ok(mut machine) => Ok(machine.resume_main(main, from, &self.state)),
+            Ok(mut machine) => Ok(machine.resume_main(checked, main, from, &self.state)),
             Err(error) => Err(error),
         };
         crate::runtime::RuntimeDriver::finish(&mut driver);

@@ -776,7 +776,7 @@ retains and how many octets a separating write copies are cost observations
 `[P-DRIVER]` A driver request is one of:
 
 ```text
-stdout(text) | stderr(text) | stdin
+stdout(octets) | flush | stderr(text) | stdin | stdin-read(count)
 args | env(name)
 fs-read(path) | fs-write(path, text) | fs-exists(path) | fs-list(path)
 fs-read-bytes(path) | fs-write-bytes(path, octets)
@@ -844,7 +844,17 @@ does not serve is refused by name, never answered with a default.
 `[P-HOST]` Guest mapping is exact:
 
 - stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
-- stdin removes one CR/LF line ending and returns `None` at EOF;
+- standard output is one octet stream `ω`: `io.write(s)` and `io.write_bytes(b)` make it `ω·s` and
+  `ω·b` exactly, and `print(s)` is `io.write(s ++ "\n")`; `flush` delivers what the host holds and
+  leaves `ω` as it is, and the end of a run flushes
+  ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md));
+- standard input is one octet stream `σ` that both reads consume. `stdin` takes `σ` up to and
+  including its first LF, or to its end, removes one CR/LF line ending, returns `None` when `σ` is
+  empty, and fails as a host read on a line that is not UTF-8. `io.read_bytes(n)` traps for `n < 0`,
+  returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
+  `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
+- each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
+  (`[P-CAP]`);
 - filesystem errors map to `NotFound(path)`, `PermissionDenied(path)`, or
   `Other("{path}: {host-message}")`; writes mutate only on success; a file holds octets,
   `fs-read-bytes` returns them exactly, and `fs-read` of octets that are not UTF-8 is an

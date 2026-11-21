@@ -11,9 +11,13 @@
 //! A directory with a `wzi.toml` is a project: every module must check clean and be canonical, and the project runs
 //! as a `run` program does, with its expected output beside the manifest. A fix project's fixed modules must check
 //! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
-//! The comment lines that open a program may seed its run, `// file: <path> <contents>` and
-//! `// directories: <path>, ...`, and claim the Core rules it exercises, `// rules: <id>, ...`.
+//! The comment lines that open a program may seed its run, `// file: <path> <contents>`,
+//! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
+//! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. Standard output is compared
+//! as bytes.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
+//! Every program reaches the VM through its WIR-M image. A sample of the run programs, and every one in the soak, must
+//! compile to the same image twice, a project's second time from another checkout.
 //!
 //! Core (`docs/formal/core.md`) is held two ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. `CORE_RULES` lists
@@ -44,7 +48,7 @@ use wizc::native::NativeProgram;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
-use wizc::vm::{self, NativeTier, Program};
+use wizc::vm::{self, NativeTier, Program, image};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -69,6 +73,8 @@ struct Case {
     args: Vec<String>,
     files: BTreeMap<String, Vec<u8>>,
     directories: BTreeSet<String>,
+    /// What the program reads from standard input, from its `// stdin:` lines.
+    stdin: Vec<u8>,
     claims: Vec<String>,
     project: Option<PathBuf>,
 }
@@ -382,7 +388,7 @@ struct Built {
 
 #[derive(PartialEq, Eq, Debug)]
 struct Observed {
-    stdout: String,
+    stdout: Vec<u8>,
     stderr: String,
     exit: u8,
 }
@@ -443,7 +449,37 @@ fn mode_header(source: &str) -> Option<Mode> {
 struct Header {
     files: BTreeMap<String, Vec<u8>>,
     directories: BTreeSet<String>,
+    stdin: Vec<u8>,
     claims: Vec<String>,
+}
+
+/// A `// stdin:` line's bytes: the text after one space, with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes.
+fn unescaped(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'\\' {
+            bytes.push(byte);
+            continue;
+        }
+        let (&escape, tail) = rest.split_first().expect("an escape after `\\`");
+        rest = tail;
+        bytes.push(match escape {
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'\\' => b'\\',
+            b'x' => {
+                let (digits, tail) = rest.split_at(2);
+                rest = tail;
+                u8::from_str_radix(std::str::from_utf8(digits).expect("hex digits"), 16)
+                    .expect("`\\xNN` names a byte")
+            }
+            _ => panic!("unknown escape `\\{}`", escape as char),
+        });
+    }
+    bytes
 }
 
 fn listed(text: &str) -> impl Iterator<Item = String> {
@@ -459,6 +495,8 @@ fn header(source: &str) -> Header {
         let comment = comment.trim();
         if let Some(rules) = comment.strip_prefix("rules:") {
             header.claims.extend(listed(rules));
+        } else if let Some(stdin) = line.strip_prefix("// stdin: ") {
+            header.stdin.extend(unescaped(stdin));
         } else if let Some(directories) = comment.strip_prefix("directories:") {
             header.directories.extend(listed(directories));
         } else if let Some(file) = comment.strip_prefix("file:") {
@@ -488,6 +526,7 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
     let Header {
         files,
         directories,
+        stdin,
         claims,
     } = header(&source);
     Case {
@@ -505,6 +544,7 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         args,
         files,
         directories,
+        stdin,
         claims,
         project: None,
     }
@@ -536,6 +576,7 @@ fn project_cases(dir: &Path) -> Vec<Case> {
             let Header {
                 files,
                 directories,
+                stdin,
                 claims,
             } = header(&main);
             Case {
@@ -548,6 +589,7 @@ fn project_cases(dir: &Path) -> Vec<Case> {
                 args: Vec::new(),
                 files,
                 directories,
+                stdin,
                 claims,
                 project: Some(root),
             }
@@ -719,22 +761,33 @@ fn annotated(source: &str) -> Vec<(usize, String, String)> {
     annotations
 }
 
-fn excerpt(text: &str) -> String {
-    text.chars().take(1500).collect()
+fn excerpt(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).chars().take(1500).collect()
 }
 
-fn blessed(path: &Path, actual: &str, default: &str, bless: bool) -> Option<String> {
-    let recorded = std::fs::read_to_string(path)
-        .map_or_else(|_| default.to_string(), |recorded| normalized(&recorded));
-    let numeric = default == "0";
-    if (numeric && recorded.trim() == actual) || (!numeric && recorded == actual) {
+/// Standard output as compared: exact bytes, with the repository root shown as `<repo>` in text.
+fn normalized_bytes(bytes: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return bytes.to_vec();
+    };
+    let root = repo().display().to_string();
+    text.replace(&root, "<repo>")
+        .replace(&root.replace('\\', "/"), "<repo>")
+        .into_bytes()
+}
+
+fn blessed(path: &Path, actual: &[u8], default: &[u8], bless: bool) -> Option<String> {
+    let recorded = std::fs::read(path)
+        .map_or_else(|_| default.to_vec(), |recorded| normalized_bytes(&recorded));
+    let numeric = default == b"0";
+    if (numeric && recorded.trim_ascii() == actual) || (!numeric && recorded == actual) {
         return None;
     }
     if bless {
         if actual == default {
             let _ = std::fs::remove_file(path);
         } else if numeric {
-            std::fs::write(path, format!("{actual}\n")).expect("write expected output");
+            std::fs::write(path, [actual, b"\n"].concat()).expect("write expected output");
         } else {
             std::fs::write(path, actual).expect("write expected output");
         }
@@ -751,9 +804,9 @@ fn blessed(path: &Path, actual: &str, default: &str, bless: bool) -> Option<Stri
 fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
     match &case.golden {
         Golden::Beside(base) => [
-            ("stdout", normalized(&observed.stdout), ""),
-            ("stderr", normalized(&observed.stderr), ""),
-            ("exit", observed.exit.to_string(), "0"),
+            ("stdout", normalized_bytes(&observed.stdout), &b""[..]),
+            ("stderr", normalized(&observed.stderr).into_bytes(), b""),
+            ("exit", observed.exit.to_string().into_bytes(), b"0"),
         ]
         .into_iter()
         .filter_map(|(extension, actual, default)| {
@@ -762,10 +815,10 @@ fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
         .collect(),
         Golden::Recorded(stdout) => {
             let mut failures = Vec::new();
-            if normalized(&observed.stdout) != *stdout {
+            if normalized_bytes(&observed.stdout) != stdout.as_bytes() {
                 failures.push(format!(
                     "stdout --- recorded\n{}\n--- actual\n{}",
-                    excerpt(stdout),
+                    excerpt(stdout.as_bytes()),
                     excerpt(&observed.stdout)
                 ));
             }
@@ -773,7 +826,7 @@ fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
                 failures.push(format!(
                     "exit {}: {}",
                     observed.exit,
-                    excerpt(&observed.stderr)
+                    excerpt(observed.stderr.as_bytes())
                 ));
             }
             failures
@@ -797,9 +850,15 @@ fn build(analysis: Analysis) -> Result<Built, String> {
     })
 }
 
-fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observed {
+#[derive(Clone, Copy)]
+enum Engine<'program> {
+    Vm,
+    Native(&'program NativeProgram),
+}
+
+fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&built.checked);
+    let launch = Launch::unflagged_for(&built.program);
     let profile = ExecutionProfile::default();
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     driver.strategy = ScheduleStrategy::Fifo;
@@ -807,12 +866,23 @@ fn observe(built: &Built, case: &Case, native: Option<&NativeProgram>) -> Observ
     driver.args.clone_from(&case.args);
     driver.files.clone_from(&case.files);
     driver.directories.clone_from(&case.directories);
-    let tier = native.map(|native| NativeTier {
-        program: &built.program,
-        native,
-    });
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        vm::run_main_on(&built.checked, &units, &launch, &mut driver, profile, tier)
+    driver.stdin = case.stdin.iter().copied().collect();
+    let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
+        Engine::Vm => vm::run_main_on(&built.checked, &units, &launch, &mut driver, profile, None),
+        Engine::Native(native) => {
+            let tier = NativeTier {
+                program: &built.program,
+                native,
+            };
+            vm::run_main_on(
+                &built.checked,
+                &units,
+                &launch,
+                &mut driver,
+                profile,
+                Some(tier),
+            )
+        }
     }));
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
@@ -924,12 +994,12 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     if built.checked.main_entry().is_none() {
         return failures;
     }
-    let vm = observe(built, case, None);
+    let vm = observe(built, case, Engine::Vm);
     failures.extend(compare(case, &vm, bless));
     match NativeProgram::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-            let native = observe(built, case, Some(&native));
+            let native = observe(built, case, Engine::Native(&native));
             if native != vm {
                 failures.push(format!(
                     "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
@@ -1066,8 +1136,18 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
     let Golden::Beside(base) = &case.golden else {
         panic!("a fix program keeps its expectations beside it");
     };
-    failures.extend(blessed(&base.with_extension("fixed"), &fixed, "", bless));
-    failures.extend(blessed(&base.with_extension("stderr"), &refused, "", bless));
+    failures.extend(blessed(
+        &base.with_extension("fixed"),
+        fixed.as_bytes(),
+        b"",
+        bless,
+    ));
+    failures.extend(blessed(
+        &base.with_extension("stderr"),
+        refused.as_bytes(),
+        b"",
+        bless,
+    ));
     let mut written = BTreeSet::new();
     if !fixed.is_empty() {
         let after = Case {
@@ -1080,6 +1160,7 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
             args: Vec::new(),
             files: BTreeMap::new(),
             directories: BTreeSet::new(),
+            stdin: Vec::new(),
             claims: Vec::new(),
             project: None,
         };
@@ -1147,7 +1228,12 @@ fn check_project_fix(root: &Path, bless: bool) -> Outcome {
             .iter()
             .find(|changed| project::same_file(&changed.old_path.to_string_lossy(), &module.path))
             .map_or_else(String::new, |changed| changed.source.clone());
-        failures.extend(blessed(&path.with_extension("fixed"), &fixed, "", bless));
+        failures.extend(blessed(
+            &path.with_extension("fixed"),
+            fixed.as_bytes(),
+            b"",
+            bless,
+        ));
     }
     for changed in &fixes.changed {
         let owned = modules.iter().any(|module| {
@@ -1178,8 +1264,8 @@ fn check_project_fix(root: &Path, bless: bool) -> Outcome {
     withheld.sort();
     failures.extend(blessed(
         &root.join("withheld.stderr"),
-        &withheld.concat(),
-        "",
+        withheld.concat().as_bytes(),
+        b"",
         bless,
     ));
     let mut fixed = Session::open_project(root).expect("the project opens");
@@ -1318,6 +1404,85 @@ fn every_program_behaves_as_recorded() {
         ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The image of one run program, or of a project loaded from `root`.
+fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
+    let (modules, entry) = if let Some(root) = root {
+        project::load_project(root).map_err(|error| error.to_string())?
+    } else {
+        let module = project::analyze_source(&case.name, &case.file, case.source.clone())
+            .map_err(|error| error.to_string())?;
+        (
+            project::with_prelude(vec![module]).map_err(|error| error.to_string())?,
+            0,
+        )
+    };
+    let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+    image::encode(&program).map_err(|error| error.to_string())
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create the second checkout");
+    for entry in std::fs::read_dir(from).expect("read the project") {
+        let entry = entry.expect("directory entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("copy a project file");
+        }
+    }
+}
+
+/// Two compilations of a program, the second of a project from another checkout, give one image.
+fn one_image(case: &Case) -> Option<String> {
+    let first = image_of(case, case.project.as_deref());
+    let second = match &case.project {
+        Some(root) => {
+            let checkout = std::env::temp_dir()
+                .join(format!("wizzy-checkout-{}", std::process::id()))
+                .join(case.label.replace('/', "-"));
+            let _ = std::fs::remove_dir_all(&checkout);
+            copy_tree(root, &checkout);
+            let image = image_of(case, Some(&checkout));
+            let _ = std::fs::remove_dir_all(&checkout);
+            image
+        }
+        None => image_of(case, None),
+    };
+    match (first, second) {
+        (Ok(first), Ok(second)) if first == second => None,
+        (Ok(_), Ok(_)) => Some(format!(
+            "{}: two compilations give different images",
+            case.label
+        )),
+        (Err(error), _) | (_, Err(error)) => Some(format!("{}: {error}", case.label)),
+    }
+}
+
+fn images_are_deterministic(sample: usize) {
+    let failures: Vec<String> = cases()
+        .iter()
+        .filter(|case| case.mode == Mode::Run)
+        .enumerate()
+        .filter(|(index, case)| index % sample == 0 || case.project.is_some())
+        .filter_map(|(_, case)| one_image(case))
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_sample_of_programs_compiles_to_one_image() {
+    images_are_deterministic(32);
+}
+
+#[test]
+#[ignore = "every program, run by the nightly soak"]
+fn every_program_compiles_to_one_image() {
+    images_are_deterministic(1);
 }
 
 #[test]

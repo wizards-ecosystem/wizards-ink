@@ -12,13 +12,16 @@ case in a fresh forkserver child.
 | `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
 | `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
+| `wirm_image` | Decoding a WIR-M image never panics and allocates in proportion to its input, and an image that decodes and verifies re-encodes to its own bytes |
 
 ## Tracked seed corpora
 
-The checked corpus contains 38 seeds and 8,283 bytes. The selection considered the
+The checked corpus contains 42 seeds and 279,093 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
-or package shape.
+or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
+`structs.wzi`, `enums.wzi` and `collections.wzi`, compiled as the corpus runner compiles them;
+they are made again whenever the image's format version changes.
 
 | Target | Input encoding | Seeds | Bytes |
 | --- | --- | ---: | ---: |
@@ -28,6 +31,7 @@ or package shape.
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,759 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
+| `wirm_image` | The bytes of one image, limited to 1 MiB | 4 | 270,810 |
 
 Before AFL starts, the runner replays every corpus and regression input through the matching
 target; a seed that crashes fails the run. Fuzz-workspace tests also check the exact backend

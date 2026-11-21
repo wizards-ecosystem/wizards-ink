@@ -184,6 +184,10 @@ pub enum CapOp {
     IoPrint,
     IoEprint,
     IoReadLine,
+    IoWrite,
+    IoWriteBytes,
+    IoFlush,
+    IoReadBytes,
     SecretsSource,
     SecretToken { source: bool },
     SecretBytes { source: bool },
@@ -252,7 +256,13 @@ impl CapOp {
             Self::EnvGet | Self::EnvNames => &["env"],
             Self::TimeNow | Self::TimeMonotonic | Self::TimeSleep => &["time"],
             Self::RandomInt | Self::RandomFloat => &["random"],
-            Self::IoPrint | Self::IoEprint | Self::IoReadLine => &["io"],
+            Self::IoPrint
+            | Self::IoEprint
+            | Self::IoReadLine
+            | Self::IoWrite
+            | Self::IoWriteBytes
+            | Self::IoFlush
+            | Self::IoReadBytes => &["io"],
             Self::ProcSpawn
             | Self::ProcRead
             | Self::ProcWrite
@@ -331,12 +341,16 @@ impl CapOp {
             | Self::TimeNow
             | Self::TimeMonotonic
             | Self::IoPrint
-            | Self::IoEprint => BuiltinBehavior {
+            | Self::IoEprint
+            | Self::IoWrite
+            | Self::IoWriteBytes
+            | Self::IoFlush => BuiltinBehavior {
                 state: true,
                 ..BuiltinBehavior::default()
             },
             Self::TimeSleep
             | Self::IoReadLine
+            | Self::IoReadBytes
             | Self::ProcRead
             | Self::ProcWrite
             | Self::ProcWait

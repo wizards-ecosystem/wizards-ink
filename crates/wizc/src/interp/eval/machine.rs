@@ -1223,10 +1223,10 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         match format {
             Some(spec) => state
                 .text
-                .push_str(&format_value(value, spec, self.interp.world())),
+                .push_str(&format_value(value, spec, self.interp.run_world())),
             None => state
                 .text
-                .push_str(&render_display(value, self.interp.world())),
+                .push_str(&render_display(value, self.interp.run_world())),
         }
         self.next_string(state)
     }
@@ -1466,9 +1466,9 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 span,
                 format!(
                     "assertion failed: {} {} {}",
-                    render_display(lhs, self.interp.world()),
+                    render_display(lhs, self.interp.run_world()),
                     op.spelling(),
-                    render_display(value, self.interp.world())
+                    render_display(value, self.interp.run_world())
                 ),
             )
         }
@@ -1590,7 +1590,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             .collect();
         self.next_cleanup(Cleanup {
             drops,
-            leaves: cleanup_values(values, self.interp.world()),
+            leaves: cleanup_values(values, self.interp.run_world()),
             ..Cleanup::new(module, span, AfterCleanup::Value(value))
         })
     }

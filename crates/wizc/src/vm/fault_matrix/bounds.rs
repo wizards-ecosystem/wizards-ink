@@ -271,7 +271,8 @@ impl Payload for HostRequest {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Stdout { text } | Self::Stderr { text } => text.extra(weight),
-            Self::ReadLine => Ok(()),
+            Self::ReadLine | Self::StdoutFlush | Self::ReadStdin { .. } => Ok(()),
+            Self::StdoutBytes { bytes } => weight.add(bytes.len()),
             Self::ReadText { path } | Self::ReadBytes { path } | Self::ListDirectory { path } => {
                 path.extra(weight)
             }
@@ -830,7 +831,7 @@ pub(super) fn execution_extra(
         refusal.extra(&mut weight)?;
     }
     coverage.extra(&mut weight)?;
-    driver.stdout.extra(&mut weight)?;
+    weight.add(driver.stdout.len())?;
     driver.stderr.extra(&mut weight)?;
     weight.elements::<HostOccurrence>(driver.host_occurrences().len())?;
     for occurrence in driver.host_occurrences() {
@@ -840,15 +841,9 @@ pub(super) fn execution_extra(
     if let Some(files) = driver.fault_files() {
         files.extra(&mut weight)?;
     }
-    weight.elements::<String>(driver.stdin.len())?;
-    for line in &driver.stdin {
-        line.extra(&mut weight)?;
-    }
+    weight.add(driver.stdin.len())?;
     if let Some(stdin) = driver.fault_stdin() {
-        weight.elements::<String>(stdin.len())?;
-        for line in stdin {
-            line.extra(&mut weight)?;
-        }
+        weight.add(stdin.len())?;
     }
     weight.elements::<usize>(driver.decisions().len())?;
     weight.elements::<EffectEvent>(driver.effect_trace().len())?;

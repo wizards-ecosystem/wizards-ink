@@ -5,6 +5,7 @@ mod compile;
 pub mod coverage;
 pub mod exec;
 pub mod fault_matrix;
+pub mod image;
 pub(super) mod memory;
 mod testing;
 mod verify;
@@ -87,14 +88,13 @@ pub fn run_main_on(
         driver.finish();
         return crate::interp::RunOutcome::failed(format!("error: {error}"));
     }
-    let entry = checked.entry;
-    let Some(main) = checked.main_entry() else {
+    if checked.main_entry().is_none() {
         driver.finish();
         return crate::interp::RunOutcome::failed(format!(
             "error: `{}` has no `fn main()`",
-            units[entry.0 as usize - crate::check::world::STD_MODULES].path
+            units[checked.entry.0 as usize - crate::check::world::STD_MODULES].path
         ));
-    };
+    }
     let compiled;
     let program = match native {
         #[cfg(not(target_family = "wasm"))]
@@ -112,20 +112,43 @@ pub fn run_main_on(
             }
         },
     };
+    if !program.belongs_to(checked) {
+        driver.finish();
+        return crate::interp::RunOutcome::failed(format!(
+            "error: {}",
+            crate::interp::ExecutionError::ProgramMismatch
+        ));
+    }
+    launch_main(program, launch, driver, profile, native)
+}
+
+fn launch_main(
+    program: &Program,
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+    #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
+    #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
+) -> crate::interp::RunOutcome {
+    let main = program.main.expect("a launched program has a `main`");
     let machine = match native {
         #[cfg(not(target_family = "wasm"))]
-        Some(tier) => Vm::new_native_with_profile(program, checked, driver, tier.native, profile),
-        _ => Vm::new_with_profile(program, checked, driver, profile),
+        Some(tier) => Vm::start_native(program, driver, tier.native, profile),
+        #[cfg(target_family = "wasm")]
+        Some(never) => match never {},
+        None => Vm::start(program, driver, profile),
     };
     let prepared = machine.map(|mut vm| -> Result<_, String> {
         #[cfg(not(target_family = "wasm"))]
         vm.link(launch)
             .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
-        let args = crate::interp::entry_args(checked, main, launch);
+        let args = crate::interp::entry_args(program.world.caps, main, launch);
         Ok(vm.call_named_fn_with(main.function, args))
     });
     match prepared {
-        Ok(Ok(result)) => crate::interp::main_outcome(result, checked, units, driver),
+        Ok(Ok(result)) => {
+            crate::interp::main_outcome(result, &program.world, &program.locations, driver)
+        }
         Ok(Err(refusal)) => {
             driver.finish();
             crate::interp::RunOutcome::failed(refusal)

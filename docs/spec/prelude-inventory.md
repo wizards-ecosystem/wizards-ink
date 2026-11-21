@@ -660,9 +660,17 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `console` | `fn console(Caps) -> Console` | primitive | none | none |
 | `std.io` | `eprint` | `fn eprint(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `eprint` | `fn eprint(String) -> ()` | primitive | io | state |
+| `std.io` | `flush` | `fn flush() -> ()` | primitive | io | state |
+| `std.io` | `flush` | `fn flush(Console) -> ()` | primitive | io | state |
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
+| `std.io` | `read_bytes` | `fn read_bytes(Console, Int) -> Option<Bytes>` | primitive | io | state, suspend |
+| `std.io` | `read_bytes` | `fn read_bytes(Int) -> Option<Bytes>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
+| `std.io` | `write` | `fn write(Console, String) -> ()` | primitive | io | state |
+| `std.io` | `write` | `fn write(String) -> ()` | primitive | io | state |
+| `std.io` | `write_bytes` | `fn write_bytes(Bytes) -> ()` | primitive | io | state |
+| `std.io` | `write_bytes` | `fn write_bytes(Console, Bytes) -> ()` | primitive | io | state |
 | `std.net` | `Error` | `type Error` | type | none | none |
 | `std.net` | `Host` | `pub opaque type Host` | type | none | none |
 | `std.net` | `Listener` | `pub opaque resource type Listener` | type | none | none |

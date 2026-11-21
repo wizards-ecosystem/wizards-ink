@@ -173,7 +173,7 @@ impl Vm<'_> {
 
     fn result_value(&self, variant: u32, payload: Value) -> Value {
         Value::Enum {
-            id: self.checked.world.result,
+            id: self.program.world.result,
             variant,
             payload: Heap::new(vec![payload]),
         }

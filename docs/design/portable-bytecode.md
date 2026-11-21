@@ -9,6 +9,11 @@ runtime's limits.
 
 Decision: [ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md).
 
+This image is not the compiler's output format. A compiled program of the whole language has
+its own serialized form, the [WIR-M image](compiler-architecture.md#the-wir-m-image), which the
+toolchain's own verifier and VM read and nothing outside the toolchain pins
+([ADR-0214](../decisions/0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)).
+
 From the repository root, `wzi build` is the compiler boundary and `wizrun` is the
 detached host adapter:
 

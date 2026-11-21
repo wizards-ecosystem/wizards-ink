@@ -89,6 +89,16 @@ programmers predict Wizzy.
   by VM/native differential tests. Only tests and the benchmark and allocation runners reach
   it: `wzi run` executes on the VM, and `wzi build` emits the portable image. Ahead-of-time
   native is G-109 and is not built ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)).
+- **WIR-M image.** Compiling a program encodes it to one canonical image with no absolute path and
+  decodes it through the WIR-M verifier, so every VM run in `wzi run`, `wzi test` and the corpus is an
+  image run and the VM reads nothing from the checker. A sample of the corpus, and every program in the
+  soak, compiles to one image twice and from a second checkout. No command reads or writes an image
+  file yet, and the verifier does not prove value kinds, so an image is as trusted as the compiler that
+  made it ([ADR-0214](docs/decisions/0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)).
+- **Exact standard streams.** `io.write`, `io.write_bytes`, `io.flush` and `io.read_bytes(n)` write and
+  read standard output and input exactly, ambient and through `Console`, on every engine; the
+  simulation driver's standard streams are bytes
+  ([ADR-0215](docs/decisions/0215-standard-output-and-input-are-exact-byte-streams.md)).
 - **Query spine routing.** The CLI and the shared service run on the compiler-owned query
   spine ([ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md)): the
   inputs, the phase and whole-program results and a session's versions are records in

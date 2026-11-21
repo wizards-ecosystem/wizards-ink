@@ -331,9 +331,9 @@ fn a_service_whose_listener_never_hears_a_connection_ends_in_the_deadlock_verdic
         outcome.failure
     );
     assert!(
-        driver.stdout.starts_with("listening on :8080"),
+        driver.stdout_text().starts_with("listening on :8080"),
         "{}",
-        driver.stdout
+        driver.stdout_text()
     );
     assert_eq!(driver.outstanding_operations(), 0);
 }

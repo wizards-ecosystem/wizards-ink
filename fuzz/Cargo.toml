@@ -64,3 +64,10 @@ path = "fuzz_targets/package_resolver.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "wirm_image"
+path = "fuzz_targets/wirm_image.rs"
+test = false
+doc = false
+bench = false

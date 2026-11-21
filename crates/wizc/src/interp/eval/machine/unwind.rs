@@ -101,7 +101,7 @@ impl Machine<'_, '_> {
                 if let AfterCleanup::Value(value) | AfterCleanup::Signal(Signal::Return(value)) =
                     abandoned
                 {
-                    state.tail = cleanup_plan(value, self.interp.world(), &[]);
+                    state.tail = cleanup_plan(value, self.interp.run_world(), &[]);
                 }
             }
         }

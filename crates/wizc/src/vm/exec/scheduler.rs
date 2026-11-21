@@ -716,7 +716,7 @@ impl Vm<'_> {
         else {
             return false;
         };
-        let kind = self.checked.world.builtin(*id).kind;
+        let kind = self.program.builtins[id.0 as usize].kind;
         matches!(
             kind,
             Builtin::TaskJoin | Builtin::ChanSend | Builtin::ChanReceive

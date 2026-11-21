@@ -1,0 +1,18 @@
+// run
+// stdin: abc
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn show(read: Bytes?) -> String {
+    match read {
+        Some(bytes) => "{bytes.len()} bytes"
+        None => "ended"
+    }
+}
+
+fn main() uses io {
+    print(show(io.read_bytes(2)))
+    print(show(io.read_bytes(5)))
+    print(show(io.read_bytes(1)))
+    print(show(io.read_bytes(0)))
+}

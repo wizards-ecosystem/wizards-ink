@@ -42,7 +42,7 @@ fn execute(
     };
     (
         result.code,
-        driver.stdout.clone(),
+        driver.stdout_text(),
         result.failure.unwrap_or_default(),
         driver.effect_trace().len(),
     )
@@ -288,7 +288,7 @@ fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Sim
     assert_eq!(driver.open_files(), 0);
     Simulated {
         code: result.code,
-        stdout: driver.stdout.clone(),
+        stdout: driver.stdout_text(),
         failure: result.failure.unwrap_or_default(),
         trace: driver
             .effect_trace()

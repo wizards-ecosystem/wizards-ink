@@ -255,7 +255,7 @@ fn serve(session: &Session, sources: Sources, host: Host<'_>, requests: &[String
                     ExecutionProfile::default(),
                 )
             });
-            (driver.stdout.clone(), outcome)
+            (driver.stdout_text(), outcome)
         }
         Host::Real(dir) => {
             let mut stdout = Vec::new();

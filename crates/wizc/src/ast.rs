@@ -26,8 +26,16 @@ pub struct ClosureId {
 }
 
 impl ClosureId {
-    pub(super) fn new(owner: ItemId, ordinal: u32) -> Self {
+    pub(crate) fn new(owner: ItemId, ordinal: u32) -> Self {
         Self { owner, ordinal }
+    }
+
+    pub(crate) fn owner(self) -> ItemId {
+        self.owner
+    }
+
+    pub(crate) fn ordinal(self) -> u32 {
+        self.ordinal
     }
 }
 
@@ -51,6 +59,18 @@ pub struct ShownSpans {
 }
 
 impl ShownSpans {
+    pub(crate) fn new(text_start: Option<u32>, blocks: Vec<(Span, Option<Span>)>) -> Self {
+        Self { text_start, blocks }
+    }
+
+    pub(crate) fn text_start(&self) -> Option<u32> {
+        self.text_start
+    }
+
+    pub(crate) fn blocks(&self) -> &[(Span, Option<Span>)] {
+        &self.blocks
+    }
+
     pub fn shown(&self, span: Span) -> Span {
         let Some(start) = self.text_start else {
             return span;
