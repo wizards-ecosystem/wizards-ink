@@ -13,15 +13,20 @@ case in a fresh forkserver child.
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
 | `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
 | `wirm_image` | Decoding a WIR-M image never panics and allocates in proportion to its input, and an image that decodes and verifies re-encodes to its own bytes |
+| `checker` | Checking a program that parses cleanly never panics, finds the same diagnostics twice, and under a work budget the first byte picks either finds them within it or stops at it |
+| `portable_artifact` | A portable artifact that decodes re-encodes to its own bytes, and running any input ends within its step, frame, register and output bounds without a panic |
 
 ## Tracked seed corpora
 
-The checked corpus contains 42 seeds and 279,093 bytes. The selection considered the
+The checked corpus contains 52 seeds and 285,390 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
 `structs.wzi`, `enums.wzi` and `collections.wzi`, compiled as the corpus runner compiles them;
-they are made again whenever the image's format version changes.
+they are made again whenever the image's format version changes. The two portable-artifact seeds are what
+`wzi build` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
+inside the portable subset. The eight checker seeds are six refusal programs, two for linearity and one each for effects,
+task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits.wzi` and `effects.wzi`.
 
 | Target | Input encoding | Seeds | Bytes |
 | --- | --- | ---: | ---: |
@@ -29,9 +34,11 @@ they are made again whenever the image's format version changes.
 | `parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,841 |
 | `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 1,188 |
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
-| `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,759 |
+| `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
 | `wirm_image` | The bytes of one image, limited to 1 MiB | 4 | 270,810 |
+| `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
+| `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
 
 Before AFL starts, the runner replays every corpus and regression input through the matching
 target; a seed that crashes fails the run. Fuzz-workspace tests also check the exact backend

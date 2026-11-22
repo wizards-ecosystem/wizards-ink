@@ -1,0 +1,6 @@
+// check-fail
+import std.fs
+
+fn cached(path: String) -> Bool { //~ ERROR missing-effect
+    fs.exists(path)
+}

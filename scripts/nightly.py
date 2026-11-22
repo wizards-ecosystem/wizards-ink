@@ -45,12 +45,17 @@ MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizc", "--lib", "
 
 # The native tier places its stack floor by a local's address, which the sanitizer's fake
 # stack for use-after-return would move off the thread's stack, so that check is off.
+# `wizzy_asan` poisons the heap's pooled blocks, the manual poisoning AddressSanitizer
+# documents for a pooling allocator (Serebryany et al., USENIX ATC 2012).
+# The soak sweeps the corpus under engine settings that must not change a program (Csmith,
+# PLDI 2011; wasmtime's differential fuzzing) and under PCT schedules (Burckhardt et al.,
+# ASPLOS 2010).
 JOBS: dict[str, tuple[Command, ...]] = {
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "fuzz": ((PY, "scripts/fuzz_matrix.py"),),
     "asan": (
         (
-            "env", "RUSTFLAGS=-Zsanitizer=address",
+            "env", "RUSTFLAGS=-Zsanitizer=address --cfg wizzy_asan",
             "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
             "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
             "-p", "wizc", "--test", "corpus", "--test", "differential", "--locked",

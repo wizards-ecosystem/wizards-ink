@@ -1,0 +1,48 @@
+// rules: G-TYPE, G-SUMMARY, S-CLOSURE, S-USES, S-FREE, E-TYPE
+// Dial-3 effects: every clause below was written by `wzi fix`, and the compiler
+// checks it in both directions. A bare signature is a PROOF of purity.
+
+import std.fs
+import std.time
+import std.env
+
+// Bare signature: this cannot touch the world, and the compiler guarantees it.
+fn score(views: Int, likes: Int) -> Int {
+    views + likes * 10
+}
+
+// Effects are transitive and exact: this reaches an fs.read primitive, so its
+// clause says so. Deleting the call makes the clause a compile error until
+// `wzi fix` removes it.
+fn cached(path: String) -> Bool uses fs.read {
+    fs.exists(path)
+}
+
+// Higher-order functions are effect-polymorphic implicitly: `retry` has
+// whatever effects `attempt` has, plus its own `time`. Nothing extra is written,
+// and its bare-looking `fn() -> Bool` parameter is polymorphic, not pure.
+fn retry(times: Int, attempt: fn() -> Bool) -> Bool uses time {
+    var left = times
+    while left > 1 {
+        if attempt() {
+            return true
+        }
+        time.sleep_ms(1)
+        left -= 1
+    }
+    attempt()
+}
+
+fn main() uses env, fs.read, io, time {
+    let total = score(120, 8)
+
+    // The closure reaches fs.read, so `main` pays for it, through `retry`,
+    // which says nothing about fs at all.
+    let warm = retry(2, fn() { cached("no-such-cache.bin") })
+
+    print("score {total}, cached: {warm}, args: {env.args().len()}")
+}
+
+test "purity is provable" {
+    assert score(1, 1) == 11
+}

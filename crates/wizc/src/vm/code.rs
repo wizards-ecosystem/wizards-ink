@@ -734,6 +734,13 @@ pub(crate) struct BindingSite {
 }
 
 impl Program {
+    /// No frame keeps a dead cell for reuse, which must not change what the program does.
+    pub fn without_frame_reuse(&mut self) {
+        for body in &mut self.bodies {
+            body.reuse_capacity = 0;
+        }
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn validate_enum_variant_arities(
         &self,

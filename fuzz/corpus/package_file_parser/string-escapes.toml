@@ -1,7 +1,6 @@
 # comment
 lock = "a	b\u0041\\"
 flag = true
-number = 42
 list = ["x", 'y']
 
 [[row]]

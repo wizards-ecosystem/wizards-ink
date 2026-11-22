@@ -17,7 +17,9 @@
 //! as bytes.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
 //! Every program reaches the VM through its WIR-M image. A sample of the run programs, and every one in the soak, must
-//! compile to the same image twice, a project's second time from another checkout.
+//! compile to the same image twice, a project's second time from another checkout. Likewise a sample's `main` must run
+//! alike with frame reuse off and as unoptimized native code, and a sample of the concurrent programs must hold
+//! under PCT schedules: no host panic, nothing left open or live that the FIFO run does not leave, and an exact replay.
 //!
 //! Core (`docs/formal/core.md`) is held two ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. `CORE_RULES` lists
@@ -857,36 +859,51 @@ fn build(analysis: Analysis) -> Result<Built, String> {
 #[derive(Clone, Copy)]
 enum Engine<'program> {
     Vm,
-    Native(&'program NativeProgram),
+    /// The VM on a program compiled already, which a sweep may have altered.
+    Compiled(&'program Program),
+    Native(&'program Program, &'program NativeProgram),
 }
 
-fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged_for(&built.program);
-    let profile = ExecutionProfile::default();
-    let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
-    driver.strategy = ScheduleStrategy::Fifo;
+/// A simulated host with the case's arguments, files and input.
+fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.roots.insert("/".to_string());
     driver.args.clone_from(&case.args);
     driver.files.clone_from(&case.files);
     driver.directories.clone_from(&case.directories);
     driver.stdin = case.stdin.iter().copied().collect();
+    driver
+}
+
+fn scheduled_by(strategy: ScheduleStrategy) -> SimulationDriver {
+    let mut driver =
+        SimulationDriver::with_profile(interp::eval::TEST_SEED, ExecutionProfile::default());
+    driver.strategy = strategy;
+    driver
+}
+
+fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
+    run_on(
+        built,
+        engine,
+        &mut host(case, scheduled_by(ScheduleStrategy::Fifo)),
+    )
+}
+
+fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> Observed {
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let launch = Launch::unflagged_for(&built.program);
+    let profile = ExecutionProfile::default();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
-        Engine::Vm => vm::run_main_on(&built.checked, &units, &launch, &mut driver, profile, None),
-        Engine::Native(native) => {
-            let tier = NativeTier {
-                program: &built.program,
-                native,
-            };
-            vm::run_main_on(
-                &built.checked,
-                &units,
-                &launch,
-                &mut driver,
-                profile,
-                Some(tier),
-            )
-        }
+        Engine::Vm => vm::run_main_on(&built.checked, &units, &launch, driver, profile, None),
+        Engine::Compiled(program) => vm::run_compiled_main(program, &launch, driver, profile),
+        Engine::Native(program, native) => vm::run_main_on(
+            &built.checked,
+            &units,
+            &launch,
+            driver,
+            profile,
+            Some(NativeTier { program, native }),
+        ),
     }));
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
@@ -1003,7 +1020,7 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     match NativeProgram::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-            let native = observe(built, case, Engine::Native(&native));
+            let native = observe(built, case, Engine::Native(&built.program, &native));
             if native != vm {
                 failures.push(format!(
                     "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
@@ -1410,8 +1427,8 @@ fn every_program_behaves_as_recorded() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The image of one run program, or of a project loaded from `root`.
-fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
+/// One run program compiled, or a project loaded from `root`.
+fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
     let (modules, entry) = if let Some(root) = root {
         project::load_project(root).map_err(|error| error.to_string())?
     } else {
@@ -1423,9 +1440,17 @@ fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
         )
     };
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-    image::encode(&program).map_err(|error| error.to_string())
+    build(Analysis {
+        modules,
+        checked: Some(checked),
+        found: Vec::new(),
+        rules: BTreeSet::new(),
+    })
+}
+
+/// The image of one run program, or of a project loaded from `root`.
+fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
+    image::encode(&built_of(case, root)?.program).map_err(|error| error.to_string())
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -1487,6 +1512,252 @@ fn a_sample_of_programs_compiles_to_one_image() {
 #[ignore = "every program, run by the nightly soak"]
 fn every_program_compiles_to_one_image() {
     images_are_deterministic(1);
+}
+
+/// Every `sample`th run program and project, and `check` of each across the worker threads.
+fn on_workers(
+    cases: &[Case],
+    sample: usize,
+    check: impl Fn(&Case) -> Vec<String> + Sync,
+) -> Vec<String> {
+    let sampled: Vec<&Case> = cases
+        .iter()
+        .filter(|case| case.mode == Mode::Run)
+        .step_by(sample)
+        .collect();
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            std::thread::Builder::new()
+                .spawn_scoped(scope, || {
+                    while let Some(case) = sampled.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let found = catch_unwind(AssertUnwindSafe(|| check(case)))
+                            .unwrap_or_else(|_| vec!["the compiler or a backend panicked".into()]);
+                        failures.lock().unwrap().extend(
+                            found
+                                .into_iter()
+                                .map(|failure| format!("{}: {failure}", case.label)),
+                        );
+                    }
+                })
+                .expect("corpus worker");
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    failures
+}
+
+/// `main` gives what it gives on the VM with no frame reuse, on native code without it, and on unoptimized native
+/// code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
+/// PLDI 2011) and wasmtime's differential fuzzing compares configurations.
+fn settings_agree(case: &Case) -> Vec<String> {
+    let built = match built_of(case, case.project.as_deref()) {
+        Ok(built) => built,
+        Err(error) => return vec![error],
+    };
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
+    }
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let mut unpooled = match vm::compile(&built.checked, &units) {
+        Ok(program) => program,
+        Err(error) => return vec![format!("does not compile: {error}")],
+    };
+    drop(units);
+    unpooled.without_frame_reuse();
+    let vm = observe(&built, case, Engine::Vm);
+    let mut runs = vec![(
+        "the VM without frame reuse",
+        Ok(observe(&built, case, Engine::Compiled(&unpooled))),
+    )];
+    for (setting, program, native) in [
+        (
+            "unoptimized native code",
+            &built.program,
+            NativeProgram::compile_unoptimized(&built.program),
+        ),
+        (
+            "native code without frame reuse",
+            &unpooled,
+            NativeProgram::compile(&unpooled),
+        ),
+    ] {
+        runs.push((
+            setting,
+            native.map(|native| observe(&built, case, Engine::Native(program, &native))),
+        ));
+    }
+    runs.into_iter()
+        .filter_map(|(setting, run)| match run {
+            Ok(observed) if observed == vm => None,
+            Ok(observed) => Some(format!(
+                "{setting} diverged\n  vm: {vm:?}\n  {setting}: {observed:?}"
+            )),
+            Err(error) => Some(format!("{setting}: native lowering failed: {error}")),
+        })
+        .collect()
+}
+
+#[test]
+fn a_sample_of_programs_behaves_alike_under_every_engine_setting() {
+    let failures = on_workers(&cases(), 16, settings_agree);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "every program, run by the nightly soak"]
+fn every_program_behaves_alike_under_every_engine_setting() {
+    let failures = on_workers(&cases(), 1, settings_agree);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+const PCT_DEPTH: u32 = 3;
+
+/// What a run leaves that no schedule may change: open simulated files, unfinished host operations, and heap nodes
+/// still live.
+#[derive(PartialEq, Eq, Debug)]
+struct Residue {
+    files: usize,
+    operations: usize,
+    live: i64,
+}
+
+fn scheduled(
+    built: &Built,
+    case: &Case,
+    driver: SimulationDriver,
+) -> (Observed, Residue, SimulationDriver) {
+    let mut driver = host(case, driver);
+    wizc::memory::reset_runtime_counters();
+    let before = wizc::memory::runtime_counters().live;
+    let observed = run_on(built, Engine::Compiled(&built.program), &mut driver);
+    let live = wizc::memory::runtime_counters().live as i64 - before as i64;
+    wizc::memory::stop_runtime_counters();
+    let residue = Residue {
+        files: driver.open_files(),
+        operations: driver.outstanding_operations(),
+        live,
+    };
+    (observed, residue, driver)
+}
+
+fn spawns(case: &Case) -> bool {
+    let sources = match &case.project {
+        Some(root) => wzi_files(&root.join("src"), true)
+            .iter()
+            .map(|path| read(path))
+            .collect(),
+        None => vec![case.source.clone()],
+    };
+    sources
+        .iter()
+        .any(|source| source.contains("spawn") || source.contains("supervise"))
+}
+
+/// A concurrent program under `seeds` PCT schedules (Burckhardt et al., ASPLOS 2010) on the simulated host: no
+/// schedule panics the host, leaves a residue the FIFO run does not, or fails to replay from its recording. The
+/// language promises no output under another schedule, so a program whose output varies is listed in `varied`.
+fn schedules_hold(
+    case: &Case,
+    seeds: u64,
+    explored: &AtomicUsize,
+    varied: &Mutex<Vec<String>>,
+) -> Vec<String> {
+    if !spawns(case) {
+        return Vec::new();
+    }
+    let built = match built_of(case, case.project.as_deref()) {
+        Ok(built) => built,
+        Err(error) => return vec![error],
+    };
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
+    }
+    let (fifo, residue, driver) = scheduled(&built, case, scheduled_by(ScheduleStrategy::Fifo));
+    let decisions = driver.decisions();
+    if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
+        return Vec::new();
+    }
+    explored.fetch_add(1, Ordering::Relaxed);
+    let steps = decisions.len().saturating_sub(1) as u64;
+    let mut failures = Vec::new();
+    let mut differing = Vec::new();
+    for seed in 0..seeds {
+        let strategy = ScheduleStrategy::Pct {
+            seed,
+            depth: PCT_DEPTH,
+            steps,
+        };
+        let (observed, left, driver) = scheduled(&built, case, scheduled_by(strategy));
+        let decisions = driver.decisions();
+        let schedule = format!(
+            "PCT seed {seed}, {} decisions, first {:?}",
+            decisions.len(),
+            &decisions[..decisions.len().min(64)]
+        );
+        if observed.stderr.ends_with("host panic\n") && !fifo.stderr.ends_with("host panic\n") {
+            failures.push(format!("{schedule}: the host panicked"));
+        }
+        if left != residue {
+            failures.push(format!(
+                "{schedule}: left {left:?} where FIFO left {residue:?}"
+            ));
+        }
+        let (replayed, _, replay) =
+            scheduled(&built, case, SimulationDriver::replay(driver.recording()));
+        if let Some(divergence) = replay.divergence() {
+            failures.push(format!("{schedule}: its replay diverged: {divergence}"));
+        } else if replayed != observed {
+            failures.push(format!(
+                "{schedule}: its replay gave {replayed:?}, not {observed:?}"
+            ));
+        }
+        if observed != fifo {
+            differing.push((seed, observed));
+        }
+    }
+    if let Some((seed, observed)) = differing.first() {
+        varied.lock().unwrap().push(format!(
+            "{}: {} of {seeds} schedules differ from FIFO; PCT seed {seed} gives exit {}, stdout {:?}, stderr {:?}",
+            case.label,
+            differing.len(),
+            observed.exit,
+            excerpt(&observed.stdout),
+            observed.stderr
+        ));
+    }
+    failures
+}
+
+fn schedules_explored(sample: usize, seeds: u64) {
+    let explored = AtomicUsize::new(0);
+    let varied = Mutex::new(Vec::new());
+    let failures = on_workers(&cases(), sample, |case| {
+        schedules_hold(case, seeds, &explored, &varied)
+    });
+    let mut varied = varied.into_inner().unwrap();
+    varied.sort();
+    eprintln!(
+        "schedules: {} concurrent programs under {seeds} PCT schedules each; output varies in {}\n{}",
+        explored.load(Ordering::Relaxed),
+        varied.len(),
+        varied.join("\n")
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_sample_of_concurrent_programs_holds_under_pct_schedules() {
+    schedules_explored(2, 4);
+}
+
+#[test]
+#[ignore = "every concurrent program, run by the nightly soak"]
+fn every_concurrent_program_holds_under_pct_schedules() {
+    schedules_explored(1, 256);
 }
 
 /// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the

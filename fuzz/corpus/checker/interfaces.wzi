@@ -1,0 +1,81 @@
+// Traits are derived structurally and asked for by bound.
+
+struct Cell {
+    row: Int
+    col: Int
+}
+
+enum Priority {
+    High
+    Normal
+    Low(String)
+}
+
+// This implementation replaces and returns candidates, so it also asks for `Copy`.
+fn largest<T: Ord>(xs: List<T>, fallback: T) -> T {
+    var best = fallback
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+// A map key must be hashable and copyable.
+fn tally<K: Hash>(keys: List<K>) -> Map<K, Int> {
+    var out = Map<K, Int>()
+    for k in keys {
+        out[k] = (out[k] ?? 0) + 1
+    }
+    out
+}
+
+// `Show` is what interpolation needs.
+fn describe<T: Show>(label: String, value: T) -> String {
+    "{label}: {value}"
+}
+
+fn main() uses io {
+    // Structs sort field by field; enums sort by variant, then payload.
+    var cells = [Cell(row: 2, col: 1), Cell(row: 1, col: 9), Cell(row: 1, col: 2)]
+    cells.sort()
+    print(describe("sorted cells", cells))
+
+    var jobs = [
+        Priority.Low("dishes"),
+        Priority.High,
+        Priority.Low("laundry"),
+        Priority.Normal,
+    ]
+    jobs.sort()
+    print(describe("sorted jobs", jobs))
+
+    // Signed zeros are equal; stable sorting preserves their input order and Show sign.
+    var readings = [1.5, -0.0, -2.0, 0.0]
+    readings.sort()
+    print(describe("sorted readings", readings))
+
+    // Any hashable type is a map key: tuples, lists, structs, enums.
+    let visits = tally([Cell(row: 0, col: 0), Cell(row: 1, col: 1), Cell(row: 0, col: 0)])
+    print("origin visited {visits[Cell(row: 0, col: 0)] ?? 0} times")
+
+    let pairs = tally([(1, 2), (3, 4), (1, 2)])
+    print("(1, 2) seen {pairs[(1, 2)] ?? 0} times")
+
+    print(describe("largest word", largest(["pear", "apple", "fig"], "")))
+}
+
+test "derived order is structural" {
+    assert Cell(row: 1, col: 2) < Cell(row: 1, col: 9)
+    assert Cell(row: 1, col: 9) < Cell(row: 2, col: 1)
+    assert Priority.High < Priority.Normal
+    assert Priority.Low("a") < Priority.Low("b")
+    assert Cell(row: 1, col: 2) == Cell(row: 1, col: 2)
+}
+
+test "hashing is structural too" {
+    let counts = tally([[1, 2], [3], [1, 2]])
+    assert (counts[[1, 2]] ?? 0) == 2
+    assert (counts[[3]] ?? 0) == 1
+}

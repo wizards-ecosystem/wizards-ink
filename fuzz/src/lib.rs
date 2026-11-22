@@ -3,8 +3,10 @@ mod generated;
 
 use std::io::Read;
 
+use wizc::RootDatabase;
 use wizc::check::Checked;
-use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
+use wizc::diagnostics::Diagnostic;
 use wizc::interp::{self, ModuleUnit};
 use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
@@ -86,8 +88,109 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
 pub fn check_image(data: &[u8]) {
     if let Ok(program) = vm::image::decode(data) {
         let encoded = vm::image::encode(&program).expect("a decoded program encodes");
-        assert_eq!(encoded, data, "an accepted image re-encodes to the same bytes");
+        assert_eq!(
+            encoded, data,
+            "an accepted image re-encodes to the same bytes"
+        );
     }
+}
+
+/// Checking a program that parses cleanly never panics and finds the same diagnostics twice, and under a work budget
+/// the input's first byte picks, it finds them within that budget or stops at it.
+pub fn check_program(data: &[u8]) {
+    let Some(&budget) = data.first() else {
+        return;
+    };
+    let Ok(modules) = syntax_clean_modules(&source(data)) else {
+        return;
+    };
+    let found = checked_diagnostics(project::check_modules(&modules, 0));
+    assert_eq!(
+        checked_diagnostics(project::check_modules(&modules, 0)),
+        found,
+        "checking twice found different diagnostics"
+    );
+    let work = 1_u64 << (budget % 33);
+    let profile = CompilerLimits {
+        work,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .expect("the work is within profile v1");
+    let request = CompilerRequest::new(profile);
+    match project::check_modules_with_request(&request, &RootDatabase::default(), &modules, 0) {
+        Ok(checked) => {
+            assert_eq!(
+                checked_diagnostics(Ok(checked)),
+                found,
+                "a budget that sufficed changed the diagnostics"
+            );
+            let charged = request.usage().work;
+            assert!(charged <= work, "charged {charged} of a {work} budget");
+        }
+        Err(
+            CompilerError::BudgetExceeded { .. }
+            | CompilerError::MeterOverflow { .. }
+            | CompilerError::AllocationFailed,
+        ) => {}
+        Err(error) => panic!("checking under a budget failed otherwise: {error}"),
+    }
+}
+
+fn checked_diagnostics(
+    checked: Result<Checked, CompilerError>,
+) -> Result<Vec<Vec<Diagnostic>>, CompilerError> {
+    checked.map(|checked| {
+        checked
+            .module_tables()
+            .iter()
+            .map(|tables| tables.diagnostics.clone())
+            .collect()
+    })
+}
+
+const PORTABLE_OUTPUT_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+struct Console {
+    written: usize,
+}
+
+impl wizrt::TargetDriver for Console {
+    type Error = std::convert::Infallible;
+
+    wizrt::refuse_all_but_console!();
+
+    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.written += text.len();
+        Ok(())
+    }
+
+    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.written += text.len();
+        Ok(())
+    }
+}
+
+/// A portable artifact that decodes re-encodes to its own bytes, and running any input ends within its step,
+/// frame, register and output bounds without a panic.
+pub fn check_portable_artifact(data: &[u8]) {
+    if let Ok(image) = wizrt::decode(data) {
+        let encoded = wizrt::encode(&image).expect("a decoded artifact encodes");
+        assert_eq!(
+            encoded, data,
+            "an accepted artifact re-encodes to the same bytes"
+        );
+    }
+    let limits = wizrt::ExecutionLimits::new(100_000, 256, 65_536)
+        .with_max_output_bytes(PORTABLE_OUTPUT_BYTES);
+    let mut console = Console::default();
+    let _ = wizrt::run_with_limits(data, &mut console, limits);
+    assert!(
+        console.written <= PORTABLE_OUTPUT_BYTES,
+        "wrote {} bytes past a {PORTABLE_OUTPUT_BYTES}-byte bound",
+        console.written
+    );
 }
 
 /// Parsing a package file is bounded, and what parses emits text that parses to the same thing.

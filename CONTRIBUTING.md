@@ -79,19 +79,24 @@ evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
 | Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy with the `stack-profile` feature and for `wasm32-unknown-unknown`, the release `wzi` build, the fuzz crate's format check and seed tests, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, Miri, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
 each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block a program declares on the VM, and
-checks that the VM and the native tier agree on each `main`.
+checks that the VM and the native tier agree on each `main`. A sample of the run programs, and all of them in the
+ignored soak run, must also agree with frame reuse off and as unoptimized native code, the configuration differential
+of Csmith (Yang et al., PLDI 2011) and wasmtime's fuzzing. Each sampled concurrent program also runs under PCT
+schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must not panic the host, leave a file,
+host operation or heap node the FIFO run does not, or fail to replay. Debug builds run Cranelift's register-allocation
+checker over every native body.
 A directory with a `wzi.toml` is run as one project, and a `// fix` program pins what `wzi fix` makes of an old form,
 which must then check clean. A program's opening comments may seed the files its run sees and claim the Core rules it
 exercises, and the runner fails while any Core rule is claimed by no passing program.
 Generated programs feed a differential check between backends and a metamorphic check,
 sampled in the commit tier and swept in the ignored soak run. The nightly fuzz targets are
-`lexer`, `parser`, `formatter_idempotence`, `backend_differential`, `package_file_parser`
-and `package_resolver`. About a dozen property tests pin user contracts such as formatter
+`lexer`, `parser`, `formatter_idempotence`, `backend_differential`, `package_file_parser`,
+`package_resolver`, `wirm_image`, `checker` and `portable_artifact`, driven by AFL++ (Fioraldi et al., WOOT 2020). About a dozen property tests pin user contracts such as formatter
 idempotence, lockfile round trips and SHA-256 and HMAC vectors, and thin boundary tests
 cover the CLI, the language server, capabilities and each host boundary. No test binds
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;

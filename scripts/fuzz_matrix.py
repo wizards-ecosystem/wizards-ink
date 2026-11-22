@@ -21,6 +21,8 @@ TARGETS = (
     "package_file_parser",
     "package_resolver",
     "wirm_image",
+    "checker",
+    "portable_artifact",
 )
 REPLAY_SECONDS = 10
 BUILD_SECONDS = 3600

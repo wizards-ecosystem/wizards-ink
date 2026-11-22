@@ -279,6 +279,13 @@ pub enum NativeAnswer {
 pub enum ScheduleStrategy {
     Fifo,
     Seeded,
+    /// PCT (Burckhardt et al., ASPLOS 2010) from its own seed: `depth - 1` priority change points among decisions
+    /// 1 through `steps`, leaving the run's other randomness to the driver's seed.
+    Pct {
+        seed: u64,
+        depth: u32,
+        steps: u64,
+    },
     Replay(Vec<usize>),
 }
 
@@ -782,6 +789,7 @@ pub struct SimulationDriver {
     fault_now_ms: Option<i64>,
     task_priorities: BTreeMap<usize, u64>,
     pct_changes: BTreeSet<u64>,
+    pct_planned: bool,
     last_task: Option<usize>,
     lowest_priority: u64,
 }
@@ -817,7 +825,7 @@ impl SimulationDriver {
             admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
             secrets_rng: seed ^ SECRETS_STREAM,
-            schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
+            schedule_rng: seed ^ SCHEDULE_STREAM,
             trace: Vec::new(),
             exits: Vec::new(),
             delegations: 0,
@@ -834,6 +842,7 @@ impl SimulationDriver {
             fault_now_ms: None,
             task_priorities: BTreeMap::new(),
             pct_changes: BTreeSet::new(),
+            pct_planned: false,
             last_task: None,
             lowest_priority: u64::MAX,
         }
@@ -1059,10 +1068,11 @@ impl SimulationDriver {
         self.event("schedule");
     }
 
-    fn seeded_index(&mut self, runnable: &[usize], event: u64) -> usize {
-        if self.pct_changes.is_empty() {
-            for _ in 0..2 {
-                let point = 1 + next_random(&mut self.schedule_rng) % 10_000;
+    fn pct_index(&mut self, runnable: &[usize], event: u64, depth: u32, steps: u64) -> usize {
+        if !self.pct_planned {
+            self.pct_planned = true;
+            for _ in 1..depth {
+                let point = 1 + next_random(&mut self.schedule_rng) % steps.max(1);
                 self.pct_changes.insert(point);
             }
         }
@@ -1510,7 +1520,14 @@ impl RuntimeDriver for SimulationDriver {
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
         let index = match &self.strategy {
             ScheduleStrategy::Fifo => 0,
-            ScheduleStrategy::Seeded => self.seeded_index(runnable, event),
+            ScheduleStrategy::Seeded => self.pct_index(runnable, event, 3, 10_000),
+            ScheduleStrategy::Pct { seed, depth, steps } => {
+                let (seed, depth, steps) = (*seed, *depth, *steps);
+                if !self.pct_planned {
+                    self.schedule_rng = seed ^ SCHEDULE_STREAM;
+                }
+                self.pct_index(runnable, event, depth, steps)
+            }
             ScheduleStrategy::Replay(expected) => {
                 let Some(&task) = expected.get(self.replay_at) else {
                     self.divergence
@@ -1650,6 +1667,7 @@ fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
 
 /// The simulated secrets stream's offset from the seed, independent of the replayable and scheduling streams.
 const SECRETS_STREAM: u64 = 0x8CB9_2BA7_2F3D_8DD7;
+const SCHEDULE_STREAM: u64 = 0xE703_7ED1_A0B4_28DB;
 
 fn secret_event<T>(count: usize, result: &io::Result<T>) -> String {
     match result {

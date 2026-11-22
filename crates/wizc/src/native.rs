@@ -406,12 +406,21 @@ pub struct NativeProgram {
 
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
+        Self::compile_at(program, true)
+    }
+
+    /// The same lowering through Cranelift's unoptimized configuration, which must not change what a program does.
+    pub fn compile_unoptimized(program: &Program) -> Result<Self, String> {
+        Self::compile_at(program, false)
+    }
+
+    fn compile_at(program: &Program, optimized: bool) -> Result<Self, String> {
         program
             .validate_enum_variant_arities()
             .map_err(|error| error.to_string())?;
         let mut excluded = vec![false; program.bodies.len()];
         loop {
-            match Self::compile_excluding(program, &excluded)? {
+            match Self::compile_excluding(program, &excluded, optimized)? {
                 Ok(native) => return Ok(native),
                 Err(oversized) => {
                     for body in oversized {
@@ -597,10 +606,11 @@ impl NativeProgram {
     fn compile_excluding(
         program: &Program,
         excluded: &[bool],
+        optimized: bool,
     ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
-        let mut module = native_module()?;
+        let mut module = native_module(optimized)?;
         let helpers = declare_helpers(&mut module)?;
         let body_kinds: Vec<_> = program
             .bodies
@@ -795,8 +805,8 @@ fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
     TRANSITIONS.set(transitions);
 }
 
-fn native_module() -> Result<JITModule, String> {
-    let mut jit = JITBuilder::with_isa(native_isa()?, default_libcall_names());
+fn native_module(optimized: bool) -> Result<JITModule, String> {
+    let mut jit = JITBuilder::with_isa(native_isa(optimized)?, default_libcall_names());
     jit.symbol(STRUCT_HELPER, construct_struct as *const u8);
     jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
     jit.symbol(ENUM_HELPER, construct_enum as *const u8);
@@ -1100,7 +1110,7 @@ fn finished_body(
     }
 }
 
-fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
+fn native_isa(optimized: bool) -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags
         .set("use_colocated_libcalls", "false")
@@ -1108,8 +1118,16 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     flags
         .set("is_pic", "false")
         .map_err(|error| error.to_string())?;
+    let (opt_level, regalloc) = if optimized {
+        ("speed", "backtracking")
+    } else {
+        ("none", "single_pass")
+    };
     flags
-        .set("opt_level", "speed")
+        .set("opt_level", opt_level)
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("regalloc_algorithm", regalloc)
         .map_err(|error| error.to_string())?;
     // A frame larger than a guard page touches each page so the platform commits or reports overflow.
     flags
@@ -1122,6 +1140,12 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     flags
         .set("enable_verifier", "true")
         .map_err(|error| error.to_string())?;
+    // regalloc2's symbolic checker proves each allocation keeps the dataflow; it costs compile time, so test builds only.
+    if cfg!(debug_assertions) {
+        flags
+            .set("regalloc_checker", "true")
+            .map_err(|error| error.to_string())?;
+    }
     cranelift::native::builder()
         .map_err(ToString::to_string)?
         .finish(settings::Flags::new(flags))

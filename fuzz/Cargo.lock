@@ -1532,6 +1532,7 @@ name = "wizards-ink-fuzz"
 version = "0.0.0"
 dependencies = [
  "wizc",
+ "wizrt",
 ]
 
 [[package]]

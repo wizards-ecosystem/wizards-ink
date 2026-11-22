@@ -174,6 +174,7 @@ impl FramePool {
             None => self.blocks.push((tag, vec![block])),
         }
         self.count += 1;
+        sanitized(block, true);
         Ok(())
     }
 
@@ -183,6 +184,7 @@ impl FramePool {
             .iter_mut()
             .find(|(candidate, _)| *candidate == tag)?;
         let block = blocks.pop()?;
+        sanitized(block, false);
         // Checked in release too: every reuse below writes through it.
         assert_eq!(block.layout, layout);
         self.count -= 1;
@@ -197,6 +199,7 @@ impl Drop for FramePool {
             .iter_mut()
             .flat_map(|(_, blocks)| blocks.drain(..))
         {
+            sanitized(block, false);
             // SAFETY: the pool exclusively owns each block with its recorded layout;
             // `initialized` states whether its typed value still needs dropping.
             unsafe {
@@ -207,6 +210,29 @@ impl Drop for FramePool {
             }
         }
     }
+}
+
+#[cfg(wizzy_asan)]
+unsafe extern "C" {
+    fn __asan_poison_memory_region(address: *const u8, size: usize);
+    fn __asan_unpoison_memory_region(address: *const u8, size: usize);
+}
+
+/// A pooled block is unaddressable to the address sanitizer until the pool hands it out, so a stale handle that reads
+/// it faults where a freed block would.
+fn sanitized(block: FreeBlock, pooled: bool) {
+    #[cfg(wizzy_asan)]
+    // SAFETY: the pool owns this live allocation of exactly `layout.size()` bytes and nothing else reads it while
+    // it is poisoned.
+    unsafe {
+        if pooled {
+            __asan_poison_memory_region(block.ptr.as_ptr(), block.layout.size());
+        } else {
+            __asan_unpoison_memory_region(block.ptr.as_ptr(), block.layout.size());
+        }
+    }
+    #[cfg(not(wizzy_asan))]
+    let _ = (block, pooled);
 }
 
 #[derive(Default)]
