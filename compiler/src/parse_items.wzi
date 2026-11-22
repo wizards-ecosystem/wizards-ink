@@ -390,8 +390,6 @@ fn conform_item(p: inout Parser) {
     p.close(start, ConformItem)
 }
 
-// Functions.
-
 /// A named function; inside a body, where only closures belong, it is read whole and refused.
 pub fn function(p: inout Parser, rejected: Bool) {
     let start = p.mark()
@@ -565,8 +563,6 @@ pub fn effect_path(p: inout Parser) {
     p.path_rest()
     p.close(start, EffectPath)
 }
-
-// Foreign declarations.
 
 /// `binding name from "..."` or `component name from "..."`, the only places either word is spent.
 fn foreign_head(p: Parser, after_pub: Int) -> Boundary? {

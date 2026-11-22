@@ -130,8 +130,6 @@ pub fn group(d: inout Docs, inner: Int) -> Int {
     add(&d, Group, "", inner, 0, d.must_break[inner])
 }
 
-// Printing.
-
 /// Documents still to print, top last: each with its indentation and whether it prints flat.
 struct Frames {
     indents: List<Int>

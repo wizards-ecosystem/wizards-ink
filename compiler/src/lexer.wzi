@@ -107,8 +107,6 @@ pub fn lex(text: String) -> Lexed {
     )
 }
 
-// Reading bytes: a reader takes the bytes and an offset, never the whole lexer.
-
 fn byte(bytes: Bytes, at: Int) -> Int {
     utf8.byte_at(bytes, at)
 }
@@ -194,8 +192,6 @@ fn rest_of_line(bytes: Bytes, from: Int) -> String {
     text_of(bytes, from, line_end(bytes, from)).trim()
 }
 
-// Emitting.
-
 fn emit(lx: inout Lexer, kind: TokenKind, start: Int) {
     lx.kinds.push(kind)
     lx.starts.push(start)
@@ -242,8 +238,6 @@ fn refuse_spelling(
         ),
     )
 }
-
-// Frames.
 
 fn hole_is_top(lx: Lexer) -> Bool {
     match lx.stack.last() {
@@ -299,8 +293,6 @@ fn text_frame(
         ),
     )
 }
-
-// Strings.
 
 fn unterminated_string(lx: inout Lexer, at_eof: Bool) {
     error(&lx, "unterminated-string", lx.at, lx.at, "string literal is never closed")
@@ -663,8 +655,6 @@ fn hidden_character(lx: inout Lexer, start: Int, code: Int, place: HiddenIn) {
     }
 }
 
-// Code.
-
 fn normal_token(lx: inout Lexer) {
     let start = lx.at
     let lead = byte(lx.bytes, start)
@@ -966,8 +956,6 @@ fn escaped_string_open(lx: inout Lexer, start: Int) {
     open_frame(&lx, frame)
 }
 
-// Comments.
-
 fn comment(lx: inout Lexer, start: Int) {
     lx.at += 1
     let doc = byte(lx.bytes, lx.at) == 0x2f && byte(lx.bytes, lx.at + 1) != 0x2f
@@ -1016,8 +1004,6 @@ fn block_comment(lx: inout Lexer, start: Int) {
     complain(&lx, diagnostic)
     emit(&lx, Comment, start)
 }
-
-// Words and numbers.
 
 fn word(lx: inout Lexer, start: Int) {
     lx.at = name_end(lx.bytes, start)
@@ -1131,8 +1117,6 @@ fn radix_number(lx: inout Lexer, start: Int, prefix: Int) {
     }
     emit(&lx, IntLiteral, start)
 }
-
-// Spellings from other languages.
 
 /// A loop label, taken as trivia; a bare name after `break` is one only once that label was refused.
 fn loop_label(lx: inout Lexer, start: Int, name_end: Int, quoted: Bool) -> Bool {

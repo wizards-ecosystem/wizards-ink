@@ -1,10 +1,16 @@
 // The frontend as a tool: it reads one source from standard input and writes what it makes of it.
 
+import std.env
+import std.fs
 import std.io
 import dump
 import format
 import lexer
+import loader
 import parser
+import resolve
+import resolve.ModuleKey
+import resolve.Program
 import syntax
 import tree
 
@@ -21,9 +27,32 @@ fn read_all() -> Bytes uses io {
     }
 }
 
-fn main() uses io {
+fn main(caps: Caps) uses env, fs.read, io {
     let source = read_all()
+    let args = env.args()
     match source.decode_utf8() {
+        Ok(text) if args.len() == 2 && args[0] == "outline" => {
+            match outline_source(caps, args[1], text) {
+                Ok(lines) => {
+                    for line in lines {
+                        io.write("{line}\n")
+                    }
+                    io.flush()
+                }
+                Err(error) => io.eprint("cannot read the standard sources: {error}\n")
+            }
+        }
+        Ok(_) if args.len() == 3 && args[0] == "project" => {
+            match outline_project(caps, args[1], args[2]) {
+                Ok(lines) => {
+                    for line in lines {
+                        io.write("{line}\n")
+                    }
+                    io.flush()
+                }
+                Err(error) => io.eprint("cannot open the workspace: {error}\n")
+            }
+        }
         Ok(text) => {
             let lexed = lexer.lex(text)
             let parsed = parser.parse(source, lexed.tokens)
@@ -63,4 +92,57 @@ fn canonical(text: String) -> String? {
         return None
     }
     Some(format.format(source, lexed.tokens, parsed.tree))
+}
+
+/// The outline of one source read as module `main` of a program of its own, with the standard
+/// sources it imports read from `standard`.
+fn outline_source(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let key = ModuleKey(package: "", name: "main")
+    let main = loader.outlined(text)
+    var program = Program(outlines: [key: main.outline], packages: None)
+    try loader.add_standard(sources, &program)
+    let resolution = resolve.resolve(program, key)
+    Ok(dump.outline("main", "main.wzi", main.outline, resolution, main.shown, program))
+}
+
+/// The outline of every program module of the project at `root`, read from the simulated host's
+/// root with the standard sources from `standard`, or the reason it did not load.
+fn outline_project(
+    caps: Caps,
+    root: String,
+    standard: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let workspace = try fs.read_only(caps, "/")
+    let sources = try fs.read_only(caps, standard)
+    match loader.load_project(workspace, root, sources) {
+        Ok(loaded) => {
+            var lines = List<String>()
+            for module in loaded.modules {
+                let resolution = resolve.resolve(loaded.program, module.key)
+                let name = resolve.qualified(module.key)
+                let found = module.outlined
+                lines.extend(
+                    dump.outline(
+                        name,
+                        module.path,
+                        found.outline,
+                        resolution,
+                        found.shown,
+                        loaded.program,
+                    ),
+                )
+            }
+            Ok(lines)
+        }
+        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+    }
 }

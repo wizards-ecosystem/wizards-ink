@@ -234,3 +234,23 @@ pub fn shorten(tree: inout Tree, count: Int) {
     tree.token_end.truncate(count)
     tree.size.truncate(count)
 }
+
+/// The significant tokens a node holds itself, in order: those of its range that no child holds.
+pub fn token_children(tree: Tree, tokens: Tokens, node: NodeId) -> List<Int> {
+    var found = List<Int>()
+    var next = tree.first_token[node.index]
+    for child in children(tree, node) {
+        significant_tokens(tokens, next, tree.first_token[child.index], &found)
+        next = tree.token_end[child.index]
+    }
+    significant_tokens(tokens, next, tree.token_end[node.index], &found)
+    found
+}
+
+fn significant_tokens(tokens: Tokens, from: Int, to: Int, found: inout List<Int>) {
+    for token in from..to {
+        if !is_trivia(tokens.kinds[token]) {
+            found.push(token)
+        }
+    }
+}

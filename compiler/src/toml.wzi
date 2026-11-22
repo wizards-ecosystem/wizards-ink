@@ -1,0 +1,293 @@
+// The part of TOML a package file and a lock are written in: `[table]`, `[dotted.table]` and `[[array]]` headers,
+// `key = value` lines, and values that are strings, booleans, arrays and inline tables.
+
+pub enum Value {
+    Text(String)
+    Flag(Bool)
+    Items(List<Value>)
+    Table(Map<String, Value>)
+}
+
+/// One header's entries; the entries before any header are a section named "".
+pub struct Section {
+    name: String
+    repeated: Bool
+    entries: Map<String, Value>
+    /// Where each entry's value starts, as a line and a column from 1.
+    positions: Map<String, (Int, Int)>
+}
+
+pub struct Reader {
+    bytes: Bytes
+    at: Int
+    line: Int
+    line_start: Int
+}
+
+/// The sections of a document in order, or the line and the reason it does not read.
+pub fn read(text: String) -> Result<List<Section>, (Int, String)> {
+    var r = Reader(bytes: text.encode_utf8(), at: 0, line: 1, line_start: 0)
+    var sections = [
+        Section(
+            name: "",
+            repeated: false,
+            entries: Map<String, Value>(),
+            positions: Map<String, (Int, Int)>(),
+        ),
+    ]
+    while r.at < r.bytes.len() {
+        space(&r)
+        if r.at >= r.bytes.len() {
+            break
+        }
+        let byte = r.bytes[r.at]
+        if byte == 0x0a {
+            r.at += 1
+            r.line += 1
+            r.line_start = r.at
+        } else if byte == 0x23 {
+            skip_comment(&r)
+        } else if byte == 0x5b {
+            r.at += 1
+            let repeated = r.at < r.bytes.len() && r.bytes[r.at] == 0x5b
+            if repeated {
+                r.at += 1
+            }
+            var parts = [try key(&r)]
+            space(&r)
+            while r.at < r.bytes.len() && r.bytes[r.at] == 0x2e {
+                r.at += 1
+                parts.push(try key(&r))
+                space(&r)
+            }
+            let name = parts.join(".")
+            try expect(&r, 0x5d)
+            if repeated {
+                try expect(&r, 0x5d)
+            }
+            sections.push(
+                Section(
+                    name,
+                    repeated,
+                    entries: Map<String, Value>(),
+                    positions: Map<String, (Int, Int)>(),
+                ),
+            )
+            try end_of_line(&r)
+        } else {
+            let name = try key(&r)
+            space(&r)
+            try expect(&r, 0x3d)
+            space(&r)
+            let position = (r.line, r.at - r.line_start + 1)
+            let found = try value(&r)
+            let last = sections.len() - 1
+            if sections[last].entries.contains_key(name) {
+                return Err((r.line, "`{name}` is written twice"))
+            }
+            sections[last].entries[name] = found
+            sections[last].positions[name] = position
+            try end_of_line(&r)
+        }
+    }
+    Ok(sections)
+}
+
+fn space(r: inout Reader) {
+    while r.at < r.bytes.len()
+        && (r.bytes[r.at] == 0x20 || r.bytes[r.at] == 0x09 || r.bytes[r.at] == 0x0d) {
+        r.at += 1
+    }
+}
+
+fn skip_comment(r: inout Reader) {
+    while r.at < r.bytes.len() && r.bytes[r.at] != 0x0a {
+        r.at += 1
+    }
+}
+
+fn end_of_line(r: inout Reader) -> Result<(), (Int, String)> {
+    space(&r)
+    if r.at < r.bytes.len() && r.bytes[r.at] == 0x23 {
+        skip_comment(&r)
+    }
+    if r.at < r.bytes.len() && r.bytes[r.at] != 0x0a {
+        return Err((r.line, "expected the end of the line"))
+    }
+    Ok(())
+}
+
+fn expect(r: inout Reader, byte: Uint8) -> Result<(), (Int, String)> {
+    space(&r)
+    if r.at < r.bytes.len() && r.bytes[r.at] == byte {
+        r.at += 1
+        return Ok(())
+    }
+    let wanted = match byte {
+        0x5d => "]"
+        0x3d => "="
+        _ => "}}"
+    }
+    Err((r.line, "expected `{wanted}`"))
+}
+
+/// A bare key, or a quoted one; dotted keys are not part of the format.
+fn key(r: inout Reader) -> Result<String, (Int, String)> {
+    space(&r)
+    if r.at < r.bytes.len() && r.bytes[r.at] == 0x22 {
+        return string(&r)
+    }
+    let from = r.at
+    while r.at < r.bytes.len() && is_bare(r.bytes[r.at]) {
+        r.at += 1
+    }
+    if r.at == from {
+        return Err((r.line, "expected a key"))
+    }
+    Ok(text(r.bytes[from..r.at]))
+}
+
+fn is_bare(byte: Uint8) -> Bool {
+    0x61 <= byte <= 0x7a || 0x41 <= byte <= 0x5a || 0x30 <= byte <= 0x39 || byte == 0x5f
+        || byte == 0x2d
+}
+
+fn value(r: inout Reader) -> Result<Value, (Int, String)> {
+    space(&r)
+    if r.at >= r.bytes.len() {
+        return Err((r.line, "expected a value"))
+    }
+    let byte = r.bytes[r.at]
+    if byte == 0x22 {
+        return Ok(Text(try string(&r)))
+    }
+    if byte == 0x5b {
+        r.at += 1
+        var items = List<Value>()
+        loop {
+            blank(&r)
+            if r.at < r.bytes.len() && r.bytes[r.at] == 0x5d {
+                r.at += 1
+                return Ok(Items(items))
+            }
+            items.push(try value(&r))
+            blank(&r)
+            if r.at < r.bytes.len() && r.bytes[r.at] == 0x2c {
+                r.at += 1
+            } else {
+                try expect(&r, 0x5d)
+                return Ok(Items(items))
+            }
+        }
+    }
+    if byte == 0x7b {
+        r.at += 1
+        var entries = Map<String, Value>()
+        space(&r)
+        if r.at < r.bytes.len() && r.bytes[r.at] == 0x7d {
+            r.at += 1
+            return Ok(Table(entries))
+        }
+        loop {
+            let name = try key(&r)
+            try expect(&r, 0x3d)
+            entries[name] = try value(&r)
+            space(&r)
+            if r.at < r.bytes.len() && r.bytes[r.at] == 0x2c {
+                r.at += 1
+            } else {
+                try expect(&r, 0x7d)
+                return Ok(Table(entries))
+            }
+        }
+    }
+    let word = try key(&r)
+    match word {
+        "true" => Ok(Flag(true))
+        "false" => Ok(Flag(false))
+        _ =>
+            Err(
+                (
+                    r.line,
+                    "`{word}` is not a value: write a string, a boolean, an array or a table",
+                ),
+            )
+    }
+}
+
+/// Spaces, comments and line breaks, as an array may hold between its items.
+fn blank(r: inout Reader) {
+    loop {
+        space(&r)
+        if r.at < r.bytes.len() && r.bytes[r.at] == 0x23 {
+            skip_comment(&r)
+        } else if r.at < r.bytes.len() && r.bytes[r.at] == 0x0a {
+            r.at += 1
+            r.line += 1
+            r.line_start = r.at
+        } else {
+            return
+        }
+    }
+}
+
+fn string(r: inout Reader) -> Result<String, (Int, String)> {
+    r.at += 1
+    var out = Bytes()
+    while r.at < r.bytes.len() {
+        let byte = r.bytes[r.at]
+        r.at += 1
+        if byte == 0x22 {
+            return Ok(text(out))
+        }
+        if byte == 0x0a {
+            break
+        }
+        if byte == 0x5c && r.at < r.bytes.len() {
+            let escape = r.bytes[r.at]
+            r.at += 1
+            out.push(
+                match escape {
+                    0x6e => 0x0a
+                    0x74 => 0x09
+                    _ => escape
+                },
+            )
+        } else {
+            out.push(byte)
+        }
+    }
+    Err((r.line, "a string is not closed"))
+}
+
+fn text(bytes: Bytes) -> String {
+    match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+pub fn section(sections: List<Section>, name: String) -> Map<String, Value>? {
+    for found in sections {
+        if found.name == name && !found.repeated {
+            return Some(found.entries)
+        }
+    }
+    None
+}
+
+pub fn text_of(entries: Map<String, Value>, name: String) -> String? {
+    match entries[name] {
+        Some(Text(found)) => Some(found)
+        _ => None
+    }
+}
+
+pub fn section_of(sections: List<Section>, name: String) -> Section? {
+    for found in sections {
+        if found.name == name && !found.repeated {
+            return Some(found)
+        }
+    }
+    None
+}

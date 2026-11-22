@@ -1,0 +1,320 @@
+// What a module's imports bind: a module of the program, a host module, or a public type or
+// interface of one, with the diagnostics of binding them.
+
+import names
+import names.NameClass
+import outline
+import outline.Import
+import outline.ItemKind
+import outline.Name
+import outline.Outline
+import report
+import report.Diagnostic
+
+/// A module by its package's label and its name there; the root package's label is empty and the
+/// standard sources' is `std`.
+pub struct ModuleKey {
+    package: String
+    name: String
+}
+
+pub fn qualified(key: ModuleKey) -> String {
+    if key.package == "" { key.name } else { "{key.package}.{key.name}" }
+}
+
+/// What one import binds.
+pub enum Bound {
+    Module(ModuleKey)
+    Host(String)
+    Item(ModuleKey, Int)
+    HostType(String, String)
+    Nothing
+}
+
+/// The program as resolution reads it: every module's outline by key, and, in a package project,
+/// each package's dependencies by key with the label their modules go by.
+pub struct Program {
+    outlines: Map<ModuleKey, Outline>
+    packages: Map<String, Map<String, String>>?
+}
+
+pub struct Resolution {
+    bound: Map<String, Bound>
+    diagnostics: List<Diagnostic>
+}
+
+/// The modules the host provides under `std`, each with the types it declares.
+pub fn host_modules() -> List<(String, List<String>)> {
+    [
+        ("fs", ["Error", "Dir", "File", "Metadata"]),
+        ("env", ["Vars"]),
+        ("io", ["Console"]),
+        ("time", ["Clock"]),
+        ("random", ["Source"]),
+        ("bytes", []),
+        ("num", []),
+        (
+            "process",
+            [
+                "Runner",
+                "Command",
+                "Child",
+                "Pipe",
+                "Identity",
+                "Stdio",
+                "Status",
+                "Liveness",
+                "Error",
+            ],
+        ),
+        ("secrets", ["Source"]),
+        ("net", ["Host", "Listener", "Socket", "Error"]),
+    ]
+}
+
+/// The standard modules written in Wizzy, in the order stage 0 lists them.
+pub fn written_modules() -> List<String> {
+    ["json", "crypto", "http", "date", "unicode"]
+}
+
+pub fn resolve(program: Program, module: ModuleKey) -> Resolution {
+    var found = Resolution(bound: Map<String, Bound>(), diagnostics: [])
+    let own = match program.outlines[module] {
+        Some(own) => own
+        None => return found
+    }
+    var aliases = Set<String>()
+    for entry in own.imports {
+        let alias = match bound_name(entry) {
+            Some(alias) => alias
+            None => continue
+        }
+        if aliases.contains(alias.text) {
+            let message =
+                "another import already binds `{alias.text}`: give one of them its own name with `as`"
+            found
+                .diagnostics
+                .push(report.error("duplicate-import", alias.start, alias.end, message))
+            continue
+        }
+        aliases.add(alias.text)
+        let declared = own.declared
+        let taken =
+            declared.values.contains_key(alias.text)
+                || declared.types.contains_key(alias.text)
+                || declared.interfaces.contains_key(alias.text)
+        if taken {
+            let message =
+                "this module declares `{alias.text}`, so the import cannot bind it: give the import its own name with `as`"
+            found
+                .diagnostics
+                .push(report.error("import-name-taken", alias.start, alias.end, message))
+            continue
+        }
+        let target = target_of(program, module, entry, &found.diagnostics)
+        bind(&found, alias, target, program)
+    }
+    found
+}
+
+fn bound_name(entry: Import) -> Name? {
+    match entry.binding {
+        Some(binding) => Some(binding)
+        None => entry.path.last()
+    }
+}
+
+fn bind(found: inout Resolution, alias: Name, target: Bound, program: Program) {
+    let names_type = match target {
+        Item(_, _) | HostType(_, _) => true
+        _ => false
+    }
+    if names_type && outline.is_reserved_type_name(alias.text) {
+        let message =
+            "`{alias.text}` is a built-in type name, so the import cannot bind it: give the import its own name with `as`"
+        found
+            .diagnostics
+            .push(report.error("reserved-type-name", alias.start, alias.end, message))
+        return
+    }
+    if is_interface(program, target) {
+        if alias.text == "Data" {
+            let message =
+                "`Data` is reserved for `Shared` and graph domains, so no interface takes its name, imported or declared"
+            found
+                .diagnostics
+                .push(
+                    report.error(
+                        "reserved-interface-name",
+                        alias.start,
+                        alias.end,
+                        message,
+                    ),
+                )
+            return
+        }
+        if outline.is_trait(alias.text) {
+            let message =
+                "`{alias.text}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias.text}` always means the trait"
+            found
+                .diagnostics
+                .push(
+                    report.error(
+                        "reserved-interface-name",
+                        alias.start,
+                        alias.end,
+                        message,
+                    ),
+                )
+            return
+        }
+    }
+    found.bound[alias.text] = target
+}
+
+pub fn is_interface(program: Program, target: Bound) -> Bool {
+    match target {
+        Item(module, index) => {
+            match program.outlines[module] {
+                Some(found) => found.items.kinds[index] == InterfaceDecl
+                None => false
+            }
+        }
+        _ => false
+    }
+}
+
+/// What an import names, or Nothing with the diagnostic that says why.
+fn target_of(
+    program: Program,
+    module: ModuleKey,
+    entry: Import,
+    diagnostics: inout List<Diagnostic>,
+) -> Bound {
+    let path = entry.path
+    let count = path.len()
+    let last = if count > 0 { path[count - 1].text } else { "" }
+    let names_type =
+        count > 1 && names.is_canonical(last, UpperCamel)
+            && !(count == 2 && path[0].text == "std")
+    var module_path = List<String>()
+    for at in 0..(if names_type { count - 1 } else { count }) {
+        module_path.push(path[at].text)
+    }
+    let found = module_of(program, module, module_path, entry, &diagnostics)
+    if !names_type {
+        return found
+    }
+    match found {
+        Module(key) => type_in(program, key, last, entry, &diagnostics)
+        Host(host) => {
+            for (name, types) in host_modules() {
+                if name == host && types.contains(last) {
+                    return HostType(host, last)
+                }
+            }
+            let message = "`{host}` has no type or interface `{last}`"
+            diagnostics.push(
+                report.error("unknown-type", entry.start, entry.end, message),
+            )
+            Nothing
+        }
+        _ => Nothing
+    }
+}
+
+fn type_in(
+    program: Program,
+    key: ModuleKey,
+    name: String,
+    entry: Import,
+    diagnostics: inout List<Diagnostic>,
+) -> Bound {
+    let target = match program.outlines[key] {
+        Some(target) => target
+        None => return Nothing
+    }
+    let found = match target.declared.types[name] {
+        Some(index) => Some(index)
+        None => target.declared.interfaces[name]
+    }
+    if let Some(index) = found {
+        if target.items.public[index] {
+            return Item(key, index)
+        }
+        let message = "`{name}` is not `pub` in `{qualified(key)}`"
+        diagnostics.push(report.error("unknown-type", entry.start, entry.end, message))
+        return Nothing
+    }
+    let message = "`{qualified(key)}` has no type or interface `{name}`"
+    diagnostics.push(report.error("unknown-type", entry.start, entry.end, message))
+    Nothing
+}
+
+fn module_of(
+    program: Program,
+    module: ModuleKey,
+    path: List<String>,
+    entry: Import,
+    diagnostics: inout List<Diagnostic>,
+) -> Bound {
+    let message = if path.len() == 2 && path[0] == "std" {
+        let name = path[1]
+        for (host, _) in host_modules() {
+            if host == name {
+                return Host(host)
+            }
+        }
+        if written_modules().contains(name) {
+            let key = ModuleKey(package: "std", name)
+            if program.outlines.contains_key(key) {
+                return Module(key)
+            }
+            "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
+        } else {
+            var all = host_modules().map(
+                fn(host) {
+                    let (name, _) = host
+                    name
+                },
+            )
+            all.extend(written_modules())
+            "`std.{name}` does not exist: std has {all.join(", ")}"
+        }
+    } else if path.len() == 1 {
+        let name = path[0]
+        let key = ModuleKey(package: module.package, name)
+        if program.outlines.contains_key(key) {
+            return Module(key)
+        }
+        "cannot find module `{name}`: expected `{name}.wzi` in this project"
+    } else if path.len() == 2 {
+        let package = path[0]
+        let name = path[1]
+        let label = match program.packages {
+            None => Some(package)
+            Some(packages) => (packages[module.package] ?? Map<String, String>())[package]
+        }
+        match label {
+            Some(label) => {
+                let key = ModuleKey(package: label, name)
+                if program.outlines.contains_key(key) {
+                    return Module(key)
+                }
+                "cannot find module `{name}` in the dependency `{package}`: a dependency's modules are the files of its `src/`"
+            }
+            None => {
+                let owner = if module.package == "" {
+                    "this package"
+                } else {
+                    module.package
+                }
+                "`{package}` is not a dependency of {owner}: name it under `[dependencies]` in `wzi.toml`"
+            }
+        }
+    } else {
+        "imports are `import std.<module>`, `import <module>`, `import <dependency>.<module>`, or any of them followed by `.<Type>`"
+    }
+    diagnostics.push(report.error("unknown-module", entry.start, entry.end, message))
+    Nothing
+}

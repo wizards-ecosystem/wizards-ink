@@ -274,8 +274,6 @@ fn link(f: inout Formatter, node: NodeId, inner: Bool) -> Link {
     Link(dot, doc: format.concat(&f, parts), ended_line)
 }
 
-// Statements and control.
-
 pub fn statement(f: inout Formatter, node: NodeId, tail: Bool) -> Int {
     match f.tree.kind(node) {
         LetStmt => format.flat(&f, node, format.style(Binding))
@@ -439,8 +437,6 @@ pub fn match_arm(f: inout Formatter, node: NodeId) -> Int {
     format.concat(&f, [opening, tail])
 }
 
-// Patterns.
-
 pub fn pattern(f: inout Formatter, node: NodeId) -> Int {
     match f.tree.kind(node) {
         PathPat => path(&f, node, AsPattern)
@@ -503,8 +499,6 @@ fn or_pattern(f: inout Formatter, node: NodeId) -> Int {
     let doc = format.concat(&f, [first, indented])
     format.group(&f, doc)
 }
-
-// Types.
 
 pub fn type_ref(f: inout Formatter, node: NodeId) -> Int {
     match f.tree.kind(node) {

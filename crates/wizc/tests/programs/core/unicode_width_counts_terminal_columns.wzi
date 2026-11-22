@@ -1,9 +1,99 @@
 // run
 import std.unicode
 
+fn show(name: String, text: String) uses io {
+    print("{unicode.width(text)} {name}")
+}
+
 fn main() uses io {
-    let latin = unicode.width("width")
-    let wide = unicode.width("蝙蝠")
-    let combined = unicode.width("e\u{301}")
-    print("{latin} {wide} {combined} {unicode.width("")}")
+    show("latin letters", "width")
+    show("wide ideographs", "蝙蝠")
+    show("a letter and a combining accent", "e\u{301}")
+    show("nothing", "")
+    show("a carriage return and a line feed", "\r\n")
+    show("a family joined by zero-width joiners fits .............................", "👨‍👩‍👧")
+    show(
+        "a family joined by zero-width joiners breaks ............................",
+        "👨‍👩‍👧",
+    )
+    show("a woman with a skin tone at a laptop fits ..............................", "👩🏽‍💻")
+    show(
+        "a woman with a skin tone at a laptop breaks .............................",
+        "👩🏽‍💻",
+    )
+    show("a rainbow flag fits ....................................................", "🏳️‍🌈")
+    show(
+        "a rainbow flag breaks ...................................................",
+        "🏳️‍🌈",
+    )
+    show("a thumb with a skin tone fits ..........................................", "👍🏽")
+    show(
+        "a thumb with a skin tone breaks .........................................",
+        "👍🏽",
+    )
+    show("a smile in emoji presentation fits .....................................", "☺️")
+    show(
+        "a smile in emoji presentation breaks ....................................",
+        "☺️",
+    )
+    show("a watch in text presentation fits .......................................", "⌚︎")
+    show(
+        "a watch in text presentation breaks ......................................",
+        "⌚︎",
+    )
+    show("a keycap fits ..........................................................", "1️⃣")
+    show(
+        "a keycap breaks .........................................................",
+        "1️⃣",
+    )
+    show("a flag of two regional indicators fits .................................", "🇺🇸")
+    show(
+        "a flag of two regional indicators breaks ................................",
+        "🇺🇸",
+    )
+    show("a curly quote before U+FE01 fits .......................................", "“︁")
+    show(
+        "a curly quote before U+FE01 breaks ......................................",
+        "“︁",
+    )
+    show("an Arabic lam-alef fits .................................................", "لا")
+    show(
+        "an Arabic lam-alef breaks ................................................",
+        "لا",
+    )
+    show("a Hebrew alef-lamed fits ................................................", "א‍ל")
+    show(
+        "a Hebrew alef-lamed breaks ...............................................",
+        "א‍ל",
+    )
+    show("a Khmer coeng sign fits .................................................", "ក្ខ")
+    show(
+        "a Khmer coeng sign breaks ................................................",
+        "ក្ខ",
+    )
+    show("a Tifinagh bi-consonant fits ............................................", "ⵏ⵿ⴾ")
+    show(
+        "a Tifinagh bi-consonant breaks ...........................................",
+        "ⵏ⵿ⴾ",
+    )
+    show("a Lisu tone pair fits ...................................................", "ꓹꓼ")
+    show(
+        "a Lisu tone pair breaks ..................................................",
+        "ꓹꓼ",
+    )
+    show("an Old Turkic ligature fits .............................................", "𐰲‍𐰃")
+    show(
+        "an Old Turkic ligature breaks ............................................",
+        "𐰲‍𐰃",
+    )
+    show("a Buginese ligature fits ................................................", "ᨕᨗ‍ᨐ")
+    show(
+        "a Buginese ligature breaks ...............................................",
+        "ᨕᨗ‍ᨐ",
+    )
+    show("a Kirat Rai vowel pair fits .............................................", "𖵩")
+    show(
+        "a Kirat Rai vowel pair breaks ............................................",
+        "𖵩",
+    )
 }

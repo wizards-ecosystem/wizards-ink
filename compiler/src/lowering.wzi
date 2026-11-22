@@ -1,0 +1,731 @@
+// The complaints stage 0 makes while it lowers a tree the syntax layer accepted: forms that parse
+// but mean nothing, and literals no type can hold.
+
+import outline
+import parser
+import report
+import report.Diagnostic
+import token.TokenKind
+import token.Tokens
+import tree
+import tree.NodeId
+import tree.NodeKind
+import tree.Spans
+import tree.Tree
+
+struct Lowering {
+    source: Bytes
+    tokens: Tokens
+    tree: Tree
+    spans: Spans
+    found: List<Diagnostic>
+}
+
+/// Every lowering complaint about a tree with no syntax diagnostics, in tree order.
+pub fn diagnostics(source: Bytes, tokens: Tokens, syntax: Tree) -> List<Diagnostic> {
+    var l = Lowering(source, tokens, tree: syntax, spans: syntax.spans(tokens), found: [])
+    for index in 0..l.tree.kinds.len() {
+        node(&l, NodeId(index))
+    }
+    l.found
+}
+
+fn node(l: inout Lowering, at: NodeId) {
+    match l.tree.kind(at) {
+        TupleExpr => {
+            if expressions(l, at).len() == 1 {
+                complain(
+                    &l,
+                    "one-tuple",
+                    at,
+                    "a one-element tuple does not exist: remove the comma",
+                )
+            }
+        }
+        TuplePat => one_tuple(&l, at, patterns(l, at).len(), "pattern")
+        TupleType => one_tuple(&l, at, types(l, at).len(), "type")
+        AssignStmt => assignment(&l, at)
+        StringHole => format_spec(&l, at)
+        LiteralPat => {
+            if let Some(string) = string_child(l, at) {
+                holes(
+                    &l,
+                    string,
+                    "pattern-string-hole",
+                    "string patterns are literal: no `{{}}` holes",
+                )
+            }
+        }
+        LiteralExpr => literal(&l, at)
+        ArgList => update_base(&l, at)
+        PathPat => wildcard(&l, at)
+        TestItem => test_item(&l, at)
+        StructItem => external_names(&l, nodes_of(l, at, FieldDef))
+        VariantDef => variant(&l, at)
+        ForeignItem => foreign(&l, at)
+        _ => {}
+    }
+}
+
+fn one_tuple(l: inout Lowering, at: NodeId, count: Int, written: String) {
+    if count == 1 && has_token(l, at, Rparen) {
+        let message =
+            "a one-element tuple does not exist: write the {written} without parentheses"
+        complain(&l, "one-tuple", at, message)
+    }
+}
+
+/// An assignment's target is a variable, a field path or an index into one, or a tuple of those;
+/// a compound assignment takes no tuple at its top.
+fn assignment(l: inout Lowering, at: NodeId) {
+    let parts = expressions(l, at)
+    if parts.len() == 0 {
+        return
+    }
+    let compound =
+        has_token(l, at, PlusEq) || has_token(l, at, MinusEq) || has_token(l, at, StarEq)
+            || has_token(l, at, SlashEq)
+            || has_token(l, at, PercentEq)
+    var pending = [parts[0]]
+    var tuple_allowed = !compound
+    while let Some(next) = pending.pop() {
+        let target = transparent(l, next)
+        match l.tree.kind(target) {
+            NameExpr | ErrorTree => {}
+            FieldExpr if !has_token(l, target, QuestionDot) => {
+                if let Some(base) = expressions(l, target).get(0) {
+                    pending.push(base)
+                }
+            }
+            IndexExpr => {
+                if let Some(base) = expressions(l, target).get(0) {
+                    pending.push(base)
+                }
+            }
+            TupleExpr if tuple_allowed && expressions(l, target).len() > 0 => {
+                let elements = expressions(l, target)
+                for index in (0..elements.len()).reversed() {
+                    pending.push(elements[index])
+                }
+            }
+            LiteralExpr if !literal_lowers(l, target) => {}
+            _ => {
+                let message =
+                    "only a variable, a field path, an index, or a tuple of those can be assigned"
+                complain(&l, "invalid-assign-target", target, message)
+            }
+        }
+        tuple_allowed = true
+    }
+}
+
+/// The expression a parenthesis or a one-element tuple lowers to: its only element.
+fn transparent(l: Lowering, at: NodeId) -> NodeId {
+    var node = at
+    loop {
+        let kind = l.tree.kind(node)
+        let inner = expressions(l, node)
+        if (kind == ParenExpr || kind == TupleExpr) && inner.len() == 1 {
+            node = inner[0]
+        } else {
+            return node
+        }
+    }
+}
+
+/// Whether a literal stands for a value: a malformed or oversized number stands for nothing.
+fn literal_lowers(l: Lowering, at: NodeId) -> Bool {
+    for token in token_children(l, at) {
+        let kind = l.tokens.kinds[token]
+        if kind == IntLiteral {
+            return int_magnitude(text_of(l, token)) == Fits
+        }
+        if kind == FloatLiteral {
+            return float_holds(text_of(l, token))
+        }
+        return kind == True || kind == False
+    }
+    false
+}
+
+fn literal(l: inout Lowering, at: NodeId) {
+    for token in token_children(l, at) {
+        let kind = l.tokens.kinds[token]
+        if kind == IntLiteral {
+            int_range(&l, token)
+        } else if kind == FloatLiteral && !float_holds(text_of(l, token)) {
+            let message = "this literal is outside what Float can hold (64-bit IEEE 754)"
+            complain_at(&l, "float-literal-range", token, message)
+        }
+        return
+    }
+}
+
+fn int_range(l: inout Lowering, token: Int) {
+    if int_magnitude(text_of(l, token)) == TooLarge {
+        let message =
+            "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
+        complain_at(&l, "int-literal-range", token, message)
+    }
+}
+
+enum Magnitude {
+    Fits
+    TooLarge
+    Malformed
+}
+
+/// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators, measured
+/// against Uint128.
+fn int_magnitude(text: String) -> Magnitude {
+    let bytes = text.encode_utf8()
+    let (radix, from) = if bytes.len() >= 2 && bytes[0] == 0x30 && bytes[1] == 0x78 {
+        (16, 2)
+    } else if bytes.len() >= 2 && bytes[0] == 0x30 && bytes[1] == 0x62 {
+        (2, 2)
+    } else {
+        (10, 0)
+    }
+    var digits = Bytes()
+    for byte in bytes[from..bytes.len()] {
+        if byte == 0x5f {
+            continue
+        }
+        if !is_digit_in(byte, radix) {
+            return Malformed
+        }
+        if digits.len() > 0 || byte != 0x30 {
+            digits.push(to_lower(byte))
+        }
+    }
+    if from == 2 && digits.len() == 0 && !has_zero(bytes, from) {
+        return Malformed
+    }
+    if from == 0 && bytes.len() == 0 {
+        return Malformed
+    }
+    let fits = match radix {
+        16 => digits.len() <= 32
+        2 => digits.len() <= 128
+        _ => {
+            let limit = "340282366920938463463374607431768211455".encode_utf8()
+            digits.len() < limit.len() || digits.len() == limit.len() && digits <= limit
+        }
+    }
+    if fits { Fits } else { TooLarge }
+}
+
+fn has_zero(bytes: Bytes, from: Int) -> Bool {
+    for byte in bytes[from..bytes.len()] {
+        if byte == 0x30 {
+            return true
+        }
+    }
+    false
+}
+
+fn is_digit_in(byte: Uint8, radix: Int) -> Bool {
+    match radix {
+        2 => byte == 0x30 || byte == 0x31
+        16 => 0x30 <= byte <= 0x39 || 0x61 <= byte <= 0x66 || 0x41 <= byte <= 0x46
+        _ => 0x30 <= byte <= 0x39
+    }
+}
+
+fn to_lower(byte: Uint8) -> Uint8 {
+    if 0x41 <= byte <= 0x5a { byte + 0x20 } else { byte }
+}
+
+/// Whether a float literal names a finite double that is zero only when it is written as zero.
+fn float_holds(text: String) -> Bool {
+    var mantissa = Bytes()
+    var point = -1
+    var written_exponent = 0
+    var negative_exponent = false
+    var in_exponent = false
+    for byte in text.encode_utf8() {
+        if byte == 0x5f {
+            continue
+        }
+        if in_exponent {
+            if byte == 0x2d {
+                negative_exponent = true
+            } else if 0x30 <= byte <= 0x39 {
+                written_exponent = written_exponent * 10 + (Int(byte) - 0x30)
+                if written_exponent > 100000 {
+                    written_exponent = 100000
+                }
+            }
+        } else if byte == 0x2e {
+            point = mantissa.len()
+        } else if byte == 0x65 || byte == 0x45 {
+            in_exponent = true
+        } else if 0x30 <= byte <= 0x39 {
+            mantissa.push(byte)
+        }
+    }
+    let whole = if point < 0 { mantissa.len() } else { point }
+    var first = 0
+    while first < mantissa.len() && mantissa[first] == 0x30 {
+        first += 1
+    }
+    if first == mantissa.len() {
+        return true
+    }
+    let shift = if negative_exponent { -written_exponent } else { written_exponent }
+    let exponent = whole - first + shift
+    let significant = mantissa[first..mantissa.len()]
+    if exponent > 309 {
+        return false
+    }
+    if exponent == 309 {
+        return significant
+            < "17976931348623158079372897140530341507993413271003782693617377898044496829276475094664736".encode_utf8()
+    }
+    if exponent < -323 {
+        return false
+    }
+    if exponent == -323 {
+        return significant
+            > "24703282292062327208828439643411068618252990130716238221279284125033775363510437593264991".encode_utf8()
+    }
+    true
+}
+
+/// A format after `:` in a hole: [align][+][0][width][,][.precision][type].
+fn format_spec(l: inout Lowering, at: NodeId) {
+    let token = match token_of(l, at, FormatSpec) {
+        Some(token) => token
+        None => return
+    }
+    let written = text_of(l, token).chars()
+    var next = 1
+    let peek =
+        fn(offset: Int) -> String {
+            if offset < written.len() { written[offset] } else { "" }
+        }
+    if peek(next) == "<" || peek(next) == ">" || peek(next) == "^" {
+        next += 1
+    }
+    if peek(next) == "+" {
+        next += 1
+    }
+    var zero = false
+    if peek(next) == "0" {
+        zero = true
+        next += 1
+    }
+    var width = List<String>()
+    while is_decimal(peek(next)) {
+        width.push(peek(next))
+        next += 1
+    }
+    let problem = if width.len() > 0 {
+        count_problem(width.join(""), "width")
+    } else if zero {
+        Some("`0` must be followed by a width, e.g. `{{n:08}}`")
+    } else {
+        None
+    }
+    if let Some(message) = problem {
+        complain_at(&l, "bad-format-spec", token, message)
+        return
+    }
+    if peek(next) == "," {
+        next += 1
+    }
+    if peek(next) == "." {
+        next += 1
+        var precision = List<String>()
+        while is_decimal(peek(next)) {
+            precision.push(peek(next))
+            next += 1
+        }
+        let problem = if precision.len() == 0 {
+            Some("`.` must be followed by a precision, e.g. `{{price:.2}}`")
+        } else {
+            count_problem(precision.join(""), "precision")
+        }
+        if let Some(message) = problem {
+            complain_at(&l, "bad-format-spec", token, message)
+            return
+        }
+    }
+    let kind = peek(next)
+    if kind == "" {
+        return
+    }
+    if !["x", "X", "b", "e", "%"].contains(kind) {
+        let message =
+            "`{kind}` is not part of a format spec: the grammar is [align][sign][0][width][,][.prec][type]"
+        complain_at(&l, "bad-format-spec", token, message)
+        return
+    }
+    let rest = peek(next + 1)
+    if rest != "" {
+        complain_at(
+            &l,
+            "bad-format-spec",
+            token,
+            "unexpected `{rest}` after the format type letter",
+        )
+    }
+}
+
+fn count_problem(digits: String, what: String) -> String? {
+    var trimmed = digits
+    while trimmed.len() > 1 && trimmed.slice(0..1) == "0" {
+        trimmed = trimmed.slice(1..trimmed.len())
+    }
+    if trimmed.len() > 10 || trimmed.len() == 10 && trimmed > "4294967295" {
+        return Some("{what} is too large")
+    }
+    var value = 0
+    for digit in trimmed.encode_utf8() {
+        value = value * 10 + (Int(digit) - 0x30)
+    }
+    if value > 65535 {
+        return Some("{what} exceeds the maximum of 65535")
+    }
+    None
+}
+
+fn is_decimal(text: String) -> Bool {
+    text != "" && "0" <= text <= "9"
+}
+
+/// A struct update's base comes first: `Type(..base, field: value)`.
+fn update_base(l: inout Lowering, at: NodeId) {
+    let args = nodes_of(l, at, Arg)
+    for index in 1..args.len() {
+        if has_token(l, args[index], DotDot) {
+            if let Some(value) = expressions(l, args[index]).get(0) {
+                let message =
+                    "the base of a struct update comes first, once: `Type(..base, field: value)`"
+                complain(&l, "update-base", transparent(l, value), message)
+            }
+        }
+    }
+}
+
+fn wildcard(l: inout Lowering, at: NodeId) {
+    let words = token_children(l, at).filter(
+        fn(token) { parser.is_word(l.tokens.kinds[token]) },
+    )
+    if words.len() == 1 && text_of(l, words[0]) == "_"
+        && node_of(l, at, PatArgList).is_some() {
+        complain(&l, "wildcard-args", at, "`_` takes no arguments")
+    }
+}
+
+fn test_item(l: inout Lowering, at: NodeId) {
+    if let Some(string) = node_of(l, at, StringExpr) {
+        holes(
+            &l,
+            string,
+            "test-name-hole",
+            "test names are plain strings: no `{{}}` holes",
+        )
+    }
+    let params = match node_of(l, at, ParamList) {
+        Some(list) => nodes_of(l, list, Param)
+        None => []
+    }
+    let refused = params.len() > 1 || params.any(fn(param) { !plain_caps(l, param) })
+    if refused {
+        complain(&l, "test-signature", at, "a test takes one parameter, `name: Caps`")
+    }
+}
+
+/// A parameter written `name: Caps`, with no mode and no default.
+fn plain_caps(l: Lowering, param: NodeId) -> Bool {
+    if has_token(l, param, Inout) || has_token(l, param, Ident)
+        || expressions(l, param).len() > 0 {
+        return false
+    }
+    let written = types(l, param)
+    if written.len() != 1 || l.tree.kind(written[0]) != PathType
+        || node_of(l, written[0], TypeArgList).is_some() {
+        return false
+    }
+    let words = token_children(l, written[0]).filter(
+        fn(token) { parser.is_word(l.tokens.kinds[token]) },
+    )
+    words.len() == 1 && text_of(l, words[0]) == "Caps"
+}
+
+/// One complaint for each hole of a string that must be plain.
+fn holes(l: inout Lowering, string: NodeId, code: String, message: String) {
+    for _ in nodes_of(l, string, StringHole) {
+        complain(&l, code, string, message)
+    }
+}
+
+fn variant(l: inout Lowering, at: NodeId) {
+    var labeled = List<NodeId>()
+    var positional = false
+    for child in l.tree.children(at) {
+        let kind = l.tree.kind(child)
+        if kind == FieldDef {
+            if first_word(l, child).is_some() {
+                labeled.push(child)
+            }
+        } else if is_type(kind) {
+            positional = true
+        }
+    }
+    if positional && labeled.len() > 0 {
+        let name = match first_word(l, at) {
+            Some(token) => text_of(l, token)
+            None => ""
+        }
+        let message =
+            "`{name}` mixes positional and labeled payloads: label every value or none"
+        for field in labeled {
+            let _ = external_name(&l, field)
+        }
+        complain(&l, "mixed-payload-labels", at, message)
+        return
+    }
+    external_names(&l, labeled)
+}
+
+/// Each field's `as "key"` checked, then any two fields a format would write under one name.
+fn external_names(l: inout Lowering, fields: List<NodeId>) {
+    var written = List<(String, String, Int, Int, Bool)>()
+    for field in fields {
+        let name = match first_word(l, field) {
+            Some(token) => token
+            None => continue
+        }
+        let text = text_of(l, name)
+        match external_name(&l, field) {
+            Some((key, start, end)) => written.push((text, key, start, end, true))
+            None =>
+                written.push(
+                    (text, text, l.tokens.starts[name], l.tokens.starts[name + 1], false),
+                )
+        }
+    }
+    for index in 0..written.len() {
+        let (name, key, start, end, renamed) = written[index]
+        for earlier in 0..index {
+            let (earlier_name, earlier_key, _, _, earlier_renamed) = written[earlier]
+            if (renamed || earlier_renamed) && earlier_key == key {
+                let message =
+                    "`{earlier_name}` and `{name}` would both be written as `{key}`: give one of them its own name with `as \"key\"`"
+                l.found.push(report.error("duplicate-external-name", start, end, message))
+                break
+            }
+        }
+    }
+}
+
+/// A field's `as "key"`, when it is a plain string that is not empty.
+fn external_name(l: inout Lowering, field: NodeId) -> (String, Int, Int)? {
+    let string = match node_of(l, field, StringExpr) {
+        Some(string) => string
+        None => return None
+    }
+    if nodes_of(l, string, StringHole).len() > 0 {
+        complain(
+            &l,
+            "external-name",
+            string,
+            "an external name is a plain string: no `{{}}` holes",
+        )
+        return None
+    }
+    let text = outline.plain_text(l.source, l.tokens, l.tree, string)
+    if text == "" {
+        complain(&l, "external-name", string, "an external name is not empty")
+        return None
+    }
+    Some((text, l.spans.starts[string.index], l.spans.ends[string.index]))
+}
+
+fn foreign(l: inout Lowering, at: NodeId) {
+    if let Some(string) = string_child(l, at) {
+        foreign_string(&l, string)
+    }
+    var member = false
+    var member_uses = false
+    for child in l.tree.children(at) {
+        match l.tree.kind(child) {
+            ForeignMember => {
+                member = true
+                member_uses = node_of(l, child, UsesClause).is_some()
+                foreign_member(&l, child)
+            }
+            UsesClause => {
+                if member && !member_uses {
+                    member_uses = true
+                } else {
+                    let message = "`uses` belongs below the signature of a function, once"
+                    complain(&l, "foreign-unknown-clause", child, message)
+                }
+            }
+            ForeignClause | MemberClause => clause(&l, child)
+            _ => {}
+        }
+    }
+}
+
+fn foreign_member(l: inout Lowering, at: NodeId) {
+    for child in nodes_of(l, at, ForeignMember) {
+        foreign_member(&l, child)
+    }
+}
+
+fn clause(l: inout Lowering, at: NodeId) {
+    for child in l.tree.children(at) {
+        if l.tree.kind(child) == StringExpr {
+            foreign_string(&l, child)
+        }
+    }
+}
+
+fn foreign_string(l: inout Lowering, string: NodeId) {
+    holes(
+        &l,
+        string,
+        "foreign-string-hole",
+        "a string in a foreign declaration is plain: no `{{}}` holes",
+    )
+}
+
+fn complain(l: inout Lowering, code: String, at: NodeId, message: String) {
+    l
+        .found
+        .push(
+            report.error(code, l.spans.starts[at.index], l.spans.ends[at.index], message),
+        )
+}
+
+fn complain_at(l: inout Lowering, code: String, token: Int, message: String) {
+    l
+        .found
+        .push(
+            report.error(
+                code,
+                l.tokens.starts[token],
+                l.tokens.starts[token + 1],
+                message,
+            ),
+        )
+}
+
+fn is_expression(kind: NodeKind) -> Bool {
+    match kind {
+        NameExpr |
+            LiteralExpr |
+            HoleExpr |
+            StringExpr |
+            RejectedStringExpr |
+            ParenExpr |
+            TupleExpr |
+            ListExpr |
+            MapExpr |
+            UnaryExpr |
+            BinaryExpr |
+            CallExpr |
+            FieldExpr |
+            IndexExpr |
+            RangeExpr |
+            IfExpr |
+            MatchExpr |
+            ClosureExpr |
+            TryExpr |
+            SpawnExpr |
+            ScopeExpr |
+            SuperviseExpr |
+            Block |
+            BreakStmt |
+            ContinueStmt |
+            ReturnStmt |
+            ErrorTree => true
+        _ => false
+    }
+}
+
+fn is_type(kind: NodeKind) -> Bool {
+    match kind {
+        PathType | TupleType | FnType | OptionalType | ErrorTree => true
+        _ => false
+    }
+}
+
+fn is_pattern(kind: NodeKind) -> Bool {
+    match kind {
+        PathPat | TuplePat | LiteralPat | RangePat | OrPat | ErrorTree => true
+        _ => false
+    }
+}
+
+fn expressions(l: Lowering, at: NodeId) -> List<NodeId> {
+    l.tree.children(at).filter(fn(child) { is_expression(l.tree.kind(child)) })
+}
+
+fn types(l: Lowering, at: NodeId) -> List<NodeId> {
+    l.tree.children(at).filter(fn(child) { is_type(l.tree.kind(child)) })
+}
+
+fn patterns(l: Lowering, at: NodeId) -> List<NodeId> {
+    l.tree.children(at).filter(fn(child) { is_pattern(l.tree.kind(child)) })
+}
+
+fn string_child(l: Lowering, at: NodeId) -> NodeId? {
+    for child in l.tree.children(at) {
+        let kind = l.tree.kind(child)
+        if kind == StringExpr || kind == RejectedStringExpr {
+            return Some(child)
+        }
+    }
+    None
+}
+
+fn node_of(l: Lowering, at: NodeId, kind: NodeKind) -> NodeId? {
+    for child in l.tree.children(at) {
+        if l.tree.kind(child) == kind {
+            return Some(child)
+        }
+    }
+    None
+}
+
+fn nodes_of(l: Lowering, at: NodeId, kind: NodeKind) -> List<NodeId> {
+    l.tree.children(at).filter(fn(child) { l.tree.kind(child) == kind })
+}
+
+fn token_children(l: Lowering, at: NodeId) -> List<Int> {
+    tree.token_children(l.tree, l.tokens, at)
+}
+
+fn token_of(l: Lowering, at: NodeId, kind: TokenKind) -> Int? {
+    for token in token_children(l, at) {
+        if l.tokens.kinds[token] == kind {
+            return Some(token)
+        }
+    }
+    None
+}
+
+fn has_token(l: Lowering, at: NodeId, kind: TokenKind) -> Bool {
+    token_of(l, at, kind).is_some()
+}
+
+fn first_word(l: Lowering, at: NodeId) -> Int? {
+    for token in token_children(l, at) {
+        if parser.is_word(l.tokens.kinds[token]) {
+            return Some(token)
+        }
+    }
+    None
+}
+
+fn text_of(l: Lowering, token: Int) -> String {
+    match l.source[l.tokens.starts[token]..l.tokens.starts[token + 1]].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}

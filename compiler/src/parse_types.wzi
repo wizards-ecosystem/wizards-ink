@@ -149,8 +149,6 @@ fn pointer_part(p: Parser) -> Bool {
     }
 }
 
-// Patterns.
-
 /// A pattern, or several joined by `|`.
 pub fn pattern(p: inout Parser) {
     let depth = p.depth

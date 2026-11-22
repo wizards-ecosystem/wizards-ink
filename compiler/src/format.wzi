@@ -113,8 +113,6 @@ pub fn node_doc(f: inout Formatter, node: NodeId, how: Emit) -> Int {
     }
 }
 
-// The tree as the formatter reads it.
-
 pub fn is_significant(kind: TokenKind) -> Bool {
     !tree.is_trivia(kind) && kind != Newline && kind != Eof
 }
@@ -210,8 +208,6 @@ pub fn is_pattern(kind: NodeKind) -> Bool {
         _ => false
     }
 }
-
-// Tokens and the documents they make.
 
 pub fn token(f: inout Formatter, index: Int) -> Int {
     let leading = skip(&f, index)
@@ -312,8 +308,6 @@ pub fn verbatim(f: inout Formatter, node: NodeId) -> Int {
     }
     concat(&f, parts)
 }
-
-// Comments.
 
 struct Comment {
     text: String
@@ -499,8 +493,6 @@ pub fn has_comments(f: Formatter, first: Int, last: Int) -> Bool {
     }
     false
 }
-
-// Sequences: braced members one a line, and comma lists flat or one element a line.
 
 /// Members one a line, with the comments and blank lines before each kept as pieces.
 pub fn sequence(
@@ -788,8 +780,6 @@ fn next_comma(f: Formatter) -> Int {
     }
     -1
 }
-
-// Flat runs: a node's tokens and children in order, spaced by a style.
 
 pub enum Flat {
     Flush

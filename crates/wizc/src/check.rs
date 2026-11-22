@@ -1107,6 +1107,45 @@ fn declare_modules(
     modules: &[(String, &ast::Module)],
     standard: StandardModules<'_>,
 ) -> Result<Declarations, CompilerError> {
+    let (mut world, mut slots) = outlined(budget, modules, standard)?;
+    check_signatures(budget, &mut world, modules, &mut slots)?;
+    world.register_derived_codecs_in(budget, modules, slots.ids.as_slice())?;
+    world.publish_prelude_in(budget, slots.ids.as_slice()[standard.prelude])?;
+    for (id, table, storage) in slots.each() {
+        world.resolve_resource_cleanups_in(budget, id, &mut table.diagnostics, storage)?;
+    }
+    inhabited::check_tables_in(
+        budget,
+        &world,
+        slots.tables.as_mut_slice(),
+        slots.table_storage.as_slice(),
+    )?;
+    let world = output::freeze_world(budget, world)?;
+    Ok(Declarations { world, slots })
+}
+
+/// The world once every module's names are registered and its imports resolved, which is the outline the
+/// Wizzy compiler is compared on, with each module's diagnostics so far.
+pub(super) fn outline(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    standard: StandardModules<'_>,
+) -> Result<(Arc<World>, Vec<Vec<Diagnostic>>), CompilerError> {
+    let (world, slots) = outlined(budget, modules, standard)?;
+    let diagnostics = slots
+        .tables
+        .as_slice()
+        .iter()
+        .map(|table| table.diagnostics.clone())
+        .collect();
+    Ok((output::freeze_world(budget, world)?, diagnostics))
+}
+
+fn outlined(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    standard: StandardModules<'_>,
+) -> Result<(World, ModuleSlots), CompilerError> {
     let mut world = World::new_in(budget)?;
     for (held, at) in world.standard_modules.iter_mut().zip(standard.modules) {
         *held = at
@@ -1125,20 +1164,7 @@ fn declare_modules(
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
     resolve_imports(budget, &mut world, modules, &mut slots)?;
-    check_signatures(budget, &mut world, modules, &mut slots)?;
-    world.register_derived_codecs_in(budget, modules, slots.ids.as_slice())?;
-    world.publish_prelude_in(budget, slots.ids.as_slice()[standard.prelude])?;
-    for (id, table, storage) in slots.each() {
-        world.resolve_resource_cleanups_in(budget, id, &mut table.diagnostics, storage)?;
-    }
-    inhabited::check_tables_in(
-        budget,
-        &world,
-        slots.tables.as_mut_slice(),
-        slots.table_storage.as_slice(),
-    )?;
-    let world = output::freeze_world(budget, world)?;
-    Ok(Declarations { world, slots })
+    Ok((world, slots))
 }
 
 fn sound(budget: &dyn Budget, tables: &[ModuleTables]) -> Result<bool, CompilerError> {

@@ -218,9 +218,8 @@ fn starts_word_operand(kind: TokenKind) -> Bool {
     }
 }
 
-// The chain after an operand. Every link wraps the operand and the links before it, so each
-// closes over the same mark, `left`.
-
+/// The chain after an operand: every link wraps the operand and the links before it, so each closes
+/// over the same mark, `left`.
 struct Chain {
     left: Mark
     floor: Int
@@ -453,8 +452,6 @@ fn direction(kind: TokenKind) -> Int {
     }
 }
 
-// Bracketed literals.
-
 fn parenthesized(p: inout Parser) {
     let start = p.mark()
     p.advance()
@@ -645,8 +642,6 @@ pub fn argument_label(p: inout Parser) {
         p.skip_newlines()
     }
 }
-
-// Strings.
 
 /// A string, its text and its holes; a hole that does not read as an expression rejects the string.
 pub fn string(p: inout Parser) {

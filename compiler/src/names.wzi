@@ -1,0 +1,174 @@
+// The canonical spellings of names: snake_case for values, UpperCamel for types, and a binder's
+// snake_case with at most one leading underscore.
+
+import token
+
+pub enum NameClass {
+    Snake
+    Binder
+    UpperCamel
+}
+
+pub fn is_canonical(name: String, class: NameClass) -> Bool {
+    let bytes = name.encode_utf8()
+    match class {
+        Snake => is_snake(bytes)
+        Binder => {
+            if bytes.len() > 0 && bytes[0] == 0x5f {
+                is_snake(bytes[1..bytes.len()])
+            } else {
+                is_snake(bytes)
+            }
+        }
+        UpperCamel => is_upper_camel(bytes)
+    }
+}
+
+fn is_snake(bytes: Bytes) -> Bool {
+    var start = true
+    for byte in bytes {
+        if start {
+            if !is_lower(byte) {
+                return false
+            }
+            start = false
+        } else if byte == 0x5f {
+            start = true
+        } else if !is_lower(byte) && !is_digit(byte) {
+            return false
+        }
+    }
+    !start
+}
+
+fn is_upper_camel(bytes: Bytes) -> Bool {
+    if bytes.len() == 0 || !is_upper(bytes[0]) {
+        return false
+    }
+    var previous_upper = true
+    for byte in bytes[1..bytes.len()] {
+        let upper = is_upper(byte)
+        if !is_alphanumeric(byte) || upper && previous_upper {
+            return false
+        }
+        previous_upper = upper
+    }
+    true
+}
+
+/// The canonical spelling of `name` in `class`, or None when no spelling of its words is one.
+pub fn canonicalize(name: String, class: NameClass) -> String? {
+    let bytes = name.encode_utf8()
+    let leading = class == Binder && bytes.len() > 0 && bytes[0] == 0x5f
+    let body = if leading { bytes[1..bytes.len()] } else { bytes }
+    for byte in body {
+        if !is_alphanumeric(byte) && byte != 0x5f {
+            return None
+        }
+    }
+    var out = Rendering(text: Bytes(), after_word: false)
+    if leading {
+        out.text.push(0x5f)
+    }
+    var piece_start = 0
+    for end in 0..=body.len() {
+        if end != body.len() && body[end] != 0x5f {
+            continue
+        }
+        let piece = body[piece_start..end]
+        piece_start = end + 1
+        if piece.len() == 0 {
+            continue
+        }
+        if !all_digits(piece) {
+            words(piece, class, &out)
+        } else if out.after_word {
+            out.text.extend(piece)
+        } else {
+            return None
+        }
+    }
+    let text = match out.text.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return None
+    }
+    if !out.after_word || !is_canonical(text, class)
+        || token.keywords().contains_key(out.text) {
+        return None
+    }
+    Some(text)
+}
+
+struct Rendering {
+    text: Bytes
+    after_word: Bool
+}
+
+fn words(piece: Bytes, class: NameClass, out: inout Rendering) {
+    var start = 0
+    for index in 1..piece.len() {
+        let previous = piece[index - 1]
+        let current = piece[index]
+        let next_lower = index + 1 < piece.len() && is_lower(piece[index + 1])
+        let lower_to_upper = is_lower(previous) && is_upper(current)
+        let acronym_to_word =
+            is_upper(previous) && is_upper(current) && next_lower && index - start > 1
+        if lower_to_upper || acronym_to_word {
+            word(piece[start..index], class, &out)
+            start = index
+        }
+    }
+    word(piece[start..piece.len()], class, &out)
+}
+
+fn word(letters: Bytes, class: NameClass, out: inout Rendering) {
+    if out.after_word && class != UpperCamel {
+        out.text.push(0x5f)
+    }
+    for index in 0..letters.len() {
+        let byte = letters[index]
+        out
+            .text
+            .push(
+                if index == 0 && class == UpperCamel {
+                    to_upper(byte)
+                } else {
+                    to_lower(byte)
+                },
+            )
+    }
+    out.after_word = true
+}
+
+fn all_digits(bytes: Bytes) -> Bool {
+    for byte in bytes {
+        if !is_digit(byte) {
+            return false
+        }
+    }
+    true
+}
+
+fn is_lower(byte: Uint8) -> Bool {
+    0x61 <= byte <= 0x7a
+}
+
+fn is_upper(byte: Uint8) -> Bool {
+    0x41 <= byte <= 0x5a
+}
+
+fn is_digit(byte: Uint8) -> Bool {
+    0x30 <= byte <= 0x39
+}
+
+fn is_alphanumeric(byte: Uint8) -> Bool {
+    is_lower(byte) || is_upper(byte) || is_digit(byte)
+}
+
+fn to_upper(byte: Uint8) -> Uint8 {
+    if is_lower(byte) { byte - 0x20 } else { byte }
+}
+
+fn to_lower(byte: Uint8) -> Uint8 {
+    if is_upper(byte) { byte + 0x20 } else { byte }
+}

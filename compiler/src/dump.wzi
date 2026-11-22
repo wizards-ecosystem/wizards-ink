@@ -2,7 +2,13 @@
 // (`wizc::syntax::dump`), so the two can be compared byte for byte.
 
 import lexer.Lexed
+import outline.ItemKind
+import outline.Outline
 import report.Diagnostic
+import resolve
+import resolve.Bound
+import resolve.Program
+import resolve.Resolution
 import token.TokenKind
 import token.Tokens
 import tree.NodeId
@@ -73,6 +79,112 @@ pub fn formatted(text: String?) -> String {
     }
 }
 
+/// A module's outline: its name and path, its items and imports as written, what its imports bind,
+/// and the diagnostics a check shows for it up to import resolution, by span with repeats removed.
+pub fn outline(
+    name: String,
+    path: String,
+    found: Outline,
+    resolution: Resolution,
+    shown: List<Diagnostic>,
+    program: Program,
+) -> List<String> {
+    var lines = ["module {name} {quoted(path)}"]
+    var next_import = 0
+    let items = found.items
+    for at in 0..items.kinds.len() {
+        if items.kinds[at] == ImportDecl {
+            let entry = found.imports[next_import]
+            next_import += 1
+            let written = entry.path.map(fn(segment) { segment.text }).join(".")
+            let binding = match entry.binding {
+                Some(binding) => binding.text
+                None => "-"
+            }
+            lines.push("import {written} {binding} {entry.start} {entry.end}")
+        } else {
+            let visibility = if items.hidden[at] {
+                "opaque"
+            } else if items.public[at] {
+                "pub"
+            } else {
+                "private"
+            }
+            let kind = item_kind_name(items.kinds[at])
+            lines.push(
+                "item {kind} {quoted(items.names[at])} {visibility} {items.starts[at]} {items.ends[at]}",
+            )
+        }
+    }
+    var binds = List<String>()
+    for (alias, target) in resolution.bound {
+        binds.push("binds {alias} {bound_name(target, program)}")
+    }
+    binds.sort()
+    lines.extend(binds)
+    var diagnostics = shown
+    diagnostics.extend(found.diagnostics)
+    diagnostics.extend(resolution.diagnostics)
+    diagnostics.sort_by_key(fn(diagnostic) { (diagnostic.start, diagnostic.end) })
+    var kept = List<Diagnostic>()
+    for diagnostic in diagnostics {
+        let repeated = match kept.last() {
+            Some(previous) => {
+                previous.code == diagnostic.code && previous.start == diagnostic.start
+                    && previous.end == diagnostic.end
+                    && previous.message == diagnostic.message
+            }
+            None => false
+        }
+        if !repeated {
+            kept.push(diagnostic)
+        }
+    }
+    for diagnostic in kept {
+        diagnostic_lines(&lines, diagnostic)
+    }
+    lines
+}
+
+fn item_kind_name(kind: ItemKind) -> String {
+    match kind {
+        ImportDecl => "import"
+        StructDecl => "struct"
+        ResourceDecl => "resource"
+        EnumDecl => "enum"
+        FnDecl => "fn"
+        MemberDecl => "member"
+        ValueDecl => "let"
+        TestDecl => "test"
+        EffectDecl => "effect"
+        InterfaceDecl => "interface"
+        ConformDecl => "conform"
+        BindingDecl => "binding"
+        ComponentDecl => "component"
+    }
+}
+
+fn bound_name(target: Bound, program: Program) -> String {
+    match target {
+        Module(key) => "module {resolve.qualified(key)}"
+        Host(name) => "module {name}"
+        Item(key, index) => {
+            let kind = if resolve.is_interface(program, target) {
+                "interface"
+            } else {
+                "type"
+            }
+            let item = match program.outlines[key] {
+                Some(found) => found.items.names[index]
+                None => ""
+            }
+            "{kind} {resolve.qualified(key)}.{item}"
+        }
+        HostType(module, name) => "type {module}.{name}"
+        Nothing => "nothing"
+    }
+}
+
 /// A kind as the dump names it; only the literals are spelled differently inside the compiler.
 fn kind_name(kind: TokenKind) -> String {
     match kind {
@@ -84,7 +196,7 @@ fn kind_name(kind: TokenKind) -> String {
 
 fn diagnostic_lines(lines: inout List<String>, diagnostic: Diagnostic) {
     lines.push(
-        "diagnostic error {diagnostic.code} {diagnostic.start} {diagnostic.end} {quoted(diagnostic.message)}",
+        "diagnostic {if diagnostic.warning { "warning" } else { "error" }} {diagnostic.code} {diagnostic.start} {diagnostic.end} {quoted(diagnostic.message)}",
     )
     for fixit in diagnostic.fixits {
         let applicability = if fixit.machine { "machine" } else { "maybe" }
@@ -111,4 +223,9 @@ fn quoted(text: String) -> String {
         parts.push(part)
     }
     "\"{parts.join("")}\""
+}
+
+/// A program that did not load: stage 0's load error.
+pub fn load_error(code: String, path: String, message: String) -> String {
+    "error {code} {quoted(path)} {quoted(message)}"
 }

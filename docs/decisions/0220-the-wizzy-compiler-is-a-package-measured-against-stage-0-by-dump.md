@@ -102,3 +102,11 @@ one quoted line, or `format refused` for a source with a syntax complaint (`wizc
 over `wizc::fmt::format`). The Wizzy frontend also formats its own output again and fails an input whose
 canonical text would change, and the sweep holds the Wizzy compiler's own sources to their canonical
 form.
+
+**Amended 2026-11-21.** The outline stage is compared through `wizc::syntax::dump::outline`, over the
+modules a program loads: each program module's name and path relative to the project root, its items as
+written with their kind, visibility and span, its imports, the name each import binds and what it
+resolves to, and the diagnostics a check shows for it up to name registration and import resolution,
+sorted by span with repeats removed. Standard modules are left out, since they are the same in every
+program. `wzi interface` is not compared at this stage: it prints facts the checker infers and a hash
+of each checked definition, so it joins the comparison with the checker.

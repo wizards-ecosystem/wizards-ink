@@ -1007,6 +1007,118 @@ holds when its observable output equals stage 0's.
   construction. Reuse compares an entry's recorded inputs with the current ones by derived
   equality.
 
+#### Keys, ids and the outline
+
+Two kinds of name address what the compiler holds. A **key** is stable across edits and is what
+the session's memo tables are keyed by; an **id** is a dense index valid for one revision and is
+what tables inside a revision are indexed by. No memo entry stores an id.
+
+```wzi
+/// One source text the session reads: a file, a standard source or an open buffer. Serials are
+/// never reused, so a key held across edits names that source or none.
+pub struct SourceKey {
+    serial: Int
+}
+
+/// A module by its package's label and its name there; the root package's label is empty and the
+/// standard sources' is `std`. `package.name` is the module's qualified name.
+pub struct ModuleKey {
+    package: String
+    name: String
+}
+
+/// A module's place in one revision's load order, and an item's place in that module's outline.
+pub struct ModuleId {
+    index: Int
+}
+
+pub struct ItemId {
+    module: ModuleId
+    index: Int
+}
+```
+
+A module key is made of names, not of a position in the load order, because an edit that adds a
+dependency, a module or a test file shifts every position after it and would miss every entry
+keyed by one. Load order is stage 0's: the root package's `src/` then `tests/`, each in sorted
+path order, then each dependency's `src/`, then the standard sources the imports name, then the
+prelude.
+
+The **outline** of a module is a function of its text alone: its items as tables, its imports
+as written, and the diagnostics of lowering, naming and registration. Resolving the imports also
+reads the outlines of the modules they name, so it is a second value, kept apart:
+
+```wzi
+pub struct Outline {
+    items: Items
+    imports: Imports
+    diagnostics: List<Diagnostic>
+}
+
+/// One row per written item, in source order; `nodes` is where each one is in the module's tree.
+pub struct Items {
+    kinds: List<ItemKind>
+    names: List<String>
+    visibility: List<Visibility>
+    starts: List<Int>
+    ends: List<Int>
+    nodes: List<NodeId>
+}
+
+/// What one import binds: a module, an item of another module's outline, a host module the
+/// runtime provides under `std` or one of its types, or nothing.
+pub enum Bound {
+    Module(ModuleKey)
+    Host(String)
+    Item(ModuleKey, Int)
+    HostType(String, String)
+    Nothing
+}
+
+pub struct Session {
+    revision: Int
+    serials: Int
+    paths: Map<String, SourceKey>
+    texts: Map<SourceKey, String>
+    outlines: Map<ModuleKey, Outlined>
+    resolutions: Map<ModuleKey, Resolved>
+}
+
+/// An outline, the text it was made from, and the syntax diagnostics or, when there are none,
+/// lowering's, which a check shows first.
+struct Outlined {
+    text: String
+    outline: Outline
+    shown: List<Diagnostic>
+}
+
+/// What a module's imports bind, and every outline the resolution read.
+struct Resolved {
+    read: Map<ModuleKey, Outline>
+    bound: Map<String, Bound>
+    diagnostics: List<Diagnostic>
+}
+
+pub fn edit(session: Session, path: String, text: String) -> Session
+
+pub fn outline(session: Session, module: ModuleKey) -> Outline?
+```
+
+An item outside its own module is named by its module's key and its index in that module's
+outline, and every entry that holds such a name records the outline it read, so the index is
+checked by the same comparison that decides reuse. `edit` builds the candidate session from the
+previous one: an `Outlined` entry whose recorded text equals the module's current text is kept
+as it is, and a `Resolved` entry is kept when every outline it read equals the current one, so
+an edit that leaves a module's outline unchanged stops there for every module that imports it.
+Kept entries are shared, never copied. Ids are rebuilt for each revision from the keys.
+
+The **loader** is a Wizzy function of the authority it is handed: a read-only `fs.Dir` holding
+the project and its path dependencies, the project's path within it, and a read-only `fs.Dir` of
+the standard sources. It reads `wzi.toml`, `wzi.lock`, each package's `src/` and the root's
+`tests/` through them and nothing else, so it needs `fs.read` and holds no other effect; `main`
+narrows its `Caps` into the two directories with `fs.read_only`. Missing or malformed inputs are
+reported with stage 0's load errors and package diagnostics.
+
 Each stage is compared with stage 0 through a canonical text dump that both write:
 `wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The
 dump is structural: the tree is written depth first from its root with no node numbers, so

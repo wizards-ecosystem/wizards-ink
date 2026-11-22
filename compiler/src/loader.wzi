@@ -1,0 +1,423 @@
+// Finding a program's modules: a project's `src/` and `tests/`, the `src/` of each package its lock
+// names, and the standard sources the imports name, read only through the directories handed over.
+
+import std.crypto
+import std.fs
+import lexer
+import lowering
+import outline
+import outline.Outline
+import parser
+import report
+import resolve
+import resolve.ModuleKey
+import resolve.Program
+import syntax
+import toml
+import toml.Section
+import toml.Value
+
+/// One module's source made into its outline.
+pub struct Outlined {
+    text: String
+    outline: Outline
+    /// The syntax diagnostics, or the lowering ones when there are none, as a check shows them.
+    shown: List<report.Diagnostic>
+}
+
+pub fn outlined(text: String) -> Outlined {
+    let source = text.encode_utf8()
+    let lexed = lexer.lex(text)
+    let parsed = parser.parse(source, lexed.tokens)
+    let complaints = syntax.diagnostics(lexed, parsed)
+    let shown = if complaints.len() > 0 {
+        complaints
+    } else {
+        lowering.diagnostics(source, lexed.tokens, parsed.tree)
+    }
+    Outlined(text, outline: outline.outline(source, lexed.tokens, parsed.tree), shown)
+}
+
+/// Adds every standard module that a module of `program` imports and `program` lacks, until none
+/// is missing.
+pub fn add_standard(standard: fs.Dir, program: inout Program) -> Result<(), fs.Error>
+    uses fs.read
+{
+    var wanted = List<String>()
+    for (_, found) in program.outlines {
+        for entry in found.imports {
+            if entry.path.len() >= 2 && entry.path[0].text == "std" {
+                let name = entry.path[1].text
+                let key = ModuleKey(package: "std", name)
+                if resolve.written_modules().contains(name)
+                    && !program.outlines.contains_key(key)
+                    && !wanted.contains(name) {
+                    wanted.push(name)
+                }
+            }
+        }
+    }
+    for name in wanted {
+        let text = try fs.read_text(standard, "{name}.wzi")
+        program.outlines[ModuleKey(package: "std", name)] = outlined(text).outline
+    }
+    Ok(())
+}
+
+/// Why a project did not load: stage 0's load error, with the path it names.
+pub struct LoadError {
+    code: String
+    path: String
+    message: String
+}
+
+fn refused(code: String, path: String, why: String) -> LoadError {
+    LoadError(code, path, message: "{code}: {path}: {why}")
+}
+
+/// One loaded program module: its key, its path in the workspace and its outline.
+pub struct Module {
+    key: ModuleKey
+    path: String
+    outlined: Outlined
+}
+
+pub struct Loaded {
+    modules: List<Module>
+    program: Program
+}
+
+/// A package a lock names, as its modules will be named and found.
+struct Member {
+    label: String
+    directory: String
+    sources: List<String>
+}
+
+/// The project at `root` in `workspace`: the root package's `src/` then `tests/`, then the `src/`
+/// of each package its lock names, then the standard modules any of them imports.
+pub fn load_project(
+    workspace: fs.Dir,
+    root: String,
+    standard: fs.Dir,
+) -> Result<Loaded, LoadError>
+    uses fs.read
+{
+    let members = try package_members(workspace, root)
+    var modules = List<Module>()
+    for directory in ["src", "tests"] {
+        try load_directory(workspace, "{root}/{directory}", "", &modules)
+    }
+    if modules.len() == 0 {
+        return Err(
+            refused("no-sources", root, "no .wzi files under {root}/src or {root}/tests"),
+        )
+    }
+    var packages = Map<String, Map<String, String>>()
+    if let Some(found) = members {
+        var root_scope = Map<String, String>()
+        for member in found {
+            root_scope[member.label] = member.label
+            packages[member.label] = Map<String, String>()
+            for name in member.sources {
+                let path = "{member.directory}/src/{name}"
+                let text = try read(workspace, path)
+                let key = ModuleKey(package: member.label, name: stem(name))
+                modules.push(Module(key, path, outlined: outlined(text)))
+            }
+        }
+        packages[""] = root_scope
+    }
+    var program = Program(
+        outlines: Map<ModuleKey, Outline>(),
+        packages: if members.is_some() { Some(packages) } else { None },
+    )
+    for module in modules {
+        program.outlines[module.key] = module.outlined.outline
+    }
+    match add_standard(standard, &program) {
+        Ok(_) => Ok(Loaded(modules, program))
+        Err(error) => Err(refused("cannot-read", "<std>", "{error}"))
+    }
+}
+
+/// The `.wzi` files directly in `directory`, in path order, as modules of the package `label`.
+fn load_directory(
+    workspace: fs.Dir,
+    directory: String,
+    label: String,
+    modules: inout List<Module>,
+) -> Result<(), LoadError>
+    uses fs.read
+{
+    let names = match fs.list_dir(workspace, directory) {
+        Ok(names) => names.filter(fn(name) { name.ends_with(".wzi") }).sorted()
+        Err(_) => return Ok(())
+    }
+    for name in names {
+        let path = "{directory}/{name}"
+        let key = ModuleKey(package: label, name: stem(name))
+        for known in modules {
+            if known.key == key {
+                let module = resolve.qualified(key)
+                let why =
+                    "two files are both module `{module}`: {known.path} and {path}; an `import {module}` cannot say which"
+                return Err(refused("duplicate-module", path, why))
+            }
+        }
+        let text = try read(workspace, path)
+        modules.push(Module(key, path, outlined: outlined(text)))
+    }
+    Ok(())
+}
+
+fn read(workspace: fs.Dir, path: String) -> Result<String, LoadError> uses fs.read {
+    match fs.read_text(workspace, path) {
+        Ok(text) => Ok(text)
+        Err(error) =>
+            Err(
+                LoadError(
+                    code: "cannot-read",
+                    path,
+                    message: "cannot read {path}: {error}",
+                ),
+            )
+    }
+}
+
+fn stem(name: String) -> String {
+    name.slice(0..name.len() - 4)
+}
+
+fn exists(workspace: fs.Dir, path: String) -> Bool uses fs.read {
+    match fs.exists(workspace, path) {
+        Ok(found) => found
+        Err(_) => false
+    }
+}
+
+/// The packages the root's lock names, or None when the root has no package file.
+fn package_members(workspace: fs.Dir, root: String) -> Result<List<Member>?, LoadError>
+    uses fs.read
+{
+    let manifest_path = "{root}/wzi.toml"
+    if !exists(workspace, manifest_path) {
+        return Ok(None)
+    }
+    let manifest = try document(workspace, manifest_path, "wzi.toml")
+    try check_identity(manifest, "wzi.toml")
+    let package = toml.section(manifest, "package") ?? Map<String, toml.Value>()
+    let name = toml.text_of(package, "name") ?? ""
+    let dependencies = toml.section(manifest, "dependencies") ?? Map<String, toml.Value>()
+    let lock_path = "{root}/wzi.lock"
+    if !exists(workspace, lock_path) {
+        if dependencies.len() > 0 {
+            return Err(stale("the package has dependencies and no `wzi.lock`"))
+        }
+        return Ok(Some([]))
+    }
+    let lock = try document(workspace, lock_path, "wzi.lock")
+    let top = toml.section(lock, "") ?? Map<String, toml.Value>()
+    let locked_root = match top["root"] {
+        Some(Table(fields)) => toml.text_of(fields, "name") ?? ""
+        _ => ""
+    }
+    if locked_root != name {
+        return Err(stale("it locks `{locked_root}` and the package is `{name}`"))
+    }
+    var members = List<Member>()
+    for row in lock {
+        if row.name != "package" || !row.repeated {
+            continue
+        }
+        let row_name = toml.text_of(row.entries, "name") ?? ""
+        let tree = toml.text_of(row.entries, "tree") ?? ""
+        let source = toml.text_of(row.entries, "source") ?? ""
+        if !source.starts_with("path:") {
+            let cache = ".wzi/cache/{tree}"
+            let why = if exists(workspace, "{root}/{cache}") {
+                "a registry package's cached artifact is read by a later stage"
+            } else {
+                "the artifact is not cached: run without `--offline` once, with its registry reachable"
+            }
+            return Err(refused("not-cached", cache, why))
+        }
+        let relative = source.slice(5..source.len())
+        let declared = match dependencies[row_name] {
+            Some(Table(fields)) => toml.text_of(fields, "path")
+            _ => None
+        }
+        let directory = "{root}/{relative}"
+        let member_file = "{relative}/wzi.toml"
+        let member_manifest = try document(workspace, "{directory}/wzi.toml", member_file)
+        try check_identity(member_manifest, member_file)
+        let digest = try tree_digest(workspace, directory)
+        if declared != Some(relative) || digest != tree {
+            return Err(
+                stale("the path dependency `{row_name}` changed since it was locked"),
+            )
+        }
+        let sources = match fs.list_dir(workspace, "{directory}/src") {
+            Ok(names) => names.filter(fn(entry) { entry.ends_with(".wzi") }).sorted()
+            Err(_) => []
+        }
+        members.push(Member(label: row_name, directory, sources))
+    }
+    Ok(Some(members))
+}
+
+// The toolchain release and the language level this compiler is, as stage 0's `TOOLCHAIN` and
+// `Level::CURRENT` are.
+let toolchain = "0.3.0"
+
+let level = "2026"
+
+/// A package's `level` is one this toolchain reads, and its `toolchain` is no newer than this one.
+fn check_identity(manifest: List<Section>, shown: String) -> Result<(), LoadError> {
+    let package = toml.section_of(manifest, "package")
+    let entries = match package {
+        Some(found) => found.entries
+        None => return Ok(())
+    }
+    let positions = match package {
+        Some(found) => found.positions
+        None => Map<String, (Int, Int)>()
+    }
+    let name = toml.text_of(entries, "name") ?? ""
+    if let Some(written) = toml.text_of(entries, "level") {
+        if written != level {
+            let (line, column) = positions["level"] ?? (0, 0)
+            let why =
+                "`{name}` is written at language level `{written}`, and toolchain {toolchain} reads `{level}`"
+            return Err(refused_at("unsupported-level", shown, line, column, why))
+        }
+    }
+    if let Some(needed) = toml.text_of(entries, "toolchain") {
+        if newer(needed, toolchain) {
+            let (line, column) = positions["toolchain"] ?? (0, 0)
+            let why =
+                "`{name}` needs toolchain {needed} or newer, and this is toolchain {toolchain}"
+            return Err(refused_at("toolchain-too-old", shown, line, column, why))
+        }
+    }
+    Ok(())
+}
+
+fn refused_at(
+    code: String,
+    path: String,
+    line: Int,
+    column: Int,
+    why: String,
+) -> LoadError {
+    LoadError(code, path, message: "{code}: {path}:{line}:{column}: {why}")
+}
+
+/// Whether the release `wanted` is newer than `have`, both written `major.minor.patch`.
+fn newer(wanted: String, have: String) -> Bool {
+    let left = wanted.split(".")
+    let right = have.split(".")
+    for index in 0..3 {
+        let a = number(left.get(index) ?? "0")
+        let b = number(right.get(index) ?? "0")
+        if a != b {
+            return a > b
+        }
+    }
+    false
+}
+
+fn number(text: String) -> Int {
+    var value = 0
+    for byte in text.encode_utf8() {
+        if 0x30 <= byte <= 0x39 {
+            value = value * 10 + (Int(byte) - 0x30)
+        }
+    }
+    value
+}
+
+fn stale(why: String) -> LoadError {
+    refused("lockfile-stale", "wzi.lock", "{why}: run `wzi update` to rewrite it")
+}
+
+fn document(
+    workspace: fs.Dir,
+    path: String,
+    shown: String,
+) -> Result<List<Section>, LoadError>
+    uses fs.read
+{
+    let text = try read(workspace, path)
+    match toml.read(text) {
+        Ok(sections) => Ok(sections)
+        Err((line, why)) => {
+            let message = "invalid-package-file: {shown}:{line}: {why}"
+            Err(LoadError(code: "invalid-package-file", path: shown, message))
+        }
+    }
+}
+
+/// A package's tree digest: its `wzi.toml` and every file under `src/`, by path, each as its path,
+/// a zero byte, its SHA-256 in hex and a line break, hashed again.
+fn tree_digest(workspace: fs.Dir, directory: String) -> Result<String, LoadError>
+    uses fs.read
+{
+    var paths = ["wzi.toml"]
+    files_under(workspace, directory, "src", &paths)
+    var listing = Bytes()
+    for path in paths.sorted() {
+        let content = match fs.read_bytes(workspace, "{directory}/{path}") {
+            Ok(content) => content
+            Err(error) =>
+                return Err(
+                    LoadError(
+                        code: "cannot-read",
+                        path,
+                        message: "cannot read {path}: {error}",
+                    ),
+                )
+        }
+        listing.extend(path.encode_utf8())
+        listing.push(0)
+        listing.extend(hex(crypto.sha256(content)).encode_utf8())
+        listing.push(0x0a)
+    }
+    Ok(hex(crypto.sha256(listing)))
+}
+
+fn files_under(
+    workspace: fs.Dir,
+    directory: String,
+    prefix: String,
+    paths: inout List<String>,
+)
+    uses fs.read
+{
+    let names = match fs.list_dir(workspace, "{directory}/{prefix}") {
+        Ok(names) => names
+        Err(_) => return
+    }
+    for name in names {
+        let path = "{prefix}/{name}"
+        let nested = match fs.stat(workspace, "{directory}/{path}") {
+            Ok(found) => found.is_dir
+            Err(_) => false
+        }
+        if nested {
+            files_under(workspace, directory, path, &paths)
+        } else {
+            paths.push(path)
+        }
+    }
+}
+
+fn hex(bytes: Bytes) -> String {
+    let digits = "0123456789abcdef".chars()
+    var out = List<String>()
+    for byte in bytes {
+        out.push(digits[Int(byte) / 16])
+        out.push(digits[Int(byte) % 16])
+    }
+    out.join("")
+}

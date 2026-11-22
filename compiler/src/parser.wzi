@@ -92,8 +92,6 @@ pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
     )
 }
 
-// Reading tokens.
-
 pub fn nth(p: Parser, ahead: Int) -> TokenKind {
     let index = p.position + ahead
     if index < p.kinds.len() { p.kinds[index] } else { Eof }
@@ -207,8 +205,6 @@ pub fn at_statement_end(p: Parser) -> Bool {
         _ => at_eof(p)
     }
 }
-
-// Taking tokens and closing nodes.
 
 pub fn advance(p: inout Parser) {
     p.next_raw = p.raw[p.position] + 1
@@ -331,8 +327,6 @@ pub fn type_application_ahead(p: inout Parser) -> Bool {
     p.reported_too_deep = reported
     valid
 }
-
-// Complaints.
 
 pub fn error_at(p: inout Parser, code: String, start: Int, end: Int, message: String) {
     p.diagnostics.push(report.error(code, start, end, message))
@@ -512,8 +506,6 @@ fn decided_word(word: String) -> String? {
     }
 }
 
-// Recovery.
-
 /// Takes one construct up to the caller's closer, stopping only where nothing opens: `List<Int>`
 /// and `f(x)` start with a name.
 pub fn skip_balanced(p: inout Parser, angles: Bool) {
@@ -640,8 +632,6 @@ pub fn end_member(p: inout Parser, missing: String) {
     }
 }
 
-// Paths and the `::` other languages write for them.
-
 pub fn path_rest(p: inout Parser) {
     while at(p, Dot) {
         if nth(p, 1) == Ident {
@@ -726,8 +716,6 @@ fn refuse_colons(p: inout Parser, message: String, fix: String, replacement: Str
         .push(report.with_fix(diagnostic, report.replace(fix, start, end, replacement)))
     p.reread_colons.push(start)
 }
-
-// Token classes.
 
 /// A name or any keyword, reserved words included.
 pub fn is_word(kind: TokenKind) -> Bool {

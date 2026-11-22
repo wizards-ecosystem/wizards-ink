@@ -207,8 +207,6 @@ fn condition(p: inout Parser) {
     p.close(start, LetCondition)
 }
 
-// `if`.
-
 /// `if`, with its `else` branches; a chain of `else if` nests one level per link.
 pub fn if_expression(p: inout Parser) {
     let refusals = p.depth_refusals
@@ -294,8 +292,6 @@ fn else_on_its_own_line(p: inout Parser) {
     }
     p.diagnostics.push(diagnostic)
 }
-
-// `match`.
 
 pub fn match_expression(p: inout Parser) {
     let start = p.mark()
@@ -388,8 +384,6 @@ fn swallowed_arrow(p: inout Parser, first: Int) {
         }
     }
 }
-
-// Closures.
 
 pub fn closure(p: inout Parser) {
     let start = p.mark()
