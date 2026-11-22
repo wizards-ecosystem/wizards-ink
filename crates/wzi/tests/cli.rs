@@ -36,6 +36,35 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
         let output = wzi(&root, args);
         assert!(output.status.success(), "{}", text(&output));
     }
+
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() uses io {\n    print(\"Hello, Wizzy!\")   \n}\n",
+    )
+    .expect("write");
+    let unformatted = wzi(&root, &["fmt", "--check"]);
+    assert!(!unformatted.status.success());
+    assert!(
+        String::from_utf8_lossy(&unformatted.stdout).contains(
+            "@@ -2 +2 @@\n-    print(\"Hello, Wizzy!\")   \n+    print(\"Hello, Wizzy!\")\n"
+        ),
+        "{}",
+        text(&unformatted)
+    );
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
+fn an_error_main_returns_is_one_line_on_stderr() {
+    let root = project("entry-error");
+    std::fs::write(
+        root.join("src/main.wzi"),
+        "fn main() -> Result<(), String> {\n    Err(\"no config\")\n}\n",
+    )
+    .expect("write");
+    let ran = wzi(&root, &["run"]);
+    assert_eq!(ran.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), "no config\n");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 

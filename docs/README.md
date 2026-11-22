@@ -9,7 +9,6 @@ to them instead of becoming another source of truth.
 | Task | Start here | Continue with |
 | --- | --- | --- |
 | Write Wizzy | [Writing Wizzy](wizzy.md) | [Specification](spec/README.md), [prelude inventory](spec/prelude-inventory.md) |
-| Learn Wizzy | [Tour](../site/src/content/docs/learn/tour.mdx) | [Specification](spec/README.md), [running examples](../examples/v0.1/) |
 | Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
 | Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |

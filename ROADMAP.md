@@ -87,13 +87,10 @@ the planning document's owner decisions, D01 to D18, into law. The owner declare
 
 ### M1: Foundation repair and the final pre-baseline surface
 
-M1 repaired the compiler and landed the final pre-baseline surface.
+M1 repaired the compiler and landed the final pre-baseline surface. G-020 through G-028 held
+before explicit interfaces (G-046), as
 [ADR-0133's migration sequence](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md#migration-status)
-requires G-020 through G-028 to hold before explicit interfaces (G-046). G-020, G-021, G-022 and
-G-027 were held on 2026-09-06 and G-025 on 2026-09-22; G-023, G-024, G-026, G-028 and G-046 were
-declared together on 2026-10-29. Read as (the release delegate's reading): the order held in the
-checking, since each of those four was checked against its own clauses at `80cf76c` before G-046.
-The batch rows and G-031 started on the implemented interface and query contracts
+requires, and the batch rows and G-031 started on the implemented interface and query contracts
 ([ADR-0162](docs/decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md)).
 
 After interfaces, the accepted surface comprises D17's six forms
@@ -206,22 +203,8 @@ is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/e
 
 #### M1 delivery stages
 
-These stages map M1's completion to its acceptance. They do not change a row's start
-prerequisites or substitute for its declaration. The release delegate
-[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names
-declared M1-S1 to M1-S8 qualified at `80cf76c`
-([declaration](docs/declarations/m1.md)).
-
-| Stage | Delivers | Rows and implementation owner | Requires for exit | Observable exit and evidence |
-| --- | --- | --- | --- | --- |
-| M1-S1 | Foundation qualification and explicit interfaces | G-020 through G-028 and G-046; semantics owns compiler state, execution owns runtime references, source owns crucible programs | G-020, G-021, G-022, G-023, G-024, G-025, G-026, G-027, G-028, G-046 | Current-source invariants, wrong-transform controls, budget/cancellation/publication checks, unsafe-path coverage, eight interface crucibles with backend attribution and applicable unattended reports; Tier A kept its thresholds through the M1 declaration and Tier B's measurement remains M3, both information since [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md); eligible batch declarations |
-| M1-S2 | Exact numerics, raw floats and Bytes on current execution paths | G-048, G-049, G-050; source owns literals, semantics owns domains, execution owns representations | M1-S1 | Independent boundaries, signed minima/unsigned maxima, explicit conversion errors, overflow families, endian and bit operations, raw transport/arithmetic distinction, O(1) slices and COW twins, byte I/O, costs and closed artifact versions; tests span constants and every admitted backend |
-| M1-S3 | Callable rows, all six D17 forms, derived JSON and error conversion | G-040 through G-047, G-057 and ADR-0027; source owns syntax/library source, semantics owns checked contracts, execution owns lowering and cleanup | M1-S1, M1-S2 | Paired callable programs through two generic layers and a module boundary; six-form corpus and formatter reconciliation; ordinary std.json with consumed standard-source registry and checked private codecs; recursive/generic, wide/byte/optional JSON; coherent authority-free ConvertsTo on Err only; integrated serializer, middleware and AST-transform programs |
-| M1-S4 | Atomic current-task transfer and visible value costs | G-051, G-052 and M1 stages of G-029/G-092; semantics owns classification, execution owns handoffs and observations | M1-S1, M1-S2 | Independent sender-owned/in-flight/receiver-owned/retired model; rendezvous, buffers, spawn arguments/results and abandonment under cancellation, panic, rejection, closure and cleanup; exactly one resource owner and exactly-once cleanup; unique/aliased twins have equal values and correctly distinct move/copy/promote reports |
-| M1-S5 | Position-sensitive queries and consistent developer explanations | G-031, G-053, G-054, G-058; semantics owns producers/frontends, execution owns coverage/fault evidence | G-028, G-027 | Prefix possible carries a clean append-only witness, impossible names a sound admitted rule, unknown names a reason; exact input/revision/profile identity and typed stops; context includes ownership/cleanup/authority/suspension; one catalogue serves tools and paired 10K/100K latency qualifies; four authority transitions; source-linked quantum, park/wake, cancellation and current host-callback observations with bounded trace/profiler reports and explicit backend/completeness limits; guest fault rendering, deterministic replay and publication twins with explicit unassessed results |
-| M1-S6 | Algorithm and backend-shaped programs, the compiler crucible and the study's executable keys | G-030, G-056 and M1 stage of G-110; source owns programs, integrator assembles independent reviews and key results | M1-S2, M1-S3, M1-S4, M1-S5, G-055 | All 150 algorithm dispositions refreshed, at least 76 faithful complexity-appropriate solutions independently reviewed with equivalent Go/Rust/Python programs and size/readability/allocation/diagnostic/correctness evidence; the compiler crucible, the Wizzy-written compiler's front end in `compiler/`, and failure-injected backend artifact program; 16 unfamiliar snippets whose fixed executable keys agree on every admitting backend, with the six-reader study recorded as G-136 |
-| M1-S7 | Core, interaction and documentation closure for every shipped feature | M1 stage of G-120 and G-122; integrator coordinates each representation owner | M1-S2, M1-S3, M1-S4, M1-S5 | Core rules, total elaboration, fixtures and index coverage precede each feature's accepted-corpus admission; interaction cells and canonical spec/design pages agree; runnable examples, documentation tests, generated references and site checks pass |
-| M1-S8 | Reviewable M1 declaration packet | G-055, G-135 and the M1 gate; integrator assembles, independent reviewers review, the owner or the named release delegate declares | M1-S1, M1-S2, M1-S3, M1-S4, M1-S5, M1-S6, M1-S7, G-055, G-135 | Clean revision and pinned toolchain; clause-to-implementation/test/evidence mapping; immutable contracts/digests and cumulative scope reviews; applicable merge/unattended manifests, backend attribution and limitations; G-030's executable keys and reconciled law, with G-136 recorded as a limitation; batch declarations. Missing qualification evidence keeps sign-off pending |
+M1's eight delivery stages, M1-S1 to M1-S8, were declared qualified at `80cf76c`; the
+[declaration](docs/declarations/m1.md) and its record hold what each delivered.
 
 #### Later stages of M1 obligations
 

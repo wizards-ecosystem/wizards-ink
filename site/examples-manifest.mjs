@@ -6,6 +6,7 @@ export const runnableExamples = [
   { name: "query_target" },
   { name: "stock" },
   { name: "idioms" },
+  { name: "everyday" },
 ];
 
 export const diagnosticExamples = [

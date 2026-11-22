@@ -113,14 +113,12 @@ programmers predict Wizzy.
   The controlled retention query and its success, budget refusal, failure, cancellation
   and panic controls are `tested`
   ([owner observation record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-budgets-2026-09-06.md#2026-10-09-semantic-archive-owner-observations));
-  those ordinary observations do not refresh historical soak qualification. The
-  [2026-10-10 compiler matrix](benchmarks/scale/RESULTS.md#2026-10-10-current-compiler-matrix)
-  measured inside Tier A's values on the regular 100K workload at `0476ae39` on the owner's desktop, and the
-  laptop, the reference machine since
-  [ADR-0171](docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md),
-  measured inside them at `80cf76c` with [ADR-0172](docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)'s 7.41 s cold open ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)).
-  These values are information since [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md),
-  and a current measurement at 1M lines has yet to be reported.
+  those ordinary observations do not refresh historical soak qualification. On the laptop
+  reference machine the regular 100K workload measured inside Tier A's values at `80cf76c`
+  ([scale results](benchmarks/scale/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine));
+  the values are information
+  ([ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md)), and no
+  current measurement at 1M lines exists.
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -308,16 +306,10 @@ Go, and it says nothing about variance across machines. Every retained run is at
 
 ## Release readiness
 
-All four crate names are reserved on crates.io as version `0.0.0` by `limbwizard`: `wzi`
-and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. These placeholder
-reservations are not released toolchains; the
-[official wzi record](https://crates.io/api/v1/crates/wzi),
-[official wizc record](https://crates.io/api/v1/crates/wizc),
-[official wizrt record](https://crates.io/api/v1/crates/wizrt) and
-[official wizrun record](https://crates.io/api/v1/crates/wizrun) were checked on
-2026-09-06.
+The crate names `wzi`, `wizc`, `wizrt` and `wizrun` are reserved on crates.io as `0.0.0`
+placeholders, which are not released toolchains.
 There is no supported toolchain release, deployed site or released editor integration.
-The private [2026-10-11 progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
+The private [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under
 [ADR-0160](docs/decisions/0160-private-progress-snapshots-preserve-incubation.md);
 its attached manifest records actual publication and qualification. It establishes no

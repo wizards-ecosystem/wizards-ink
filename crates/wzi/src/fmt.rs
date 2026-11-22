@@ -5,7 +5,7 @@ use wizc::admission::{
     MeteredVec, charge_owned_text_retirement_walk, charge_scalar_collection_retirement_walk,
 };
 use wizc::api::RetireWithRequest;
-use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
 use wizc::level::Level;
 use wizc::project;
@@ -222,8 +222,11 @@ impl<'request> FormatRun<'request> {
     fn render_human(&mut self, check_only: bool) -> Result<(), CompilerError> {
         let changed = &self.changed.items;
         if check_only || !self.failed {
-            for path in changed {
+            for (path, change) in changed.iter().zip(&self.changes.items) {
                 self.output.stdout().push_format(format_args!("{path}\n"))?;
+                if check_only {
+                    write_diff(self.request, self.output.stdout(), change)?;
+                }
             }
         }
         if self.failed && !check_only {
@@ -245,6 +248,49 @@ impl<'request> FormatRun<'request> {
             Ok(())
         }
     }
+}
+
+// How far ahead a hunk looks for a line both texts share before it takes the rest as one hunk.
+const RESYNC: usize = 64;
+
+fn write_diff(
+    request: &CompilerRequest,
+    out: &mut CompilerAnswer<'_>,
+    change: &CommitChange,
+) -> Result<(), CompilerError> {
+    let old = String::from_utf8_lossy(&change.original);
+    let new = String::from_utf8_lossy(&change.source);
+    let old: Vec<&str> = old.split_inclusive('\n').collect();
+    let new: Vec<&str> = new.split_inclusive('\n').collect();
+    let (mut a, mut b) = (0, 0);
+    while a < old.len() || b < new.len() {
+        request.work(1)?;
+        if a < old.len() && b < new.len() && old[a] == new[b] {
+            a += 1;
+            b += 1;
+            continue;
+        }
+        let (skip_old, skip_new) = (1..=2 * RESYNC)
+            .flat_map(|total| (0..=total).map(move |i| (i, total - i)))
+            .find(|&(i, j)| {
+                i <= RESYNC
+                    && j <= RESYNC
+                    && a + i < old.len()
+                    && b + j < new.len()
+                    && old[a + i] == new[b + j]
+            })
+            .unwrap_or((old.len() - a, new.len() - b));
+        out.push_format(format_args!("@@ -{} +{} @@\n", a + 1, b + 1))?;
+        for line in &old[a..a + skip_old] {
+            out.push_format(format_args!("-{}\n", line.trim_end_matches('\n')))?;
+        }
+        for line in &new[b..b + skip_new] {
+            out.push_format(format_args!("+{}\n", line.trim_end_matches('\n')))?;
+        }
+        a += skip_old;
+        b += skip_new;
+    }
+    Ok(())
 }
 
 /// The level of the package whose directory holds `file`, or the current level outside every package.

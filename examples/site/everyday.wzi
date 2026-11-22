@@ -1,0 +1,65 @@
+// Everyday forms: alignment, text queries, sorting, patterns, updates and function fields.
+struct Chore {
+    name: String
+    done: Bool
+}
+
+struct Button {
+    label: String
+    on_press: fn(Int) -> Int
+}
+
+fn columns(name: String, count: Int) -> String {
+    "[{name:6}][{count:6}][{name:>6}][{count:<6}]"
+}
+
+fn kind(word: String) -> String {
+    match word {
+        "yes" | "y" => "agree"
+        "no" => "refuse"
+        _ => if word.ends_with("?") { "ask" } else { "other" }
+    }
+}
+
+fn letters(word: String) -> Int {
+    var count = 0
+    for _ in word.chars() {
+        count += 1
+    }
+    count
+}
+
+fn first_word(text: String) -> String {
+    if let Some(word) = text.split(" ").get(0) { word } else { "" }
+}
+
+fn finish(chore: Chore) -> Chore {
+    Chore(..chore, done: true)
+}
+
+fn main() uses io {
+    print(columns("fig", 42))
+    for word in ["yes", "no", "why?", "ok"] {
+        print("{word}: {kind(word)}")
+    }
+    print("{letters("héllo")} letters, contains ll: {"héllo".contains("ll")}")
+    let ages = ["grace": 45, "ada": 36]
+    print("{ages.keys().sorted()}")
+    var scores = [3, 1, 2]
+    scores.sort()
+    print("{scores}")
+    match "2.5x".parse_float() {
+        Ok(x) => print("{x}")
+        Err(error) => print("not a number: {error}")
+    }
+    let chore = finish(Chore(name: "write", done: false))
+    print("{chore.name} done: {chore.done}")
+    let button = Button(label: "double", on_press: fn(n: Int) -> Int { n * 2 })
+    print("{button.label}: {(button.on_press)(21)}")
+    print(first_word("hello wizzy"))
+}
+
+test "a word is counted by its characters" {
+    assert letters("héllo") == 5
+    assert kind("why?") == "ask"
+}

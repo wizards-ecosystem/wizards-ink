@@ -1,6 +1,6 @@
 ---
 title: Learn Wizzy
-description: Read the tour, build the compiler from source, create a project, and run the checked examples.
+description: Build the compiler from source, create a project, and learn the language from one page.
 sidebar:
   order: 1
 ---
@@ -13,14 +13,12 @@ needs. That last check runs before `main` starts and is not a sandbox: the ambie
 capability holds only that. A scoped grant such as `--allow fs.read:./data` refuses a program
 that reaches the same effect through an ambient form.
 
-To write a working program fast, read [Writing Wizzy](./writing-wizzy/): one page with
-every form, the standard library, the commands, and the habits from other languages the
-compiler refuses. Otherwise read these pages in order:
+Read these pages in order:
 
-1. The [10-minute tour](./tour/) shows each of those checks on a short program.
-2. [Installation](./installation/) builds the `wzi` toolchain from a source checkout.
-3. [Your first project](./first-project/) scaffolds, checks, tests, and runs a program.
-4. [Checked examples](./examples/) lists the programs behind every snippet on this site.
+1. [Installation](./installation/) builds the `wzi` toolchain from a source checkout.
+2. [Your first project](./first-project/) scaffolds, checks, tests, and runs a program.
+3. [Writing Wizzy](./writing-wizzy/) is the whole language on one page: every form, the
+   standard library, the commands, and the habits from other languages the compiler refuses.
 
 There is no released toolchain yet, and the repository is not public. The instructions
 work from a source checkout for people who have been given access.

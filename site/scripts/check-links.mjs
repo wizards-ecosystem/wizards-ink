@@ -379,11 +379,15 @@ async function checkInternal(pages) {
   if (!documentText.includes("Dual-licensed under MIT or Apache-2.0.")) {
     failures.push("homepage footer rendered text lost license spacing");
   }
-  const tour = await readFile(
-    path.join(outputRoot, "learn", "tour", "index.html"),
+  const installation = await readFile(
+    path.join(outputRoot, "learn", "installation", "index.html"),
     "utf8",
   );
-  if (!tour.includes("/edit/main/site/src/content/docs/learn/tour.mdx")) {
+  if (
+    !installation.includes(
+      "/edit/main/site/src/content/docs/learn/installation.md",
+    )
+  ) {
     failures.push(
       "site-authored edit link does not point at its canonical source",
     );

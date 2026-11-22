@@ -396,9 +396,7 @@ export async function stageDocs() {
     const text = await readFile(sourcePath, "utf8");
     const transformed = await transformMarkdown(
       entry.source,
-      entry.source === reference
-        ? await expandIncludes(text, reference)
-        : text,
+      entry.source === reference ? await expandIncludes(text, reference) : text,
       routes,
     );
     await mkdir(path.dirname(outputPath), { recursive: true });

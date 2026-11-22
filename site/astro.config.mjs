@@ -145,10 +145,8 @@ export default defineConfig({
           items: [
             { slug: "learn" },
             { slug: "learn/writing-wizzy" },
-            { slug: "learn/tour" },
             { slug: "learn/installation" },
             { slug: "learn/first-project" },
-            { slug: "learn/examples" },
           ],
         },
         {

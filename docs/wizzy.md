@@ -5,15 +5,17 @@ the [specification](spec/README.md) differ, the specification wins. Every progra
 is a file the compiler's corpus runs, so each one checks and prints what is shown.
 
 Write a change, then run these three commands from the project directory and repeat until
-all three pass:
+the last two pass:
 
 ```sh
-wzi fmt --check
+wzi fmt
 wzi check --deny-warnings
 wzi test
 ```
 
-`wzi fmt` rewrites a file into the one canonical style. A diagnostic names a code, such as
+`wzi fmt` rewrites files in place into the one canonical style: 90-column lines, and an
+`if`/`else` whose branches fit on one line is written on one line. `wzi fmt --check`
+changes nothing and prints the diff it would apply. A diagnostic names a code, such as
 `error[missing-effect]`, and `wzi explain <code>` prints the long form. `wzi fix` applies
 the fixes the compiler can make by itself, above all `uses` clauses.
 
@@ -58,15 +60,12 @@ another `inout` parameter. In dot form the receiver needs no `&`: `xs.push(7)` i
 
 [examples/v0.1/inout.wzi](../examples/v0.1/inout.wzi)
 
-A `read` parameter lends its argument for the call and leaves it with the caller; it
-matters only for resources, which a by-value parameter takes away
-([Resources](#resources-and-cleanup)).
+A `read` parameter lends a resource for the call and leaves it with the caller.
 
 `Int` is a 64-bit integer and `Float` a 64-bit float; `Int8` to `Int128`, `Uint8` to
 `Uint128`, `Byte` and `Bool` complete the scalars. Numbers never mix implicitly: convert
-with a call named after the type, `Float(n)` or `Uint8(n)`, whose `checked_` partner
-returns an `Option`. Overflow, division by zero and a failed conversion panic, and each
-has a `checked_` form for input you do not control. Integer division truncates toward
+with a call named after the type, `Float(n)` or `Uint8(n)`. Overflow, division by zero
+and a failed conversion panic; a `checked_` form returns an `Option`. Integer division truncates toward
 zero. The operators are `+ - * / %`, the bitwise `& | ^ ~ << >>`, the comparisons, which
 are structural on every type that has them, and `&& || !`. `??` and ranges bind loosest,
 so write `(m[k] ?? 0) + 1`. A prefix `-` or `!` touches its operand: `a - b` subtracts and
@@ -95,7 +94,8 @@ their first parameters cannot be the same value, such as a `close` for each reso
 ## Text and interpolation
 
 Every string interpolates `{expression}`, with an optional format after a colon: `.2`
-decimals, a width (`5`), `<` to left-align, `0` to zero-pad. `{{` and `}}` are literal
+decimals, a width (`5`), `<`, `>` or `^` to align, `0` to zero-pad. A bare width
+left-aligns text and right-aligns numbers. `{{` and `}}` are literal
 braces. `"""` spans lines and `raw"..."` turns off escapes and holes. There is no string
 `+`: build text by interpolation and lists of parts with `join`.
 
@@ -106,8 +106,20 @@ It prints:
 [examples/v0.1/strings.stdout](../examples/v0.1/strings.stdout)
 
 `len` counts characters and `byte_count` counts UTF-8 bytes; `chars()` gives the
-characters as a list, and `slice(range)` takes characters by position. A string is not
-indexed with `[]`.
+characters as a list, `slice(range)` takes characters by position, and `contains`,
+`starts_with`, `ends_with`, `split`, `lines`, `trim`, `trim_start`, `trim_end`, `replace`, `to_lower` and
+`to_upper` do what they say. A string is not indexed with `[]`. `parse_int` and
+`parse_float` return `Result<Int, ParseError>` and `Result<Float, ParseError>`.
+
+[examples/site/everyday.wzi](../examples/site/everyday.wzi)
+
+It prints:
+
+[examples/site/expected/everyday.stdout](../examples/site/expected/everyday.stdout)
+
+`for _ in` loops without naming the element, a `match` arm takes string literals, and
+`(button.on_press)(21)` calls a function stored in a field: the parentheses pick the field
+over a function named `on_press`.
 
 ## Structs, enums and `match`
 
@@ -127,8 +139,8 @@ tuples and `_`:
 
 [examples/v0.1/pattern_matching.wzi](../examples/v0.1/pattern_matching.wzi#ticket_price,main)
 
-`if let Some(x) = value { }` and `while let Some(x) = next() { }` branch and loop on one
-pattern. `if` is an expression when both branches are present, braces are always
+`if let` (as in `first_word` above) and `while let Some(x) = next() { }` branch and loop
+on one pattern. `if` is an expression when both branches are present, braces are always
 required, and a condition takes no parentheses and must be a `Bool`.
 
 Loops have one spelling each: `for pattern in iterable` over a list, set, deque, map
@@ -136,13 +148,16 @@ Loops have one spelling each: `for pattern in iterable` over a list, set, deque,
 `0..=n` includes it, `(0..n).reversed()` counts down); `while condition`; and `loop` with
 `break`. `break` and `continue` take no labels and no values; to leave nested loops,
 put them in a function and `return`. Assigning to a `for` binder never changes the
-collection: loop over `0..xs.len()` and write `xs[i]`.
+collection: loop over `0..xs.len()` and write `xs[i]`. A `loop` with no `break` of its own
+never completes, so it can end a function that leaves it only by `return`:
+
+[crates/wizc/tests/programs/core/a_loop_with_no_break_of_its_own_never_completes.wzi](../crates/wizc/tests/programs/core/a_loop_with_no_break_of_its_own_never_completes.wzi#first_negative)
 
 ## Collections
 
 `List<T>` is written `[1, 2]`, `Map<K, V>` is written `["ada": 36]`, and an empty one
 needs its type: `Map<String, Int>()`, `List<Int>()` or an annotated `[]`. `Set<T>`,
-`Deque<T>` and `Heap<T>` are built with `Set<T>()` and the like. `xs[i]` panics out of
+`Deque<T>` and `Heap<T>` exist too. `xs[i]` panics out of
 bounds and `xs.get(i)` returns an `Option`; `m[k]` is an `Option`, so a running count is
 `m[k] = (m[k] ?? 0) + 1`. A key or set element must be `Hash`.
 
@@ -177,8 +192,9 @@ where it happens:
 
 [examples/v0.1/options.wzi](../examples/v0.1/options.wzi#find_user)
 
-`main` may return `Result<(), E>`: an `Err` from it prints to standard error and exits
-with code 1.
+`main` may return `Result<(), E>`: an `Err` prints the error's `Show` text and a newline to
+standard error, such as `Missing("x.txt")` for an enum, and exits with code 1. `env.args()`
+holds the program's path first, then the arguments after `--`.
 
 ## Closures
 
@@ -233,12 +249,15 @@ and its own clause after it.
 
 `main` takes nothing, or one `caps: Caps`, the root capability a permitted launch hands
 it; no expression can construct one. The standard modules narrow it into values that
-carry less, and a function handed one holds exactly that: `fs.read_only(caps, path)` and
-`fs.read_write(caps, path)` give an `fs.Dir`, and `env.vars(caps)`, `time.clock(caps)`,
+carry less, and a function handed one holds exactly that. `fs.read_only(caps, path)` and
+`fs.read_write(caps, path)` return a `Result<fs.Dir, fs.Error>`, and a `Dir` takes the
+`std.fs` operations with paths relative to it: `dir.read_text(name)`, `write_text`,
+`read_bytes`, `write_bytes`, `exists` (a `Result<Bool, fs.Error>`), `list_dir`, `stat`,
+`mkdir_all`, `remove_file`, `open_read` and `open_write`, each refused with
+`fs.Error.Denied` outside it or beyond its grant. `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
-and `secrets.source(caps)` give the others. A capability enters a spawned task only as
-`delegate(value)`, which the task opens with `receive`; `revocable(dir)` gives a copy and
-a revoker that cuts it off.
+and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as
+`delegate(value)`, which the task opens with `receive`.
 
 [examples/v0.3/capabilities.wzi](../examples/v0.3/capabilities.wzi)
 
@@ -257,7 +276,9 @@ reach, and it is not a sandbox.
 A `resource` is a struct the world holds once: a file, a socket, a ledger. Using it by
 value moves it, and a later use is `use-after-move`. Lend it with `inout` (`&ledger`) or
 to a `read` parameter. Its module declares exactly one `fn close(r: T)`, which takes the
-value apart with its constructor pattern.
+value apart with its constructor pattern. A function that takes a resource `inout`
+declares the effects of its `close`: if that function panics it never writes the value
+back, so it closes the value itself.
 
 [examples/site/resources.wzi](../examples/site/resources.wzi)
 
@@ -296,8 +317,7 @@ Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (a
 
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the
-program goes on. `fault.message()` describes it. `supervise restart(limit: n) { }` reruns
-the body up to `n` more times.
+program goes on. `fault.message()` describes it.
 
 [crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi](../crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi)
 
@@ -333,10 +353,12 @@ selective imports.
 [crates/wizc/tests/programs/projects/shapes/tests/geometry_test.wzi](../crates/wizc/tests/programs/projects/shapes/tests/geometry_test.wzi)
 
 `room.area()` reaches `geometry.area` because `geometry` declares `Rect`. The package file
-names the package; `wzi add name` adds a dependency to it and pins it in `wzi.lock`, and
-`import name.module` uses one:
+names the package, its language `level` (absent, the first level, `2026`) and the oldest
+`toolchain` that builds it; a toolchain that cannot read the level or is older refuses before
+anything compiles. `wzi new` writes both keys. `wzi add name` adds a dependency and pins it in
+`wzi.lock`, and `import name.module` uses one:
 
-[crates/wizc/tests/programs/projects/shapes/wzi.toml](../crates/wizc/tests/programs/projects/shapes/wzi.toml)
+[crates/wizc/tests/programs/levels/2026/pinned/wzi.toml](../crates/wizc/tests/programs/levels/2026/pinned/wzi.toml)
 
 ## The standard library
 
@@ -345,18 +367,13 @@ function that calls it declares the module's effect.
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
-| prelude | `print`, `panic`, `exit`, `List` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive`, `revocable` | `io` for `print`, otherwise none |
+| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line`, `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |
-| `std.secrets` | `token`, `bytes`, `int` (a `Secret`), `wrap`, `equal`, `expose` | `secrets` for minting |
-| `std.net` | `host(caps, name)`, `connect`, `listen`, `accept`, `read`, `write` | `net.connect`, `net.listen` |
-| `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
-| `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key | none |
-| `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
-| `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
+| `std.json`, `std.http`, `std.net`, `std.process`, `std.secrets`, `std.crypto`, `std.date`, `std.unicode`, `std.num`, `std.bytes` | JSON from derived encodings (`json.parse`, `json.write`), HTTP, TCP, child processes, secrets, SHA-256, UTC dates, display width, wrapping arithmetic, endian bytes | `net.connect`, `net.listen`, `process`, `secrets`; the rest none |
 
 Every signature, with its effect, is in the [prelude inventory](spec/prelude-inventory.md).
 
@@ -368,9 +385,10 @@ Every signature, with its effect, is in the [prelude inventory](spec/prelude-inv
 | `wzi run [file] [-- args]` | Run `main`. `--allow <effect>` (such as `fs.read`, `fs`, `fs.read:/tmp`, `net.connect:host:443`) and `--deny-all` grant less than the program declares, and the launch is refused before `main` if that is not enough; a native binding `main` reaches runs under them only with `--allow native:<module>.<binding>`, and only such a binding's library is loaded; `--seed <n>` fixes `std.random` |
 | `wzi check [file]` | Parse, resolve and type-check; `--deny-warnings` fails on warnings, `--format json` gives data |
 | `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, and `run`'s authority flags |
-| `wzi fmt [path]` | Rewrite into the canonical style; `--check` only reports |
-| `wzi fix [file]` | Apply the compiler's machine fixes, above all `uses` clauses, to the root package; `--check` only reports |
+| `wzi fmt [path]` | Rewrite files in place into the canonical style; `--check` prints the diff instead |
+| `wzi fix [file]` | Apply the compiler's machine fixes, above all `uses` clauses, to the root package; `--check` only reports; `--to <level>` migrates the root package to the next language level |
 | `wzi capabilities [file]` | Report the authority of running the program, calling its public API and running its tests |
+| `wzi interface [file]` | Print every `pub` item with its signature and `uses` ceiling |
 | `wzi explain <code>` | Print the long explanation of a diagnostic code |
 
 ## Habits from other languages
@@ -405,3 +423,4 @@ program in the corpus, and each "write" line comes from
 | [line](../crates/wizc/tests/programs/capabilities/an_authority_free_closure_carries_a_capability_it_cannot_use.wzi#capability-crossing), with `work: fn() -> Int` | error[capability-crossing]: this function value holds `caps`, a capability, but a function type with no `uses` holds none: delegate it first and hand over the value, as `let handed = delegate(caps)`, pass `caps` in as a parameter, or write the authority it is for into the type with `uses` | [line](../examples/site/idioms.wzi#capability-crossing) |
 | [line](../crates/wizc/tests/programs/refusals/spawn_needs_a_scope.wzi#spawn-outside-scope) | error[spawn-outside-scope]: `spawn` needs an enclosing `scope` | [line](../examples/site/idioms.wzi#spawn-outside-scope) |
 | [line](../crates/wizc/tests/programs/refusals/an_escaping_closure_cannot_write_its_capture.wzi#escaping-capture) | error[escaping-capture]: `n` is captured by value in an escaping closure | [line](../examples/site/idioms.wzi#escaping-capture) |
+| [line](../crates/wizc/tests/programs/refusals/a_variant_does_not_take_a_conversion_name.wzi#reserved-variant-name), a variant | error[reserved-variant-name]: variant `TokenKind.Int` would take `Int(...)` from the built-in `Int` | Any name that is not a conversion, such as `Number(String)` |

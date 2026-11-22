@@ -1,0 +1,12 @@
+[fig   ][    42][   fig][42    ]
+yes: agree
+no: refuse
+why?: ask
+ok: other
+5 letters, contains ll: true
+["ada", "grace"]
+[1, 2, 3]
+not a number: Invalid("2.5x")
+write done: true
+double: 42
+hello

@@ -21,13 +21,8 @@ The **integrator**, the only contributor who updates `main`
 owner, or the contributor the owner names here for a round. Naming a contributor here
 delegates that role.
 
-For the M2 round the owner named the session overseeing M2, working under the owner's account,
-integrator: it merges the lanes' reviewed work to `main` once the merge tier passes. Since 2026-11-14 it is
-also the release delegate
-[ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2 declarations.
-That delegation ended when M2 was declared held on 2026-11-15 ([declaration](declarations/m2.md)).
-A lane owns only the few tracked paths above, so the paths a task
-writes beyond them are granted by the owner in that task's contract.
+A lane owns only the few tracked paths below, so the paths a task writes beyond them are granted
+by the owner in that task's contract.
 
 For the M3 round the owner named the session overseeing M3, working under the owner's account,
 integrator: it merges reviewed work to `main` once the merge tier passes. Since 2026-11-21 it
@@ -37,12 +32,6 @@ and on the terms
 [ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
 sets. It owns their completion and verification, and the owner may overturn any holding by a
 record.
-
-For the M1 completion round the owner named one contributor integrator, working under the
-owner's account, and that contributor was the release delegate
-[ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
-M1 declarations. That delegation ended when M1 was declared held on 2026-10-29
-([declaration](declarations/m1.md)).
 
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
 and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate. Run `python scripts/lanes.py --lane <name>` for the tracked files already
@@ -70,19 +59,11 @@ anything; the prefixes bound what it may write.
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
 
-The capability-runtime, packages, foreign and supervision lanes retired on 2026-11-15 when M2 was declared held
-([declaration](declarations/m2.md)); their paths returned to the owner. The capability-model lane retired on 2026-11-09 when G-072 held ([declaration](declarations/m2.md)).
-The fuzzing lane retired on 2026-09-22 when G-025 held
-([declaration](declarations/m1.md)); `fuzz/`, its runner and its
-record returned to the owner. The oracles, spine, runtime-tcb, audit, surface and coverage
-lanes retired on 2026-10-29 when M1 was declared held
-([declaration](declarations/m1.md)); their paths and the shared
-surfaces they held returned to the owner. A launch lane is drawn and not activated: **launch** would
-own `docs/launch/` without its two reserved files, `site/src/content/docs/`,
-`site/src/pages/` and `README.md`, and work G-123, G-130 and G-131; activating it means
-moving those three ids out of the parked table into a lane row. The dated assignments of
-each round live in its task contracts and its commits, not here;
-a transfer between lanes never declares a roadmap row held.
+No lane is active; retired lanes' paths are the owner's. A launch lane is drawn and not
+activated: **launch** would own `docs/launch/` without its two reserved files,
+`site/src/content/docs/`, `site/src/pages/` and `README.md`, and work G-123, G-130 and G-131;
+activating it means moving those three ids out of the parked table into a lane row. A transfer
+between lanes never declares a roadmap row held.
 
 ## Shared surfaces
 
@@ -121,10 +102,6 @@ left unaccounted for.
 | G-111 | The baseline is a gate record the integrator holds under ADR-0218, not work a lane builds; the claim audit and the migration rehearsal it waits on were done in the M3 round without a lane |
 | G-139 | The Windows and macOS runs need hosted runners the project does not have yet ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
-
-
-The theory track takes no lane. It gates nothing, and its proofs are about artifacts rather than
-files to edit.
 
 ## Reserved paths
 

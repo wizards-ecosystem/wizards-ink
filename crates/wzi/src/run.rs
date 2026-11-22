@@ -232,7 +232,7 @@ fn report_outcome(
     observation_error: Option<&observations::Error>,
 ) -> ExitCode {
     if let Some(error) = &outcome.entry_error {
-        eprint!("{error}");
+        eprintln!("{error}");
     }
     if let Some(failure) = &outcome.failure {
         eprint!("{failure}");

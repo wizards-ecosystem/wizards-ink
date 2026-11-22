@@ -61,74 +61,13 @@ describes them.
 
 ## What works today
 
-Each paragraph names its evidence class from the
-[formal design](docs/design/formal.md#evidence-classes): `implemented` means the behavior exists
-in this source, and `tested` means retained executable evidence checks it in the stated scope.
-Neither is a proof.
-
-**Value semantics.** Assigning or passing a value is a semantic copy, and mutation through one
-name never changes another value. An `inout` parameter and `&place` at the call site update the
-caller's variable explicitly. The compiler infers moves and reuse, and copy-on-write sharing does
-not change what a program means. `tested`: corpus programs run the behavior on the VM and the native
-tier, and a `check-fail` program pins each refusal it rests on, such as `exclusivity`,
-`escaping-capture` and `use-after-move`. For Wizzy Core the same statement is `argued` in
-[the argued cases](docs/formal/arguments.md), with the M3 audit's repairs made
-([status](STATUS.md)), and that the two engines implement Core's sharing is `assumed`.
-
-**Errors as values.** Fallible functions return `Result<T, E>`, and prefix `try` returns an `Err`
-to the caller. Panics are for bugs and are never caught. `implemented`: the language has no
-construct that catches a panic.
-
-**Checked effects.** An effect is a kind of authority a function may exercise, such as `io` for
-the console or `fs.read` for reading files. The compiler infers each function's effects across
-calls and checks its `uses` clause; `wzi fix` writes those clauses. `tested`.
-
-**Capabilities and launch authority.** `wzi capabilities` reports what a program can do, and
-`wzi run --allow` refuses a program that exceeds its grant before `main` runs. Native code is not
-confined by any grant, so a restricted launch runs a program that reaches a native binding, trusted or
-opaque, only when `--allow native:<module>.<binding>` names the binding. A permitted launch
-hands `fn main(caps: Caps)` the root capability, a value no program can construct. The standard
-modules for files, environment, clocks, randomness, the console, processes, the network and
-secrets narrow it into capability values that their operations take. The ambient forms of those
-operations remain, a child process runs with host authority, and none of this is an OS sandbox.
-`tested` on Linux; that a program exercises only the authority its summary names and that
-capability values cannot be forged, widened, used after revocation or exercised by another task
-unless handed over as `Delegated` is `argued` for Wizzy Core, under the premises
-[the argument](docs/formal/arguments.md#law-1-authority-and-manifest-soundness) names, with the M3
-audit's repairs to that argument made ([status](STATUS.md)).
-
-**Scoped concurrency.** `spawn` starts a green task, a lightweight thread the runtime schedules,
-inside a `scope`; leaving the scope waits for its tasks. Any function may suspend, without `async`
-or `await`. `supervise` runs a body as a fault domain: a panic inside it ends that body, runs its
-cleanup and returns a structured outcome to the supervisor. Tasks run on one host thread.
-`tested` on the VM.
-
-**Packages.** A project is a directory with a `wzi.toml`. `wzi add` and `wzi update` resolve
-minimal versions into `wzi.lock`, `wzi publish` signs a release into a directory registry, and an
-install shows what authority, native code and build steps a dependency adds, under an `allow`,
-`warn` or `deny` policy. A build plugin's Wizzy code runs in a declared sandbox; a tool it starts,
-such as a C compiler, is a child process with host authority, and the build says so. The registry is
-a local directory; nothing fetches over a network. `tested` on Linux.
-
-**Foreign code.** A Wizzy program calls native C-ABI libraries through declared bindings and
-instantiates WebAssembly components, each reach labeled with its evidence class. Opaque native
-code has the full authority of the process, and Wizzy does not emit WebAssembly. `tested` on
-Linux.
-
-**Compiler queries.** Diagnostics, expected types, typed holes, ranked fits and rename share one
-compiler model through the CLI, `wzi serve`, `wzi lsp` and `wzi mcp`. A typed hole is `???`, an
-expression not written yet, which the compiler checks as the type its position needs. Generated
-edits face the same checks as human edits, and passing them is not proof of correctness. No LLM
-is needed to parse, compile or run Wizzy. The language server's hover, completion, definition,
-diagnostics and fix-it code action and one MCP tool call are `tested`; the other queries, rename,
-`wzi serve` and MCP version negotiation are `implemented`.
-
-**Engines.** `wzi run`, `wzi test` and the REPL execute on the bytecode VM, so a program runs at
-VM speed today. A Cranelift native tier is `tested` against the VM and reached only by tests and
-benchmark runners; a standalone native executable is planned and not built
-([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)). `wzi build` compiles a
-[closed scalar subset](docs/design/portable-bytecode.md) to a versioned bytecode image that
-`wizrun` executes without the compiler, and refuses anything outside that subset. `tested`.
+The compiler checks that values never alias, that failures are handled or propagated, that
+tasks stay inside the `scope` that started them, and that a launch grants every effect the
+program needs before `main` runs. Programs run on the bytecode VM on one host thread; the native
+tier, directory-registry packages and foreign bindings are `tested` on Linux. None of this is an
+operating-system sandbox: the ambient forms (`fs.read_text(path)`) still reach the host, and
+native code and child processes hold the process's authority. [STATUS.md](STATUS.md) states each
+fact with its evidence class and its limits.
 
 ## Where things live
 
@@ -151,8 +90,8 @@ benchmark runners; a standalone native executable is planned and not built
 | `skills` | The portable agent skill for writing Wizzy |
 
 The [documentation map](docs/README.md) names the file that owns each kind of fact. To learn the
-language, start with the [tour](site/src/content/docs/learn/tour.mdx) and the
-[specification](docs/spec/README.md); pages under `site/src/content/docs/` are written for the
+language, read [Writing Wizzy](docs/wizzy.md), then the [specification](docs/spec/README.md)
+for the exact rules; pages under `site/src/content/docs/` are written for the
 built site, so read in the repository their relative links are site routes.
 
 ## Contributing
