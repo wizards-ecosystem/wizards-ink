@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: coins holds positive denominations (1 <= len <= 12, each <= 2^31 - 1) and
-// 0 <= amount <= 10^4; answer the fewest coins that sum to amount, or None where LeetCode
-// answers -1. Modeling: no data structure, a bottom-up table fewest[total]: Int? over
-// 0..=amount, O(amount * len(coins)) time and O(amount) space. Iterative, so the
-// call-depth limit does not apply. coin_change_by_levels is the breadth-first reference
-// used to cross-check random input. Duplicate denominations do not change the result;
-// a negative amount is an extension outside LeetCode's domain.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn coin_change(coins: List<Int>, amount: Int) -> Int? {
     if amount < 0 {
         return None

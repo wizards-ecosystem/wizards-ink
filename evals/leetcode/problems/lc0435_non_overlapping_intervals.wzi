@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: 1 <= intervals.length <= 100000, each interval [start, end] with
-// -50000 <= start < end <= 50000; answer the fewest removals that leave the rest
-// non-overlapping, where intervals that only touch at a point do not overlap.
-// Model: each interval is an (Int, Int) tuple instead of a two-element array; the caller's
-// list is a value and stays unchanged. Greedy by earliest end after a key sort:
-// O(n log n) time, O(n) for the sorted copy.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn erase_overlap_intervals(intervals: List<(Int, Int)>) -> Int {
     var by_end = intervals
     by_end.sort_by_key(fn((_, end)) { end })

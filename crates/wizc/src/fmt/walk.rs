@@ -123,8 +123,6 @@ enum ChildFinish {
 
 impl<'builder> Builder<'builder> {
     pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> Result<DocId, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("fmt.walk");
         self.drive_from(|this| this.emit(node, emit))?;
         self.take_doc()
     }

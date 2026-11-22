@@ -608,8 +608,6 @@ impl NativeProgram {
         excluded: &[bool],
         optimized: bool,
     ) -> Result<Result<Self, Vec<usize>>, String> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("native.prepare");
         let mut module = native_module(optimized)?;
         let helpers = declare_helpers(&mut module)?;
         let body_kinds: Vec<_> = program

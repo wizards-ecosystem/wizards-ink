@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-// Contract: n in [1, 9]; answer every distinct placement of n queens on an n x n board with
-// no two attacking, each board as n strings of "." and "Q" holding one queen per row, in
-// any order. Row-major backtracking with O(1) attack tests, O(n) per placed queen.
-// Model: a Search struct holds the partial placement (the queen's column per row plus Bool
-// occupancy lists for columns, diagonals, and anti-diagonals) and every board found so
-// far; place(inout Search, row) backtracks row by row and is dot-called on a var.
-// Recursion depth is n, so the 4,000-frame limit (WZA-002) is never approached; the large
-// test stops at n = 11, which is 2,680 boards and far past the LeetCode maximum of 9.
-
 struct Search {
     n: Int
     queens: List<Int>

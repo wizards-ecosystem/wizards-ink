@@ -1,18 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given an m x n board of lowercase letters, 1 <= m, n <= 12, and 1 to 30,000
-// distinct lowercase words of 1 to 10 letters, return every word that can be spelled
-// along a path of horizontally or vertically adjacent cells, using no cell twice in one
-// word. Any order.
-// Model: the board is a List of rows of one-character Strings. A trie of the words, as a
-// node table with integer links, drives one depth-first search from every cell; a cell on
-// the current path is marked "#" in the search's own copy of the board. A found word is
-// cleared from its node, and a node left with no word and no children is unlinked from its
-// parent, so later searches skip exhausted branches. Building the trie is O(total word
-// letters); the search is O(m * n * 4 * 3^(L - 1)) for the longest word length L, with
-// recursion at most L + 1 frames deep.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct TrieNode {
     children: Map<String, Int>
     word: Int?

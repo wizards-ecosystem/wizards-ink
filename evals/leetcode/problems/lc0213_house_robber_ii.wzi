@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/house-robber-ii/description/
-// Contract: 1..100 houses, each 0..1000; first and last houses are adjacent.
-// Maximize a nonadjacent sum. One house may be taken when it is the only house.
-// Candidate: O(n) time, O(1) auxiliary space; enumerate circular subsets as oracle.
-// Verification: source-bound records are retained in ../results/.
-// Stress beyond the original length bound is labeled separately.
-
 fn rob_interval(houses: List<Int>, start: Int, end: Int) -> Int {
     var before = 0
     var best = 0

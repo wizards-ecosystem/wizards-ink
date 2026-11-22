@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: insert(word), search(word) -> Bool, starts_with(prefix) -> Bool over words of
-// lowercase letters, 1 <= len <= 2000, at most 30000 calls.
-// Model: a mutable struct with private integer links. Only word/prefix membership is
-// observable; snapshots exercise additional Wizzy value-copy semantics.
-// Expected/amortized O(len) operations assume unique storage when mutating. A saved copy
-// can require whole-node-table detachment. chars() also materializes O(len) character data.
-// Persistent space is O(total distinct prefixes); the solver uses iterative traversals.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct Node {
     children: Map<String, Int>
     terminal: Bool

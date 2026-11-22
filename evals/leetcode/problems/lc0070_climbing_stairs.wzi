@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/climbing-stairs/description/
-// Contract: 1..45 stairs; count ordered sequences of one-step and two-step moves.
-// Candidate: O(n) time and O(1) auxiliary space; every original result fits Int.
-// Oracles enumerate move sequences and count placements of two-step moves.
-// Verification: source-bound records are retained in ../results/.
-
 fn climb_stairs(stairs: Int) -> Int {
     var previous = 1
     var current = 1

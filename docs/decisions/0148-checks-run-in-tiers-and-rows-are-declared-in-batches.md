@@ -133,3 +133,5 @@ the per-commit suite saved. Either would mean a tier boundary is in the wrong pl
 superseding record moves that boundary rather than restoring the per-commit suite wholesale.
 
 **Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** From M3 on, rows are not declared by the owner at a weekly sitting. The integrator named in [docs/lanes.md](../lanes.md) holds them, many to a record, from the merge and nightly runs retained at one revision. The batching and the per-row bindings this record sets are unchanged. `scripts/declare_rows.py` left the tree on this date, and the tag `evidence-2026-11-15-m2` keeps it. The integrator writes a record by hand from the manifests that `scripts/check.py` and `scripts/nightly.py` retain.
+
+**Amended 2026-11-21.** The merge tier no longer runs Clippy with the `stack-profile` feature: the pass left with the feature, its examples, its test support and `scripts/stack_profile.py`. The sampled frame-address measurements it produced stay on the evidence tags, and the tier's other passes are unchanged.

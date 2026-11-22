@@ -2,7 +2,10 @@
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+mod support;
+
+use support::{copy_tree, text, wzi};
 
 const INTEROP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/package-interop");
 const PLUGIN: &str = concat!(
@@ -22,40 +25,14 @@ impl Drop for World {
     }
 }
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
-
-fn text(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    text
-}
-
 fn built(label: &str) -> World {
     let scratch = std::env::temp_dir().join(format!("wzi-interop-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let base = scratch.join("evals/package-interop");
     let app = base.join("notes");
-    copy(&Path::new(INTEROP).join("notes"), &app);
-    copy(&Path::new(INTEROP).join("registry"), &base.join("registry"));
-    copy(
+    copy_tree(&Path::new(INTEROP).join("notes"), &app);
+    copy_tree(&Path::new(INTEROP).join("registry"), &base.join("registry"));
+    copy_tree(
         Path::new(PLUGIN),
         &scratch.join("examples/v0.3/packages/wizzy_native_build"),
     );
@@ -68,7 +45,7 @@ fn built(label: &str) -> World {
         )
         .unwrap();
     }
-    copy(&Path::new(NATIVE).join("zstd"), &app.join("native/zstd"));
+    copy_tree(&Path::new(NATIVE).join("zstd"), &app.join("native/zstd"));
     let trusted = wzi(&app, &["audit", "--trust"]);
     assert!(trusted.status.success(), "{}", text(&trusted));
     World { scratch, app }
@@ -346,12 +323,12 @@ fn narrowed(label: &str, restricted: bool) -> (String, serde_json::Value, Vec<Ve
     use std::io::Read as _;
     let parent = std::env::temp_dir().join(format!("wzi-narrowed-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
-    copy(
+    copy_tree(
         &Path::new(INTEROP).join("registry"),
         &parent.join("registry"),
     );
     let app = parent.join("narrowed");
-    copy(&Path::new(INTEROP).join("narrowed"), &app);
+    copy_tree(&Path::new(INTEROP).join("narrowed"), &app);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();

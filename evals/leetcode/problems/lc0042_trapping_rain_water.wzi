@@ -1,11 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: height is a List<Int> of bar heights, 1 <= len <= 20000 and 0 <= h <= 100000;
-// answer the units of water held between bars after rain. Empty input is an extension.
-// Two pointers, O(n) time, O(1) space.
-// trap_by_bounds is the O(n)-space prefix/suffix reference, used only to cross-check random input.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn trap(height: List<Int>) -> Int {
     var lo = 0
     var hi = height.len() - 1

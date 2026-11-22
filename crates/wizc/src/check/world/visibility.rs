@@ -1,6 +1,6 @@
 use crate::check::infer::TableStorage;
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
+use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -10,24 +10,10 @@ use crate::span::Span;
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::{
-    EnumInfo, FnInfo, STD_MODULES, StructInfo, TypeDef, ValueDef, World, joined_text,
-    prepare_bounds_drop,
+    EnumInfo, FnInfo, StructInfo, TypeDef, ValueDef, World, joined_text, prepare_bounds_drop,
 };
 
 impl World {
-    /// An ordinary opaque type publicly promises `Copy`, so that promise is checked where the representation is known.
-    pub fn validate_opaque_copy_contracts(&self, diagnostics: &mut [Vec<Diagnostic>]) {
-        for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
-            let module_id = ModuleId((slot + STD_MODULES) as u32);
-            ordinary(self.validate_opaque_copy_contracts_with(
-                &Ordinary,
-                module_id,
-                diagnostics,
-                &(),
-            ));
-        }
-    }
-
     pub(in crate::check) fn validate_opaque_copy_contracts_in(
         &self,
         budget: &dyn Budget,
@@ -41,11 +27,6 @@ impl World {
             diagnostics,
             storage,
         )
-    }
-
-    /// A `pub` item may not name a private type in its signature.
-    pub fn check_public_signatures(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
-        ordinary(self.check_public_signatures_with(&Ordinary, module_id, diagnostics, &()));
     }
 
     pub(in crate::check) fn check_public_signatures_in(

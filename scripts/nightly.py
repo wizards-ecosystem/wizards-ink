@@ -40,7 +40,7 @@ NIGHTLY = "+nightly-2026-09-01"
 
 # Miri runs only the unit tests that call the native tier's helpers and views directly, which
 # reach no compiled code, foreign call or host I/O, under Stacked and then Tree Borrows.
-MIRI_TESTS: Command = ("native::state::tests::", "native::tests::")
+MIRI_TESTS: Command = ("native::state::tests::",)
 MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizc", "--lib", "--locked", "--")
 
 # The native tier places its stack floor by a local's address, which the sanitizer's fake

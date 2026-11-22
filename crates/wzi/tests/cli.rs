@@ -1,28 +1,17 @@
 //! The CLI, driven the way a person drives it.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
-fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
+mod support;
 
-fn combined_output(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    text
-}
+use support::{text, wzi};
 
 fn project(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("wizzy-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
     let made = wzi(&root, &["new", "app"]);
-    assert!(made.status.success(), "{}", combined_output(&made));
+    assert!(made.status.success(), "{}", text(&made));
     root.join("app")
 }
 
@@ -37,19 +26,15 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
         "@AGENTS.md\n"
     );
     let ran = wzi(&root, &["run"]);
-    assert!(ran.status.success(), "{}", combined_output(&ran));
-    assert_eq!(combined_output(&ran), "Hello, Wizzy!\n");
+    assert!(ran.status.success(), "{}", text(&ran));
+    assert_eq!(text(&ran), "Hello, Wizzy!\n");
 
     let tested = wzi(&root, &["test"]);
-    assert!(tested.status.success(), "{}", combined_output(&tested));
-    assert!(
-        combined_output(&tested).contains("1 passed"),
-        "{}",
-        combined_output(&tested)
-    );
+    assert!(tested.status.success(), "{}", text(&tested));
+    assert!(text(&tested).contains("1 passed"), "{}", text(&tested));
     for args in [&["check"][..], &["fmt", "--check"][..]] {
         let output = wzi(&root, args);
-        assert!(output.status.success(), "{}", combined_output(&output));
+        assert!(output.status.success(), "{}", text(&output));
     }
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
@@ -67,16 +52,11 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         let mut args = vec!["test"];
         args.extend(grant.iter().copied());
         let output = wzi(&root, &args);
+        assert!(output.status.success(), "{:?}: {}", args, text(&output));
         assert!(
-            output.status.success(),
-            "{:?}: {}",
-            args,
-            combined_output(&output)
-        );
-        assert!(
-            combined_output(&output).contains("test touches the terminal ... ok"),
+            text(&output).contains("test touches the terminal ... ok"),
             "{}",
-            combined_output(&output)
+            text(&output)
         );
     }
 
@@ -85,55 +65,29 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
         args.extend(deny.iter().copied());
         let output = wzi(&root, &args);
         assert_eq!(output.status.code(), Some(1), "{args:?} was allowed");
+        assert!(!text(&output).contains("touched"), "{}", text(&output));
+        assert!(!text(&output).contains("passed"), "{}", text(&output));
         assert!(
-            !combined_output(&output).contains("touched"),
+            text(&output).contains("these tests use io, which you did not allow"),
             "{}",
-            combined_output(&output)
-        );
-        assert!(
-            !combined_output(&output).contains("passed"),
-            "{}",
-            combined_output(&output)
-        );
-        assert!(
-            combined_output(&output).contains("these tests use io, which you did not allow"),
-            "{}",
-            combined_output(&output)
+            text(&output)
         );
     }
 
     // Only the tests about to run count: the pure one runs under nothing.
     let output = wzi(&root, &["test", "--deny-all", "--filter", "pure"]);
-    assert!(output.status.success(), "{}", combined_output(&output));
-    assert!(
-        combined_output(&output).contains("1 passed"),
-        "{}",
-        combined_output(&output)
-    );
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("1 passed"), "{}", text(&output));
 
     let output = wzi(&root, &["test", "--deny-all", "--json"]);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        combined_output(&output)
-    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|error| panic!("{error}: {}", combined_output(&output)));
+        .unwrap_or_else(|error| panic!("{error}: {}", text(&output)));
     assert_eq!(answer["error"]["code"], "authority-withheld", "{answer}");
 
     let output = wzi(&root, &["test", "--allow", "nonsense"]);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        combined_output(&output)
-    );
-    assert!(
-        combined_output(&output).contains("nonsense"),
-        "{}",
-        combined_output(&output)
-    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("nonsense"), "{}", text(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -157,7 +111,7 @@ fn a_session_cannot_do_what_it_was_not_allowed() {
             .write_all(b"let x = 1 + 1\nprint(\"{x}\")\n")
             .expect("write");
         let output = child.wait_with_output().expect("the repl ends");
-        (output.status, combined_output(&output))
+        (output.status, text(&output))
     };
     let (status, text) = session(&["--deny-all"]);
     assert!(status.success(), "{text}");
@@ -192,7 +146,7 @@ fn a_fix_commits_every_file() {
     let listed = [listing("src"), listing("tests")];
 
     let fixed = wzi(&root, &["fix"]);
-    assert!(fixed.status.success(), "{}", combined_output(&fixed));
+    assert!(fixed.status.success(), "{}", text(&fixed));
     assert_eq!(
         std::fs::read_to_string(&main).unwrap(),
         "fn main() uses io {\n    print(\"hi\")\n}\n"
@@ -203,7 +157,7 @@ fn a_fix_commits_every_file() {
     );
     assert_eq!([listing("src"), listing("tests")], listed);
     let checked = wzi(&root, &["check", "--deny-warnings"]);
-    assert!(checked.status.success(), "{}", combined_output(&checked));
+    assert!(checked.status.success(), "{}", text(&checked));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
@@ -221,7 +175,7 @@ fn the_manifest_lists_secrets_apart_from_random() {
         "import std.random\nimport std.secrets\n\npub fn roll() -> Int uses random {\n    random.int(1, 6)\n}\n\npub fn mint() -> Secret uses secrets {\n    secrets.token(8)\n}\n\nfn main() uses io, random, secrets {\n    let _ = mint()\n    print(\"{roll()}\")\n}\n",
     );
     let output = wzi(&root, &["capabilities", "--json"]);
-    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(output.status.success(), "{}", text(&output));
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let rows = value["package"]["declarations"].as_array().unwrap();
     let effects = |name: &str| {
@@ -244,7 +198,7 @@ fn observations_of_a_run_that_drew_secrets_are_readable_by_their_owner_only() {
     let root = project("secret-observations");
     write_main(&root, MINTS);
     let output = wzi(&root, &["run", "--observations", "obs"]);
-    assert!(output.status.success(), "{}", combined_output(&output));
+    assert!(output.status.success(), "{}", text(&output));
     let token = String::from_utf8_lossy(&output.stdout)
         .lines()
         .nth(1)
@@ -312,7 +266,7 @@ fn an_audit_records_each_admission_with_its_enforcer_and_matches_the_manifest() 
     let dir = scratch("kinds", &[("capabilities.wzi", CAPABILITIES)]);
     let plain = wzi(&dir, &["run", "capabilities.wzi"]);
     let audited = wzi(&dir, &["run", "capabilities.wzi", "--audit", "audit.json"]);
-    assert!(plain.status.success(), "{}", combined_output(&plain));
+    assert!(plain.status.success(), "{}", text(&plain));
     assert_eq!(plain.status.code(), audited.status.code());
     assert_eq!(plain.stdout, audited.stdout);
 
@@ -363,7 +317,7 @@ fn a_restricted_audit_names_its_root_and_changes_no_outcome() {
     audited.extend(["--audit", "audit.json"]);
     let plain = wzi(&dir, &plain);
     let audited = wzi(&dir, &audited);
-    assert!(plain.status.success(), "{}", combined_output(&plain));
+    assert!(plain.status.success(), "{}", text(&plain));
     assert_eq!(plain.status.code(), audited.status.code());
     assert_eq!(plain.stdout, audited.stdout);
 

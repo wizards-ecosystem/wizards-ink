@@ -14,7 +14,7 @@ use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::{Close, FnInfo, STD_MODULES, StructInfo, ValueDef, World};
+use super::{Close, FnInfo, StructInfo, ValueDef, World};
 use formula::Formula;
 
 #[derive(Default, Debug)]
@@ -289,11 +289,6 @@ impl World {
         Ok(())
     }
 
-    /// Whether a nominal resource may occur anywhere in this type.
-    pub fn holds_resource(&self, ty: &Ty) -> bool {
-        self.holds_resource_with_bounds(ty, &[])
-    }
-
     pub(in crate::check) fn holds_resource_in(
         &self,
         budget: &dyn Budget,
@@ -319,14 +314,6 @@ impl World {
         ty: &Ty,
     ) -> Result<Vec<u32>, CompilerError> {
         self.cleanup_params_with(ty, &Controlled(budget))
-    }
-
-    /// Every resource needs a `close(r: T)` in its module: what a `return`, a failing `try` or a `break` abandons the value to.
-    pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
-        for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
-            let module_id = ModuleId((slot + STD_MODULES) as u32);
-            ordinary(self.resolve_resource_cleanups_with(&Ordinary, module_id, diagnostics, &()));
-        }
     }
 
     pub(in crate::check) fn resolve_resource_cleanups_in(

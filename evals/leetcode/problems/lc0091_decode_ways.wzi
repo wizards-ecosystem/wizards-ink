@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/decode-ways/description/
-// Contract: 1..100 decimal digits, including leading zeros; final count fits signed 32 bits.
-// Candidate: reachable-prefix filtering and suffix counts, O(n) time and storage.
-// Only prefix-reachable suffixes are counted: each injects into a complete decoding.
-// Oracle: enumerate all cut masks and recognize blocks in the literal 1..26 codebook.
-// Verification: source-bound records are retained in ../results/.
-
 fn decode_ways(text: String) -> Int {
     let digits = text.chars().map(fn(digit) { digit.code_point() - "0".code_point() })
     let length = digits.len()

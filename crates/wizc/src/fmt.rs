@@ -352,8 +352,6 @@ fn format_file_with_database(
     path: &str,
     source: &str,
 ) -> Result<String, FormatError> {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("fmt.build");
     let (lexed, parsed) = admitted_parse(request, db, path, source)?;
     let meter = request.control();
     if scan::trim(meter, source)?.is_empty() {

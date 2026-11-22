@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: words is a List<String> of lowercase ASCII words (1 <= n <= 10^4, each 0..100
-// chars); answer the anagram groups as List<List<String>>, any order accepted by LeetCode.
-// This solution fixes group order and member order to first appearance so tests are exact.
-// Algorithm: a 26-count key maps to its group in an insertion-ordered Map. Expected time
-// is O(total characters + 26n), including empty words; auxiliary keys use O(26g) space for
-// g groups, plus chars() storage for one word and the output. Physical append/copy costs
-// are not measured here.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn letter_counts(word: String) -> List<Int> {
     var counts = filled(26, 0)
     for c in word.chars() {

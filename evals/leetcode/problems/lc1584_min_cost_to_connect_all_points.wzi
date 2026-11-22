@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given 1 <= n <= 1000 distinct points (x, y) with -10^6 <= x, y <= 10^6, where
-// joining two points costs their Manhattan distance, return the minimum total cost that
-// connects every point.
-// Model: points are (Int, Int) tuples. The graph is complete, so Prim's algorithm keeps a
-// dense List of each outside point's distance to the tree and scans it instead of using a
-// heap: O(n^2) time, O(n) space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn min_cost_connect_points(points: List<(Int, Int)>) -> Int {
     let n = points.len()
     var joined = filled(n, false)

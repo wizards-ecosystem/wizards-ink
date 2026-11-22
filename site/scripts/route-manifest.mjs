@@ -78,16 +78,6 @@ const exactRoutes = [
     "design/evidence/scale-results",
     "Scale measurement results",
   ],
-  [
-    "benchmarks/editor-retention/README.md",
-    "design/evidence/editor-retention",
-    "Editor retention evidence",
-  ],
-  [
-    "benchmarks/editor-retention/RESULTS.md",
-    "design/evidence/editor-retention-results",
-    "Editor retention results",
-  ],
 ];
 
 const routeGroups = [

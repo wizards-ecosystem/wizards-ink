@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: nums holds 1 to 200 values, each in 1..=100; answer whether nums splits into
-// two subsets with equal sums.
-// Model: a Bool table reachable[value] over 0..=sum / 2. Each number reads the previous
-// table through a value-semantic snapshot (before), so the update needs no descending
-// loop: O(n * sum) time and O(sum) space, with one table copy per number. It stops early
-// once half the sum is reachable. split_by_subsets is the exhaustive reference.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn can_partition(nums: List<Int>) -> Bool {
     let total = nums.sum()
     if total % 2 != 0 {

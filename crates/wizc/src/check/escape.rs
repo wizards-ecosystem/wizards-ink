@@ -6,9 +6,9 @@ mod tasks;
 pub(super) use tasks::check_body as check_task_handles;
 
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::text_eq;
-use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::transaction::TransferredVec;
 use super::transaction::retire::{Publication, Transferred, prepare_transfer, scalars};
@@ -320,17 +320,6 @@ impl<'budget, T: Publication> Pending<'budget, T> {
 }
 
 scalars!(Step);
-
-/// Which of `params` no closure can outlive, by index; only a closure argument asks.
-// Errs one way only, never calling an escaping parameter non-escaping. Passing one through
-// counts as escape, since that needs a call-graph fixpoint, and so does shadowing its name.
-pub fn nonescaping_params(
-    request: &CompilerRequest,
-    module: &ast::Module,
-    def: &ast::FnDef,
-) -> Result<Vec<bool>, CompilerError> {
-    Ok(nonescaping_params_in(request.control(), module, def)?.into_inner())
-}
 
 pub(super) fn nonescaping_params_in(
     budget: &dyn Budget,

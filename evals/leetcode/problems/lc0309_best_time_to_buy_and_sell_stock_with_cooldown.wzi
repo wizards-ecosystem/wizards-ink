@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: prices holds 1 to 5000 daily prices, each in 0..=1000; answer the largest
-// profit from any number of buy-then-sell transactions, holding at most one share, where
-// the day after a sale cannot be a purchase.
-// Model: a three-state rolling table (held, just sold, resting) updated once per day,
-// O(n) time and O(1) space. profit_by_search is the exhaustive reference that tries every
-// buy, sell and wait decision.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn max_profit(prices: List<Int>) -> Int {
     var held = -prices[0]
     var sold = 0

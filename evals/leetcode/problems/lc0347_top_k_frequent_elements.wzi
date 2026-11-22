@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: nums is a List<Int> with 1 <= n <= 10^5 and -10^4 <= nums[i] <= 10^4; k is in
-// 1..=(number of distinct values) and the answer is guaranteed unique; return the k most
-// frequent values in any order. This solution fixes the order to descending count, ties by
-// first appearance in nums, so tests can be exact; k == 0 answers [] and k beyond the
-// distinct count answers every distinct value. Negative k is outside the declared extension.
-// Algorithm: expected O(n) time and O(n) storage. Count each value in a Map<Int, Int>, drop each
-// into the bucket indexed by its count (a List<List<Int>> of length n + 1), then walk the
-// buckets from count n down to 1 until k values are collected. Nothing recurses.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn top_k_frequent(nums: List<Int>, k: Int) -> List<Int> {
     var counts = Map<Int, Int>()
     for x in nums {

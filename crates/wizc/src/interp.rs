@@ -404,66 +404,6 @@ pub(super) fn main_outcome(
     outcome
 }
 
-/// The selected `test` blocks, each run on its own output.
-pub fn run_tests(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    filter: Option<&str>,
-) -> Result<TestOutcome, ExecutionError> {
-    run_tests_launched(
-        checked,
-        units,
-        seed,
-        filter,
-        ExecutionProfile::default(),
-        &crate::authority::Allowance::default(),
-    )
-}
-
-pub fn run_tests_launched(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    seed: u64,
-    filter: Option<&str>,
-    profile: ExecutionProfile,
-    allowance: &crate::authority::Allowance,
-) -> Result<TestOutcome, ExecutionError> {
-    validate_execution(checked, units)?;
-    let mut tests = Vec::new();
-    for index in selected(checked, filter) {
-        let name = checked.world.tests[index].name.clone();
-        let mut captured = Vec::new();
-        let mut stderr = Vec::new();
-        let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let result =
-            Interp::with_profile(checked, units, &mut driver, profile).map(|mut interp| {
-                interp
-                    .call_test_launched(index, &Launch::for_test(checked, units, index, allowance))
-            });
-        crate::runtime::RuntimeDriver::finish(&mut driver);
-        drop(driver);
-        let failure_detail = match result? {
-            Ok(()) => None,
-            Err(signal) => match *signal {
-                Signal::Panic(panic) => Some(panic),
-                _ => unreachable!("only panics escape a test"),
-            },
-        };
-        let failure = failure_detail
-            .as_ref()
-            .map(|panic| render_panic(panic, units));
-        tests.push(TestRun {
-            name,
-            output: String::from_utf8_lossy(&captured).into_owned(),
-            failure,
-            failure_detail,
-        });
-    }
-    Ok(TestOutcome { tests })
-}
-
 pub(super) fn validate_execution(
     checked: &Checked,
     units: &[ModuleUnit<'_>],

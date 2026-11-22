@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: nums holds n + 1 integers, 1 <= n <= 100000, each in 1..=n; exactly one
-// value repeats, possibly more than twice. Return it without modifying nums, using O(1)
-// extra space. Follow-up: better than O(n^2) time.
-// Model: nums is an immutable List parameter, so it cannot be modified. Floyd cycle
-// detection on the function i -> nums[i]: index 0 is never a target, so the walk from 0
-// enters a cycle whose entry is the duplicate. O(n) operations, O(1) extra space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn find_duplicate(nums: List<Int>) -> Int {
     var slow = nums[0]
     var fast = nums[nums[0]]

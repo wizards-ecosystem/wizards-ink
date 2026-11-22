@@ -58,8 +58,6 @@ pub(super) fn scalar_kind_at(
     before: usize,
     reg: Reg,
 ) -> Option<ScalarType> {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("native.proof.scalar");
     let mut visiting = HashSet::new();
     let mut pending = vec![ScalarStep::Enter((before, reg))];
     let mut result = None;
@@ -128,8 +126,6 @@ pub(super) fn borrowed_list_origin(
     mut before: usize,
     mut reg: Reg,
 ) -> Option<(usize, Reg)> {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("native.proof.borrowed-list");
     let mut visiting = HashSet::new();
     loop {
         if !visiting.insert((before, reg)) {

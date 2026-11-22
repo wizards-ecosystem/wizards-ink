@@ -1,6 +1,6 @@
 //! Root-bound files: the `fs.File` lifetime matrix and the directory operations, on the real host and on the simulated one.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;
@@ -8,6 +8,10 @@ use wizc::runtime::{ProductionDriver, RuntimeDriver};
 use wizc::{interp, vm};
 
 use wizc::project::{self, ModuleData};
+
+mod support;
+
+use support::scratch;
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
     modules.iter().map(ModuleData::unit).collect()
@@ -36,13 +40,6 @@ struct Run {
     code: u8,
     closes: usize,
     open: usize,
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("wizc-host-files-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    root
 }
 
 fn text(path: &Path) -> String {

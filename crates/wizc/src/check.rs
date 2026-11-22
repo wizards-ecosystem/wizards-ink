@@ -838,11 +838,6 @@ pub(super) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
 
-/// What an index projection names as a place, and whether it went through a map entry.
-pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)> {
-    index_projection_target(base, kind).map(|(ty, through_map)| (ty.clone(), through_map))
-}
-
 pub(super) fn index_projection_in(
     budget: &dyn Budget,
     base: &Ty,

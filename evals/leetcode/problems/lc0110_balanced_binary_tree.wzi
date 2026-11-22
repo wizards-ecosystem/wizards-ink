@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given the root of a binary tree of 0 to 5000 nodes with values in
-// -10^4..=10^4, answer whether it is height-balanced: at every node the two subtree heights
-// differ by at most one.
-// Model: recursive struct values with `Tree?` children; only the Bool is observed.
-// One post-order pass answers a subtree's height, or None as soon as any subtree is
-// unbalanced: O(n) time and O(height) frames. The deepest lawful tree is a 5000-node
-// chain, well inside the 65,536 guest-call budget, so the recursion is kept.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct Tree {
     value: Int
     left: Tree?

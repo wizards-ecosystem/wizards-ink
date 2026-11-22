@@ -91,8 +91,6 @@ impl<'input> Walk<'input> {
                 .pending
                 .pop()
                 .expect("a scheduled inference action");
-            #[cfg(feature = "stack-profile")]
-            crate::stack_profile::sample("check.infer");
             action(running.checker, &mut running.walk)?;
         }
         assert!(

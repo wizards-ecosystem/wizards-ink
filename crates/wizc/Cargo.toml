@@ -13,14 +13,6 @@ categories = ["compilers", "development-tools"]
 [lints]
 workspace = true
 
-[features]
-stack-profile = []
-
-[[example]]
-name = "stack_profile"
-path = "examples/stack_profile.rs"
-required-features = ["stack-profile"]
-
 [[test]]
 name = "host_process"
 harness = false

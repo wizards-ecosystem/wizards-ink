@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/word-break/description/
-// Contract: 1..300 lowercase letters; 1..1000 unique words of length 1..20; reuse allowed.
-// Candidate: prefix DP and hashed words; O(D*L + n*L*L) expected time with string hashing.
-// Storage: O(n + D*L) logical dictionary/DP storage; ASCII slices have length at most L.
-// Oracle: enumerate all separator masks and use linear dictionary membership.
-// Verification: source-bound records are retained in ../results/.
-
 fn word_break(text: String, words: List<String>) -> Bool {
     var dictionary = Set<String>()
     var longest = 0

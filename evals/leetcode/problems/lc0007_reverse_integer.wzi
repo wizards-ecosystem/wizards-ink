@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: a signed 32-bit integer -2^31 <= x <= 2^31 - 1; answer x with its decimal
-// digits reversed, keeping the sign, or 0 when the reversal leaves the signed 32-bit range.
-// The environment may not store 64-bit integers.
-// Model: x, the answer and every intermediate are Int32, so no wider type is involved;
-// checked_mul and checked_add answer None exactly when a step would leave Int32, and that
-// None is the 0 answer. Truncating % and / keep the sign on every digit. O(log10 |x|) time,
-// O(1) space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn reverse(x: Int32) -> Int32 {
     var rest = x
     var reversed: Int32 = 0

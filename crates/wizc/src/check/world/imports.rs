@@ -136,10 +136,6 @@ impl World {
         )
     }
 
-    pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
-        ordinary(self.std_module_id_with(&Ordinary, name))
-    }
-
     pub fn declared_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
         ordinary(self.declared_type_with(&Ordinary, module, name))
     }

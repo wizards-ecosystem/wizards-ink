@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::check::infer::TableStorage;
+use crate::check::types::materialize::Controlled;
 use crate::check::types::materialize::Producer;
-use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -22,10 +22,6 @@ enum Side {
 }
 
 impl World {
-    pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
-        ordinary(self.check_overloads_with(&Ordinary, module_id, diagnostics, &()));
-    }
-
     pub(in crate::check) fn check_overloads_in(
         &self,
         budget: &dyn Budget,

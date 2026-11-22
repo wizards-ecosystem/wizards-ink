@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: temperatures is a List<Int> of daily readings, 1 <= len <= 10^5 and 30 <= t <= 100;
-// answer[i] is how many days pass before a strictly warmer day, 0 when none ever comes.
-// Monotonic stack of the indices still waiting, O(n) time and space: every index is pushed
-// and popped at most once. The 0 is the problem's own output encoding and stays unambiguous,
-// since a real wait is never 0 days, so the return keeps the LeetCode List<Int> contract.
-// daily_temperatures_by_scan is the O(n^2) reference, used only to cross-check random input.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn daily_temperatures(temperatures: List<Int>) -> List<Int> {
     let n = temperatures.len()
     var answer = filled(n, 0)

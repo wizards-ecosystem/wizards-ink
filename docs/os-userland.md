@@ -30,9 +30,9 @@ boundary, and [STATUS.md](../STATUS.md) owns implementation status.
 | Wizard's OS WZ-004 | Builds A and B use independent clean fetches, locked inputs and separate target directories and emit byte-identical artifacts with matching SHA-256 digests. This does not claim reproducible compiler or runner binaries. |
 
 The merge tier runs the [seam check](../scripts/os_handoff_gate.py) on the working tree:
-the host-tooling dependency budgets of `wizc` and `wzi`, the dependency closure below, the
-`no_std` plus `alloc` and no-unsafe shape of `wizrt`, its three contract tokens and its
-`TargetDriver` exports. The qualification runner for the pinned fetch, toolchain bootstrap
+the host-tooling dependency budgets of `wizc` and `wzi` and the dependency closure below.
+The bare `x86_64-unknown-none` build holds the `no_std` shape of `wizrt` and
+`#![forbid(unsafe_code)]` its no-unsafe shape. The qualification runner for the pinned fetch, toolchain bootstrap
 and two-clean-build comparison arrives when Wizard's OS takes the handoff.
 
 The shared fixture is

@@ -553,8 +553,6 @@ pub(crate) fn run_with_profile(
     input: impl BufRead + Send + 'static,
     output: &mut dyn Write,
 ) -> std::io::Result<()> {
-    #[cfg(feature = "stack-profile")]
-    wizc::stack_profile::sample("service.lsp");
     let mut server = Server::new(output);
     let cancellations = Arc::new(Cancellations::default());
     let frames = read_frames(input, Arc::clone(&cancellations))?;

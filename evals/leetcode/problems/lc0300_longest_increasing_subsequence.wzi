@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/longest-increasing-subsequence/description/
-// Contract: 1..2500 entries in -10000..10000; return the longest strictly increasing length.
-// Candidate: O(n log n) time and O(n) extra space, meeting the follow-up.
-// Oracles enumerate index subsets and compute quadratic ending-index dynamic programming.
-// Verification: source-bound records are retained in ../results/.
-
 fn lis_length(numbers: List<Int>) -> Int {
     var tails = List<Int>()
     for value in numbers {

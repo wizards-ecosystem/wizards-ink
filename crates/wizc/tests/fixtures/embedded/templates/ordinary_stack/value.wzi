@@ -1,4 +1,0 @@
-fn main() {
-    let value = __VALUE__
-    let _ = value
-}

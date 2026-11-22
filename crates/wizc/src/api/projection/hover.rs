@@ -18,8 +18,6 @@ impl Projection<'_, '_> {
         index: usize,
         offset: u32,
     ) -> Result<Option<Hover>, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("query.hover");
         if let Some((id, field, ty)) = self.callable_field_at(index, offset)? {
             return self.hover_callable_field(id, field, ty).map(Some);
         }

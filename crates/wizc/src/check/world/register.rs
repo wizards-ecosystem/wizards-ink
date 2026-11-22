@@ -5,7 +5,7 @@ use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::infer::TableStorage;
 use crate::check::traits::{RESERVED_NAME, TraitSet};
 use crate::check::transaction::TransferredVec;
-use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
+use crate::check::types::materialize::Controlled;
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -103,20 +103,6 @@ struct WorldCapacities {
 }
 
 impl World {
-    /// One user module's item names registered (pass 1: types and value names).
-    pub fn register_module(
-        &mut self,
-        name: &str,
-        module: &ast::Module,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> ModuleId {
-        ordinary((|| {
-            let meter = Ordinary;
-            let staged = meter.diagnostic_staging()?;
-            self.register_module_with(&meter, name, module, diagnostics, &(), staged)
-        })())
-    }
-
     pub(in crate::check) fn register_module_after_naming_in(
         &mut self,
         budget: &dyn Budget,

@@ -129,14 +129,6 @@ pub fn reach(def: &ForeignDef, via: ForeignId) -> Option<Reach<'_>> {
     })
 }
 
-/// The class a callable is reported under: the highest in its set.
-pub fn headline<'set>(set: impl IntoIterator<Item = &'set EvidenceEntry>) -> EvidenceClass {
-    set.into_iter()
-        .map(|entry| entry.class)
-        .max()
-        .unwrap_or(EvidenceClass::Checked)
-}
-
 const COLUMNS: [&str; 5] = [
     "Type",
     "Authority",

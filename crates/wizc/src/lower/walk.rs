@@ -250,8 +250,6 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("lower.walk");
         let boundary = self.pending.len();
         let results = self.completed.len();
         self.meter.nodes(1)?;

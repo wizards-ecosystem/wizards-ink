@@ -1,11 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: n is an Int, 0 <= n <= 100_000; answer has n + 1 entries and answer[i] is the
-// number of 1 bits in i. O(n) time/output space by halving i and adding its low bit;
-// no built-in population count is used. Auxiliary space beyond the answer is O(1).
-// Modeling: a plain List<Int> table; no recursion, so the depth limit never applies.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn count_bits(n: Int) -> List<Int> {
     var bits = filled(n + 1, 0)
     for i in 1..=n {

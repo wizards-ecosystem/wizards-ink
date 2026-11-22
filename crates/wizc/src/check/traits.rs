@@ -14,8 +14,8 @@ pub(super) use tables::{OpaqueOwners, TableCache};
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use policy::TypeProducer;
 use solver::Table;
@@ -97,30 +97,6 @@ pub fn close(values: impl IntoIterator<Item = Trait>) -> TraitSet {
 
 pub(super) fn close_in(budget: &dyn Budget, values: &[Trait]) -> Result<TraitSet, CompilerError> {
     bounds::close_with(values.iter().copied(), &Controlled(budget))
-}
-
-/// Whether `ty` has `wanted` in the given module and generic bounds.
-pub fn holds_from(
-    request: &CompilerRequest,
-    world: &World,
-    from: ModuleId,
-    ty: &Ty,
-    wanted: Trait,
-    bounds: &[TraitSet],
-) -> Result<bool, CompilerError> {
-    holds_from_in(request.control(), world, from, ty, wanted, bounds)
-}
-
-/// The first component that lacks `wanted`, in declaration order.
-pub fn blame_from(
-    request: &CompilerRequest,
-    world: &World,
-    from: ModuleId,
-    ty: &Ty,
-    wanted: Trait,
-    bounds: &[TraitSet],
-) -> Result<Option<Ty>, CompilerError> {
-    blame_from_in(request.control(), world, from, ty, wanted, bounds)
 }
 
 pub(super) fn holds_from_in(

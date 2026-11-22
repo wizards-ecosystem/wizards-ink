@@ -219,19 +219,6 @@ fn scalar_reach(scalar: Option<Scalar>) -> Reach {
     }
 }
 
-/// The C class of each argument a call makes, in order.
-pub fn argument_classes(function: &Function) -> Vec<Class> {
-    function
-        .params
-        .iter()
-        .flat_map(|cross| match cross {
-            Cross::Scalar(scalar) => vec![class(*scalar)],
-            Cross::View { .. } | Cross::Callback(_) => vec![Class::I, Class::I],
-            Cross::Text | Cross::Handle => vec![Class::I],
-        })
-        .collect()
-}
-
 pub fn callback_classes(callback: &Callback) -> Vec<Class> {
     callback
         .params

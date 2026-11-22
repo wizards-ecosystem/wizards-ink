@@ -1,9 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use crate::check::types::materialize::{
-    Controlled, Materializer, Ordinary, Producer, finish_owner, ordinary,
-};
+use crate::check::types::materialize::{Controlled, Materializer, Producer, finish_owner};
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::world::{Close, World};
 use crate::compiler_control::CompilerError;
@@ -90,11 +88,6 @@ impl PrepaidSet {
 struct PendingTy(Ty);
 
 impl World {
-    /// Every nominal resource leaf a value of this type may contain.
-    pub fn cleanup_fns(&self, ty: &Ty) -> Vec<Close> {
-        ordinary(self.cleanup_fns_with(&Ordinary, ty))
-    }
-
     pub(in crate::check) fn cleanup_fns_in(
         &self,
         budget: &dyn Budget,

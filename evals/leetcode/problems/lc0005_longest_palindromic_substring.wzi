@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/longest-palindromic-substring/description/
-// Contract: 1..1000 English letters or digits; any longest palindromic substring.
-// Candidate: center expansion, O(n*n) time and O(n) materialized characters/output.
-// Oracle: enumerate every interval and test mirrored positions independently.
-// Verification: source-bound records are retained in ../results/.
-
 fn longest_palindrome(text: String) -> String {
     let letters = text.chars()
     var best_start = 0

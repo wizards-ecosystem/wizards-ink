@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +18,10 @@ use wizc::runtime::{
 };
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
+
+mod support;
+
+use support::scratch;
 
 const MODE: &str = "WZ_CHILD";
 const SIMULATED_EXE: &str = "wz-child";
@@ -253,13 +257,6 @@ fn simulate(name: &str, class: Cell, source: &str) -> Run {
         failure: outcome.failure,
         closes: closes(driver.effect_trace()),
     }
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("wizc-host-matrix-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    root
 }
 
 fn prepare(name: &str, root: &Path) {

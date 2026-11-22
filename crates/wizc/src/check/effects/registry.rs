@@ -6,7 +6,7 @@ use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Produ
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
-use super::{DeclareError, EffectId, EffectInfo, Effects};
+use super::{EffectId, EffectInfo, Effects};
 
 pub(in crate::check) struct EffectDeclarations {
     staged: Effects,
@@ -186,17 +186,6 @@ impl Effects {
             .expect("standard declarations accept repeated paths")
     }
 
-    /// Equal paths declared by different modules are distinct effects.
-    pub fn declare_in(
-        &mut self,
-        path: &str,
-        module: ModuleId,
-        public: bool,
-    ) -> Result<EffectId, DeclareError> {
-        ordinary(self.declare_with(&Ordinary, path, Some((module, public))))
-            .ok_or(DeclareError::Duplicate)
-    }
-
     pub(in crate::check) fn declare_with<M: Producer>(
         &mut self,
         meter: &M,
@@ -260,10 +249,6 @@ impl Effects {
         ordinary(self.lookup_with(&Ordinary, None, path))
     }
 
-    pub fn lookup_of(&self, module: ModuleId, path: &str) -> Option<EffectId> {
-        ordinary(self.lookup_with(&Ordinary, Some(module), path))
-    }
-
     pub(crate) fn lookup_in(
         &self,
         budget: &dyn Budget,
@@ -291,11 +276,6 @@ impl Effects {
 
     pub fn owner(&self, id: EffectId) -> Option<ModuleId> {
         self.infos[id.0 as usize].owner.map(|(module, _)| module)
-    }
-
-    /// Private namespace visibility follows its declared descendants.
-    pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
-        ordinary(self.visible_with(&Ordinary, id, module))
     }
 
     pub(in crate::check) fn visible_with<M: Producer>(

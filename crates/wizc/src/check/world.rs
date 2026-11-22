@@ -322,16 +322,6 @@ impl World {
         &self.enums[id.0 as usize]
     }
 
-    pub fn struct_value_type(&self, id: StructId, args: &[Ty]) -> Ty {
-        let info = self.struct_info(id);
-        let fields = info
-            .fields
-            .iter()
-            .map(|(_, ty)| ty.instantiate(args))
-            .collect();
-        Ty::Fn(fields, Box::new(Ty::Struct(id, args.to_vec())), Row::free())
-    }
-
     pub fn variant_value_type(&self, id: EnumId, variant: u32, args: &[Ty]) -> Ty {
         let info = self.enum_info(id);
         let result = Ty::Enum(id, args.to_vec());
@@ -411,17 +401,6 @@ impl World {
         self.bare_variants(module, type_name)
             .is_empty()
             .then_some(def)
-    }
-
-    pub fn builtin_param_bounds(&self, id: BuiltinId) -> Vec<TraitSet> {
-        let sig = self.builtin(id);
-        let mut bounds = vec![TraitSet::new(); sig.generics as usize];
-        for &(index, wanted) in builtin_bounds(sig.kind) {
-            if let Some(slot) = bounds.get_mut(index as usize) {
-                slot.extend(traits::close([wanted]));
-            }
-        }
-        bounds
     }
 
     pub(in crate::check) fn builtin_param_bounds_in(

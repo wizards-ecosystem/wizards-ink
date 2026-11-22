@@ -1,12 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: n is a 32-bit unsigned integer, 0 <= n <= 2^32 - 1; answer the unsigned
-// integer whose 32-bit pattern is the pattern of n read backwards. The current statement
-// narrows inputs to even n <= 2^31 - 2, a subset of this domain; both example sets run.
-// Model: n and the answer are Uint32, so every pattern is a value and shifts discard the
-// bits that leave the width. A 32-step shift-and-or loop: O(1) time, O(1) space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn reverse_bits(n: Uint32) -> Uint32 {
     var rest = n
     var reversed: Uint32 = 0

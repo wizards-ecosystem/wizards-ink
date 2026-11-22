@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: n cities (1 <= n <= 100) and up to n * (n - 1) / 2 directed flights
-// (from, to, price) with from != to, 1 <= price <= 10^4 and at most one flight between two
-// cities; given src != dst and 0 <= k < n, return the cheapest price from src to dst using
-// at most k stops (k + 1 flights), or -1 when there is no such route.
-// Model: flights are (Int, Int, Int) tuples and the answer is Int?, None for LeetCode's -1.
-// Bellman-Ford runs k + 1 rounds; each round reads a `let before = cost` snapshot, which
-// value semantics makes a real copy, so one round never chains two flights. O(k * E) time,
-// O(n) space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn find_cheapest_price(
     n: Int,
     flights: List<(Int, Int, Int)>,

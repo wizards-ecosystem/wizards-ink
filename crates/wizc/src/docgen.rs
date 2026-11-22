@@ -111,8 +111,6 @@ pub enum Visibility {
 
 /// One self-contained HTML page of every item the visibility admits, with no assets and no scripts.
 pub fn render(session: &Session, visibility: Visibility) -> String {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("docs.render");
     let modules = collect(session, visibility);
     let mut page = String::new();
     page.push_str(HEAD);
@@ -150,8 +148,6 @@ pub fn render(session: &Session, visibility: Visibility) -> String {
 
 /// Every item of every module the visibility admits.
 pub fn collect(session: &Session, visibility: Visibility) -> Vec<Module> {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("docs.collect");
     let world = &session.checked.world;
     let mut modules: Vec<Module> = Vec::new();
     for (index, module) in session.modules.iter().enumerate() {

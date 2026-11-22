@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/combination-sum-ii/description/
-// Contract: 1..100 candidates in 1..50; target 1..30; each occurrence used at most once.
-// Candidate: sorted backtracking skips equal siblings; copied result paths include COW.
-// Cost: sorting plus explored search edges and output; depth at most min(n, target).
-// Oracle: enumerate position masks and deduplicate sorted selected values.
-// Verification: source-bound records are retained in ../results/.
-
 fn collect_single_use(
     values: List<Int>,
     start: Int,

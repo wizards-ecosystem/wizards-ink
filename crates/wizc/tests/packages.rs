@@ -4,6 +4,10 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, Com
 use wizc::package::{self, Project, Target, Version};
 use wizc::project;
 
+mod support;
+
+use support::copy_tree;
+
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/packages");
 
 fn locked(outcome: package::Outcome) -> package::Locks {
@@ -52,19 +56,6 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("directory");
-    for entry in std::fs::read_dir(from).expect("read") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).expect("copy");
-        }
     }
 }
 

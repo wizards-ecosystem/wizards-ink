@@ -108,25 +108,6 @@ pub fn admit_closure(
     }
 }
 
-pub fn parking_call(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    callable: FnId,
-) -> Option<ParkingCall> {
-    let module = |id: ModuleId| {
-        units
-            .get((id.0 as usize).checked_sub(STD_MODULES)?)
-            .map(|unit| unit.ast)
-    };
-    let view = View {
-        world: checked.world(),
-        effects: checked.effects(),
-        tables: checked.module_tables(),
-        module: &module,
-    };
-    find(&view, callable, &mut vec![callable])
-}
-
 fn find(view: &View<'_>, id: FnId, visited: &mut Vec<FnId>) -> Option<ParkingCall> {
     let info = view.world.fn_info(id);
     scan(view, info.module, info.body, visited)

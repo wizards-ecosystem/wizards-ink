@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: nums1 and nums2 are ascending Lists of Ints (0 <= len <= 1000 each, at least
-// one element in total, values in [-10^6, 10^6]); answer the median of the merged sequence
-// as a Float in O(log(min(m, n) + 1)). Modeling: plain Lists; binary search on the partition of
-// the shorter list, with the four boundary elements modeled as Int? (None when a side of the
-// cut is empty) instead of infinity sentinels. Both lists empty answers None. Iterative
-// except for one self-call that swaps the arguments, so no depth limit applies.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn find_median_sorted_arrays(nums1: List<Int>, nums2: List<Int>) -> Float? {
     if nums1.len() > nums2.len() {
         return find_median_sorted_arrays(nums2, nums1)

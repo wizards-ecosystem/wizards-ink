@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/jump-game-ii/description/
-// Contract: 1..10000 entries, each 0..1000; the last index is reachable.
-// Return the fewest forward jumps, each at most the departure entry.
-// Candidate: O(n) time, O(1) auxiliary space; BFS is the independent oracle.
-// Verification: source-bound records are retained in ../results/.
-// Stress beyond the original length bound is labeled separately.
-
 fn min_jumps(numbers: List<Int>) -> Int {
     var jumps = 0
     var edge = 0

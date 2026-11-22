@@ -1,16 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: target is the destination mile; position and speed are same-length lists
-// (1 <= n <= 10^5, 0 <= position[i] < target <= 10^6, positions distinct, 1 <= speed[i] <= 10^6).
-// Answer how many fleets arrive: a car that catches the car ahead slows to its speed and
-// they arrive together. O(n log n) time for the sort, O(n) space, no recursion.
-// Modeling: a car is the tuple (position, speed). Cars are sorted nearest-target first and a
-// List<Float> stack holds the arrival time of each fleet's leader; a car arriving no later
-// than the top merges into that fleet, a later one starts a new fleet, so the stack depth
-// is the answer. Float times are rounded, not exact rational values. On the original bounds,
-// distinct positive ratios differ relatively by at least 10^-12, exceeding binary64 rounding.
-// Verification: source-bound records are retained in ../results/.
-// Findings: three author-test expectations corrected; no candidate defect found by static review.
-
 fn car_fleet(target: Int, position: List<Int>, speed: List<Int>) -> Int {
     var cars = List<(Int, Int)>()
     for i in 0..position.len() {

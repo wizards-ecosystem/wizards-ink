@@ -230,10 +230,6 @@ impl World {
         build(&Controlled(budget))
     }
 
-    pub fn publish_prelude(&mut self, module_id: ModuleId) {
-        ordinary(self.publish_prelude_with(&Ordinary, module_id));
-    }
-
     pub(in crate::check) fn publish_prelude_in(
         &mut self,
         budget: &dyn Budget,

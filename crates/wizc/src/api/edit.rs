@@ -198,8 +198,6 @@ impl Session {
         file: &str,
         source: &str,
     ) -> Result<Option<PreparedSessionEdit<'_>>, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("query.edit");
         request.poll()?;
         self.indices
             .validate_snapshot(request.control(), &self.modules, &self.checked)?;

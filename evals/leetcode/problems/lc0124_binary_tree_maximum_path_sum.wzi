@@ -1,16 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given the root of a binary tree of 1 to 3 * 10^4 nodes with values in
-// -1000..=1000, answer the largest sum of node values on any non-empty path (a sequence
-// of adjacent nodes, each used at most once, not necessarily through the root).
-// Model: recursive struct values with `Tree?` children; only the sum is observed. The
-// root is `Tree`, not `Tree?`, because the contract promises a node. One post-order pass
-// returns each subtree's best downward gain and records the best path through each node
-// in an `inout` maximum: O(n) time and O(height) frames. The deepest lawful tree is a
-// 3 * 10^4-node chain, under half of the 65,536 guest-call budget, so the recursion is
-// kept.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct Tree {
     value: Int
     left: Tree?

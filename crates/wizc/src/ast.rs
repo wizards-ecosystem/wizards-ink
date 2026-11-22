@@ -794,13 +794,6 @@ impl BinOp {
         })
     }
 
-    pub fn is_bitwise(self) -> bool {
-        matches!(
-            self,
-            Self::BitAnd | Self::BitOr | Self::BitXor | Self::Shl | Self::Shr
-        )
-    }
-
     /// Whether it compares two values, and so has two sides worth showing when an `assert` on it fails.
     pub fn is_comparison(self) -> bool {
         matches!(

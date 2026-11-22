@@ -1,12 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: two non-empty singly linked lists of digits, least significant first, 1 to 100
-// nodes each, digits 0..=9, no leading zero except the number 0 itself; answer the sum as a
-// list in the same order.
-// Model: recursive enum values. The answer is a new list, as LeetCode builds; no input node is
-// reused or observed by identity. O(n + m) operations and O(n + m) result and digit storage.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 enum ListNode {
     End
     Node(Int, ListNode)

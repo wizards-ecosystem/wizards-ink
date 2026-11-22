@@ -2,10 +2,14 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
 use wizc::package::{Keys, Signer, Version};
+
+mod support;
+
+use support::{copy_tree, text, wzi};
 
 const SAY: &str = "pub fn say(text: String) uses io {\n    print(text)\n}\n";
 const SAY_TWICE: &str = "pub fn say(text: String) uses io {\n    print(text)\n    print(text)\n}\n";
@@ -28,20 +32,6 @@ impl Drop for World {
 
 struct Seed {
     file: PathBuf,
-}
-
-fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
-
-fn text(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    text
 }
 
 fn path_text(path: &Path) -> String {
@@ -135,18 +125,6 @@ fn published(
     assert!(output.status.success(), "{}", text(&output));
 }
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("directory");
-    for entry in std::fs::read_dir(from).expect("directory").flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).expect("copy");
-        }
-    }
-}
-
 fn lock_text(world: &World) -> Option<String> {
     std::fs::read_to_string(world.app.join("wzi.lock")).ok()
 }
@@ -188,7 +166,7 @@ fn a_mirror_that_serves_other_bytes_is_an_artifact_mismatch() {
     assert!(wzi(&world.app, &["audit"]).status.success());
 
     let mirror = world.parent.join("mirror");
-    copy_dir(&world.registry, &mirror);
+    copy_tree(&world.registry, &mirror);
     let swapped = format!("{SAY}// swapped\n");
     std::fs::write(
         mirror.join(format!("artifacts/{tree}/src/api.wzi")),
@@ -204,9 +182,9 @@ fn a_mirror_that_serves_other_bytes_is_an_artifact_mismatch() {
     std::fs::create_dir_all(&other).unwrap();
     let dir = package_dir(&world, "kit", "1.0.0", SAY_TWICE);
     assert!(publish_to(&other, &dir, None, None).status.success());
-    copy_dir(&other, &mirror);
+    copy_tree(&other, &mirror);
     std::fs::create_dir_all(world.app.join(".wzi")).unwrap();
-    copy_dir(
+    copy_tree(
         &world.registry.join(format!("artifacts/{tree}")),
         &world.app.join(format!(".wzi/cache/{tree}")),
     );
@@ -442,7 +420,7 @@ fn a_mirror_that_edits_a_superseded_versions_requirements_is_refused_under_a_pin
     std::fs::remove_file(world.app.join("wzi.lock")).unwrap();
     std::fs::remove_dir_all(world.app.join(".wzi")).unwrap();
     let mirror = world.parent.join("mirror");
-    copy_dir(&world.registry, &mirror);
+    copy_tree(&world.registry, &mirror);
     let index = std::fs::read_to_string(mirror.join("index/base/versions.toml")).unwrap();
     let superseded = index
         .lines()
@@ -625,7 +603,7 @@ fn releases(
             let from =
                 packaged.unwrap_or_else(|| registry.join("artifacts").join(field("tree").unwrap()));
             let source = scratch.join(format!("{name}-{version}"));
-            copy_dir(&from, &source);
+            copy_tree(&from, &source);
             found.push(Release {
                 name: name.clone(),
                 version,

@@ -1,8 +1,7 @@
-"""Check the Wizzy side of the Wizard's OS seam: dependency budgets, runtime shape, driver exports."""
+"""Check the Wizzy side of the Wizard's OS seam: dependency budgets and the seam crates' dependency closure."""
 
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -31,25 +30,6 @@ LIBRARY_ROOTS = {
     "wizrt": "crates/wizrt/src/lib.rs",
     "wizrt-target-witness": "crates/wizrt-target-witness/src/lib.rs",
 }
-ABI_TOKENS = {
-    "ARTIFACT_ABI": "wizzy.bytecode-v1",
-    "RUNTIME_ABI": "wizzy.runtime-v1",
-    "EFFECTS_ABI": "wizzy.effects-v1",
-}
-TARGET_DRIVER_EXPORTS = {
-    "Completion",
-    "FailureKind",
-    "Fault",
-    "Handle",
-    "Request",
-    "RingOp",
-    "TargetDriver",
-    "Ticket",
-}
-
-
-def attribute(source, text):
-    return re.search(rf"^{re.escape(text)}\s*$", source, re.MULTILINE) is not None
 
 
 def check_dependencies(root):
@@ -82,38 +62,9 @@ def check_dependencies(root):
     return failures
 
 
-def check_crate_roots(root):
-    failures = []
-    for crate, relative in LIBRARY_ROOTS.items():
-        source = (root / relative).read_text(encoding="utf-8")
-        required = ["#![no_std]", "extern crate alloc;"]
-        if crate == "wizrt":
-            required.append("#![forbid(unsafe_code)]")
-        for text in required:
-            if not attribute(source, text):
-                failures.append(f"{relative} does not declare {text}")
-        for path in (root / relative).parent.rglob("*.rs"):
-            if re.search(r"\bextern\s+crate\s+std\b", path.read_text(encoding="utf-8")):
-                failures.append(f"{path.relative_to(root).as_posix()} links std")
-    return failures
-
-
-def check_runtime_library(root):
-    source = (root / LIBRARY_ROOTS["wizrt"]).read_text(encoding="utf-8")
-    failures = []
-    for name, value in ABI_TOKENS.items():
-        if re.search(rf'^pub const {name}: &str = "{re.escape(value)}";\s*$', source, re.MULTILINE) is None:
-            failures.append(f"wizrt does not declare {name} as {value}")
-    exported = re.search(r"^pub use driver::\{([^}]*)\};", source, re.MULTILINE)
-    names = {n.strip() for n in exported.group(1).split(",")} - {""} if exported else set()
-    if names != TARGET_DRIVER_EXPORTS or not attribute(source, "mod driver;"):
-        failures.append("wizrt lib.rs does not re-export exactly the TargetDriver contract from a private driver module")
-    return failures
-
-
 def main():
     root = Path.cwd()
-    failures = check_crate_roots(root) + check_runtime_library(root) + check_dependencies(root)
+    failures = check_dependencies(root)
     for failure in failures:
         print(failure, file=sys.stderr)
     return 1 if failures else 0

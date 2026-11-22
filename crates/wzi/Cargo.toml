@@ -13,14 +13,6 @@ categories = ["command-line-utilities", "development-tools", "compilers"]
 [lints]
 workspace = true
 
-[features]
-stack-profile = ["wizc/stack-profile"]
-
-[[example]]
-name = "stack_profile"
-path = "examples/stack_profile.rs"
-required-features = ["stack-profile"]
-
 [dependencies]
 wizc.workspace = true
 clap.workspace = true

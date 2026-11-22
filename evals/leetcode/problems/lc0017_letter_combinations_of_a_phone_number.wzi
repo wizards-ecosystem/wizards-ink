@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/letter-combinations-of-a-phone-number/description/
-// Contract: 1..4 digits from 2..9; every keypad combination in any order.
-// Candidate: iterative Cartesian products, O(n * 4^n) time/output including string copies.
-// Oracle: mixed-radix ranks with independent arithmetic alphabet offsets.
-// Verification: source-bound records are retained in ../results/.
-
 fn letter_combinations(digits: String) -> List<String> {
     let keypad = ["abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"]
     var combinations = [""]

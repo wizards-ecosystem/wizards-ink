@@ -1,7 +1,10 @@
 //! Build plugins, driven the way a person drives them: a step in the consumer, a plugin package, `wzi audit --trust`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+mod support;
+
+use support::{copy_tree, text, wzi};
 
 const OUTPUT: &str = "src/records.wzi";
 const ORDERS: &str = r#"{"record": "Order", "fields": [{"name": "id", "type": "Int"}, {"name": "customer", "type": "String"}]}"#;
@@ -17,32 +20,6 @@ struct World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.parent);
-    }
-}
-
-fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
-
-fn text(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    text
-}
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("directory");
-    for entry in std::fs::read_dir(from).expect("readable").flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).expect("copied");
-        }
     }
 }
 
@@ -64,7 +41,7 @@ fn world(label: &str) -> World {
     std::fs::write(app.join("schema/orders.json"), ORDERS).expect("orders");
     std::fs::write(app.join("schema/lines.json"), LINES).expect("lines");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/packages");
-    copy(&examples.join("wizzy_schema"), &parent.join("wizzy_schema"));
+    copy_tree(&examples.join("wizzy_schema"), &parent.join("wizzy_schema"));
     World { parent, app }
 }
 
@@ -162,7 +139,7 @@ const ZSTD_CONTRACT: &str = r#"{
 fn the_binding_plugin_places_the_binding_a_native_contract_describes() {
     let world = world("binding");
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v0.3/packages");
-    copy(
+    copy_tree(
         &examples.join("wizzy_binding"),
         &world.parent.join("wizzy_binding"),
     );

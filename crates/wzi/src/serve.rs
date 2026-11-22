@@ -30,8 +30,6 @@ pub(crate) fn run_with_profile(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> std::io::Result<()> {
-    #[cfg(feature = "stack-profile")]
-    wizc::stack_profile::sample("service.serve");
     run_with_limits(profile, input, output, MAX_MESSAGE_BYTES)
 }
 

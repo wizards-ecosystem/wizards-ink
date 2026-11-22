@@ -81,10 +81,6 @@ impl<T> OwnedVec<T> {
     }
 }
 
-pub fn standard_inventory() -> Result<Vec<InventoryEntry>, CompilerError> {
-    publish_default(standard_inventory_with_request)
-}
-
 pub fn standard_inventory_with_request(
     request: &CompilerRequest,
 ) -> Result<Vec<InventoryEntry>, CompilerError> {

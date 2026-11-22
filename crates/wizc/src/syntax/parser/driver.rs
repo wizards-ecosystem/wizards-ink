@@ -92,8 +92,6 @@ impl Work<'_, '_> {
 
 impl Parser<'_, '_, '_> {
     pub(super) fn parse_rule(&mut self, rule: Rule) -> Result<MarkClosed, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("syntax.parse");
         self.meter.nodes(1)?;
         let mut work = Work {
             meter: self.meter,

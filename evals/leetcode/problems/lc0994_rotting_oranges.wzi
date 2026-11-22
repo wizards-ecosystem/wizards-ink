@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given an m x n grid (1 <= m, n <= 10) whose cells are 0 (empty), 1 (fresh
-// orange) or 2 (rotten orange), where each minute every fresh orange next to a rotten one
-// (horizontally or vertically) rots, return the minutes until no fresh orange remains, or
-// -1 when that never happens.
-// Model: the grid is a List<List<Int>> value rotted on a local copy, so the caller's grid
-// is unchanged. A multi-source breadth-first search advances one List frontier per minute:
-// O(m*n) time, O(m*n) extra space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn oranges_rotting(grid: List<List<Int>>) -> Int {
     var cells = grid
     let rows = grid.len()

@@ -1,8 +1,12 @@
 //! The install diff, driven the way a person drives it: policy, acknowledgment and audit.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Output;
+
+mod support;
+
+use support::{text, wzi};
 
 const SAY: &str = "pub fn say(text: String) uses io {\n    print(text)\n}\n";
 const SAY_AND_ARGC: &str = "import std.env\n\npub fn say(text: String) uses io {\n    print(text)\n}\n\npub fn argc() -> Int uses env {\n    env.args().len()\n}\n";
@@ -18,20 +22,6 @@ impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.parent);
     }
-}
-
-fn wzi(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
-
-fn text(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    text
 }
 
 fn app_file(policy: &str, dependencies: &[(&str, &str)]) -> String {

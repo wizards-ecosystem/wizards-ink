@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: s and t hold 1 to 1000 English letters each; answer how many distinct
-// position subsequences of s spell t. The answer is promised to fit a signed 32-bit
-// integer.
-// Model: one rolling row ways[j] (ways to spell the first j letters of t so far), updated
-// right to left for each letter of s: O(|s| * |t|) time and O(|t|) space. Strings are
-// read as code-point lists through chars(). The promise covers only the answer: s of 1000
-// equal letters with a t that ends in an absent letter builds partial counts near
-// C(1000, 500), so the row adds with wrapping_add, exact modulo 2^64 and therefore exact
-// for an answer below 2^31. count_by_subsets is the exhaustive reference.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
 import std.num
 
 fn num_distinct(s: String, t: String) -> Int {

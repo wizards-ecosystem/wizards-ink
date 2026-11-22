@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: a tree on nodes 1..=n (3 <= n <= 1000) gained one extra edge; `edges` holds
-// the n distinct undirected edges (a, b) with 1 <= a < b <= n, and the graph is connected.
-// Return the edge whose removal leaves a tree, choosing the one that occurs last in
-// `edges` when several qualify.
-// Model: edges are (Int, Int) tuples. Union-find over a List<Int> parent array with path
-// halving and union by rank; the first edge that joins two nodes already connected is the
-// answer: O(n * alpha(n)) time, O(n) space. The result is (Int, Int)? because an acyclic
-// input, which the contract excludes, has no redundant edge.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn find_redundant_connection(edges: List<(Int, Int)>) -> (Int, Int)? {
     var parent = (0..=edges.len()).to_list()
     var rank = filled(edges.len() + 1, 0)

@@ -20,6 +20,10 @@ use wizc::package::{self, Project};
 use wizc::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
 use wizc::vm;
 
+mod support;
+
+use support::copy_tree;
+
 const INTEROP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/package-interop");
 const PLUGIN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -28,18 +32,6 @@ const PLUGIN: &str = concat!(
 const NATIVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/native");
 const ASYNC_WAT: &str = include_str!("fixtures/component/async.wat");
 const SQLITE_FILES: [&str; 2] = ["sqlite3.c", "sqlite3.h"];
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
 
 struct World {
     scratch: PathBuf,
@@ -63,9 +55,9 @@ fn scratch(label: &str) -> PathBuf {
 fn assemble_world(scratch: &Path) -> PathBuf {
     let base = scratch.join("evals/package-interop");
     let app = base.join("notes");
-    copy(&Path::new(INTEROP).join("notes"), &app);
-    copy(&Path::new(INTEROP).join("registry"), &base.join("registry"));
-    copy(
+    copy_tree(&Path::new(INTEROP).join("notes"), &app);
+    copy_tree(&Path::new(INTEROP).join("registry"), &base.join("registry"));
+    copy_tree(
         Path::new(PLUGIN),
         &scratch.join("examples/v0.3/packages/wizzy_native_build"),
     );
@@ -93,7 +85,7 @@ fn template() -> &'static Path {
             )
             .unwrap();
         }
-        copy(&Path::new(NATIVE).join("zstd"), &native.join("zstd"));
+        copy_tree(&Path::new(NATIVE).join("zstd"), &native.join("zstd"));
         let request = request();
         package::prepare(&request, &Project::ambient(&app).unwrap()).unwrap();
         assert_eq!(package::trust(&request, &app).unwrap().len(), 2);
@@ -106,7 +98,7 @@ fn template() -> &'static Path {
 fn world(label: &str) -> World {
     let scratch = scratch(label);
     let _ = std::fs::remove_dir_all(&scratch);
-    copy(template(), &scratch);
+    copy_tree(template(), &scratch);
     let app = scratch.join("evals/package-interop/notes");
     World { scratch, app }
 }

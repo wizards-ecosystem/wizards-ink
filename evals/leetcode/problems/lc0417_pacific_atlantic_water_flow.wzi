@@ -1,16 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given an m x n grid of heights (1 <= m, n <= 200, 0 <= height <= 10^5), where
-// the Pacific touches the top and left edges, the Atlantic the bottom and right edges, and
-// water flows to a 4-directionally adjacent cell of equal or lower height, return every
-// cell from which water can reach both oceans, in any order.
-// Model: the grid is a List<List<Int>> value and the answer a List<(Int, Int)> of (row,
-// column) in row-major order. Two searches climb from each ocean's shore over cells of
-// equal or greater height, each with an explicit List stack because a 40,000-cell climb
-// is one long path; the answer is the intersection of the two reached grids. O(m*n) time
-// and space.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn pacific_atlantic(heights: List<List<Int>>) -> List<(Int, Int)> {
     let rows = heights.len()
     let cols = heights[0].len()

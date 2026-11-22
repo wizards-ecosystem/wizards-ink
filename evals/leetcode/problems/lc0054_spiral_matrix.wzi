@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/spiral-matrix/description/
-// Contract: rectangular 1..10 by 1..10 matrix; each value is in -100..100.
-// Candidate: shrinking boundaries, O(rows * columns) time and output space, O(1) extra state.
-// Oracle: visited cells and a turning direction, independently of boundary shrinking.
-// Verification: source-bound records are retained in ../results/.
-
 fn spiral_order(matrix: List<List<Int>>) -> List<Int> {
     var top = 0
     var bottom = matrix.len()

@@ -58,15 +58,6 @@ pub(crate) fn charge_answer(
     })
 }
 
-pub fn parse_with_request(
-    request: &CompilerRequest,
-    source: &str,
-) -> Result<Arc<parser::Parsed>, CompilerError> {
-    crate::db::single_source_with_request(request, source, |request, db, file| {
-        parsed_answer(request, db, file)
-    })
-}
-
 pub fn parse(source: &str) -> Result<Arc<parser::Parsed>, CompilerError> {
     crate::db::single_source(source, |request, db, file| parsed_answer(request, db, file))
 }

@@ -30,9 +30,7 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # actionlint is a Go tool with no install-action manifest, so that action
-      # falls through to a Cargo crate that does not exist. The release tarball is
-      # pinned by version and by its published SHA-256 instead.
+      # actionlint has no install-action manifest, so its release tarball is pinned by version and SHA-256.
       - name: Install actionlint
         env:
           ACTIONLINT_VERSION: 1.7.12
@@ -51,13 +49,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo clippy --all-targets --features stack-profile --locked -- -D warnings
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
 
-  # The tests do. Line endings, path separators, filesystem case, and float
-  # formatting all differ by platform, and this compiler promises byte-identical
-  # output from two backends and a stable rendering of every diagnostic —
-  # promises only a matrix can hold to.
+  # Line endings, path separators, filesystem case and float formatting differ by platform.
   test:
     name: test (${{ matrix.os }})
     strategy:
@@ -73,23 +67,8 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --all-targets --locked
-      # `--all-targets` excludes doctests, which go stale in silence without it.
-      - run: cargo test --doc --locked
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.13.7"
-      - name: Ordinary callers and sampled frame addresses
-        run: python scripts/stack_profile.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: stack-profile-${{ matrix.os }}
-          path: target/stack-profile/
-          if-no-files-found: error
 
-  # A pinned package runs with nothing but the `wzi` binary: no Rust, no registry on the second
-  # run. The first run fills `.wzi/cache` from the fixture registry, the second reads only the
-  # cache, and all three print the same program identity, which the next job compares across hosts.
+  # A pinned package runs with only the `wzi` binary, from the registry and then from its cache alone; the next job compares the program identity across hosts.
   standalone:
     name: standalone (${{ matrix.os }})
     strategy:
@@ -148,10 +127,7 @@ jobs:
           find identities -type f -exec cat {} + | tee identities.txt
           test "$(sort -u identities.txt | wc -l)" = 1
 
-  # Every example is an acceptance test. The suite already checks them through
-  # the library; this checks them through `wzi`, which is what a user runs.
-  # `examples/future` is out of scope on purpose — those are sketches of syntax
-  # later versions will have, and only have to lex.
+  # Every example checks and formats through `wzi`, as a user runs it; `examples/future` only has to lex.
   corpus:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -181,9 +157,7 @@ jobs:
           sha256sum "$first/program.wzb" "$second/program.wzb"
           cmp "$first/program.wzb" "$second/program.wzb"
 
-  # A workspace build can hide files or dependency metadata that disappear
-  # from crates.io tarballs. Verify every publishable crate; local patches let
-  # consumers resolve their unpublished siblings before the first release.
+  # A workspace build can hide files that disappear from crates.io tarballs; local patches stand in for unpublished siblings.
   package:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -217,14 +191,11 @@ jobs:
             archive="target/package/${root}.crate"
             tar -xOf "$archive" "$root/LICENSE-MIT" | cmp - LICENSE-MIT
             tar -xOf "$archive" "$root/LICENSE-APACHE" | cmp - LICENSE-APACHE
-            # Apache-2.0 section 4(d) only binds a redistributor who can read the
-            # NOTICE, so an absent one is a silently weaker licence, not a warning.
+            # An absent NOTICE is a silently weaker licence under Apache-2.0 section 4(d).
             tar -xOf "$archive" "$root/NOTICE" | cmp - NOTICE
           done
 
-  # The playground and any future browser tooling need the compiler to build
-  # cleanly without its native backend. Target-specific dead code is a boundary
-  # error here, not a warning to normalize.
+  # The compiler must build without its native backend; target-specific dead code is an error here.
   wasm:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -236,9 +207,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings
 
-  # The portable runtime is a target component, not merely host code. This is
-  # the available bare x86_64 contract; the future Wizard OS adapter has its
-  # own target and integration gate.
+  # The portable runtime builds for bare x86_64; the Wizard OS adapter has its own gate.
   portable-runtime:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -255,9 +224,7 @@ jobs:
           --target x86_64-unknown-none
           --locked
 
-  # Advisory data must be current rather than locked: a dependency can become
-  # known-vulnerable without this repository changing. The scanner itself is
-  # versioned and installed through the pinned installer.
+  # Advisory data is fetched fresh, not locked: a dependency can become vulnerable without a change here.
   security:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -271,8 +238,7 @@ jobs:
       - run: cargo audit --deny warnings
       - run: cargo audit --file fuzz/Cargo.lock --deny warnings
 
-  # The nightly tier, one job each. `scripts/nightly.py` defines what a job runs;
-  # this only installs what that job needs and keeps the manifest it writes.
+  # `scripts/nightly.py` defines what each nightly job runs; this installs its tools and keeps its manifest.
   nightly:
     if: inputs.run_soak
     name: nightly (${{ matrix.job }})

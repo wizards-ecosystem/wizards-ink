@@ -86,12 +86,6 @@ impl Effects {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DeclareError {
-    /// Already declared in the same module.
-    Duplicate,
-}
-
 #[derive(Default, Debug)]
 pub struct EffectAnalysis {
     pub fns: Vec<FnEffects>,

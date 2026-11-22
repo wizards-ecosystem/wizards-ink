@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/plus-one/description/
-// Contract: 1..100 decimal digits, most significant first, without leading zeros.
-// Return the digits of the represented nonnegative integer plus one.
-// Candidate: O(n) worst-case time and result storage; input value is preserved.
-// Verification: source-bound records are retained in ../results/.
-
 fn plus_one(digits: List<Int>) -> List<Int> {
     var result = digits
     let length = result.len()

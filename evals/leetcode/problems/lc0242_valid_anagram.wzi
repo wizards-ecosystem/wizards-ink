@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: s and t are lowercase ASCII strings (1 <= len <= 5 * 10^4); answer true iff
-// t is a permutation of s. Two empty strings count as a trivial anagram of each other.
-// Algorithm: length check, then one List<Int> of 26 letter counts incremented over s and
-// decremented over t; anagram iff every count returns to zero. O(n) time and O(n) additional
-// space for materialized chars(); only the 26-counter table has constant size.
-// Iterative, so the call-depth limit does not apply.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn letter_index(c: String) -> Int {
     c.code_point() - "a".code_point()
 }

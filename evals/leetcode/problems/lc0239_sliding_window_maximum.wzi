@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-// Contract: nums is a List<Int> (1 <= len <= 100000, values in -10000..=10000) and k is the
-// window width (1 <= k <= len); answer the maximum of every window of k consecutive elements,
-// left to right, as a List<Int> of len - k + 1 entries ([] when nums is empty).
-// Modeling: nums is a plain List and the candidates are indices in the prelude Deque, kept
-// with strictly decreasing values so the front is always the window's maximum. O(n) time,
-// O(k) auxiliary space plus the O(n - k + 1) output, no recursion. max_by_scan is the
-// O(n * k) reference used only to cross-check random input.
-
 fn max_sliding_window(nums: List<Int>, k: Int) -> List<Int> {
     var maxima = List<Int>()
     var candidates = Deque<Int>()

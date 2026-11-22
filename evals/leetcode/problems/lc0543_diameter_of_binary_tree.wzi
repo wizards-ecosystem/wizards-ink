@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given the root of a binary tree of 1 to 10^4 nodes with values in -100..=100,
-// answer the number of edges on the longest path between any two nodes.
-// Model: recursive struct values with `Tree?` children; only the edge count is observed.
-// One post-order pass returns each subtree's (height, best diameter) pair: O(n) time and
-// O(height) frames. The deepest lawful tree is a 10^4-node chain, well inside the 65,536
-// guest-call budget, so the recursion is kept.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct Tree {
     value: Int
     left: Tree?

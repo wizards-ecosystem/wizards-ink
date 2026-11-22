@@ -5,7 +5,6 @@ use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
 use crate::ast::{self, BinOp, ExprId, PatId};
-use crate::authority::Launch;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Close;
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
@@ -109,19 +108,6 @@ impl<'checked> Interp<'checked> {
             frame.write_slot(index as u32, value);
         }
         self.eval_entry(&mut frame, body, callee, &patterns)
-    }
-
-    pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Flow<()> {
-        self.root = Some(crate::interp::root_value(self.checked.world.caps, launch));
-        let test = &self.world().tests[index];
-        let (module, body, span) = (test.module, test.body, test.span);
-        let mut frame = self.new_frame(module, body);
-        let callee = CallableIdentity {
-            name: format!("test \"{}\"", test.name),
-            module,
-            span,
-        };
-        self.eval_entry(&mut frame, body, callee, &[]).map(|_| ())
     }
 
     /// A frame for a body the checker walked, sized by what it found there.

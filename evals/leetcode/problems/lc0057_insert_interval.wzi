@@ -1,10 +1,3 @@
-// Source: https://leetcode.com/problems/insert-interval/description/
-// Contract: 0..10000 sorted disjoint closed intervals; endpoints are in 0..100000.
-// Tuples preserve the two endpoints. The original permits returning a new interval list.
-// Candidate: O(n) time and output space, O(1) additional scalar state.
-// Oracle: connected components of the interval-overlap graph on small inputs.
-// Verification: source-bound records are retained in ../results/.
-
 fn insert_interval(intervals: List<(Int, Int)>, added: (Int, Int)) -> List<(Int, Int)> {
     var (left, right) = added
     var index = 0

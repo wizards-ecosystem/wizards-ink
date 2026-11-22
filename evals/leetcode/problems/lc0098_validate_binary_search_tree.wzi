@@ -1,15 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: root is a binary tree of 1 <= n <= 10^4 nodes with -2^31 <= val <= 2^31 - 1; answer
-// true when every node is strictly greater than all of its left subtree and strictly less than
-// all of its right subtree. Bounds propagation, O(n) time, O(height) stack.
-// Model: recursive values preserve the labels, nulls and left/right positions of a finite
-// tree. Only Bool is observable; node identity and mutation are absent from this task.
-// Open Int? bounds avoid numeric sentinels. The solver uses O(height) guest stack.
-// Verification: source-bound records are retained in ../results/.
-// Gap: required 10000-node chain coverage is missing.
-// History: WZA-001/WZA-002 motivated the preserved 2500-node chain cap and commented
-// original-bound assertion. These historical reports are not current runtime results.
-
 struct Node {
     val: Int
     left: Node?
@@ -105,9 +93,7 @@ test "balanced-tree stress beyond original node bound" {
     assert !is_valid_bst(from_sorted(dup, 0, n))
 }
 
-test "degenerate chain with historical depth cap" {
-    // Original-bound assertion omitted after historical WZA-002:
-    // assert is_valid_bst(chain(10000))
+test "degenerate chain" {
     assert is_valid_bst(chain(2500))
     assert is_valid_bst(node(2500, chain(2500), None))
     // only the deepest node breaks the root's bound

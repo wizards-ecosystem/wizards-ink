@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: s holds 1 to 20 lowercase letters; p holds 1 to 20 lowercase letters, "."
-// and "*", where every "*" follows a letter or "."; answer whether p matches all of s,
-// with "." matching any one letter and "x*" matching zero or more of x.
-// Model: a bottom-up table matches[i][j] (does the suffix s[i..] match the suffix
-// p[j..]) filled from the ends, O(|s| * |p|) time and space. Strings are read as
-// code-point lists through chars(). match_by_states is the independent reference: it
-// simulates the pattern as a set of automaton positions, one letter at a time.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 fn is_match(s: String, p: String) -> Bool {
     let text = s.chars()
     let pattern = p.chars()

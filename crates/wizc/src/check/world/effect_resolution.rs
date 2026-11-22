@@ -14,10 +14,6 @@ use super::{STD_MODULES, dotted_text, joined_text};
 use super::{World, builtin_effects};
 
 impl World {
-    pub fn carriable_effects(&self) -> Vec<&'static str> {
-        ordinary(self.carriable_effects_with(&Ordinary))
-    }
-
     pub(in crate::check) fn carriable_effects_in(
         &self,
         budget: &dyn Budget,

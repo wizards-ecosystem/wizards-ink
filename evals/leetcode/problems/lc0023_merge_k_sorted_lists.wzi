@@ -1,14 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: merge k sorted linked lists; 0 <= k <= 10000, each length <= 500,
-// total nodes <= 10000, values in [-10000, 10000]. The statement does not require reuse.
-// Model: recursive enum values encode finite list occurrences. A min-heap holds one
-// (value, list index, rest) entry per nonempty list; the index breaks ties, so the rest is
-// never compared. The result is rebuilt from payloads; sequence/multiplicity tests do not
-// establish original-node identity. Cost: O(k + N log(k + 1)) operations, O(k) heap
-// entries and O(N) collected/result values. Traversals are iterative.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 enum ListNode {
     End
     Node(Int, ListNode)

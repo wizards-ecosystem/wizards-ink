@@ -18,8 +18,6 @@ pub(super) struct SignFacts {
 
 impl SignFacts {
     pub(super) fn analyze(body: &Body, program: &Program) -> Self {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("native.proof.sign");
         let step = |pc: usize, _: usize, input: &Vec<u64>| transfer(body, program, pc, input);
         let mut rises = HashMap::new();
         let fixpoint = forward(

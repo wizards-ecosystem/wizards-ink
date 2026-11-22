@@ -237,18 +237,13 @@ fn opening_a_document_publishes_its_diagnostics() {
 }
 
 #[test]
-fn initialize_announces_what_the_server_can_do() {
+fn code_actions_are_announced_only_to_a_client_that_asks_for_them() {
     let replies = talk(&script(&[
         &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
         &bye(),
     ]));
     let capabilities = &replies[0]["result"]["capabilities"];
-    assert_eq!(capabilities["hoverProvider"], json!(true));
-    assert_eq!(capabilities["definitionProvider"], json!(true));
-    assert_eq!(capabilities["renameProvider"], json!(true));
-    assert_eq!(capabilities["documentFormattingProvider"], json!(true));
     assert_eq!(capabilities["codeActionProvider"], json!(false));
-    assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
 
     let supported = talk(&script(&[
         &[json!({

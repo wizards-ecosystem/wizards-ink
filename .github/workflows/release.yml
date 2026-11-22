@@ -3,9 +3,7 @@ name: release
 on:
   push:
     tags: ["v*"]
-  # A release workflow that has never run is a release workflow that does not
-  # work. This path exercises the complete build without creating a tag or a
-  # public release; pushing the verified tag remains the one publication edge.
+  # A manual run exercises the complete build without creating a tag or a release.
   workflow_dispatch:
     inputs:
       tag:
@@ -100,8 +98,7 @@ jobs:
             echo "previous_language_level=$PREVIOUS_LANGUAGE_LEVEL"
           } >> "$GITHUB_OUTPUT"
 
-  # A tag is a new event and does not inherit the checks from a branch push.
-  # Releases request the nightly tier too.
+  # A tag does not inherit the checks of a branch push; releases request the nightly tier too.
   verify:
     uses: ./.github/workflows/ci.yml
     with:
@@ -284,10 +281,7 @@ jobs:
           path: dist/wizzy-language-skill-*.zip
           if-no-files-found: error
 
-  # Native runners wherever one exists, because a cross-linker is one more thing
-  # that can be wrong on the day of a release. macOS is the exception: Apple
-  # Silicon builds both Darwin targets with its own toolchain and no extra
-  # linker, which is just as well, because Intel runners are being retired.
+  # Native runners wherever one exists; Apple Silicon builds both Darwin targets with its own toolchain.
   build:
     needs: [metadata, verify, memory-record, agent-rehearsal]
     permissions:
@@ -303,9 +297,6 @@ jobs:
             packages: musl-tools
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-          # Apple Silicon cross-compiles to Intel with the same toolchain, so one
-          # runner family covers both. The Intel images are being retired
-          # outright, and macos-13 already was.
           - target: x86_64-apple-darwin
             os: macos-latest
           - target: aarch64-apple-darwin
@@ -332,10 +323,7 @@ jobs:
           cargo build --release --locked -p wzi -p wizrun
           --target ${{ matrix.target }}
 
-      # The archive carries both licences, the NOTICE, and the trademark policy
-      # the NOTICE points at, because a downloaded binary is the only copy of
-      # Wizzy some users will ever hold. The final archive, not the staging
-      # directory, is then verified member by member against the repository.
+      # The archive carries both licences, the NOTICE and the trademark policy; the final archive is verified member by member.
       - name: package
         shell: bash
         env:
@@ -428,12 +416,9 @@ jobs:
             --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --evidence-commit "$EVIDENCE_COMMIT" "${arguments[@]}"
 
-      # The memory record remains its own retained workflow artifact. It has a
-      # fresh timestamp and samples on every run, so putting it in `dist` would
-      # make an otherwise identical release impossible to retry idempotently.
+      # The memory record stays out of `dist`: its timestamp would make a retry of an identical release differ.
 
-      # One checksum file for every release asset: a user verifying a download
-      # should not have to guess which manifest describes theirs.
+      # One checksum file for every release asset.
       - name: capture the exact archives and workflow provenance
         env:
           RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
@@ -510,16 +495,10 @@ jobs:
               "${flags[@]}"
           fi
 
-  # Trusted Publishing: GitHub's OIDC identity is exchanged for a crates.io
-  # token that lives minutes and is revoked when the job ends, so this
-  # repository stores no registry credential at all. The `release` environment
-  # carries the required-reviewer rule, because a published version can never be
-  # withdrawn or renumbered, so a person approves it.
+  # Trusted Publishing: no registry credential is stored; the `release` environment's required reviewer approves a version that can never be withdrawn.
   crates-io:
     needs: [metadata, build, publish, agent-rehearsal]
-    # Publishing to crates.io publishes source, permanently and publicly. While
-    # this repository is private that is never the intent, so the job refuses
-    # rather than relying on nobody pushing a tag.
+    # Publishing is permanent and public, so the job refuses while the repository is private.
     if: github.event_name == 'push' && github.event.repository.private == false
     runs-on: ubuntu-latest
     environment: release
@@ -535,9 +514,7 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
 
-      # Publish dependencies before their consumers and wait for Cargo itself
-      # to resolve each exact version. The existence checks make a retry safe
-      # after a partial run loses its connection.
+      # Dependencies publish before their consumers; the existence checks make a retry safe.
       - name: publish the dependency-ordered crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

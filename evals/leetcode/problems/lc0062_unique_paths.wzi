@@ -1,9 +1,3 @@
-// Source: https://leetcode.com/problems/unique-paths/description/
-// Contract: rows and columns are in 1..100, and the answer is at most 2000000000.
-// Candidate: O(rows * columns) time, O(min(rows, columns)) space for one rolling row.
-// Oracles enumerate small move paths and count choices of down-step positions.
-// Verification: source-bound records are retained in ../results/.
-
 fn unique_paths(rows: Int, cols: Int) -> Int {
     let width = min(rows, cols)
     let height = max(rows, cols)

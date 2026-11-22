@@ -1,13 +1,3 @@
-// Audit-suite program, not an accepted example. See evals/leetcode/README.md.
-// Contract: given the root of a binary tree of 0 to 100 nodes with values in -100..=100,
-// invert it (swap every node's left and right children) and return its root.
-// Model: recursive struct values with `Tree?` children. The answer is a new mirrored value
-// rather than the input relinked in place, so no node identity is observed and the input
-// stays unchanged. Recursive mirror, O(n) time, O(n) result nodes and O(height) frames;
-// the original depth is at most 100.
-// Verification: source-bound records are retained in ../results/.
-// Findings: none
-
 struct Tree {
     value: Int
     left: Tree?

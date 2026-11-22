@@ -118,8 +118,6 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         let Some(step) = self.pending.pop() else {
             return Ok(false);
         };
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("check.infer");
         match step {
             Step::Pattern {
                 pat,

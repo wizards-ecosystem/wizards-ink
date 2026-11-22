@@ -132,8 +132,6 @@ impl<'budget> Arena<'budget> {
     }
 
     pub(super) fn render(&self, root: DocId, width: usize) -> Result<String, CompilerError> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("fmt.render");
         self.budget.work(1)?;
         let mut output = Output {
             budget: self.budget,
