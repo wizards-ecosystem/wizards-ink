@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::level::Level;
 use crate::package::Packages;
 use crate::standard::StandardSource;
 
@@ -21,9 +22,10 @@ impl SourceFile {
         db: &dyn Db,
         path: &str,
         text: &str,
+        level: Level,
     ) -> Result<Self, CompilerError> {
         request.poll()?;
-        request.retain_source_input(db, path, text).map(Self)
+        request.retain_source_input(db, path, text, level).map(Self)
     }
 }
 
@@ -38,10 +40,28 @@ impl ModuleFile {
         path: &str,
         text: &str,
         name: &str,
+        level: Level,
     ) -> Result<Self, CompilerError> {
         request
-            .retain_module_input(db, path, text, name, false)
+            .retain_module_input(db, path, text, name, false, level)
             .map(Self)
+    }
+
+    /// `module` with its text replaced by `text`, at its path, name and level.
+    pub(crate) fn edited(
+        request: &CompilerRequest,
+        db: &dyn Db,
+        module: &crate::project::ModuleData,
+        text: &str,
+    ) -> Result<Self, CompilerError> {
+        Self::new(
+            request,
+            db,
+            &module.path,
+            text,
+            &module.name,
+            module.level(),
+        )
     }
 
     /// The prelude, which checks every program that has none of its own.
@@ -57,7 +77,14 @@ impl ModuleFile {
     ) -> Result<Self, CompilerError> {
         operation::require_detached(request)?;
         request
-            .retain_module_input(db, source.path, source.text, source.name, true)
+            .retain_module_input(
+                db,
+                source.path,
+                source.text,
+                source.name,
+                true,
+                Level::CURRENT,
+            )
             .map(Self)
     }
 }

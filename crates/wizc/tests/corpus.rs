@@ -15,6 +15,11 @@
 //! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
 //! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. Standard output is compared
 //! as bytes.
+//! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
+//! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
+//! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
+//! project then run against the same expected output at its new level. A project that does not load is compared
+//! as a run whose stderr is the refusal and whose exit is 1.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
 //! Every program reaches the VM through its WIR-M image. A sample of the run programs, and every one in the soak, must
 //! compile to the same image twice, a project's second time from another checkout. Likewise a sample's `main` must run
@@ -46,6 +51,7 @@ use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
 use wizc::execution::ExecutionProfile;
 use wizc::interp;
+use wizc::level::Level;
 use wizc::native::NativeProgram;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
@@ -79,6 +85,8 @@ struct Case {
     stdin: Vec<u8>,
     claims: Vec<String>,
     project: Option<PathBuf>,
+    level: Level,
+    to: Option<Level>,
 }
 
 type Found = (usize, &'static str, &'static str);
@@ -376,6 +384,7 @@ fn match_named() -> Vec<&'static str> {
 }
 
 struct Analysis {
+    lossless: bool,
     modules: Vec<ModuleData>,
     checked: Option<Checked>,
     found: Vec<Found>,
@@ -408,6 +417,11 @@ fn repo() -> &'static Path {
 fn normalized(text: &str) -> String {
     let root = repo().display().to_string();
     text.replace("\r\n", "\n")
+        .replace(
+            &format!("toolchain {}", env!("CARGO_PKG_VERSION")),
+            "toolchain <toolchain>",
+        )
+        .replace(&format!("reads {}", Level::listed()), "reads <levels>")
         .replace(&root, "<repo>")
         .replace(&root.replace('\\', "/"), "<repo>")
 }
@@ -453,6 +467,7 @@ struct Header {
     directories: BTreeSet<String>,
     stdin: Vec<u8>,
     claims: Vec<String>,
+    to: Option<Level>,
 }
 
 /// A `// stdin:` line's bytes: the text after one space, with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes.
@@ -497,6 +512,11 @@ fn header(source: &str) -> Header {
         let comment = comment.trim();
         if let Some(rules) = comment.strip_prefix("rules:") {
             header.claims.extend(listed(rules));
+        } else if let Some(level) = comment.strip_prefix("to:") {
+            header.to = Some(
+                Level::parse(level.trim())
+                    .unwrap_or_else(|| panic!("`// to: {}` names no level", level.trim())),
+            );
         } else if let Some(stdin) = line.strip_prefix("// stdin: ") {
             header.stdin.extend(unescaped(stdin));
         } else if let Some(directories) = comment.strip_prefix("directories:") {
@@ -530,6 +550,7 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         directories,
         stdin,
         claims,
+        to,
     } = header(&source);
     Case {
         label: label_of(path),
@@ -549,6 +570,8 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         stdin,
         claims,
         project: None,
+        level: Level::CURRENT,
+        to,
     }
 }
 
@@ -584,6 +607,7 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
                 directories,
                 stdin,
                 claims,
+                to,
             } = header(&main);
             Case {
                 label: label_of(&root),
@@ -598,6 +622,8 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
                 stdin,
                 claims,
                 project: Some(root),
+                level: Level::CURRENT,
+                to,
             }
         })
         .collect()
@@ -630,7 +656,11 @@ fn cases() -> Vec<Case> {
         }
     }
     let programs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+    let levels = programs.join("levels");
     for path in wzi_files(&programs, true) {
+        if path.starts_with(&levels) {
+            continue;
+        }
         let args = vec![path.file_name().unwrap().to_string_lossy().to_string()];
         cases.push(program_case(
             &path,
@@ -647,8 +677,23 @@ fn cases() -> Vec<Case> {
             Vec::new(),
         ));
     }
+    for level in Level::SUPPORTED {
+        let dir = levels.join(level.name());
+        for path in wzi_files(&dir, false) {
+            let args = vec![path.file_name().unwrap().to_string_lossy().to_string()];
+            let mut case = program_case(&path, None, Golden::Beside(path.with_extension("")), args);
+            case.level = *level;
+            cases.push(case);
+        }
+        cases.extend(project_cases(&dir));
+    }
     cases.extend(cases_of_projects(vec![repo().join("compiler")]));
-    cases.extend(project_cases(&programs));
+    cases.extend(cases_of_projects(
+        project_roots(&programs)
+            .into_iter()
+            .filter(|root| !root.starts_with(&levels))
+            .collect(),
+    ));
     let backend = repo().join("evals/backend-artifact-store/main.wzi");
     cases.push(program_case(
         &backend,
@@ -712,13 +757,37 @@ fn found_of(source: &str, diagnostics: &[Diagnostic]) -> Vec<Found> {
     found
 }
 
+fn analyzed_at(name: &str, file: &str, source: String, level: Level) -> ModuleData {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let module = project::analyze_source_with_request(
+        &request,
+        &wizc::RootDatabase::default(),
+        name,
+        file,
+        source,
+        level,
+    )
+    .expect("the program analyzes");
+    request.try_publish().expect("the analysis publishes");
+    module
+}
+
+fn lossless(module: &ModuleData) -> bool {
+    module
+        .parsed
+        .tree
+        .reconstruct(&module.lexed, &module.source)
+        == module.source
+}
+
 fn analyze(case: &Case) -> Analysis {
-    let module = project::analyze_source(&case.name, &case.file, case.source.clone())
-        .expect("the program analyzes");
+    let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
+    let lossless = lossless(&module);
     let rules = rules_written(module.ast());
     let syntax = module.syntax_diagnostics();
     if !syntax.is_empty() {
         return Analysis {
+            lossless,
             modules: Vec::new(),
             checked: None,
             found: found_of(&case.source, &syntax),
@@ -735,6 +804,7 @@ fn analyze(case: &Case) -> Analysis {
     }
     found.sort_unstable();
     Analysis {
+        lossless,
         modules,
         checked: Some(checked),
         found,
@@ -936,13 +1006,14 @@ fn tests_declared(modules: &[ModuleData]) -> usize {
 
 fn check_case(case: &Case, bless: bool) -> Outcome {
     if let Some(root) = &case.project {
-        return if case.mode == Mode::Fix {
-            check_project_fix(root, bless)
-        } else {
-            check_project(case, root, bless)
+        return match (case.mode, case.to) {
+            (Mode::Fix, Some(to)) => check_project_migration(case, root, to, bless),
+            (Mode::Fix, None) => check_project_fix(root, bless),
+            _ => check_project(case, root, bless),
         };
     }
-    if !lossless(&case.source) {
+    let analysis = analyze(case);
+    if !analysis.lossless {
         return (
             vec!["syntax tree is not lossless".to_string()],
             BTreeSet::new(),
@@ -951,7 +1022,6 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
     if case.mode == Mode::Fix {
         return check_fix(case, bless);
     }
-    let analysis = analyze(case);
     let written = analysis
         .rules
         .iter()
@@ -978,7 +1048,7 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
             written,
         );
     }
-    if let Some(failure) = canonical_failure(&case.source) {
+    if let Some(failure) = canonical_failure(&case.source, case.level) {
         return (vec![failure], written);
     }
     if case.mode == Mode::Check {
@@ -1032,14 +1102,8 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     failures
 }
 
-fn lossless(source: &str) -> bool {
-    let lexed = syntax::lex(source).unwrap();
-    let parsed = syntax::parse(source).unwrap();
-    parsed.tree.reconstruct(&lexed, source) == source
-}
-
-fn canonical_failure(source: &str) -> Option<String> {
-    match wizc::fmt::format(source) {
+fn canonical_failure(source: &str, level: Level) -> Option<String> {
+    match wizc::fmt::format_at(source, level) {
         Ok(formatted) if formatted == source => None,
         Ok(formatted) => {
             let line = source
@@ -1056,7 +1120,7 @@ fn canonical_failure(source: &str) -> Option<String> {
 }
 
 // Counted from the files themselves, so a loader that drops a module or a directory cannot pass with fewer.
-fn project_tests_declared(root: &Path) -> usize {
+fn project_tests_declared(root: &Path, level: Level) -> usize {
     ["src", "tests"]
         .into_iter()
         .map(|dir| root.join(dir))
@@ -1064,9 +1128,7 @@ fn project_tests_declared(root: &Path) -> usize {
         .flat_map(|dir| wzi_files(&dir, true))
         .map(|path| {
             let shown = label_of(&path);
-            let module = project::analyze_source("counted", &shown, read(&path))
-                .expect("the module analyzes");
-            module
+            analyzed_at("counted", &shown, read(&path), level)
                 .ast()
                 .written_items()
                 .iter()
@@ -1077,15 +1139,27 @@ fn project_tests_declared(root: &Path) -> usize {
 }
 
 fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
-    let (modules, entry) = project::load_project(root).expect("the project loads");
+    let (modules, entry) = match project::load_project(root) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let refused = Observed {
+                stdout: Vec::new(),
+                stderr: format!("{error}\n"),
+                exit: 1,
+            };
+            return (compare(case, &refused, bless), BTreeSet::new());
+        }
+    };
     let mut failures = Vec::new();
     for module in modules.iter().filter(|module| !module.is_standard()) {
         let shown = label_of(Path::new(&module.path));
-        if !lossless(&module.source) {
+        if !lossless(module) {
             failures.push(format!("{shown}: syntax tree is not lossless"));
         }
-        failures
-            .extend(canonical_failure(&module.source).map(|failure| format!("{shown}: {failure}")));
+        failures.extend(
+            canonical_failure(&module.source, module.level())
+                .map(|failure| format!("{shown}: {failure}")),
+        );
         let found = found_of(&module.source, &module.syntax_diagnostics());
         if !found.is_empty() {
             failures.push(format!("{shown}: unexpected diagnostics {found:?}"));
@@ -1110,13 +1184,18 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
         .filter(|module| !module.is_standard())
         .flat_map(|module| rules_written(module.ast()))
         .collect();
+    let level = modules
+        .iter()
+        .find(|module| module.in_root_package())
+        .map_or(Level::CURRENT, ModuleData::level);
     let analysis = Analysis {
+        lossless: true,
         modules,
         checked: Some(checked),
         found: Vec::new(),
         rules: BTreeSet::new(),
     };
-    let declared = project_tests_declared(root);
+    let declared = project_tests_declared(root, level);
     let failures = match build(analysis) {
         Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
@@ -1135,8 +1214,7 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
     if expected.is_empty() || expected != actual {
         failures.push(format!("expected {expected:?}, found {actual:?}"));
     }
-    let module = project::analyze_source(&case.name, &case.file, case.source.clone())
-        .expect("the program analyzes");
+    let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
     let modules = project::with_prelude(vec![module]).expect("the prelude loads");
     let session = Session::from_modules(modules, 0).expect("the program opens");
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -1184,6 +1262,8 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
             stdin: Vec::new(),
             claims: Vec::new(),
             project: None,
+            level: case.level,
+            to: None,
         };
         let (after_failures, after_written) = check_case(&after, false);
         failures.extend(
@@ -1327,6 +1407,85 @@ fn check_project_fix(root: &Path, bless: bool) -> Outcome {
     (failures, BTreeSet::new())
 }
 
+// A project at an old level: its root package moves to `to` in one change and then runs as it ran before.
+fn check_project_migration(case: &Case, root: &Path, to: Level, bless: bool) -> Outcome {
+    let (mut failures, rules) = check_project(case, root, bless);
+    let (modules, _) = project::load_project(root).expect("the project loads");
+    let session = Session::open_project(root).expect("the project opens");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let migrated = session.migrate_with_request(&request, to);
+    let refusal = match &migrated {
+        Ok(_) => String::new(),
+        Err(FixError::Refused { code, message }) => normalized(&format!("{code}: {message}\n")),
+        Err(FixError::Compiler(error)) => {
+            return (vec![format!("migration failed: {error}")], BTreeSet::new());
+        }
+    };
+    failures.extend(blessed(
+        &root.join("migration.stderr"),
+        refusal.as_bytes(),
+        b"",
+        bless,
+    ));
+    let Ok(fixes) = migrated else {
+        return (failures, rules);
+    };
+    for module in modules.iter().filter(|module| module.in_root_package()) {
+        let fixed = fixes
+            .changed
+            .iter()
+            .find(|changed| project::same_file(&changed.old_path.to_string_lossy(), &module.path))
+            .map_or_else(String::new, |changed| changed.source.clone());
+        failures.extend(blessed(
+            &Path::new(&module.path).with_extension("fixed"),
+            fixed.as_bytes(),
+            b"",
+            bless,
+        ));
+    }
+    let copy = std::env::temp_dir().join(format!(
+        "wizzy-moved-{}-{}",
+        std::process::id(),
+        case.label.replace(['/', '\\'], "-")
+    ));
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(root, &copy);
+    for changed in &fixes.changed {
+        let relative = |path: &Path| copy.join(path.strip_prefix(root).expect("a root module"));
+        std::fs::remove_file(relative(&changed.old_path)).expect("remove the moved module");
+        std::fs::write(relative(&changed.new_path), &changed.source)
+            .expect("write the moved module");
+    }
+    let manifest = read(&root.join("wzi.toml"));
+    let moved_manifest =
+        wizc::package::with_level(&request, &manifest, to).expect("the manifest names the level");
+    std::fs::write(copy.join("wzi.toml"), moved_manifest).expect("write the manifest");
+    let moved = Case {
+        label: case.label.clone(),
+        name: case.name.clone(),
+        file: String::new(),
+        source: String::new(),
+        mode: Mode::Run,
+        golden: Golden::Beside(root.join("main")),
+        args: Vec::new(),
+        files: case.files.clone(),
+        directories: case.directories.clone(),
+        stdin: case.stdin.clone(),
+        claims: Vec::new(),
+        project: Some(copy.clone()),
+        level: to,
+        to: None,
+    };
+    let (after, _) = check_project(&moved, &copy, false);
+    failures.extend(
+        after
+            .into_iter()
+            .map(|failure| format!("after the move: {failure}")),
+    );
+    let _ = std::fs::remove_dir_all(&copy);
+    (failures, rules)
+}
+
 fn counts(rule: &str, mode: Mode) -> bool {
     rule.starts_with("S-") || mode == Mode::Run
 }
@@ -1432,8 +1591,7 @@ fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
     let (modules, entry) = if let Some(root) = root {
         project::load_project(root).map_err(|error| error.to_string())?
     } else {
-        let module = project::analyze_source(&case.name, &case.file, case.source.clone())
-            .map_err(|error| error.to_string())?;
+        let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
         (
             project::with_prelude(vec![module]).map_err(|error| error.to_string())?,
             0,
@@ -1441,6 +1599,7 @@ fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
     };
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
     build(Analysis {
+        lossless: true,
         modules,
         checked: Some(checked),
         found: Vec::new(),
@@ -1468,6 +1627,14 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Two compilations of a program, the second of a project from another checkout, give one image.
 fn one_image(case: &Case) -> Option<String> {
+    // A project that is refused before it loads holds its refusal in the run test and has no image.
+    if case
+        .project
+        .as_deref()
+        .is_some_and(|root| project::load_project(root).is_err())
+    {
+        return None;
+    }
     let first = image_of(case, case.project.as_deref());
     let second = match &case.project {
         Some(root) => {
@@ -1764,7 +1931,11 @@ fn every_concurrent_program_holds_under_pct_schedules() {
 /// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
 fn frontend_inputs() -> Vec<(String, String)> {
     let mut inputs = BTreeMap::new();
-    for case in cases() {
+    // Both front ends read the current level, so a program pinned to another level is not an input.
+    let current = format!("tests/programs/levels/{}/", Level::CURRENT);
+    for case in cases().into_iter().filter(|case| {
+        !case.label.contains("tests/programs/levels/") || case.label.contains(&current)
+    }) {
         match &case.project {
             Some(root) => {
                 for dir in ["src", "tests"] {

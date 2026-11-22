@@ -8,6 +8,7 @@ use crate::compiler_control::budget::Budget;
 use crate::db::accounting::{ArenaStore, ModuleHandle, ModuleTexts, ProgramHandle};
 use crate::db::root::Owned;
 use crate::db::{Db, ModuleFile, Program, SourceFile};
+use crate::level::Level;
 use crate::package::Packages;
 use crate::project::{self, ModuleData};
 
@@ -89,6 +90,7 @@ impl Request {
         text: &str,
         name: &str,
         standard: bool,
+        level: Level,
     ) -> Result<ModuleHandle, CompilerError> {
         let admitted = self.admit_module(path, text, name, standard)?;
         let bound = self.bind(db)?;
@@ -98,6 +100,7 @@ impl Request {
             bound.root(),
             &admitted.source.file,
             &admitted.source.text,
+            level,
         )?;
         store.retain_module(
             self.control(),

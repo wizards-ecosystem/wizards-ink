@@ -56,9 +56,17 @@ main = { path = "../registry" }
 inferred = "deny"
 ```
 
-- `[package]` holds `name` and `version`. A name is a Wizzy identifier: a letter, then letters,
-  digits or `_`, at most 64 bytes, and not a keyword. `std` is `reserved-package-name`. A version is
-  `major.minor.patch` in decimal with no leading zeros and no prerelease.
+- `[package]` holds `name` and `version`, and may hold `level` and `toolchain`. A name is a Wizzy
+  identifier: a letter, then letters, digits or `_`, at most 64 bytes, and not a keyword at any supported
+  language level. `std` is `reserved-package-name`. A version is `major.minor.patch` in decimal with no
+  leading zeros and no prerelease.
+- `level` names the language level the package's modules are read at
+  ([ADR-0217](../decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md)). Absent, it is
+  the first level, `2026`. A level this toolchain does not read is `unsupported-level`, naming the level, the
+  toolchain and the levels it reads. `toolchain` is the oldest release that builds the package, written as a
+  version is; a newer toolchain builds it, and an older one is `toolchain-too-old`, naming both releases. Both
+  refusals come before anything compiles, for the root and every dependency. `wzi new` writes both keys.
+  Packages at different levels depend on each other in either direction, each read at its own level.
 - `[dependencies]` holds one inline table per dependency. The key is the package's name and the
   namespace its modules are imported under. `version` is a minimum, `registry` names a key of
   `[registries]` (default `main`), and `targets` is a subset of `windows`, `linux` and `macos`.
@@ -291,7 +299,8 @@ both forms, and edits nothing.
 
 The lock records the toolchain that wrote it, and the program identity includes the running toolchain.
 Neither makes a lock stale: an upgraded toolchain builds from a full cache without the registry. The
-toolchain string is the `wizc` crate version, which names a release and not a build.
+toolchain string is the `wizc` crate version, which names a release and not a build. The minimum a package
+needs is the `toolchain` its package file names, not the lock's record.
 
 ## The install diff
 
@@ -492,12 +501,13 @@ and `ambient` is both a provenance in inferred summaries and a marker effect a `
 ## Program identity
 
 `wzi capabilities --json` reports a `dependencies` section for a package project: the
-toolchain, the root package, each active package with its version, source and tree digest, and
+toolchain, the root package with its level and the toolchain it pins, each active package with its
+version, level, source and tree digest, and
 an `identity`, the SHA-256 of the toolchain, the root package's tree, the lock's bytes, and the
 tree of each active package. The identity is the same on every host and on a clean rebuild, and
 it changes when any of its inputs does.
 
 ## What this chapter does not decide
 
-Git sources, network registries, features, and a `language-level` key are not decided. A plugin that
+Git sources, network registries and features are not decided. A plugin that
 declares `network = true` runs only where this toolchain has the effect the declaration implies.

@@ -1,0 +1,5 @@
+fn main() uses io {
+    var count = 0
+    count += 1
+    print("pinned at the first level: {count}")
+}

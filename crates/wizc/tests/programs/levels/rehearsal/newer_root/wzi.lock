@@ -1,0 +1,13 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.0.1" }
+root = { name = "newer_root" }
+
+[[package]]
+name = "older"
+version = "0.1.0"
+source = "path:vendor/older"
+tree = "3e510664b4873d65f2196750f00f18ac2f7f90615654fa2a5341feab6555edd4"
+dependencies = []
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []

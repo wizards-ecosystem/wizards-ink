@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::schema::{PackageFile, Version};
+use crate::level::Level;
 
 /// What one package's modules may import: their own package's modules and the packages they declare.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -64,6 +65,7 @@ pub struct Member {
     pub tree: String,
     pub source: String,
     pub scope: Arc<PackageScope>,
+    pub level: Level,
     /// The directory holding this package's `src/`, relative to the project root.
     pub directory: String,
     /// The `.wzi` files of this package's `src/` as they were hashed: file name and text.

@@ -291,6 +291,19 @@ impl ModuleData {
         self.standard.map_or(&self.name, |source| source.name)
     }
 
+    /// The language level this module was read at.
+    pub fn level(&self) -> crate::level::Level {
+        self.lowered.module.level
+    }
+
+    pub(crate) fn origin(&self) -> ModuleOrigin {
+        if self.is_standard() {
+            ModuleOrigin::Standard
+        } else {
+            ModuleOrigin::Program(self.level())
+        }
+    }
+
     pub fn syntax_diagnostics(&self) -> Vec<Diagnostic> {
         let mut diagnostics = crate::syntax::diagnostics(&self.lexed, &self.parsed);
         if diagnostics.is_empty() {

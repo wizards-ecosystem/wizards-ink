@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::level::Level;
 
 use super::build::{BuildStep, PluginDecl, read_plugin, read_step};
 use super::fields::{Fields, PACKAGE_FILE_CODES};
@@ -11,6 +12,7 @@ use super::sign;
 use super::{parse_doc, refuse};
 
 pub const DEFAULT_REGISTRY: &str = "main";
+pub(super) const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DEPENDENCIES: usize = 256;
 const MIN_EDIT_NAME: usize = 4;
@@ -115,6 +117,9 @@ pub struct Registry {
 pub struct PackageFile {
     pub name: String,
     pub version: Version,
+    pub level: Level,
+    /// The oldest toolchain the package builds with.
+    pub toolchain: Option<Version>,
     pub dependencies: Vec<Dependency>,
     pub registries: Vec<Registry>,
     pub policy: Policy,
@@ -264,7 +269,12 @@ pub fn parse_package_file(
             format_args!("the package file needs a `[package]` table"),
         )
     })?;
-    let (name, version) = read_identity(request, path, package)?;
+    let Identity {
+        name,
+        version,
+        level,
+        toolchain,
+    } = read_identity(request, path, package)?;
     let dependencies = match dependencies {
         Some(section) => {
             read_dependencies(request, path, name, root, section.pos, &section.entries)?
@@ -286,16 +296,12 @@ pub fn parse_package_file(
     let plugin = plugin
         .map(|section| read_plugin(request, section))
         .transpose()?;
-    let mut build = Vec::with_capacity(steps.len());
-    for section in steps {
-        request.work(1)?;
-        let step = section.name.strip_prefix("build.").unwrap_or(&section.name);
-        check_identifier(path, step, section.pos, "build step name")?;
-        build.push(read_step(request, step, section, &dependencies)?);
-    }
+    let build = read_steps(request, path, &steps, &dependencies)?;
     Ok(PackageFile {
         name: name.to_string(),
         version,
+        level,
+        toolchain,
         dependencies,
         registries,
         policy,
@@ -303,6 +309,22 @@ pub fn parse_package_file(
         build,
         plugin,
     })
+}
+
+fn read_steps(
+    request: &CompilerRequest,
+    path: &str,
+    steps: &[&Section],
+    dependencies: &[Dependency],
+) -> Result<Vec<BuildStep>, CompilerError> {
+    let mut build = Vec::with_capacity(steps.len());
+    for section in steps {
+        request.work(1)?;
+        let step = section.name.strip_prefix("build.").unwrap_or(&section.name);
+        check_identifier(path, step, section.pos, "build step name")?;
+        build.push(read_step(request, step, section, dependencies)?);
+    }
+    Ok(build)
 }
 
 fn read_audit(
@@ -334,11 +356,18 @@ fn read_audit(
     Ok(acknowledged)
 }
 
+struct Identity<'doc> {
+    name: &'doc str,
+    version: Version,
+    level: Level,
+    toolchain: Option<Version>,
+}
+
 fn read_identity<'doc>(
     request: &'doc CompilerRequest,
     path: &'doc str,
     package: &'doc Section,
-) -> Result<(&'doc str, Version), CompilerError> {
+) -> Result<Identity<'doc>, CompilerError> {
     let fields = Fields::new(
         request,
         path,
@@ -346,7 +375,7 @@ fn read_identity<'doc>(
         "[package]",
         package.pos,
         &package.entries,
-        &["name", "version"],
+        &["name", "version", "level", "toolchain"],
     )?;
     let (name, name_pos) = fields.require_string("name")?;
     check_name(path, name, name_pos, "package name")?;
@@ -359,7 +388,58 @@ fn read_identity<'doc>(
             ),
         )
     })?;
-    Ok((name, version))
+    let level = match fields.string("level")? {
+        None => Level::Foundation,
+        Some((text, at)) => Level::parse(text).ok_or_else(|| {
+            refuse(
+                "unsupported-level",
+                path,
+                Some(at),
+                format_args!(
+                    "`{name}` is written at language level `{text}`, and toolchain {TOOLCHAIN} reads {}",
+                    Level::listed()
+                ),
+            )
+        })?,
+    };
+    let toolchain = match fields.string("toolchain")? {
+        None => None,
+        Some((text, at)) => {
+            let needed = Version::parse(text).ok_or_else(|| {
+                fields.invalid(
+                    at,
+                    format_args!(
+                        "`{text}` is not a toolchain release: write `major.minor.patch`, with no prerelease"
+                    ),
+                )
+            })?;
+            if toolchain_release() < needed {
+                return Err(refuse(
+                    "toolchain-too-old",
+                    path,
+                    Some(at),
+                    format_args!(
+                        "`{name}` needs toolchain {needed} or newer, and this is toolchain {TOOLCHAIN}"
+                    ),
+                ));
+            }
+            Some(needed)
+        }
+    };
+    Ok(Identity {
+        name,
+        version,
+        level,
+        toolchain,
+    })
+}
+
+/// The running toolchain's release; a development build's `-dev` suffix counts as that release.
+pub fn toolchain_release() -> Version {
+    let release = TOOLCHAIN
+        .split_once('-')
+        .map_or(TOOLCHAIN, |(release, _)| release);
+    Version::parse(release).expect("the toolchain's version is major.minor.patch")
 }
 
 fn check_name(path: &str, name: &str, at: Pos, what: &str) -> Result<(), CompilerError> {

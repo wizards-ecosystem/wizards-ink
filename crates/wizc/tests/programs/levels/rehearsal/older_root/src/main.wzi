@@ -1,0 +1,7 @@
+import newer.tally
+
+fn main() uses io {
+    var cell = tally.sum([1, 2, 3])
+    cell += 1
+    print("{cell}")
+}

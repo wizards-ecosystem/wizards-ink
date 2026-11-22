@@ -292,7 +292,11 @@ commands.\n\n\
         "[package]
 name = \"{name}\"
 version = \"0.1.0\"
-"
+level = \"{}\"
+toolchain = \"{}\"
+",
+        wizc::level::Level::CURRENT,
+        wizc::package::toolchain_release()
     );
     let progress = scaffold
         .verify_root()

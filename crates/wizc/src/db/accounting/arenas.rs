@@ -8,6 +8,7 @@ use crate::compiler_control::materialize::{next_len, reserve_map, reserve_vec};
 use crate::db::arena::{Arena, Handle, Reserved};
 use crate::db::intern::{BucketSlot, Buckets, Interner, TextHandle};
 use crate::db::root::{Owned, RootHandle, RootSet};
+use crate::level::Level;
 use crate::package::Packages;
 
 use super::{
@@ -297,11 +298,14 @@ impl Arenas {
         budget: &dyn Budget,
         file: &Arc<str>,
         text: &Arc<str>,
+        level: Level,
     ) -> Result<SourceHandle, CompilerError> {
         let file_probe = self.probe(budget, file)?;
         let text_probe = self.probe(budget, text)?;
         if let (Some(file), Some(text)) = (file_probe.found, text_probe.found)
-            && let Some(source) = self.sources.find(budget, SourceRecord { file, text })?
+            && let Some(source) = self
+                .sources
+                .find(budget, SourceRecord { file, text, level })?
         {
             self.sources.retain(budget, source)?;
             return Ok(source);
@@ -312,7 +316,7 @@ impl Arenas {
         let source = taking
             .arenas
             .sources
-            .insert(budget, SourceRecord { file, text })?;
+            .insert(budget, SourceRecord { file, text, level })?;
         taking.hand_on();
         Ok(source)
     }

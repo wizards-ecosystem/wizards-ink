@@ -13,6 +13,9 @@ categories = ["compilers", "development-tools"]
 [lints]
 workspace = true
 
+[features]
+rehearsal-level = []
+
 [[test]]
 name = "host_process"
 harness = false

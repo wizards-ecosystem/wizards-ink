@@ -67,7 +67,7 @@ pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, 
     let source = operation::seeded_source(db, file)?;
     phase::phase(db, PhaseKey::Lex(source), |meter| {
         let text = meter.source_text(source)?;
-        let value = lexer::lex_with(&text, meter)?;
+        let value = lexer::lex_with(&text, meter.source_level(source)?, meter)?;
         Ok((PhaseValue::Lex(Arc::new(value)), PhaseDependencies::Lex))
     })
 }

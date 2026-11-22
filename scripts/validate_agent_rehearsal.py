@@ -69,7 +69,7 @@ def validate_record(record_path: Path, version: str, commit: str, cases_path: Pa
     parse_version(version)
     require(COMMIT.fullmatch(commit), "release commit is not a full lowercase SHA")
     require(levels and len(levels) <= 2 and len(levels) == len(set(levels)), "invalid advertised language levels")
-    require(all(re.fullmatch(r"[0-9A-Za-z.-]+", level) and level != "unreleased" for level in levels), "invalid advertised language level")
+    require(all(re.fullmatch(r"[0-9A-Za-z.-]+", level) and level not in ("unreleased", "rehearsal") for level in levels), "invalid advertised language level")
     require(SHA256.fullmatch(skill_sha256), "invalid expected skill digest")
     record = read_json(record_path)
     require(record_path.name == "record.json", "retained manifest must be record.json")

@@ -338,7 +338,7 @@ pub(super) fn codecs(
     meter.append_text(&mut combined, &mut capacity, source)?;
     meter.append_text(&mut combined, &mut capacity, "\n")?;
     meter.append_text(&mut combined, &mut capacity, &text)?;
-    let mut lexed = crate::syntax::lexer::lex_with(&text, meter)?;
+    let mut lexed = crate::syntax::lexer::lex_with(&text, crate::level::Level::CURRENT, meter)?;
     let mut parsed = crate::syntax::parser::parse_with(&text, &lexed, meter)?;
     for token in &mut lexed.tokens {
         meter.work(1)?;
@@ -489,5 +489,7 @@ fn plain(meter: &PhaseMeter<'_>, name: &Name) -> Result<bool, CompilerError> {
     let first = matches!(chars.next(), Some('a'..='z' | 'A'..='Z' | '_'));
     meter.work(name.text.len() as u64)?;
     let rest = chars.all(|character| matches!(character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'));
-    Ok(first && rest && crate::syntax::token::keyword(&name.text).is_none())
+    Ok(first
+        && rest
+        && crate::syntax::token::keyword_at(&name.text, crate::level::Level::CURRENT).is_none())
 }

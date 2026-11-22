@@ -193,6 +193,7 @@ pub(crate) fn single_source_with_request<T>(
             db,
             &request.copy_text("<source>")?,
             &request.copy_text(source)?,
+            crate::level::Level::CURRENT,
         )?;
         work(request, db, file)
     })

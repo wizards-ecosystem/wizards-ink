@@ -47,8 +47,17 @@ use run::{RunSettings, allowance_error, build, locked_sources, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 
+#[cfg(not(feature = "rehearsal-level"))]
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+// A build that reads the test-only level says so wherever its version is shown.
+#[cfg(feature = "rehearsal-level")]
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (rehearsal-level: test-only, never shipped)"
+);
+
 #[derive(Parser)]
-#[command(name = "wzi", version, about = "The Wizzy language toolchain")]
+#[command(name = "wzi", version = VERSION, about = "The Wizzy language toolchain")]
 struct Cli {
     /// Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`
     #[arg(long, global = true)]
@@ -284,6 +293,9 @@ enum Command {
         /// Report what would change instead of rewriting
         #[arg(long)]
         check: bool,
+        /// Move the project to this language level, its manifest and modules in one commit
+        #[arg(long, value_name = "LEVEL")]
+        to: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -491,11 +503,13 @@ fn main() -> ExitCode {
             compiler,
             file,
             check,
+            to,
             json,
         } => fix(
             compiler.profile(),
             file.as_deref(),
             check,
+            to.as_deref(),
             Format::of(json),
             offline,
         ),

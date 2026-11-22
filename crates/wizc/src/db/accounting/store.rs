@@ -8,6 +8,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_vec, text_eq};
 use crate::db::queries::CheckedProgram;
 use crate::db::root::{Owned, RootHandle};
+use crate::level::Level;
 use crate::package::Packages;
 
 use super::arenas::release_with;
@@ -68,9 +69,10 @@ impl ArenaStore {
         root: RootHandle,
         file: &Arc<str>,
         text: &Arc<str>,
+        level: Level,
     ) -> Result<SourceHandle, CompilerError> {
         let mut arenas = self.lease(budget)?;
-        let source = arenas.intern_source(budget, file, text)?;
+        let source = arenas.intern_source(budget, file, text, level)?;
         arenas.adopt(budget, root, Owned::Source(source))?;
         Ok(source)
     }
@@ -133,6 +135,14 @@ impl ArenaStore {
         let arenas = self.lease(budget)?;
         let record = *arenas.sources.resolve(budget, source)?;
         Ok(Arc::clone(arenas.texts.resolve(budget, record.text)?))
+    }
+
+    pub(in crate::db) fn source_level(
+        &self,
+        budget: &dyn Budget,
+        source: SourceHandle,
+    ) -> Result<Level, CompilerError> {
+        Ok(self.lease(budget)?.sources.resolve(budget, source)?.level)
     }
 
     /// The canonical file and the text of `source`.

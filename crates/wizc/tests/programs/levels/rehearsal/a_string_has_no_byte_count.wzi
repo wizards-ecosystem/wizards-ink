@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let word = "déf"
+    print("{word.byte_count()}") //~ ERROR byte-count-at-level
+}

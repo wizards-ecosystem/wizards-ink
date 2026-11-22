@@ -1,0 +1,7 @@
+pub fn sum(values: List<Int>) -> Int {
+    var total = 0
+    for cell in values {
+        total += cell
+    }
+    total
+}

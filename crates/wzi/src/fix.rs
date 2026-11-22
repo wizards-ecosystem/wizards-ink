@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use wizc::admission::MeteredVec;
 use wizc::api::{FixError, FixedModule, Fixes, WithheldFix};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::level::Level;
 
 use super::{
     CommitChange, Failure, Format, commit_changes, compiler, exit_code, fail, fail_request,
@@ -23,12 +24,16 @@ pub(super) fn fix(
     profile: CompilerProfile,
     file: Option<&Path>,
     check_only: bool,
+    to: Option<&str>,
     format: Format,
     offline: bool,
 ) -> ExitCode {
     let request = CompilerRequest::new(profile);
-    let (changes, withheld, output) = match plan_fixes(&request, file, check_only, format, offline)
-    {
+    let planned = match to {
+        Some(level) => plan_migration(&request, file, level, check_only, format, offline),
+        None => plan_fixes(&request, file, check_only, format, offline),
+    };
+    let (changes, withheld, output) = match planned {
         Ok(plan) => plan,
         Err(failure) => return fail_request(format, &request, failure),
     };
@@ -42,15 +47,79 @@ pub(super) fn fix(
     exit_code(!withheld && (!check_only || changes.is_empty()))
 }
 
+type Plan = (Vec<CommitChange>, bool, compiler::PreparedOutput);
+
 fn plan_fixes(
     request: &CompilerRequest,
     file: Option<&Path>,
     check_only: bool,
     format: Format,
     offline: bool,
-) -> Result<(Vec<CommitChange>, bool, compiler::PreparedOutput), Failure> {
+) -> Result<Plan, Failure> {
     let session = open_session_with_request(request, file, offline)?;
-    let Fixes { changed, withheld } = session.fix_all_with_request(request)?;
+    let fixes = session.fix_all_with_request(request)?;
+    planned(request, fixes, None, check_only, format)
+}
+
+// The manifest's new level is committed with the modules, so a failure leaves the project at its old level.
+fn plan_migration(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+    level: &str,
+    check_only: bool,
+    format: Format,
+    offline: bool,
+) -> Result<Plan, Failure> {
+    let Some(to) = Level::parse(level) else {
+        return Err(Failure::Message {
+            code: "unsupported-level",
+            message: format!(
+                "toolchain {} reads language level {}, not `{level}`",
+                env!("CARGO_PKG_VERSION"),
+                Level::listed()
+            ),
+        });
+    };
+    let root = match file {
+        None => Path::new("."),
+        Some(path) if path.is_dir() => path,
+        Some(path) => {
+            return Err(Failure::Message {
+                code: "no-level-to-migrate",
+                message: format!(
+                    "{} is a file: `wzi fix --to` moves a whole package project",
+                    path.display()
+                ),
+            });
+        }
+    };
+    let manifest = root.join(wizc::package::PACKAGE_FILE);
+    let original = std::fs::read_to_string(&manifest).map_err(|error| Failure::Message {
+        code: "no-level-to-migrate",
+        message: format!(
+            "cannot read {}: {error}: only a package project names a language level",
+            manifest.display()
+        ),
+    })?;
+    let source = wizc::package::with_level(request, &original, to)?;
+    let session = open_session_with_request(request, Some(root), offline)?;
+    let fixes = session.migrate_with_request(request, to)?;
+    let change = CommitChange {
+        old_path: manifest.clone(),
+        new_path: manifest,
+        original: original.into_bytes(),
+        source: source.into_bytes(),
+    };
+    planned(request, fixes, Some(change), check_only, format)
+}
+
+fn planned(
+    request: &CompilerRequest,
+    Fixes { changed, withheld }: Fixes,
+    manifest: Option<CommitChange>,
+    check_only: bool,
+    format: Format,
+) -> Result<Plan, Failure> {
     let output = fix_report(
         request,
         &changed,
@@ -59,6 +128,9 @@ fn plan_fixes(
         matches!(format, Format::Json),
     )?;
     let mut changes = MeteredVec::new();
+    if let Some(manifest) = manifest {
+        changes.push(request, manifest)?;
+    }
     for module in changed {
         changes.push(
             request,

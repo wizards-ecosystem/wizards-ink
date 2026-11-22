@@ -1,0 +1,7 @@
+[package]
+name = "newer_root"
+version = "0.1.0"
+level = "rehearsal"
+
+[dependencies]
+older = { path = "vendor/older" }

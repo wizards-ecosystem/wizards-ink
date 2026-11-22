@@ -1,0 +1,2 @@
+migration-left-errors: at level `rehearsal` the project does not check. Nothing was written.
+  <repo>/crates/wizc/tests/programs/levels/rehearsal/byte_count_needs_a_decision/src/main.wzi:4:12: error[byte-count-at-level]: at language level `rehearsal`, a string has no `byte_count()`: write `len()` to count its characters or `encode_utf8().len()` to count its UTF-8 bytes

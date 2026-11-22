@@ -223,7 +223,7 @@ impl Session {
         // The edited program's answer starts here, as an opened one's does, so its analysis counts with it alone.
         meter.restart_diagnostics();
         let db = self.db.database();
-        let module_file = ModuleFile::new(request, db, &published.path, source, &published.name)?;
+        let module_file = ModuleFile::edited(request, db, published, source)?;
         let analyzed = request.analyze_for_role(db, module_file, &self.role)?;
         let graph = if project::same_standard_imports(request, published.ast(), analyzed.ast())? {
             None

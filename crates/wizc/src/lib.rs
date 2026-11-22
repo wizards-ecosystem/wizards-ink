@@ -21,6 +21,7 @@ pub mod fmt;
 pub mod foreign;
 pub mod interp;
 pub mod inventory;
+pub mod level;
 pub mod lower;
 pub mod memory;
 pub mod merge;

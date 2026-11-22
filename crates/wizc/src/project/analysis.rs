@@ -6,6 +6,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{text_eq, u64_len};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest, CompilerUsage};
 use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
+use crate::level::Level;
 
 use super::identity::is_virtual_uri_in;
 use super::paths::{os_str_text_in, path_file_stem_in};
@@ -30,7 +31,14 @@ pub(crate) fn check_path_role_with_request(
 
 pub fn analyze_source(name: &str, path: &str, source: String) -> Result<ModuleData, CompilerError> {
     publish_default(|request| {
-        analyze_source_with_request(request, &RootDatabase::default(), name, path, source)
+        analyze_source_with_request(
+            request,
+            &RootDatabase::default(),
+            name,
+            path,
+            source,
+            Level::CURRENT,
+        )
     })
 }
 
@@ -44,6 +52,7 @@ pub fn analyze_source_with_request(
     name: &str,
     path: &str,
     source: String,
+    level: Level,
 ) -> Result<ModuleData, CompilerError> {
     request.poll()?;
     let role = check_role_with_request(request, path)?;
@@ -55,7 +64,7 @@ pub fn analyze_source_with_request(
             name,
             path,
             &source,
-            ModuleOrigin::Program,
+            ModuleOrigin::Program(level),
         )
     })
 }
@@ -95,8 +104,7 @@ pub(super) fn analyze(
     source: &str,
     origin: ModuleOrigin,
 ) -> Result<ModuleData, CompilerError> {
-    let standard = origin == ModuleOrigin::Standard;
-    let input = module_input(request, db, name, path, source, standard)?;
+    let input = module_input(request, db, name, path, source, origin)?;
     analyze_input(request, db, role, input)
 }
 
@@ -115,16 +123,16 @@ pub(crate) fn module_input(
     name: &str,
     path: &str,
     source: &str,
-    standard: bool,
+    origin: ModuleOrigin,
 ) -> Result<ModuleFile, CompilerError> {
     crate::db::operation::require_detached(request)?;
-    if standard {
+    let ModuleOrigin::Program(level) = origin else {
         let Some(source) = crate::standard::named(request.control(), name)? else {
             return Err(request.control().stop_error(CompilerError::Invalidated));
         };
         return ModuleFile::standard(request, db, source);
-    }
-    ModuleFile::new(request, db, path, source, name)
+    };
+    ModuleFile::new(request, db, path, source, name, level)
 }
 
 pub fn check_modules(
@@ -334,7 +342,7 @@ fn check_admitted(
             module.input_name(),
             &module.path,
             &request.control().copy_text(&module.source)?,
-            module.is_standard(),
+            module.origin(),
         )?;
         request.analyze_for_role(db, input, role)?;
     }

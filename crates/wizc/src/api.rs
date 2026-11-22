@@ -9,6 +9,7 @@ mod fix_all;
 mod interface;
 mod load;
 mod member_access;
+mod migrate;
 mod positions;
 mod prefix;
 mod projection;
@@ -201,8 +202,7 @@ impl Session {
         let db = RootDatabase::default();
         db.with_database(|database| {
             let published = &self.modules[index];
-            let module_file =
-                ModuleFile::new(request, database, &published.path, source, &published.name)?;
+            let module_file = ModuleFile::edited(request, database, published, source)?;
             meter.nodes(1)?;
             let role = AnalysisRole {
                 root: request.copy_shared_text(&self.role.root)?,
@@ -477,6 +477,7 @@ impl Session {
             &db,
             &self.modules[index].path,
             &self.modules[index].source,
+            self.modules[index].level(),
         )
         .map(Some)
     }

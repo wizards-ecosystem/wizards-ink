@@ -24,6 +24,7 @@ use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
 use crate::db::phase::scan;
 use crate::diagnostics::Diagnostic;
+use crate::level::Level;
 use crate::syntax::kind::NodeKind as N;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
@@ -317,19 +318,16 @@ impl<'builder> Builder<'builder> {
 
 /// The canonical text of a source file, refused on lexical or syntax errors.
 pub fn format(source: &str) -> Result<String, FormatError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let db = RootDatabase::default();
-    let formatted = format_with_request(&request, &db, source);
-    request.try_publish()?;
-    formatted
+    format_at(source, Level::CURRENT)
 }
 
-pub(super) fn format_with_request(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: &str,
-) -> Result<String, FormatError> {
-    format_file_with_request(request, db, "<format>", source)
+/// The canonical text of a source file read at `level`.
+pub fn format_at(source: &str, level: Level) -> Result<String, FormatError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = RootDatabase::default();
+    let formatted = format_file_with_request(&request, &db, "<format>", source, level);
+    request.try_publish()?;
+    formatted
 }
 
 /// The canonical text of a named file within a shared compiler request.
@@ -338,8 +336,9 @@ pub fn format_file_with_request(
     db: &RootDatabase,
     path: &str,
     source: &str,
+    level: Level,
 ) -> Result<String, FormatError> {
-    db.with_database(|db| format_file_with_database(request, db, path, source))
+    db.with_database(|db| format_file_with_database(request, db, path, source, level))
 }
 
 fn is_significant(kind: T) -> bool {
@@ -351,8 +350,9 @@ fn format_file_with_database(
     db: &dyn crate::db::Db,
     path: &str,
     source: &str,
+    level: Level,
 ) -> Result<String, FormatError> {
-    let (lexed, parsed) = admitted_parse(request, db, path, source)?;
+    let (lexed, parsed) = admitted_parse(request, db, path, source, level)?;
     let meter = request.control();
     if scan::trim(meter, source)?.is_empty() {
         meter.work(u64::from(!source.is_empty()))?;
@@ -378,7 +378,7 @@ fn format_file_with_database(
     let output = RetirementPermit::new(meter, 1)?
         .try_create(|| builder.arena.render(root, MAX_WIDTH))?
         .into_inner();
-    let (output_lexed, output_parsed) = admitted_parse(request, db, path, &output)?;
+    let (output_lexed, output_parsed) = admitted_parse(request, db, path, &output, level)?;
     verify(
         meter,
         &ParsedText {
@@ -400,6 +400,7 @@ fn admitted_parse(
     db: &dyn crate::db::Db,
     path: &str,
     text: &str,
+    level: Level,
 ) -> Result<(Arc<Lexed>, Arc<Parsed>), FormatError> {
     request.admit_source(path, text)?;
     request.control().work(1)?;
@@ -409,6 +410,7 @@ fn admitted_parse(
         db,
         &request.control().copy_text(path)?,
         &request.control().copy_text(text)?,
+        level,
     )?;
     let lexed = request.lex(db, file)?;
     let parsed = request.parse(db, file)?;

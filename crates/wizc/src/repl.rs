@@ -187,7 +187,13 @@ impl Repl {
         db: &RootDatabase,
     ) -> Result<String, CompilerError> {
         let text = Self::render_with_request(&self.items, &self.statements, &self.clause, request)?;
-        let formatted = crate::fmt::format_with_request(request, db, &text);
+        let formatted = crate::fmt::format_file_with_request(
+            request,
+            db,
+            "<format>",
+            &text,
+            crate::level::Level::CURRENT,
+        );
         prepare_repl_source_answer(request, text, formatted)
     }
 
@@ -1206,7 +1212,14 @@ fn repl_modules(
     source: String,
 ) -> Result<Vec<ModuleData>, CompileError> {
     project::admit_module_data_owner(request)?;
-    let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
+    let module = project::analyze_source_with_request(
+        request,
+        db,
+        "repl",
+        "repl.wzi",
+        source,
+        crate::level::Level::CURRENT,
+    )?;
     project::admit_module_data_collection_owner(request)?;
     let mut initial = Vec::new();
     let mut initial_capacity = 0;
@@ -1287,6 +1300,7 @@ fn lex(
             db,
             &request.control().copy_text("repl.wzi")?,
             &request.control().copy_text(source)?,
+            crate::level::Level::CURRENT,
         )?;
         request.lex(db, file)
     })

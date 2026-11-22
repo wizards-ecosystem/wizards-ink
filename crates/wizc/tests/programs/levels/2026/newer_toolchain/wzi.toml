@@ -1,0 +1,4 @@
+[package]
+name = "newer_toolchain"
+version = "0.1.0"
+toolchain = "99.0.0"

@@ -3,8 +3,9 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::next_len;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::{Applicability, Diagnostic};
+use crate::level::Level;
 use crate::span::Span;
-use crate::syntax::token::{Token, TokenKind, keyword};
+use crate::syntax::token::{Token, TokenKind, keyword_at};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Lexed {
@@ -15,6 +16,7 @@ pub struct Lexed {
     pub holes: Vec<(u32, u32)>,
     /// Each hole's brace, in order, with the brace of the hole it is nested in.
     pub hole_parents: Vec<(u32, Option<u32>)>,
+    pub level: Level,
 }
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
@@ -51,6 +53,7 @@ struct Lexer<'source, 'meter, 'db> {
     diagnostic_capacity: u64,
     stack_capacity: u64,
     source: &'source str,
+    level: Level,
     position: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
@@ -92,6 +95,7 @@ impl<'source> Lexer<'source, '_, '_> {
             diagnostics: self.diagnostics,
             holes: self.holes,
             hole_parents: self.hole_parents,
+            level: self.level,
         })
     }
 
@@ -623,7 +627,8 @@ impl<'source> Lexer<'source, '_, '_> {
             return Ok(());
         }
         self.meter.lookup(text.len() as u64)?;
-        match keyword(text) {
+        match keyword_at(text, self.level) {
+            Some(TokenKind::Reserved) if text == "var" => self.var_at_level(start)?,
             Some(kind) => self.emit(kind, start)?,
             None if self.loop_label(start, self.position as usize, false)? => {}
             None => self.emit(TokenKind::Ident, start)?,
@@ -1023,6 +1028,29 @@ impl<'source> Lexer<'source, '_, '_> {
             .ok_or_else(|| self.meter.overflow_error())?;
         self.meter
             .reserve_vec(&mut self.stack, &mut self.stack_capacity, required)
+    }
+
+    // A level that writes `cell` still reads `var` as a binding, so the fix is the only change recovery needs.
+    fn var_at_level(&mut self, start: u32) -> Result<(), CompilerError> {
+        let span = Span::new(start, self.position);
+        let mut diagnostic = self.diagnostic(
+            "var-at-level",
+            span,
+            format_args!(
+                "at language level `{}`, a mutable binding is written `cell`",
+                self.level
+            ),
+        )?;
+        let replacement = self.meter.copy_text("cell")?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("write `cell`"),
+            [(span, replacement)],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        self.emit(TokenKind::Var, start)
     }
 
     fn refused_extra_text(
@@ -1462,7 +1490,7 @@ impl<'source> Lexer<'source, '_, '_> {
         let at = self.skip_blanks(at)?;
         let end = self.name_end(at)?;
         Ok(matches!(
-            keyword(&self.source[at..end]),
+            keyword_at(&self.source[at..end], self.level),
             Some(TokenKind::For | TokenKind::While | TokenKind::Loop)
         ))
     }
@@ -1487,11 +1515,16 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 }
 
-pub(crate) fn lex_with(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
+pub(crate) fn lex_with(
+    source: &str,
+    level: Level,
+    meter: &PhaseMeter<'_>,
+) -> Result<Lexed, CompilerError> {
     meter.poll()?;
     u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
     let lexed = Lexer {
         source,
+        level,
         meter,
         token_capacity: 0,
         diagnostic_capacity: 0,

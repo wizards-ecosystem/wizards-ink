@@ -9,6 +9,7 @@ use crate::db::accounting::SourceHandle;
 use crate::db::intern::{BucketSlot, Buckets, fingerprint};
 use crate::db::root::Owned;
 use crate::db::{Db, SourceFile};
+use crate::level::Level;
 
 use super::{Request, RequestLease};
 
@@ -281,12 +282,17 @@ impl Request {
         db: &dyn Db,
         path: &str,
         text: &str,
+        level: Level,
     ) -> Result<SourceHandle, CompilerError> {
         let admitted = self.admit_source(path, text)?;
         let bound = self.bind(db)?;
-        bound
-            .store()
-            .retain_source(&self.control, bound.root(), &admitted.file, &admitted.text)
+        bound.store().retain_source(
+            &self.control,
+            bound.root(),
+            &admitted.file,
+            &admitted.text,
+            level,
+        )
     }
 
     /// The source registry, leased to admit `text`.

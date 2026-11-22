@@ -10,6 +10,7 @@ use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
 use crate::db::{AnalysisRole, Database, ModuleFile, Program, Versions};
+use crate::level::Level;
 use crate::package::Packages;
 use crate::project::{self, ModuleData, ModuleOrigin};
 
@@ -60,14 +61,7 @@ impl DatabaseModules {
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         meter.charge_work(1)?;
         let db = self.db.database();
-        let module = project::module_input(
-            request,
-            db,
-            name,
-            path,
-            source,
-            origin == ModuleOrigin::Standard,
-        )?;
+        let module = project::module_input(request, db, name, path, source, origin)?;
         self.files.push(module);
         request
             .analyze_for_role(db, module, &self.role)?
@@ -240,7 +234,9 @@ impl Session {
         file: &str,
         source: &str,
     ) -> Result<Self, CompilerError> {
-        assemble_buffer_with_analyzer(request, file, source, project::analyze_source_with_request)
+        assemble_buffer_with_analyzer(request, file, source, |request, db, name, path, source| {
+            project::analyze_source_with_request(request, db, name, path, source, Level::CURRENT)
+        })
     }
 
     pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Result<Self, CompilerError> {
@@ -365,7 +361,7 @@ impl Session {
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
 
-    fn assemble(
+    pub(super) fn assemble(
         request: &CompilerRequest,
         role: AnalysisRole,
         modules: Vec<ModuleData>,
@@ -400,14 +396,8 @@ impl Session {
             meter.work(1)?;
             let file = match changed(index, module)? {
                 Some(CandidateModule { name, path, source }) => {
-                    let file = project::module_input(
-                        request,
-                        db,
-                        &name,
-                        &path,
-                        &source,
-                        module.is_standard(),
-                    )?;
+                    let file =
+                        project::module_input(request, db, &name, &path, &source, module.origin())?;
                     drop(source);
                     retire_owned_text(meter, name)?;
                     retire_owned_text(meter, path)?;
@@ -515,11 +505,7 @@ fn analyze_temporary_modules(
         request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
         for module in modules {
             request.control().charge_work(1)?;
-            let origin = if module.is_standard() {
-                ModuleOrigin::Standard
-            } else {
-                ModuleOrigin::Program
-            };
+            let origin = module.origin();
             project::admit_module_data_owner(request)?;
             let module = analyze(module.input_name(), &module.path, &module.source, origin)?;
             request.control().charge_work(1)?;

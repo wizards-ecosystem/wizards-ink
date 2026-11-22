@@ -1,0 +1,8 @@
+// run
+fn main() uses io {
+    var total = 0
+    for cell in ["a", "bc", "déf"] {
+        total += cell.byte_count()
+    }
+    print("{total}")
+}

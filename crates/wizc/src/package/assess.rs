@@ -71,6 +71,7 @@ pub(super) fn declared_foreign(
             stem,
             &format!("src/{name}"),
             text,
+            member.file.level,
         )?;
         foreign_facts(&module.ast().items, &mut native, &mut components);
     }

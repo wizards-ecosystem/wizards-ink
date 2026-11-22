@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::foreign::sources::{LockedComponent, LockedLibrary, Sources};
+use crate::level::Level;
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
 use super::build::{self, Trusted, check_plugins};
 use super::diff::{Report, fact_digest, package_diff, standing};
 use super::digest::{is_digest, tree_digest};
+use super::fields::PACKAGE_FILE_CODES;
 use super::graph::{Loaded, Member};
 use super::lock::{Acknowledgment, Lock, LockSource, Trust};
 use super::policy::Fact;
@@ -22,7 +24,7 @@ use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, parse_doc, refuse};
 use crate::sha256::sha256_hex;
 
-pub(super) const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");
+pub(super) use super::schema::TOOLCHAIN;
 
 fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerError> {
     match project.dir.read_to_string(name) {
@@ -217,6 +219,7 @@ pub(super) fn finish(
             tree: member.tree.clone(),
             source: member.source().text(),
             scope: Arc::clone(&active.scope),
+            level: member.file.level,
             directory,
             sources,
         });
@@ -260,6 +263,7 @@ pub fn program_identity(
 pub struct DescribedPackage {
     pub name: String,
     pub version: String,
+    pub level: Level,
     pub source: String,
     pub tree: String,
 }
@@ -270,6 +274,9 @@ pub struct Description {
     pub identity: String,
     pub toolchain: &'static str,
     pub root: String,
+    pub level: Level,
+    /// The oldest toolchain the root names, when it names one.
+    pub pinned: Option<String>,
     pub packages: Vec<DescribedPackage>,
 }
 
@@ -284,12 +291,18 @@ pub fn describe(
         identity: program_identity(request, project, &loaded)?,
         toolchain: TOOLCHAIN,
         root: loaded.root_file.name.clone(),
+        level: loaded.root_file.level,
+        pinned: loaded
+            .root_file
+            .toolchain
+            .map(|version| version.to_string()),
         packages: loaded
             .members
             .iter()
             .map(|member| DescribedPackage {
                 name: member.name.clone(),
                 version: member.version.to_string(),
+                level: member.level,
                 source: member.source.clone(),
                 tree: member.tree.clone(),
             })
@@ -448,6 +461,42 @@ fn with_dependency(
         }
     }
     Ok(lines.join("\n"))
+}
+
+/// The package file `text` with its `[package]` naming `level`, every other line as it was.
+pub fn with_level(
+    request: &CompilerRequest,
+    text: &str,
+    level: Level,
+) -> Result<String, CompilerError> {
+    let doc = parse_doc(request, PACKAGE_FILE, text)?;
+    let line = format!("level = \"{level}\"");
+    let carriage = if text.contains("\r\n") { "\r" } else { "" };
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let Some(package) = doc
+        .sections
+        .iter()
+        .find(|section| section.name == "package")
+    else {
+        return Err(refuse(
+            PACKAGE_FILE_CODES.missing,
+            PACKAGE_FILE,
+            None,
+            format_args!("the package file needs a `[package]` table"),
+        ));
+    };
+    if let Some(entry) = package.entries.iter().find(|entry| entry.key == "level") {
+        lines[entry.pos.line as usize - 1] = format!("{line}{carriage}");
+    } else {
+        let after = package
+            .entries
+            .last()
+            .map_or(package.pos.line, |entry| entry.pos.line);
+        lines.insert(after as usize, format!("{line}{carriage}"));
+    }
+    let edited = lines.join("\n");
+    parse_package_file(request, PACKAGE_FILE, &edited, true)?;
+    Ok(edited)
 }
 
 #[derive(Debug)]

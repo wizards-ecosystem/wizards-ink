@@ -6,6 +6,8 @@
   [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md)
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
   [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+- Superseded in part by: [ADR-0217](0217-a-package-names-its-language-level-and-a-minimum-toolchain.md)
+  (the `language-level` key is decided: `level` and `toolchain` in `[package]`)
 
 ## Problem
 
@@ -203,3 +205,7 @@ resolution offline: it checks, from locked artifacts alone, that the lock satisf
 root and of every locked member and that every member is reachable, because a superseded version's
 requirement can raise a pin and superseded versions are not locked. Two majors of one package coexist
 under `name@major` module labels.
+
+**Superseded in part 2026-11-21 by [ADR-0217](0217-a-package-names-its-language-level-and-a-minimum-toolchain.md).**
+"`language-level` belongs to G-116" is decided there: `[package]` takes `level` and `toolchain`, the closed
+schema adding both compatibly, and the Revisit-if's "`language-level` is a new record" is that record.

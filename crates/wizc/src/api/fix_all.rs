@@ -55,7 +55,7 @@ impl From<CompilerError> for FixError {
 }
 
 impl FixError {
-    fn refused(
+    pub(super) fn refused(
         request: &CompilerRequest,
         code: &'static str,
         arguments: std::fmt::Arguments<'_>,
@@ -344,7 +344,13 @@ fn formatted_modules(
         if !module_changed(request, module, old_path, old_source)? {
             continue;
         }
-        match crate::fmt::format_file_with_request(request, db, &module.path, &module.source) {
+        match crate::fmt::format_file_with_request(
+            request,
+            db,
+            &module.path,
+            &module.source,
+            module.level(),
+        ) {
             Ok(source) => {
                 if request.text_eq(&source, &module.source)? {
                     charge_owned_text_retirement_walk(request, &source)?;
@@ -493,8 +499,14 @@ fn apply_workspace_change(
             )?);
         };
         project::admit_module_data_owner(request)?;
-        let next =
-            project::analyze_source_with_request(request, db, &module.name, &module.path, source)?;
+        let next = project::analyze_source_with_request(
+            request,
+            db,
+            &module.name,
+            &module.path,
+            source,
+            module.level(),
+        )?;
         project::charge_module_data_retirement_walk(request)?;
         modules[index] = next;
     }
@@ -512,8 +524,14 @@ fn apply_workspace_change(
         let name = request.copy_prepaid_text(stem.unwrap_or(&module.name))?;
         let source = request.copy_prepaid_text(&module.source)?;
         project::admit_module_data_owner(request)?;
-        let next =
-            project::analyze_source_with_request(request, db, &name, &rename.new_file, source)?;
+        let next = project::analyze_source_with_request(
+            request,
+            db,
+            &name,
+            &rename.new_file,
+            source,
+            module.level(),
+        )?;
         charge_owned_text_retirement_walk(request, &name)?;
         drop(name);
         project::charge_module_data_retirement_walk(request)?;
@@ -566,18 +584,29 @@ fn format_machine_fix(
     patched: String,
     pending: &MeteredVec<(String, String)>,
 ) -> Result<String, FixError> {
-    let diagnostics =
-        match crate::fmt::format_file_with_request(request, db, &module.path, &patched) {
-            Ok(formatted) => {
-                charge_owned_text_retirement_walk(request, &patched)?;
-                return Ok(formatted);
-            }
-            Err(crate::fmt::FormatError::Compiler(error)) => return Err(error.into()),
-            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => diagnostics,
-        };
+    let diagnostics = match crate::fmt::format_file_with_request(
+        request,
+        db,
+        &module.path,
+        &patched,
+        module.level(),
+    ) {
+        Ok(formatted) => {
+            charge_owned_text_retirement_walk(request, &patched)?;
+            return Ok(formatted);
+        }
+        Err(crate::fmt::FormatError::Compiler(error)) => return Err(error.into()),
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => diagnostics,
+    };
     crate::diagnostics::charge_retirement_walk_with_request(request, &diagnostics)?;
     drop(diagnostics);
-    match crate::fmt::format_file_with_request(request, db, &module.path, &module.source) {
+    match crate::fmt::format_file_with_request(
+        request,
+        db,
+        &module.path,
+        &module.source,
+        module.level(),
+    ) {
         Ok(formatted) => {
             let failure = FixError::refused(
                 request,

@@ -419,12 +419,35 @@ impl Checker<'_> {
         })
     }
 
+    /// The targeted error a builtin's use draws at a level that no longer offers it.
+    pub(in crate::check::infer) fn refuse_builtin_at_level(
+        &mut self,
+        id: BuiltinId,
+        span: Span,
+    ) -> CheckResult<()> {
+        let level = self.ast.level;
+        if self.world.builtin(id).kind == Builtin::StrByteCount
+            && level.switches().byte_count_is_targeted
+            && !self.derived_body
+        {
+            self.error(
+                "byte-count-at-level",
+                span,
+                format_args!(
+                    "at language level `{level}`, a string has no `byte_count()`: write `len()` to count its characters or `encode_utf8().len()` to count its UTF-8 bytes"
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
     fn builtin_signature(
         &mut self,
         id: BuiltinId,
         expr: ExprId,
         span: Span,
     ) -> CheckResult<CallSignature> {
+        self.refuse_builtin_at_level(id, span)?;
         let signature = self.world.builtin(id);
         let bounds = self.builtin_bounds(id)?;
         let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, None, span)?;

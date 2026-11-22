@@ -13,6 +13,9 @@ categories = ["command-line-utilities", "development-tools", "compilers"]
 [lints]
 workspace = true
 
+[features]
+rehearsal-level = ["wizc/rehearsal-level"]
+
 [dependencies]
 wizc.workspace = true
 clap.workspace = true

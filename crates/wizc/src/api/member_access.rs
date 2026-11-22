@@ -269,7 +269,13 @@ impl ProgramView<'_> {
                 copy_prepaid_source_inputs(request.control(), &self.modules[index].path, head)?;
             let lexed = request.control().speculate(|| {
                 db.with_database(|database| {
-                    let input = SourceFile::new(request, database, &path, &input_head)?;
+                    let input = SourceFile::new(
+                        request,
+                        database,
+                        &path,
+                        &input_head,
+                        self.modules[index].level(),
+                    )?;
                     request.lex_for_role(database, input, role)
                 })
             })?;

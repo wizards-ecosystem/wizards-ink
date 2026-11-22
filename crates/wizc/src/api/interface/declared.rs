@@ -511,6 +511,7 @@ impl Reader<'_> {
             &self.database,
             &data.path,
             text,
+            crate::level::Level::CURRENT,
         ) {
             Ok(formatted) => formatted,
             Err(FormatError::Compiler(error)) => return Err(error.into()),

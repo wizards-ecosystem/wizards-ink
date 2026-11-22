@@ -7,6 +7,8 @@
 - Extends: [ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)
 - Amended by: [ADR-0119](0119-a-rejected-import-is-a-mark.md) (a rejected import still
   answers queries)
+- Amended by: [ADR-0217](0217-a-package-names-its-language-level-and-a-minimum-toolchain.md) (a targeted
+  error under ADR-0126's law 2 names the level and the change)
 - Superseded in part by: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) (the bare-import clause retires because the form becomes
   valid)
 
@@ -137,3 +139,8 @@ pretending the questions are closed forever.
 - **Any of the closed migrations**: a distributed Wizzy artifact is found that accepted the
   retired spelling. That artifact is a compatibility baseline, and ADR-0104 already says
   what follows.
+
+**Amended 2026-11-21 by [ADR-0217](0217-a-package-names-its-language-level-and-a-minimum-toolchain.md).** The
+rule that diagnostics drop "old", "now", "migration" and "was removed" keeps governing recovery diagnostics.
+A targeted error under [ADR-0126](0126-stability-is-earned-in-stages.md)'s law 2 is the exception: it names
+the language level and the change at that level, because the level is a current fact of the package.

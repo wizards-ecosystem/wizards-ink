@@ -174,6 +174,7 @@ fn standard_inventory_in_use(
         "inventory",
         "inventory.wzi",
         String::new(),
+        crate::level::Level::CURRENT,
     )?;
     crate::project::admit_module_data_collection_owner(request)?;
     let mut initial = Vec::new();

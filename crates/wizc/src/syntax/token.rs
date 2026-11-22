@@ -1,3 +1,4 @@
+use crate::level::Level;
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
@@ -155,8 +156,22 @@ impl TokenKind {
     }
 }
 
+/// Whether `text` is a keyword at any supported level, so a name that crosses packages can never be one.
 pub fn keyword(text: &str) -> Option<TokenKind> {
+    Level::SUPPORTED
+        .iter()
+        .find_map(|level| keyword_at(text, *level))
+}
+
+pub fn keyword_at(text: &str, level: Level) -> Option<TokenKind> {
     use TokenKind as T;
+    if level.switches().cell_binding {
+        match text {
+            "cell" => return Some(T::Var),
+            "var" => return Some(T::Reserved),
+            _ => {}
+        }
+    }
     Some(match text {
         "fn" => T::Fn,
         "let" => T::Let,

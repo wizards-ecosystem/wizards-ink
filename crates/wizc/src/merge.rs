@@ -104,6 +104,7 @@ fn analyze(
             db,
             &request.control().copy_text("<merge>")?,
             &request.control().copy_text(source)?,
+            crate::level::Level::CURRENT,
         )?;
         Ok((request.lex(db, file)?, request.parse(db, file)?))
     })

@@ -1,0 +1,6 @@
+// fix
+fn main() uses io {
+    var total = 1 //~ ERROR var-at-level
+    total += 1
+    print("{total}")
+}

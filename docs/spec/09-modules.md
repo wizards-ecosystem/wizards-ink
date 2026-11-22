@@ -25,7 +25,7 @@ my_project/
 
 A project may have a `wzi.toml` beside `src/`, which makes it a package that can depend on others
 ([chapter 14](14-packages.md)). `wzi new` writes one. A project without it is a single package
-with no dependencies and loads as it always has.
+with no dependencies and loads as it always has, read at the toolchain's current language level.
 
 `src/` and `tests/` share one project-module namespace. Two `.wzi` files with the same
 filename stem are `duplicate-module`, including when one test file is loaded directly;

@@ -1,0 +1,6 @@
+// fix
+// to: rehearsal
+fn main() uses io {
+    let word = "déf"
+    print("{word.byte_count()}")
+}

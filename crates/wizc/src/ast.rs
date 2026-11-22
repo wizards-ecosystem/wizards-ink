@@ -104,9 +104,18 @@ pub struct Module {
     closure_exprs: HashMap<ClosureId, ExprId>,
     /// The value of every expression statement the parser had to cut short.
     cut_short: Vec<ExprId>,
+    /// The language level the module was read at, which only the checker consults.
+    pub level: crate::level::Level,
 }
 
 impl Module {
+    pub(crate) fn at(level: crate::level::Level) -> Self {
+        Self {
+            level,
+            ..Self::default()
+        }
+    }
+
     pub fn written_items(&self) -> &[Item] {
         match &self.derived {
             Some(derived) => &self.items[..derived.first_item as usize],

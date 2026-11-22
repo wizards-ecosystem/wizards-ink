@@ -60,7 +60,7 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
             lexed,
             tree,
             meter,
-            module: Module::default(),
+            module: Module::at(lexed.level),
             diagnostics: Vec::new(),
             closure_owner: ItemId::Item(0),
             next_closure: 0,

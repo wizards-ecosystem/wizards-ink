@@ -91,7 +91,8 @@ schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must
 host operation or heap node the FIFO run does not, or fail to replay. Debug builds run Cranelift's register-allocation
 checker over every native body.
 A directory with a `wzi.toml` is run as one project, and a `// fix` program pins what `wzi fix` makes of an old form,
-which must then check clean. A program's opening comments may seed the files its run sees and claim the Core rules it
+which must then check clean. Programs under `crates/wizc/tests/programs/levels/<level>/` are read at that language
+level, and a fix project whose `src/main.wzi` opens `// to: <level>` pins what `wzi fix --to` moves it to. A program's opening comments may seed the files its run sees and claim the Core rules it
 exercises, and the runner fails while any Core rule is claimed by no passing program.
 Generated programs feed a differential check between backends and a metamorphic check,
 sampled in the commit tier and swept in the ignored soak run. The nightly fuzz targets are

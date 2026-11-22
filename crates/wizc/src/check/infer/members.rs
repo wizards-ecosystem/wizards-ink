@@ -53,6 +53,9 @@ impl Checker<'_> {
                 if let NameRes::Fn(id) = resolution {
                     self.reject_fn_value(id, None, name, span)?;
                 }
+                if let NameRes::Builtin(id) = resolution {
+                    self.refuse_builtin_at_level(id, span)?;
+                }
                 self.insert_name_resolution(expr, resolution)?;
                 ty
             }

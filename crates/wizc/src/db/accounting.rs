@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerUsage};
+use crate::level::Level;
 use crate::lower::Lowered;
 use crate::package::Packages;
 use crate::project::ModuleData;
@@ -62,6 +63,7 @@ pub(super) struct Stored<R, C> {
 pub(super) struct SourceRecord {
     file: TextHandle,
     text: TextHandle,
+    level: Level,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

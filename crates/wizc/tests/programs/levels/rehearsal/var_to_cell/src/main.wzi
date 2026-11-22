@@ -1,0 +1,11 @@
+// fix
+// to: rehearsal
+import counter
+
+fn main() uses io {
+    var cell = 1
+    cell = cell + 1
+    var total = counter.count_cells([1, 2, 3])
+    total += cell
+    print("{total}")
+}

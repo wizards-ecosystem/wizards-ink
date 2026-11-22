@@ -15,6 +15,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{
     CompilerError, CompilerRequest, LOGICAL_NODE_BYTES, ProgramSize, canonical_sort_work,
 };
+use crate::level::Level;
 use crate::package::{self, PackageScope};
 
 #[cfg(not(target_family = "wasm"))]
@@ -34,7 +35,7 @@ type ModuleAnalyzer<'load> =
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModuleOrigin {
     Standard,
-    Program,
+    Program(Level),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,8 @@ struct LoadedModules<'load, 'analyzer> {
     size: Option<ProgramSize>,
     // The package the program modules being loaded belong to; a dependency's modules are named under it.
     scope: Option<Arc<PackageScope>>,
+    // The level that package is read at.
+    level: Level,
 }
 
 impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
@@ -80,7 +83,17 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
             analyze,
             size,
             scope: None,
+            level: Level::CURRENT,
         }
+    }
+
+    fn enter(&mut self, scope: &Arc<PackageScope>, level: Level) {
+        self.scope = Some(Arc::clone(scope));
+        self.level = level;
+    }
+
+    fn program(&self) -> ModuleOrigin {
+        ModuleOrigin::Program(self.level)
     }
 
     fn analyze_module(
@@ -93,7 +106,7 @@ impl<'load, 'analyzer> LoadedModules<'load, 'analyzer> {
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
         let mut module = (self.analyze)(name, path, source, origin)?;
-        if matches!(origin, ModuleOrigin::Program) {
+        if matches!(origin, ModuleOrigin::Program(_)) {
             module.package.clone_from(&self.scope);
         }
         Ok(module)
@@ -176,14 +189,21 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             analyze,
             Some(ProgramSize::default()),
         );
-        loaded_modules.scope = graph.as_ref().map(|graph| Arc::clone(&graph.root));
+        if let Some(graph) = &graph {
+            loaded_modules.enter(&graph.root, graph.root_file.level);
+        }
         let source = self.read_with(entry, || {
             self.access.read_entry(request, entry, self.failure)
         })?;
         let name = module_name_with_request(request, entry, self.failure)?;
         let path = path_text_with_request(request, entry)?;
-        let entry_module =
-            loaded_modules.analyze_module(request, &name, &path, &source, ModuleOrigin::Program)?;
+        let entry_module = loaded_modules.analyze_module(
+            request,
+            &name,
+            &path,
+            &source,
+            loaded_modules.program(),
+        )?;
         retire_text(request.control(), &path)?;
         let search_directories = program_search_directories(request, entry)?;
         self.refuse_entry_duplicates(&search_directories, &name)?;
@@ -336,8 +356,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         };
         let source = self.read_source(&path)?;
         let path = path_text_with_request(request, &path)?;
-        let module =
-            modules.analyze_module(request, import, &path, &source, ModuleOrigin::Program)?;
+        let module = modules.analyze_module(request, import, &path, &source, modules.program())?;
         modules.push(request, module)?;
         retire_text(meter, &path)?;
         charge_path_retirement_walk(request)?;
@@ -405,7 +424,9 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         let graph = self.package_graph(root)?;
         let (mut modules, mut module_capacity) = new_module_collection(request)?;
         let mut project = LoadedModules::new(&mut modules, &mut module_capacity, analyze, None);
-        project.scope = graph.as_ref().map(|graph| Arc::clone(&graph.root));
+        if let Some(graph) = &graph {
+            project.enter(&graph.root, graph.root_file.level);
+        }
         let loaded = self.load_project_modules(root, graph.as_ref(), &mut project);
         match loaded {
             Ok(entry) => Ok((modules, entry)),
@@ -533,12 +554,12 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
     ) -> Result<(), CompilerError> {
         let request = self.request;
         for member in &graph.members {
-            project.scope = Some(Arc::clone(&member.scope));
+            project.enter(&member.scope, member.level);
             let directory = join_path_with_request(request, root, Path::new(&member.directory))?;
             self.load_hashed_sources(&directory, member, project)?;
             charge_path_retirement_walk(request)?;
         }
-        project.scope = Some(Arc::clone(&graph.root));
+        project.enter(&graph.root, graph.root_file.level);
         Ok(())
     }
 
@@ -639,13 +660,8 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
             }
             let source = self.read_source(path)?;
             let rendered_path = rendered_path.insert(path_text_with_request(request, path)?);
-            let module = project.analyze_module(
-                request,
-                &name,
-                rendered_path,
-                &source,
-                ModuleOrigin::Program,
-            )?;
+            let origin = project.program();
+            let module = project.analyze_module(request, &name, rendered_path, &source, origin)?;
             project.push(request, module)
         })();
         if request.poll().is_ok() {

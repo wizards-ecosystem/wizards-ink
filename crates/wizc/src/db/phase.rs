@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use crate::compiler_control::budget::{Budget, SpeculationDepth};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+use crate::level::Level;
 
 use super::Db;
 use super::accounting::{
@@ -89,6 +90,10 @@ impl<'db> PhaseMeter<'db> {
 
     pub(super) fn source_text(&self, source: SourceHandle) -> Result<Arc<str>, CompilerError> {
         self.bound.store().source_text(self, source)
+    }
+
+    pub(super) fn source_level(&self, source: SourceHandle) -> Result<Level, CompilerError> {
+        self.bound.store().source_level(self, source)
     }
 
     /// Publishes the result, then admits it as a hit: a refusal fails the request, not the publication.

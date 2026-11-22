@@ -12,6 +12,8 @@
 - Extends: [ADR-0016](0016-corpus-split-and-gates.md) (the self-hosting gate is a declared
   baseline, not a version survived)
 
+- Extended by: [ADR-0217](0217-a-package-names-its-language-level-and-a-minimum-toolchain.md) (the
+  manifest level, toolchain pin, old-level mode, `wzi fix --to` and cross-level policy G-116 names)
 - Amended by: [ADR-0160](0160-private-progress-snapshots-preserve-incubation.md)
   (private source-and-evidence progress snapshots do not create a compatibility baseline)
 - Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)

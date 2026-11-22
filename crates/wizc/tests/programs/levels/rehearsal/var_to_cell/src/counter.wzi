@@ -1,0 +1,19 @@
+import std.json
+
+pub struct Tally {
+    cells: Int
+}
+
+pub fn count_cells(cells: List<Int>) -> Int {
+    var total = 0
+    for cell in cells {
+        total += cell
+    }
+    let tally = Tally(cells: total)
+    let written = json.write(tally)
+    let parsed: Result<Tally, json.Error> = json.parse(written)
+    match parsed {
+        Ok(read) => read.cells
+        Err(_) => 0
+    }
+}
