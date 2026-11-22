@@ -125,6 +125,7 @@ pub const IMPLEMENTED: &[Rule] = &[
     Rule::ESugar,
     Rule::RContext,
     Rule::RLocal,
+    Rule::RMap,
     Rule::RControl,
     Rule::RCall,
     Rule::RConst,

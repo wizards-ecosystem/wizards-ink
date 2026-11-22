@@ -131,6 +131,7 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
     let option = elaborator.data_enum(world.option);
     let range = elaborator.data_struct(world.range)?;
     let desc = elaborator.data_enum(world.desc);
+    let parse_error = elaborator.data_enum(world.parse_error);
     let entry = elaborator.code_for(main.function);
     while let Some(job) = elaborator.jobs.pop_front() {
         let (code, body) = match job {
@@ -170,6 +171,7 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
             option,
             range,
             desc,
+            parse_error,
         },
         fired,
     })
@@ -248,7 +250,7 @@ fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
     let value = exact(value)?;
     Ok(match ty {
         Some(Ty::Fixed(kind)) => Value::of_integer(width(*kind)?, value),
-        Some(Ty::Float | Ty::Raw(_)) => return outside("Float"),
+        Some(Ty::Raw(_)) => return outside("a raw float"),
         _ => Value::Int(i64::try_from(value).or_else(|_| outside("an Int literal past Int"))?),
     })
 }
@@ -312,9 +314,45 @@ fn primitive(kind: Builtin) -> Done<Prim> {
             to: Target::Int(kind),
             checked,
         } => Prim::Convert(width(kind)?, checked),
-        Builtin::AbsInt => Prim::Abs,
-        Builtin::MinInt => Prim::Min,
-        Builtin::MaxInt => Prim::Max,
+        Builtin::Convert {
+            to: Target::Float,
+            checked: false,
+        } => Prim::ToFloat,
+        Builtin::Sqrt => Prim::Sqrt,
+        Builtin::AbsInt | Builtin::AbsFloat => Prim::Abs,
+        Builtin::MinInt | Builtin::MinFloat => Prim::Min,
+        Builtin::MaxInt | Builtin::MaxFloat => Prim::Max,
+        Builtin::MapNew => Prim::MapNew,
+        Builtin::MapLen => Prim::MapLen,
+        Builtin::MapContainsKey => Prim::MapContainsKey,
+        Builtin::MapRemove => Prim::MapRemove,
+        Builtin::MapKeys => Prim::MapKeys,
+        Builtin::MapValues => Prim::MapValues,
+        Builtin::MapFirst => Prim::MapFirst,
+        Builtin::SetNew => Prim::SetNew,
+        Builtin::SetAdd => Prim::SetAdd,
+        Builtin::SetRemove => Prim::SetRemove,
+        Builtin::SetLen => Prim::SetLen,
+        Builtin::SetContains => Prim::SetContains,
+        Builtin::SetUnion => Prim::SetUnion,
+        Builtin::SetIntersect => Prim::SetIntersect,
+        Builtin::SetDifference => Prim::SetDifference,
+        Builtin::DequeNew => Prim::DequeNew,
+        Builtin::DequePushFront => Prim::DequePushFront,
+        Builtin::DequePushBack => Prim::DequePushBack,
+        Builtin::DequePopFront => Prim::DequePopFront,
+        Builtin::DequePopBack => Prim::DequePopBack,
+        Builtin::DequeFront => Prim::DequeFront,
+        Builtin::DequeBack => Prim::DequeBack,
+        Builtin::DequeLen => Prim::DequeLen,
+        Builtin::HeapNew => Prim::HeapNew,
+        Builtin::HeapPush => Prim::HeapPush,
+        Builtin::HeapPop => Prim::HeapPop,
+        Builtin::HeapPeek => Prim::HeapPeek,
+        Builtin::HeapLen => Prim::HeapLen,
+        Builtin::StrSlice => Prim::StrSlice,
+        Builtin::StrCodePoint => Prim::StrCodePoint,
+        Builtin::StrParseInt => Prim::StrParseInt,
         Builtin::CountOnes => Prim::CountOnes,
         Builtin::ListNew => Prim::ListNew,
         Builtin::ListPush => Prim::ListPush,
@@ -705,8 +743,8 @@ impl<'checked> Elaborator<'checked> {
         let ast = body.ast;
         let expr = ast.expr(id);
         let site = self.site(body.module, expr.span);
-        if matches!(Self::ty(body, id), Some(Ty::Float | Ty::Raw(_))) {
-            return outside("Float");
+        if matches!(Self::ty(body, id), Some(Ty::Raw(_))) {
+            return outside("a raw float");
         }
         Ok(match &expr.kind {
             ExprKind::Missing(_) | ExprKind::Hole => return outside("a hole"),
@@ -723,7 +761,10 @@ impl<'checked> Elaborator<'checked> {
                 self.fire(Rule::GValue);
                 term(Term::Value(integer(Self::ty(body, id).as_ref(), *value)?))
             }
-            ExprKind::Float(_) => return outside("Float"),
+            ExprKind::Float(literal) => {
+                self.fire(Rule::GValue);
+                term(Term::Value(Value::Float(literal.double)))
+            }
             ExprKind::Bool(value) => {
                 self.fire(Rule::GValue);
                 term(Term::Value(Value::Bool(*value)))
@@ -846,7 +887,14 @@ impl<'checked> Elaborator<'checked> {
                 }
                 term(Term::List(elaborated))
             }
-            ExprKind::MapLit(_) => return outside("Map"),
+            ExprKind::MapLit(pairs) => {
+                let mut elaborated = Vec::with_capacity(pairs.len());
+                for (key, value) in pairs {
+                    let key = self.operand(body, *key)?;
+                    elaborated.push((key, self.operand(body, *value)?));
+                }
+                term(Term::Map(elaborated, site))
+            }
             ExprKind::Tuple(items) if items.is_empty() => unit(),
             ExprKind::Tuple(items) => {
                 let mut elaborated = Vec::with_capacity(items.len());
@@ -866,6 +914,9 @@ impl<'checked> Elaborator<'checked> {
     fn read_or_move(&mut self, body: &Body<'_>, id: ExprId, place: Place) -> T {
         self.fire(Rule::EPlace);
         self.fire(Rule::GPlace);
+        if matches!(place.path.last(), Some(Proj::Key(..))) {
+            return term(Term::Read(Rc::new(place)));
+        }
         if self.copy(body, Self::ty(body, id).as_ref()) {
             term(Term::Read(Rc::new(place)))
         } else {
@@ -940,6 +991,17 @@ impl<'checked> Elaborator<'checked> {
                     place
                 })
             }
+            ExprKind::Index { base, index }
+                if body.tables.index_kind.get(&id) == Some(&IndexKind::MapKey) =>
+            {
+                let Some(mut place) = self.place(body, *base)? else {
+                    return outside("a key of a temporary map");
+                };
+                let site = self.site(body.module, expr.span);
+                let key = self.operand(body, *index)?;
+                place.path.push(Proj::Key(key, site));
+                Some(place)
+            }
             ExprKind::Index { base, index } => {
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
@@ -1005,7 +1067,7 @@ impl<'checked> Elaborator<'checked> {
             Some(ast::FmtKind::HexUpper) => Some(Radix::HexUpper),
             Some(ast::FmtKind::Binary) => Some(Radix::Binary),
             Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) => {
-                return outside("a Float format");
+                return outside("a scientific or percent format");
             }
         };
         Ok(Format {
@@ -1018,6 +1080,7 @@ impl<'checked> Elaborator<'checked> {
             zero: spec.zero,
             width: spec.width,
             comma: spec.comma,
+            precision: spec.precision,
             radix,
         })
     }
@@ -1170,7 +1233,7 @@ impl<'checked> Elaborator<'checked> {
                         body: inner,
                     } => {
                         match Self::ty(body, *iterable) {
-                            Some(Ty::List(_)) => {}
+                            Some(Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_)) => {}
                             Some(Ty::Struct(id, _)) if id == self.world.range => {}
                             _ => {
                                 return outside(

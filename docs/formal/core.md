@@ -1382,7 +1382,10 @@ enters `unwind(value(v), plan)`. Each plan entry invokes close with the exempt a
 of `[R-CALL]`; its guest body may consume fuel, cross the driver, spawn inside a nested
 scope, or suspend. Ordinary helper calls remain budgeted. On success the original value
 continues after the plan empties. The first cleanup failure replaces normal continuation;
-later failures are suppressed and remaining cleanup continues under `[R-UNWIND]`.
+later failures are suppressed and remaining cleanup continues under `[R-UNWIND]`. What the
+normal exit carried, the block's value or a `return` value, is then an undelivered owner: its
+plan runs after the remaining entries of the plan that failed, as `[R-CALL]` cleans an
+undelivered result after its remaining read temporaries.
 
 `[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
 for every still-live owner in frames from inner to outer. This includes operands already

@@ -17,6 +17,7 @@ pub struct Program {
     pub option: u32,
     pub range: u32,
     pub desc: u32,
+    pub parse_error: u32,
 }
 
 #[derive(Debug)]
@@ -82,6 +83,8 @@ pub enum Term {
     Move(Rc<Place>),
     Tuple(Vec<T>),
     List(Vec<T>),
+    /// `[R-MAP]`: pairs in written order; its site is where a displaced value's cleanup runs.
+    Map(Vec<(T, T)>, Site),
     /// Children in written order, each with the field it fills.
     Ctor(u32, u32, Vec<(u32, T)>),
     Unary(UnOp, T, Site),
@@ -153,6 +156,8 @@ pub enum Root {
 pub enum Proj {
     Field(u32),
     Index(T, Site),
+    /// A map entry: as a place it must be present; read last, it answers `V?`.
+    Key(T, Site),
 }
 
 #[derive(Debug)]
@@ -248,8 +253,11 @@ pub enum Prim {
     Show(Format),
     Concat,
     Integer(Family, IntOp),
-    /// `T(x)` and `x.checked_t()`: the target domain, `None` for `Int`.
+    /// `T(x)` and `x.checked_t()` to an integer domain, `None` for `Int`, from an integer or a `Float`.
     Convert(Option<Width>, bool),
+    /// `Float(x)` from an integer: the nearest binary64 value.
+    ToFloat,
+    Sqrt,
     Abs,
     Min,
     Max,
@@ -269,6 +277,37 @@ pub enum Prim {
     ListMin,
     ListMax,
     ListInsertionPoint,
+    MapNew,
+    MapLen,
+    MapContainsKey,
+    MapRemove,
+    MapKeys,
+    MapValues,
+    MapFirst,
+    SetNew,
+    SetAdd,
+    SetRemove,
+    SetLen,
+    SetContains,
+    SetUnion,
+    SetIntersect,
+    SetDifference,
+    DequeNew,
+    DequePushFront,
+    DequePushBack,
+    DequePopFront,
+    DequePopBack,
+    DequeFront,
+    DequeBack,
+    DequeLen,
+    HeapNew,
+    HeapPush,
+    HeapPop,
+    HeapPeek,
+    HeapLen,
+    StrSlice,
+    StrCodePoint,
+    StrParseInt,
     StrLen,
     StrByteCount,
     StrChars,
@@ -326,6 +365,7 @@ pub struct Format {
     pub zero: bool,
     pub width: Option<u32>,
     pub comma: bool,
+    pub precision: Option<u32>,
     pub radix: Option<Radix>,
 }
 

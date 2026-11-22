@@ -175,6 +175,7 @@ enum Base {
 enum Step {
     Field(u32),
     Index(i64, Site),
+    Key(Value, Site),
 }
 
 /// A place whose indices are values: `[R-CALL]` fixes one before it takes or checks it.
@@ -527,6 +528,18 @@ impl<'program> Machine<'program> {
                     self.build(term, Vec::new());
                 }
             }
+            Term::Map(pairs, _) => {
+                if let Some((first, _)) = pairs.first() {
+                    self.context(Frame::Seq {
+                        term: Rc::clone(term),
+                        next: 1,
+                        done: Vec::new(),
+                    });
+                    self.control = Control::Eval(Rc::clone(first));
+                } else {
+                    self.build(term, Vec::new());
+                }
+            }
             Term::Ctor(_, _, items) => {
                 if let Some((_, first)) = items.first() {
                     self.context(Frame::Seq {
@@ -674,6 +687,32 @@ impl<'program> Machine<'program> {
                     tag,
                 }))
             }
+            Term::Map(_, site) => {
+                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(done.len() / 2);
+                let mut displaced = Vec::new();
+                let mut done = done.into_iter();
+                while let (Some(key), Some(item)) = (done.next(), done.next()) {
+                    match entries.iter().position(|(stored, _)| equal(stored, &key)) {
+                        Some(at) => {
+                            let (_, old) = std::mem::replace(&mut entries[at], (key, item));
+                            displaced.push(old);
+                        }
+                        None => entries.push((key, item)),
+                    }
+                }
+                let map = Value::Map(Rc::new(entries));
+                self.fire(Rule::RMap);
+                if displaced.iter().any(owns_leaf) {
+                    self.fire(Rule::RDrop);
+                    let mut plan = Vec::new();
+                    for old in displaced.into_iter().rev() {
+                        leaves(old, &mut plan);
+                    }
+                    self.run_plan(plan, *site, Pending::Value(map));
+                    return;
+                }
+                map
+            }
             _ => unreachable!("only constructors build"),
         };
         self.control = Control::Value(value);
@@ -694,6 +733,9 @@ impl<'program> Machine<'program> {
                 let child = match &*term {
                     Term::Tuple(items) | Term::List(items) => items.get(next).map(Rc::clone),
                     Term::Ctor(_, _, items) => items.get(next).map(|(_, item)| Rc::clone(item)),
+                    Term::Map(pairs, _) => pairs
+                        .get(next / 2)
+                        .map(|(key, value)| Rc::clone(if next % 2 == 0 { key } else { value })),
                     _ => None,
                 };
                 match child {
@@ -857,10 +899,11 @@ impl<'program> Machine<'program> {
                 then,
                 site,
             } => {
-                let Value::Int(at) = value else {
-                    return Err(self.no_rule(Rule::GPlace, "an index that is no Int"));
-                };
-                done.push(Step::Index(at, site));
+                match (&place.path[done.len()], value) {
+                    (Proj::Key(..), key) => done.push(Step::Key(key, site)),
+                    (_, Value::Int(at)) => done.push(Step::Index(at, site)),
+                    _ => return Err(self.no_rule(Rule::GPlace, "an index that is no Int")),
+                }
                 self.place(&place, done, then)?;
             }
             Frame::Args(mut args) => {
@@ -881,8 +924,17 @@ impl<'program> Machine<'program> {
             }
             Frame::IterStart(term) => {
                 let iter = match &value {
-                    Value::List(items) => Iter::List {
+                    Value::List(items) | Value::Set(items) | Value::Deque(items) => Iter::List {
                         items: Rc::clone(items),
+                        next: 0,
+                    },
+                    Value::Map(entries) => Iter::List {
+                        items: Rc::new(
+                            Rc::unwrap_or_clone(Rc::clone(entries))
+                                .into_iter()
+                                .map(|(key, item)| Value::Tuple(Rc::new(vec![key, item])))
+                                .collect(),
+                        ),
                         next: 0,
                     },
                     Value::Datum(datum) if datum.data == self.program.range => {
@@ -1150,9 +1202,7 @@ impl<'program> Machine<'program> {
                 if let Some(value) = carried {
                     let mut plan = Vec::new();
                     leaves(value, &mut plan);
-                    for leaf in plan.into_iter().rev() {
-                        clean.plan.push_front(leaf);
-                    }
+                    clean.plan.extend(plan);
                 }
                 CleanMode::Unwind(failure)
             }
@@ -1244,7 +1294,7 @@ impl<'program> Machine<'program> {
         while let Some(proj) = place.path.get(done.len()) {
             match proj {
                 Proj::Field(index) => done.push(Step::Field(*index)),
-                Proj::Index(index, site) => {
+                Proj::Index(index, site) | Proj::Key(index, site) => {
                     let index = Rc::clone(index);
                     self.context(Frame::Place {
                         place: Rc::clone(place),
@@ -1276,7 +1326,7 @@ impl<'program> Machine<'program> {
             },
             Use::Assign(op, value) => {
                 let op = match op {
-                    Some((op, site)) => match self.read(&fixed) {
+                    Some((op, site)) => match self.present(&fixed) {
                         Ok(old) => Some((op, site, old)),
                         Err(fault) => return self.fault(fault, Rule::RLocal),
                     },
@@ -1325,6 +1375,36 @@ impl<'program> Machine<'program> {
 
     fn read(&self, fixed: &Fixed) -> Result<Value, Fault> {
         let mut current = self.base(&fixed.base)?;
+        let Some((last, path)) = fixed.path.split_last() else {
+            return if current.is_hole() {
+                Err(Fault::Hole)
+            } else {
+                Ok(current.clone())
+            };
+        };
+        for step in path {
+            current = project(current, step)?;
+        }
+        if let (Step::Key(key, _), Value::Map(entries)) = (last, current) {
+            let found = entries
+                .iter()
+                .find(|(stored, _)| equal(stored, key))
+                .map(|(_, item)| item.clone());
+            return Ok(match found {
+                Some(item) => Value::datum(self.program.option, 0, vec![item]),
+                None => Value::datum(self.program.option, 1, Vec::new()),
+            });
+        }
+        current = project(current, last)?;
+        if current.is_hole() {
+            return Err(Fault::Hole);
+        }
+        Ok(current.clone())
+    }
+
+    /// The value at a place, every step required to be present: what a call takes, copies or lends.
+    fn present(&self, fixed: &Fixed) -> Result<Value, Fault> {
+        let mut current = self.base(&fixed.base)?;
         for step in &fixed.path {
             current = project(current, step)?;
         }
@@ -1360,6 +1440,27 @@ impl<'program> Machine<'program> {
     }
 
     fn write(&mut self, fixed: &Fixed, value: Value) -> Result<(), Fault> {
+        if let Some((Step::Key(key, _), path)) = fixed.path.split_last() {
+            let prefix = Fixed {
+                base: fixed.base.clone(),
+                path: path.to_vec(),
+            };
+            let Value::Map(entries) = self.at_mut(&prefix)? else {
+                return Err(Fault::NoRule("a key of a value that is no map"));
+            };
+            let entries = Rc::make_mut(entries);
+            let mut old = Value::Hole;
+            if let Some(at) = entries.iter().position(|(stored, _)| equal(stored, key)) {
+                old = std::mem::replace(&mut entries[at], (key.clone(), value)).1;
+            } else {
+                entries.push((key.clone(), value));
+            }
+            return if owns_leaf(&old) {
+                Err(Fault::Overwritten)
+            } else {
+                Ok(())
+            };
+        }
         let place = self.at_mut(fixed)?;
         let old = std::mem::replace(place, value);
         if owns_leaf(&old) {
@@ -1415,7 +1516,7 @@ impl<'program> Machine<'program> {
             _ => unreachable!("arguments belong to a call"),
         };
         let invalid = args.got.iter().find_map(|(_, got)| match got {
-            Got::Inout(fixed, _) | Got::Loan(fixed) => self.read(fixed).err(),
+            Got::Inout(fixed, _) | Got::Loan(fixed) => self.present(fixed).err(),
             Got::Value(_) | Got::Temp(_) => None,
         });
         if let Some(fault) = invalid {
@@ -1432,13 +1533,13 @@ impl<'program> Machine<'program> {
                     temps.push(value.clone());
                     Slot::Loan(value)
                 }
-                Got::Loan(fixed) => match self.read(&fixed) {
+                Got::Loan(fixed) => match self.present(&fixed) {
                     Ok(value) => Slot::Loan(value),
                     Err(fault) => return self.fault(fault, Rule::RCall),
                 },
                 Got::Inout(fixed, copy) => {
                     let value = if copy {
-                        self.read(&fixed)
+                        self.present(&fixed)
                     } else {
                         self.take(&fixed)
                     };
@@ -1993,6 +2094,11 @@ fn project<'value>(value: &'value Value, step: &Step) -> Result<&'value Value, F
                     *site,
                 )
             }),
+        (Value::Map(entries), Step::Key(key, site)) => entries
+            .iter()
+            .find(|(stored, _)| equal(stored, key))
+            .map(|(_, item)| item)
+            .ok_or_else(|| Fault::Panic("no value for this key".to_string(), *site)),
         _ => Err(Fault::NoRule("a path through a value without it")),
     }
 }
@@ -2015,6 +2121,12 @@ fn project_mut<'value>(value: &'value mut Value, step: &Step) -> Result<&'value 
                     format!("index {at} is out of bounds (length {len})"),
                     *site,
                 )),
+            }
+        }
+        (Value::Map(entries), Step::Key(key, site)) => {
+            match entries.iter().position(|(stored, _)| equal(stored, key)) {
+                Some(at) => Ok(&mut Rc::make_mut(entries)[at].1),
+                None => Err(Fault::Panic("no value for this key".to_string(), *site)),
             }
         }
         _ => Err(Fault::NoRule("a path through a value without it")),

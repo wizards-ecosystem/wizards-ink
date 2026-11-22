@@ -219,6 +219,12 @@ A primitive that panics says why in one line, naming the domain by its type name
 | a conversion the target cannot hold | `Uint16 value 300 does not fit in Uint8` |
 | `xs[i]` or `xs[i] = v` outside the list | `index 5 is out of bounds (length 3)` |
 | `xs.swap(i, j)` outside the list | `swap(0, 4) is out of bounds (length 3)` |
+| `m[k]` used as a place when `k` is absent | `no value for this key` |
+| `text.slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)` (`..=` for an inclusive range), the length in characters |
+| `code_point` on text that is not one character | `code_point expects one character, found 2` |
+| `Float` arithmetic with no finite result | ``Float overflow in `*` `` |
+| `sqrt` of a negative | `sqrt has no real result for -1.0` |
+| a conversion from `Float` the target cannot hold | `Float value 1e300 does not fit in Int` |
 | `unwrap` on `None` | `unwrap on None` |
 | `unwrap` on `Err(e)` | `unwrap on Err(...)`, with `e` shown as it shows inside a value, so a string is quoted |
 | `split` with an empty separator | `split separator must not be empty` |

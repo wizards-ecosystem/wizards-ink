@@ -9,12 +9,22 @@ use crate::term::Program;
 pub enum Value {
     Int(i64),
     Fixed(Width, i128),
+    /// A finite binary64 value.
+    Float(f64),
     Bool(bool),
     Str(Rc<str>),
     /// `()` is the empty tuple.
     Tuple(Rc<Vec<Self>>),
     Datum(Rc<Datum>),
     List(Rc<Vec<Self>>),
+    /// Entries in insertion order; keys are unique under structural equality.
+    Map(Rc<Vec<(Self, Self)>>),
+    /// Members in insertion order.
+    Set(Rc<Vec<Self>>),
+    /// Front to back.
+    Deque(Rc<Vec<Self>>),
+    /// Its canonical pop order, smallest first.
+    Heap(Rc<Vec<Self>>),
     Closure(Rc<Closure>),
     Fn(u32),
     Hole,
@@ -167,8 +177,13 @@ pub fn leaves(value: Value, plan: &mut Vec<Value>) {
                 leaves(field, plan);
             }
         }
-        Value::Tuple(items) | Value::List(items) => {
+        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
             for item in Rc::unwrap_or_clone(items).into_iter().rev() {
+                leaves(item, plan);
+            }
+        }
+        Value::Map(entries) => {
+            for (_, item) in Rc::unwrap_or_clone(entries).into_iter().rev() {
                 leaves(item, plan);
             }
         }
@@ -180,7 +195,10 @@ pub fn leaves(value: Value, plan: &mut Vec<Value>) {
 pub fn owns_leaf(value: &Value) -> bool {
     match value {
         Value::Datum(datum) => datum.tag.is_some() || datum.fields.iter().any(owns_leaf),
-        Value::Tuple(items) | Value::List(items) => items.iter().any(owns_leaf),
+        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
+            items.iter().any(owns_leaf)
+        }
+        Value::Map(entries) => entries.iter().any(|(_, item)| owns_leaf(item)),
         _ => false,
     }
 }
@@ -194,8 +212,13 @@ pub fn tags(value: &Value, found: &mut Vec<Tag>) {
                 tags(field, found);
             }
         }
-        Value::Tuple(items) | Value::List(items) => {
+        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
             for item in items.iter() {
+                tags(item, found);
+            }
+        }
+        Value::Map(entries) => {
+            for (_, item) in entries.iter() {
                 tags(item, found);
             }
         }
@@ -208,10 +231,26 @@ pub fn equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Fixed(_, a), Value::Fixed(_, b)) => a == b,
+        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b) == Some(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Str(a), Value::Str(b)) => a == b,
-        (Value::Tuple(a), Value::Tuple(b)) | (Value::List(a), Value::List(b)) => {
+        (Value::Tuple(a), Value::Tuple(b))
+        | (Value::List(a), Value::List(b))
+        | (Value::Deque(a), Value::Deque(b))
+        | (Value::Heap(a), Value::Heap(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
+        }
+        (Value::Set(a), Value::Set(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|item| b.iter().any(|other| equal(item, other)))
+        }
+        (Value::Map(a), Value::Map(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, item)| {
+                    b.iter()
+                        .any(|(other, value)| equal(key, other) && equal(item, value))
+                })
         }
         (Value::Datum(a), Value::Datum(b)) => {
             a.data == b.data
@@ -230,11 +269,12 @@ pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Fixed(_, a), Value::Fixed(_, b)) => a.cmp(b),
+        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
-        (Value::Tuple(a), Value::Tuple(b)) | (Value::List(a), Value::List(b)) => {
-            sequence(program, a, b)
-        }
+        (Value::Tuple(a), Value::Tuple(b))
+        | (Value::List(a), Value::List(b))
+        | (Value::Deque(a), Value::Deque(b)) => sequence(program, a, b),
         (Value::Datum(a), Value::Datum(b)) => {
             let order = a
                 .ctor
@@ -275,10 +315,27 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
     match value {
         Value::Int(value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Fixed(_, value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Float(value) => write!(text, "{value:?}").expect("a String accepts every write"),
         Value::Bool(value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Str(value) => write!(text, "{value:?}").expect("a String accepts every write"),
         Value::Tuple(items) => delimited(program, "(", ")", items, &[], text),
         Value::List(items) => delimited(program, "[", "]", items, &[], text),
+        Value::Set(items) => delimited(program, "Set([", "])", items, &[], text),
+        Value::Deque(items) => delimited(program, "Deque([", "])", items, &[], text),
+        Value::Heap(items) => delimited(program, "Heap([", "])", items, &[], text),
+        Value::Map(entries) if entries.is_empty() => text.push_str("[:]"),
+        Value::Map(entries) => {
+            text.push('[');
+            for (index, (key, item)) in entries.iter().enumerate() {
+                if index > 0 {
+                    text.push_str(", ");
+                }
+                debug(program, key, text);
+                text.push_str(": ");
+                debug(program, item, text);
+            }
+            text.push(']');
+        }
         Value::Datum(datum) => {
             let data = &program.data[datum.data as usize];
             let ctor = &data.ctors[datum.ctor as usize];

@@ -212,7 +212,9 @@ represented as a one-character `String`; there is no `Char` type. Core functions
 `parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`
 (→ `Result<Float, ParseError>`), and `encode_utf8()` (→ `Bytes`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
-whose magnitude overflows binary64; those are not Float values.
+whose magnitude overflows binary64; those are not Float values. `parse_int` accepts exactly
+one optional `+` or `-` followed by one or more ASCII digits whose value fits `Int`, with no
+space, separator or other character, and answers `Err` holding the text it was given otherwise.
 
 `slice` and `byte_slice` use the ordinary first-class `Range`. `byte_slice` panics when a
 bound splits a code point. `len()` counts code points and is O(n), so `text.len()` and

@@ -93,6 +93,52 @@ fn items(value: &Value) -> &[Value] {
     }
 }
 
+fn members(value: Value) -> Vec<Value> {
+    match value {
+        Value::List(items) | Value::Set(items) | Value::Deque(items) | Value::Heap(items) => {
+            Rc::unwrap_or_clone(items)
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn entries(value: Value) -> Vec<(Value, Value)> {
+    match value {
+        Value::Map(entries) => Rc::unwrap_or_clone(entries),
+        _ => Vec::new(),
+    }
+}
+
+fn entries_of(value: &Value) -> &[(Value, Value)] {
+    match value {
+        Value::Map(entries) => entries,
+        _ => &[],
+    }
+}
+
+fn members_of(value: &Value) -> &[Value] {
+    match value {
+        Value::Set(items) | Value::Deque(items) | Value::Heap(items) => items,
+        _ => &[],
+    }
+}
+
+fn written(value: Value) -> Outcome {
+    Outcome::Done {
+        value: Value::unit(),
+        inout: vec![value],
+        rest: Vec::new(),
+    }
+}
+
+fn answered(value: Value, inout: Value) -> Outcome {
+    Outcome::Done {
+        value,
+        inout: vec![inout],
+        rest: Vec::new(),
+    }
+}
+
 /// The constructor index and payload of an `Option` or `Result` value.
 fn variant(value: Value) -> (u32, Option<Value>) {
     match value {
@@ -152,7 +198,25 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             family_op(program, family, op, &left, &right)
         }
         Prim::Convert(target, checked) => {
-            let Some((width, value)) = next().integer() else {
+            let source = next();
+            if let Value::Float(float) = source {
+                let truncated = float.trunc();
+                let inside = truncated >= lowest(target) as f64
+                    && truncated < highest(target) as f64 + 1.0
+                    && fits(target, truncated as i128);
+                return match (inside, checked) {
+                    (true, false) => done(Value::of_integer(target, truncated as i128)),
+                    (true, true) => {
+                        done(some(program, Value::of_integer(target, truncated as i128)))
+                    }
+                    (false, true) => done(option(program, None)),
+                    (false, false) => panic(format!(
+                        "Float value {float:?} does not fit in {}",
+                        domain_name(target)
+                    )),
+                };
+            }
+            let Some((width, value)) = source.integer() else {
                 return panic("a conversion of no integer".to_string());
             };
             if fits(target, value) {
@@ -172,8 +236,27 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 ))
             }
         }
+        Prim::ToFloat => match next().integer() {
+            Some((_, value)) => done(Value::Float(value as f64)),
+            None => panic("a conversion of no integer".to_string()),
+        },
+        Prim::Sqrt => {
+            let Value::Float(float) = next() else {
+                return panic("a square root of no Float".to_string());
+            };
+            let root = float.sqrt();
+            if root.is_finite() {
+                done(Value::Float(root))
+            } else {
+                panic(format!("sqrt has no real result for {float:?}"))
+            }
+        }
         Prim::Abs => {
-            let Some((width, value)) = next().integer() else {
+            let source = next();
+            if let Value::Float(float) = source {
+                return done(Value::Float(float.abs()));
+            }
+            let Some((width, value)) = source.integer() else {
                 return panic("an absolute value of no integer".to_string());
             };
             match value.checked_abs().filter(|value| fits(width, *value)) {
@@ -310,6 +393,166 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 }
             }
             done(Value::Int(low as i64))
+        }
+        Prim::MapNew => done(Value::Map(Rc::new(Vec::new()))),
+        Prim::MapLen => done(Value::Int(entries_of(&next()).len() as i64)),
+        Prim::MapContainsKey => {
+            let (map, key) = (next(), next());
+            done(Value::Bool(
+                entries_of(&map)
+                    .iter()
+                    .any(|(stored, _)| equal(stored, &key)),
+            ))
+        }
+        Prim::MapRemove => {
+            let (map, key) = (next(), next());
+            let mut entries = entries(map);
+            let removed = entries
+                .iter()
+                .position(|(stored, _)| equal(stored, &key))
+                .map(|at| entries.remove(at).1);
+            answered(option(program, removed), Value::Map(Rc::new(entries)))
+        }
+        Prim::MapKeys => done(Value::List(Rc::new(
+            entries_of(&next())
+                .iter()
+                .map(|(key, _)| key.clone())
+                .collect(),
+        ))),
+        Prim::MapValues => done(Value::List(Rc::new(
+            entries_of(&next())
+                .iter()
+                .map(|(_, item)| item.clone())
+                .collect(),
+        ))),
+        Prim::MapFirst => {
+            let found = entries_of(&next())
+                .first()
+                .map(|(key, item)| Value::Tuple(Rc::new(vec![key.clone(), item.clone()])));
+            done(option(program, found))
+        }
+        Prim::SetNew => done(Value::Set(Rc::new(Vec::new()))),
+        Prim::SetAdd => {
+            let (set, member) = (next(), next());
+            let mut members = members(set);
+            if !members.iter().any(|stored| equal(stored, &member)) {
+                members.push(member);
+            }
+            written(Value::Set(Rc::new(members)))
+        }
+        Prim::SetRemove => {
+            let (set, member) = (next(), next());
+            let mut members = members(set);
+            let found = members.iter().position(|stored| equal(stored, &member));
+            if let Some(at) = found {
+                members.remove(at);
+            }
+            answered(Value::Bool(found.is_some()), Value::Set(Rc::new(members)))
+        }
+        Prim::SetLen | Prim::DequeLen | Prim::HeapLen => {
+            done(Value::Int(members_of(&next()).len() as i64))
+        }
+        Prim::SetContains => {
+            let (set, member) = (next(), next());
+            done(Value::Bool(
+                members_of(&set).iter().any(|stored| equal(stored, &member)),
+            ))
+        }
+        Prim::SetUnion | Prim::SetIntersect | Prim::SetDifference => {
+            let (left, right) = (next(), next());
+            let (left, right) = (members_of(&left), members_of(&right));
+            let inside = |member: &Value| right.iter().any(|other| equal(member, other));
+            let mut result: Vec<Value> = match prim {
+                Prim::SetUnion => left.to_vec(),
+                Prim::SetIntersect => left
+                    .iter()
+                    .filter(|member| inside(member))
+                    .cloned()
+                    .collect(),
+                _ => left
+                    .iter()
+                    .filter(|member| !inside(member))
+                    .cloned()
+                    .collect(),
+            };
+            if prim == Prim::SetUnion {
+                for member in right {
+                    if !result.iter().any(|stored| equal(stored, member)) {
+                        result.push(member.clone());
+                    }
+                }
+            }
+            done(Value::Set(Rc::new(result)))
+        }
+        Prim::DequeNew => done(Value::Deque(Rc::new(Vec::new()))),
+        Prim::DequePushFront | Prim::DequePushBack => {
+            let mut items = members(next());
+            let item = next();
+            if prim == Prim::DequePushFront {
+                items.insert(0, item);
+            } else {
+                items.push(item);
+            }
+            written(Value::Deque(Rc::new(items)))
+        }
+        Prim::DequePopFront | Prim::DequePopBack => {
+            let mut items = members(next());
+            let popped = if prim == Prim::DequePopFront {
+                (!items.is_empty()).then(|| items.remove(0))
+            } else {
+                items.pop()
+            };
+            answered(option(program, popped), Value::Deque(Rc::new(items)))
+        }
+        Prim::DequeFront | Prim::DequeBack => {
+            let deque = next();
+            let items = members_of(&deque);
+            let found = if prim == Prim::DequeFront {
+                items.first()
+            } else {
+                items.last()
+            };
+            done(option(program, found.cloned()))
+        }
+        Prim::HeapNew => done(Value::Heap(Rc::new(Vec::new()))),
+        Prim::HeapPush => {
+            let mut items = members(next());
+            let item = next();
+            let at = items.partition_point(|stored| compare(program, stored, &item).is_le());
+            items.insert(at, item);
+            written(Value::Heap(Rc::new(items)))
+        }
+        Prim::HeapPop => {
+            let mut items = members(next());
+            let popped = (!items.is_empty()).then(|| items.remove(0));
+            answered(option(program, popped), Value::Heap(Rc::new(items)))
+        }
+        Prim::HeapPeek => done(option(program, members_of(&next()).first().cloned())),
+        Prim::StrSlice => {
+            let (whole, range) = (next(), next());
+            slice(text(&whole), &range)
+        }
+        Prim::StrCodePoint => {
+            let whole = next();
+            let mut characters = text(&whole).chars();
+            match (characters.next(), characters.next()) {
+                (Some(character), None) => done(Value::Int(i64::from(u32::from(character)))),
+                _ => panic(format!(
+                    "code_point expects one character, found {}",
+                    text(&whole).chars().count()
+                )),
+            }
+        }
+        Prim::StrParseInt => {
+            let whole = next();
+            done(match parse_integer(text(&whole)) {
+                Some(number) => Value::datum(program.result, 0, vec![Value::Int(number)]),
+                None => Value::datum(
+                    program.result,
+                    1,
+                    vec![Value::datum(program.parse_error, 0, vec![whole])],
+                ),
+            })
         }
         Prim::StrLen => done(Value::Int(text(&next()).chars().count() as i64)),
         Prim::StrByteCount => done(Value::Int(text(&next()).len() as i64)),
@@ -589,6 +832,7 @@ fn family_op(program: &Program, family: Family, op: IntOp, left: &Value, right: 
 pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
     match (op, value) {
         (UnOp::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
+        (UnOp::Neg, Value::Float(value)) => Ok(Value::Float(-value)),
         (UnOp::Neg, value) => {
             let (width, value) = value.integer().ok_or("a negation of no integer")?;
             value
@@ -627,6 +871,7 @@ pub(crate) fn binary(
         BinOp::Le => Value::Bool(order().is_le()),
         BinOp::Gt => Value::Bool(order().is_gt()),
         BinOp::Ge => Value::Bool(order().is_ge()),
+        _ if matches!(left, Value::Float(_)) => float_binary(op, left, right)?,
         _ => {
             let (width, a) = left.integer().ok_or("arithmetic on no integer")?;
             let b = right.integer().map_or(0, |(_, value)| value);
@@ -665,9 +910,48 @@ pub(crate) fn binary(
     })
 }
 
+/// `Float` arithmetic: a zero divisor and a result that is not finite panic, and nothing non-finite is made.
+fn float_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, String> {
+    let (Value::Float(a), Value::Float(b)) = (left, right) else {
+        return Err("Float arithmetic on no Float".to_string());
+    };
+    let (a, b) = (*a, *b);
+    if b == 0.0 {
+        match op {
+            BinOp::Div => return Err("division by zero".to_string()),
+            BinOp::Rem => return Err("modulo by zero".to_string()),
+            _ => {}
+        }
+    }
+    let value = match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a * b,
+        BinOp::Div => a / b,
+        BinOp::Rem => a % b,
+        _ => return Err("a bit operator on a Float".to_string()),
+    };
+    if value.is_finite() {
+        Ok(Value::Float(value))
+    } else {
+        Err(format!("Float overflow in `{}`", op.spelling()))
+    }
+}
+
 /// A hole's text under its format spec: numbers right-aligned by default, everything else left.
 fn show(program: &Program, value: &Value, format: Format) -> String {
     let (core, negative, numeric) = match value.integer() {
+        None if matches!(value, Value::Float(_)) => {
+            let Value::Float(float) = value else {
+                unreachable!("a Float")
+            };
+            let magnitude = float.abs();
+            let digits = match format.precision {
+                Some(precision) => format!("{magnitude:.*}", precision as usize),
+                None => format!("{magnitude:?}"),
+            };
+            (digits, float.is_sign_negative(), true)
+        }
         Some((_, number)) => {
             let magnitude = number.unsigned_abs();
             let digits = match format.radix {
@@ -724,4 +1008,58 @@ fn grouped(digits: &str) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// One optional sign, then decimal digits, read in `Int`.
+fn parse_integer(text: &str) -> Option<i64> {
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'-') => (true, &text[1..]),
+        Some(b'+') => (false, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let mut value: i64 = 0;
+    for digit in digits.bytes() {
+        let digit = i64::from(digit - b'0');
+        value = value.checked_mul(10)?;
+        value = if negative {
+            value.checked_sub(digit)?
+        } else {
+            value.checked_add(digit)?
+        };
+    }
+    Some(value)
+}
+
+/// `text[range]` in characters: a range whose bounds lie in `0..=n` and do not cross.
+fn slice(whole: &str, range: &Value) -> Outcome {
+    let Value::Datum(range) = range else {
+        return panic("a slice by no range".to_string());
+    };
+    let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+        (&range.fields[0], &range.fields[1], &range.fields[2])
+    else {
+        return panic("a slice by no range".to_string());
+    };
+    let count = whole.chars().count();
+    let stop = if *inclusive {
+        end.checked_add(1)
+    } else {
+        Some(*end)
+    };
+    let bounds = usize::try_from(*start)
+        .ok()
+        .zip(stop.and_then(|stop| usize::try_from(stop).ok()))
+        .filter(|(from, to)| from <= to && *to <= count);
+    if let Some((from, to)) = bounds {
+        return done(Value::str(
+            &whole.chars().skip(from).take(to - from).collect::<String>(),
+        ));
+    }
+    let operator = if *inclusive { "..=" } else { ".." };
+    panic(format!(
+        "slice {start}{operator}{end} is out of bounds (length {count})"
+    ))
 }
