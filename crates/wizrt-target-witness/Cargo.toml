@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
 description = "A minimal alloc-only target adapter used to qualify the Wizzy runtime seam"
 publish = false
 

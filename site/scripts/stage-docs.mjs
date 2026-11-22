@@ -378,6 +378,16 @@ async function generatedExamplesModule() {
   ].join("\n");
 }
 
+async function workspaceVersion() {
+  const manifest = await readFile(path.join(repoRoot, "Cargo.toml"), "utf8");
+  const version = manifest.match(
+    /^\[workspace\.package\][^[]*?^version = "([^"]+)"/m,
+  )?.[1];
+  if (!version)
+    throw new Error("Cargo.toml has no [workspace.package] version");
+  return version;
+}
+
 export async function stageDocs() {
   const routes = await buildRouteManifest();
   await warnUnmappedMarkdown(routes);
@@ -415,6 +425,11 @@ export async function stageDocs() {
   await writeFile(
     path.join(generatedData, "examples.mjs"),
     await generatedExamplesModule(),
+    "utf8",
+  );
+  await writeFile(
+    path.join(generatedData, "toolchain.mjs"),
+    `export const workspaceVersion = ${JSON.stringify(await workspaceVersion())};\n`,
     "utf8",
   );
   return routes;

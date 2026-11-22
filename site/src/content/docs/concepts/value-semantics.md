@@ -46,7 +46,7 @@ private copy, and the compiler's uniqueness analysis removes even that copy when
 prove that only one name holds the value. The same analysis turns a last use into a move
 and a rebuild-after-update into an in-place update. None of this changes what a program
 means: `wzi explain-memory` shows which decisions the engine made, and the
-[memory model](../memory-model/) page describes the engine.
+[memory model](../../design/memory/) page describes the engine.
 
 ## The one exception: resources
 
@@ -56,4 +56,4 @@ owner in the world. A parameter declared `read`, as in
 `fn count(handles: read List<Handle>) -> Int`, borrows the value for the call instead and
 leaves it with the caller; the prelude's queries such as `len`, `contains_key`, and
 `is_some` take their receiver that way, so `handles.len()` closes nothing.
-[Resources](../resources/) explains that contract.
+[Resources](../../design/resources/) explains that contract.

@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
 description = "Wizzy Core as a machine that runs: the reference oracle the engines are checked against"
 publish = false
 

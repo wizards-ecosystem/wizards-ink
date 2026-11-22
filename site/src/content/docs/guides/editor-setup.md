@@ -24,7 +24,7 @@ The server provides diagnostics, hover, go-to-definition, completion, formatting
 rename edits; [Language Server Protocol](../lsp/) describes that surface and its limits.
 
 There is no released editor extension or marketplace package. Configure a generic LSP
-client manually; [Tooling](../../reference/tooling/#editor-integrations) owns the
+client manually; [Tooling](../../design/tooling/#editor-integrations) owns the
 planned extension contract.
 
 If the server exits, read its standard error, then reproduce the problem with `wzi check`

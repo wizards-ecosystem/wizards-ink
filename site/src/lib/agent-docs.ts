@@ -4,22 +4,21 @@ export type AgentDoc = {
   description: string;
 };
 
-export const agentDocSections = [
+export const referenceId = "learn/writing-wizzy";
+
+export const writerSections = [
   { title: "Learn", prefix: "learn" },
   { title: "Guides", prefix: "guides" },
   { title: "Reference", prefix: "reference" },
   { title: "Concepts", prefix: "concepts" },
-  { title: "Project", prefix: "project" },
-  { title: "Community", prefix: "community" },
-  { title: "Optional", prefix: "design" },
 ] as const;
 
-const summarizedPrefixes = ["design/decisions", "design/formal"];
-const withheldPrefixes = ["project/launch"];
-
-function underPrefix(id: string, prefix: string): boolean {
-  return id === prefix || id.startsWith(`${prefix}/`);
-}
+export const optionalIds = [
+  "design",
+  "design/decisions",
+  "project/status",
+  "project/roadmap",
+];
 
 export function firstSegment(id: string): string {
   return id.split("/")[0] ?? id;
@@ -29,14 +28,12 @@ export function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-export function curatedAgentDocs(pages: AgentDoc[]): AgentDoc[] {
+export function writerDocs(pages: AgentDoc[]): AgentDoc[] {
   return pages
-    .filter((page) => !withheldPrefixes.some((p) => underPrefix(page.id, p)))
-    .filter(
-      (page) =>
-        !summarizedPrefixes.some(
-          (p) => underPrefix(page.id, p) && page.id !== p,
-        ),
+    .filter((page) =>
+      writerSections.some(
+        (section) => firstSegment(page.id) === section.prefix,
+      ),
     )
     .sort((left, right) => left.id.localeCompare(right.id));
 }

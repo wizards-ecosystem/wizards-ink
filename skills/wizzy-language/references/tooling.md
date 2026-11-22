@@ -1,32 +1,45 @@
-# Compiler-owned workflow
+# Tooling, repair and authority
 
-`wzi` is the single compiler frontend. Prefer the project-pinned binary when one is
-declared; otherwise use `wzi` on `PATH` and record `wzi --version`.
+Use the project's pinned `wzi` when it declares one, otherwise `wzi` on `PATH`.
 
-## Required validation
+## Repair
 
-```sh
-wzi fmt --check
-wzi check --deny-warnings
-wzi test
-wzi capabilities
-```
-
-Run `wzi fmt` only when a formatting edit is intended. Run a program only after reviewing
-its capabilities. `--deny-all` narrows the declared whole-program authority; it is not a
-general operating-system sandbox.
+- `wzi check --format json` locates every diagnostic; `wzi explain <code>` gives its long
+  form. Fix warnings rather than suppress them: the gate is `wzi check --deny-warnings`.
+- `wzi fix --check` lists the machine fixes, above all `uses` clauses; `wzi fix` applies
+  them to the root package. Read its diff, then rerun the loop.
+- A typed hole `???` is a warning. Ask the compiler for its expected type and ranked fits,
+  and check a candidate against the surrounding effects and ownership: a type that fits is
+  not an authority that fits.
 
 ## Queries
 
-`wzi serve` accepts one JSON request per line. `wzi mcp --root <project>` exposes the same
-closed compiler dispatch over local stdio. The server advertises the exact query names and
-schemas; inspect those capabilities instead of guessing request shapes. The catalogue
-includes diagnostics, type and expected type at a position, symbols, members, definition,
-holes, ranked fits, the context of a position, prefix typability, effects, the capability
-manifest, formatting, explanation, and SARIF. A `possible` prefix answer carries a suffix
-that checks; it shows only that the completed program type-checks, not that it is the
-intended change.
+`wzi serve` answers one JSON request per line on standard input. `wzi mcp --root <dir>`
+exposes the same queries over MCP and refuses any path outside the root. Both advertise
+their query names and schemas, among them `diagnostics`, `typeAt`, `expectedType`,
+`members`, `definition`, `holes`, `fits`, `contextFor`, `prefixTypability`, `effects`,
+`capabilities`, `format` and `explain`; read the advertised schema rather than guessing a
+request. A `possible` prefix answer carries a suffix that type-checks, not the intended
+change. Without MCP, the CLI answers the same questions: `wzi effects`, `wzi interface`,
+`wzi capabilities`.
 
-If MCP is absent, use the corresponding `wzi` CLI query. A protocol error, compiler
-diagnostic, or unsupported query is a fact to report, not permission to invent a result or
-bypass the toolchain.
+## Authority
+
+Before running a program:
+
+```sh
+wzi check --deny-warnings
+wzi capabilities
+```
+
+Compare every newly inferred effect with what the user asked for, and ask before adding
+filesystem, environment, network, process or other host authority. `--allow` and
+`--deny-all` shrink what a launch grants; they are not an operating-system sandbox.
+Respect moves, `inout` and cleanup: never replace an ownership diagnostic with shared
+state or an undeclared host action.
+
+## Versions
+
+A release archive carries `references/metadata.json` with its toolchain, language levels
+and source commit, and `references/language-<level>.md` for a previous level it bundles.
+The repository copy tracks the head, whose toolchain `wzi --version` names.

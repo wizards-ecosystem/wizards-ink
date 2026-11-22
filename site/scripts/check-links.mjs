@@ -366,7 +366,7 @@ async function checkInternal(pages) {
     "and wzi run --allow",
     "before main starts",
     "missing fs.read authority",
-    "Inspect the examples and the cross-platform workflow",
+    "Read the examples and the cross-platform workflow",
     "retained in the differential harness, formatter tests, and the scheduled soak gate",
     "executes on the bytecode VM. Read every row",
     "unsupported forms. See the boundary",

@@ -245,21 +245,10 @@ const structuredData = {
         <article class="proof">
           <h3>Measured, scoped performance</h3>
           <p>
-            Seven native-tier workloads are timed against paired Go programs,
-            and the results are reported as comparisons on a named machine, with
-            no pass mark. On one Windows machine (Intel Core i7-13700KF, rustc
-            1.97.1, Go 1.27.0), five-sample records taken from clean commits put
-            all seven rows at or below 1.5x Go's time at commit 12e1564 on
-            2026-09-02, four above it at commit b3a2f79 on 2026-09-23 (recursive
-            allocation churn, unique copy-on-write mutation, the 100k green-task
-            fan-out and same-frame reuse), and all seven at or below it again at
-            commit bd730d6 on 2026-09-28. On the laptop reference machine (Intel
-            Core i7-10510U, Linux, rustc 1.97.1, Go 1.27.0), two five-sample
-            records at commit 80cf76c on 2026-10-29 put unique copy-on-write
-            mutation and the 100k green-task fan-out above 1.5x in both, and the
-            other five rows below it. These native-tier results are not a
-            general speed claim, and they do not describe
-            <code>wzi run</code>, which executes on the bytecode VM.{" "}
+            Seven native-tier workloads are timed against paired Go programs on
+            named machines and reported as comparisons, with no pass mark. These
+            native-tier results are not a general speed claim, and they do not
+            describe <code>wzi run</code>, which executes on the bytecode VM.{" "}
             <a href={sitePath("design/evidence/memory-results/")}>
               Read every row
             </a>
@@ -267,11 +256,11 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3>Bootstrap rehearsal</h3>
+          <h3>Self-hosting, begun</h3>
           <p>
-            A checked-in compiler-shaped program written in Wizzy runs on both
-            non-concurrent backends in the soak gate. It is preparation for
-            self-hosting, not a self-hosted compiler.{" "}
+            The Wizzy compiler written in Wizzy lexes, parses and formats, and
+            its tokens, syntax tree, diagnostics and text equal stage 0's on
+            every corpus input. It does not yet check or build a program.{" "}
             <a href={sitePath("design/architecture/#stage-0-and-self-hosting")}>
               Read the bootstrap contract
             </a>
@@ -284,9 +273,7 @@ const structuredData = {
             Versioned bytecode has a verified, budgeted scalar-v1 contract and a
             detached runner. Its closed subset excludes aggregates, resources,
             concurrency, and other unsupported forms.{" "}
-            <a href={sitePath("reference/portable-bytecode/")}>
-              See the boundary
-            </a>
+            <a href={sitePath("design/portable-bytecode/")}>See the boundary</a>
             .
           </p>
         </article>

@@ -66,8 +66,8 @@ error: this program uses io, which you did not allow
 ```
 
 `--allow` and `--deny-all` check the whole program's inferred authority before `main`
-runs. They are not an operating-system sandbox; the boundary is described in
-[Capabilities and current enforcement](../../reference/capabilities/).
+runs. They are not an operating-system sandbox; the grants are in
+[Authority and launch grants](../../reference/authority/).
 
 ## Next
 

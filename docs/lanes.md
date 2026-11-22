@@ -1,54 +1,30 @@
 # Contributor lanes
 
 A lane is a set of repository paths one contributor may write, and the ready roadmap rows
-they are working. Lanes exist so several contributors can work at once without two of them
-editing the same file. This page assigns paths; it schedules nothing.
+they are working, so several contributors can work at once without editing the same file.
+This page assigns paths and names the integrator; it schedules nothing and never restates a
+row. A row is **ready** when it is `open` in [ROADMAP.md](../ROADMAP.md) and every row it
+depends on is `held`, except those marked `(hold)`, which gate only its holding
+([ADR-0149](decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)). Only a
+ready row is assigned to a lane. The owner writes this page; it is the written form of the
+delegation [GOVERNANCE.md](../GOVERNANCE.md) describes.
 
-[ROADMAP.md](../ROADMAP.md) owns what is planned, in what order, and with what acceptance,
-and its `Status` column says which rows hold. A row is **ready** when it is `open` and every
-row it depends on is `held`, except the dependencies marked `(hold)`, which gate only its
-declaration
-([ADR-0149](decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
-Only a ready row is assigned to a lane, so no lane builds on a design that is still moving;
-the report lists the hold edges each assigned row still waits on. This page names row ids
-and never restates a row.
+The **integrator** is the session overseeing the current milestone, working under the
+owner's account, and the only contributor who updates `main`
+([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)): it merges
+reviewed work once the merge tier passes. It holds roadmap rows, delivery stages, milestones
+and gates, starting with [Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline),
+on retained evidence with no owner declaration, owns their completion and verification, and
+meets any requirement for outside people with fresh agents, which are weaker evidence
+([ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+The owner may overturn any holding by a record.
 
-The owner writes this page, as with ROADMAP.md and STATUS.md. It is the written form of the
-scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes.
-
-The **integrator**, the only contributor who updates `main`
-([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)), is the
-owner, or the contributor the owner names here for a round. Naming a contributor here
-delegates that role.
-
-A lane owns only the few tracked paths below, so the paths a task writes beyond them are granted
-by the owner in that task's contract.
-
-For the M3 round the owner named the session overseeing M3, working under the owner's account,
-integrator: it merges reviewed work to `main` once the merge tier passes. Since 2026-11-21 it
-also holds M3 and every later milestone and gate, starting with
-[Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline), with no owner declaration
-and on the terms
-[ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
-sets. It owns their completion and verification, and the owner may overturn any holding by a
-record.
-
-Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
-and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate. Run `python scripts/lanes.py --lane <name>` for the tracked files already
-inside a lane, and `python scripts/lanes.py --covers <lane> <path>` to ask about one path,
-including a file the task will create.
-
-## What this page is not
-
-It is not a lock. A lane's paths bound what a task contract **may** name; the contract, with
-its exact paths and recorded digest, is what a review enforces
-([CONTRIBUTING.md](../CONTRIBUTING.md#task-boundaries)). A path in no lane is not forbidden,
-only ungranted: the owner may name it in one contract, which is how a task creates a file no
-prefix covers.
-
-It is not an issue tracker. It has no items of its own, no lifecycle, and no discussion, and
-[ADR-0126](decisions/0126-stability-is-earned-in-stages.md) keeps the milestone tables the
-work record until publication.
+`python scripts/lanes.py` reports which rows are ready, which lane owns each, and what is
+blocked behind what; `--check` is the gate, `--lane <name>` lists a lane's tracked files and
+`--covers <lane> <path>` asks about one path. A lane's paths bound what a task contract may
+name; the contract is what review enforces
+([CONTRIBUTING.md](../CONTRIBUTING.md#task-boundaries)). A path in no lane is ungranted, not
+forbidden: the owner may name it in one contract.
 
 ## Lanes
 
@@ -59,11 +35,9 @@ anything; the prefixes bound what it may write.
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
 
-No lane is active; retired lanes' paths are the owner's. A launch lane is drawn and not
-activated: **launch** would own `docs/launch/` without its two reserved files,
-`site/src/content/docs/`, `site/src/pages/` and `README.md`, and work G-123, G-130 and G-131;
-activating it means moving those three ids out of the parked table into a lane row. A transfer
-between lanes never declares a roadmap row held.
+No lane is active. A **launch** lane is drawn and not activated: it would own `docs/launch/`
+without its two reserved files, `site/src/content/docs/`, `site/src/pages/` and `README.md`,
+and work G-123, G-130 and G-131. A transfer between lanes never holds a roadmap row.
 
 ## Shared surfaces
 
@@ -77,20 +51,13 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | Surface | Path | Why shared | Held by | For |
 | --- | --- | --- | --- | --- |
 
-### Requesting and releasing one
-
-A lane that needs a path outside its own grant stops and asks. It does not widen its own
-contract; CONTRIBUTING.md already forbids that. The owner then adds a loan row or sets
-`Held by` on a carve-out, adds the surface to the lane's `Holds`, and writes the task
-contract. On acceptance the owner sets `Held by` back to `free` or deletes the loan.
-
-A surface that stays held across several tasks is evidence that a boundary is missing. The
-answer is a behavior-preserving split so each lane owns a file, not a looser rule.
+A lane that needs a path outside its grant stops and asks; the owner adds a loan row or sets
+`Held by`, and on acceptance sets it back to `free` or deletes the loan. A surface held across
+several tasks means a boundary is missing: split the file, do not loosen the rule.
 
 ## Parked ready rows
 
-A ready row is either assigned to a lane or parked here with the reason. Nothing ready is
-left unaccounted for.
+A ready row is assigned to a lane or parked here with the reason.
 
 | Rows | Why parked |
 | --- | --- |
@@ -99,14 +66,13 @@ left unaccounted for.
 | G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
 | G-136 | The study's readers are six fresh agent sessions, and Gate 2 first decides how the protocol's reader rules read for an agent; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) and [ADR-0218](decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md) |
 | G-137 | The agent comparison runs on the rehearsal's hosts and models, which the owner operates, like the agent rehearsal itself |
-| G-111 | The baseline is a gate record the integrator holds under ADR-0218, not work a lane builds; the claim audit and the migration rehearsal it waits on were done in the M3 round without a lane |
+| G-111 | The baseline is a gate record the integrator holds under ADR-0218, not work a lane builds |
 | G-139 | The Windows and macOS runs need hosted runners the project does not have yet ([ADR-0200](decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 
 ## Reserved paths
 
-No lane is ever granted these. Each is a record the owner alone changes, so a grant would
-contradict the authority that makes it meaningful.
+No lane is ever granted these: each is a record the owner alone changes.
 
 | Path | Why reserved |
 | --- | --- |

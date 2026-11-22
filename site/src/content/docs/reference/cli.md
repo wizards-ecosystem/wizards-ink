@@ -75,7 +75,7 @@ command results.
 `run`, `test`, and `repl` also take `--max-call-depth N`, the maximum number of
 simultaneous guest calls per task (default 65,536); reaching it stops the task with a
 typed resource-limit outcome described under
-[Declared execution profile](../tooling/#declared-execution-profile).
+[Declared execution profile](../../design/tooling/#declared-execution-profile).
 
 Every command takes `--offline`: it never reaches a registry, so a locked dependency that is
 not in `.wzi/cache` is `not-cached`. Without it, a command that loads a project first puts
@@ -86,7 +86,7 @@ the locked dependencies it is missing in the cache from their registries. See
 Pass an object such as `'{"work":1000000}'` to select a lower compiler work budget;
 omitted fields keep their defaults. Invalid, unknown, duplicate, or unsupported
 settings fail before the command begins. Servers apply the profile separately to
-each request. The [compiler profile reference](../tooling/#declared-compiler-profile)
+each request. The [compiler profile reference](../../design/tooling/#declared-compiler-profile)
 defines all fields, accounting units, and refusal behavior.
 
 ## Authority transitions
@@ -113,7 +113,7 @@ concerns the ground authority bound, not the complete callable contract or packa
 compatibility. Invalid candidates and unsupported comparisons are explicitly
 unassessed; known facts do not turn an unknown comparison into approval. Exit status
 zero means a report was produced, not that the replacement passed an acceptance gate.
-See [authority-transition query](../tooling/#comparing-authority-before-an-edit) for supported
+See [authority-transition query](../../design/tooling/#comparing-authority-before-an-edit) for supported
 edits, evidence, and uncertainty.
 
 ## Runtime observations
@@ -144,7 +144,7 @@ observes every category above. Foreign and component calls are unobserved on eve
 backend. Durations come from a monotonic clock and include instrumentation overhead;
 they describe this run, not a latency bound. Collection stops at 65,536 events, and
 its other fixed limits are in the
-[runtime observation reference](../tooling/#runtime-observations); an exhausted limit
+[runtime observation reference](../../design/tooling/#runtime-observations); an exhausted limit
 marks the report incomplete while the program keeps running. A row without a source
 location names why: a host entry, a runtime transition such as a task retiring, or
 refused source metadata.
@@ -206,7 +206,7 @@ test execution. Ordinary tests still perform their authorized production effects
 before matrix admission. Refusal or interruption retains any known target count and
 marks remaining coverage incomplete; undiscovered target counts are unknown. The
 command returns a failing exit status. See
-[fault matrices](../tooling/#test-coverage-and-fault-matrix) for accounting and replay rules.
+[fault matrices](../../design/tooling/#test-coverage-and-fault-matrix) for accounting and replay rules.
 
 With `--json`, a run that reaches test execution
 returns a schema-version 2 object with the VM backend, seed, execution profile, unchanged

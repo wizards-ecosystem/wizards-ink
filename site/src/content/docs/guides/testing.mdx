@@ -1,28 +1,25 @@
 ---
 title: Testing Wizzy programs
-description: Write test blocks beside the code, run them with wzi test, filter them, get JSON results, measure coverage and host-failure handling, and keep warnings and formatting drift out of CI.
+description: Run test blocks with wzi test, filter them, get JSON, measure coverage and host-failure handling, and keep CI clean.
 sidebar:
   order: 2
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-A test is a named `test "..." { }` block in any module, beside the code it exercises. It
-takes no arguments, may use any authority, and fails when an `assert` fails or the body
-panics. This program has one:
+[Writing Wizzy](../../learn/writing-wizzy/#tests) teaches `test` blocks and `assert`. This
+page covers the command.
 
 <WizzyExample name="query_target" />
 
 ## Run tests
 
-With your built `wzi` on `PATH`, run `wzi test` from a project directory to execute every
-test block under `src/` and `tests/`. To run the example above, use the repository root:
+`wzi test` in a project runs every test block under `src/` and `tests/`; given a file, it
+runs that file's. From the repository root:
 
 ```sh
 wzi test examples/site/query_target.wzi
 ```
-
-The output names each test and ends with a summary:
 
 ```text
 running 1 test
@@ -31,62 +28,38 @@ test the query target is a valid program ... ok
 test result: ok. 1 passed; 0 failed
 ```
 
-`--filter <text>` runs only the tests whose name contains the text, and reports how many
-were filtered out. A filter that matches nothing is an error rather than a clean run of
-no tests:
+- `--filter <text>` runs the tests whose names contain the text and reports how many were
+  filtered out. A filter that matches nothing is an error:
+  ``error: no test matches `nomatch`: there is 1 here``.
+- `--json` prints one object per test with its name, whether it passed, its captured output
+  and a failure detail.
+- `--nocapture` shows what passing tests printed.
+- `--allow` and `--deny-all` work as on `wzi run`; a test that needs more than the grant
+  stops the run before any test starts.
 
-```text
-error: no test matches `nomatch`: there is 1 here
-```
-
-`--json` prints one object per test with its name, whether it passed, its captured
-output, and a failure detail. `--nocapture` shows what passing tests printed.
-
-## Authority and backends
-
-`wzi test` takes `--allow` and `--deny-all` exactly as `wzi run` does. The check happens
-before any test starts: a test that needs more than the grant stops the whole run. A
-failed `assert` on a comparison prints both sides, so `assert total == 100` with a total
-of 97 fails with `assertion failed: 97 == 100`.
-
-## See what the tests exercised
-
-`--coverage` reports which bytecode instructions and branch outcomes the selected tests
-ran, mapped back to source, and which of the compiler's declared failure paths they
-reached: `try` propagation, panics, assertions, host errors, cleanup, cancellation,
-resource limits and child-task failures. From the repository root:
+## Coverage
 
 ```sh
 wzi test examples/site/query_target.wzi --coverage --seed 1
 ```
 
-After the ordinary results, the report begins:
+After the results, the report gives the bytecode instructions and branch outcomes the tests
+ran, mapped back to source, and which of the compiler's declared failure paths they reached:
+`try` propagation, panics, assertions, host errors, cleanup, cancellation, resource limits
+and child-task failures. Later lines name each source line whose failure path never ran.
+Most declared sites belong to the prelude, which is compiled with every program, so the
+counts are larger than the file suggests. `--json` returns the report as data.
 
-```text
-coverage: 23/517 instructions; 1/58 branch outcomes
-seed: 1
-failure tryPropagation: 0 declared; 0 consulted; 0 failed
-failure panic: 69 declared; 3 consulted; 0 failed
-failure assertion: 1 declared; 1 consulted; 0 failed
-```
+## Fault matrix
 
-Later lines name the source lines whose failure path never ran, such as
-`unexercised assertion: examples/site/query_target.wzi line 16`: the assertion there
-was checked but never failed. Most declared sites belong to the prelude, the standard
-functions compiled with every program, so the counts are larger than the file
-suggests. `--json` returns the same report as data, with every site and its span.
+`--fault-matrix` runs the tests normally, then reruns each one in a simulated world,
+injecting one failed host operation at a time and replaying every case under the printed
+seed. A case marked `uncovered` passed with the same output as the run without the failure:
+nothing in that test notices the failed read or write. The
+[CLI reference](../../reference/cli/#coverage-and-deterministic-faults) lists the simulation
+and limit options.
 
-`--fault-matrix` asks what happens when the host fails. It first runs the tests
-normally, then reruns each one in a simulated world, injecting one failed host operation
-at a time and replaying every case under the printed seed. A case marked `uncovered`
-passed with the same output as the run without the failure: nothing in that test
-notices the failed write or read. The
-[CLI reference](../../reference/cli/#coverage-and-deterministic-faults) lists the
-simulation and limit options.
-
-## Keep the tree clean in CI
-
-From your Wizzy project directory, run:
+## CI
 
 ```sh
 wzi fmt --check
@@ -94,6 +67,5 @@ wzi check --deny-warnings
 wzi test
 ```
 
-`fmt --check` reports files that are not in canonical style without rewriting them.
-`check --deny-warnings` turns warnings such as an unused name or a typed hole into
-failures. If `fmt --check` fails, run `wzi fmt` and rerun all three.
+`fmt --check` prints the diff it would apply and changes nothing. `--deny-warnings` makes a
+warning, such as an unused name or a typed hole, fail.

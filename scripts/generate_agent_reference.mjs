@@ -132,7 +132,7 @@ export async function generatedReference() {
   return [
     `<!-- Generated from ${reference} by scripts/generate_agent_reference.mjs; do not edit. -->`,
     "",
-    "This copy tracks the unreleased repository head.",
+    "This copy tracks the repository head; `wzi --version` names its toolchain.",
     "",
     linked.trim(),
     "",

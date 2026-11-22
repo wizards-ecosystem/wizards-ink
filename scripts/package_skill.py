@@ -43,7 +43,7 @@ def build_skill_archive(
         shutil.copytree(source, staged)
         language_path = staged / "references" / "language.md"
         language = language_path.read_text(encoding="utf-8")
-        language_scope = "This copy tracks the unreleased repository head."
+        language_scope = "This copy tracks the repository head; `wzi --version` names its toolchain."
         if language_scope not in language:
             raise ValueError("current language reference has no release scope marker")
         language = language.replace(
@@ -51,25 +51,6 @@ def build_skill_archive(
             f"This copy tracks Wizzy toolchain {version}, language level {language_levels[0]}.",
         )
         language_path.write_text(language, encoding="utf-8", newline="\n")
-        compatibility_path = staged / "references" / "compatibility.md"
-        compatibility = compatibility_path.read_text(encoding="utf-8")
-        old_scope = (
-            "The repository copy tracks the unreleased source head. There is no previous public Wizzy\n"
-            "language level yet. Release packaging replaces `metadata.json` with the promoted\n"
-            "toolchain version, supported language level, source commit, and immutable documentation\n"
-            "snapshot."
-        )
-        if old_scope not in compatibility:
-            raise ValueError("compatibility reference has no release scope marker")
-        levels = ", ".join(f"`{level}`" for level in language_levels)
-        new_scope = (
-            f"This archive tracks toolchain `{version}` and bundles language level {levels}. "
-            "Use the primary `language.md` for the current level and a suffixed language reference "
-            "for the previous level when one is listed."
-        )
-        compatibility_path.write_text(
-            compatibility.replace(old_scope, new_scope), encoding="utf-8", newline="\n"
-        )
         metadata = {
             "skillVersion": version,
             "toolchainVersions": [version],

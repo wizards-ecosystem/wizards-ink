@@ -1,98 +1,61 @@
 ---
 title: Structured concurrency
-description: Start green tasks with spawn inside a scope, join their results, and know what happens when one fails.
+description: What happens when a task fails or is cancelled, what supervise contains, how tasks are scheduled, and how to see where they waited.
 sidebar:
   order: 4
 ---
 
-import WizzyExample from "../../../components/WizzyExample.astro";
-
-A green task is a lightweight thread that Wizzy's runtime schedules itself. `spawn expr`
-starts `expr` on a new task and returns a `Task<T>`; `task.join()` waits for its value.
-`spawn` is legal only inside a `scope` block. Leaving the scope, whether by falling off the
-end, returning, or failing, first waits for every task it started. A scope is left with a task
-still alive only when nothing in the program can run at all: the task passes to the scope above,
-or, in the root's own scopes, stays there while the program reports the deadlock. No running
-task leaks; that is `tested` on the VM.
-
-<WizzyExample name="concurrency" />
-
-`square_pair` spawns two tasks, joins them in order, and returns the list. The program
-prints `[36, 49]`.
-
-## What a spawned task can see
-
-`spawn` captures like an escaping closure: everything it uses from the enclosing function
-is copied when the task starts, so a task can never share mutable state with its parent
-by accident. A resource it uses, such as an open file handle declared with `resource`,
-moves into the task instead, and the parent can no longer use it. Two tasks communicate
-through a `Channel<T>`, created with `channel(capacity)`, whose `send` and `receive`
-suspend when the channel is full or empty. Task results and channel messages are values
-that cross between tasks: plain data is copied, a resource made of plain data moves, and
-functions, task and channel handles, and anything holding one cannot cross.
+[Writing Wizzy](../../learn/writing-wizzy/#tasks-scope-spawn-channels-and-supervise)
+teaches `scope`, `spawn`, `join`, channels and `supervise`. This page covers what it
+leaves out.
 
 ## Failure and cancellation
 
-The first task to panic ends its scope: every sibling is cancelled, the scope waits for
-all of them to finish cleaning up, and then the failure propagates out of the `scope`
-expression. Cancellation is delivered at every suspension point and at every scheduling
-check, so a task in a tight loop is still cancelled. A task that returns `Result` is
-different: its `Err` comes back through `join()` like any value and cancels nobody.
+Leaving a `scope`, by falling off its end, returning or failing, first waits for every
+task it started. The first task to panic cancels its siblings; the scope waits for them to
+finish cleaning up, then the panic propagates out of the `scope` expression. Cancellation
+is delivered at every suspension point and every scheduling check, so a task in a tight
+loop is still cancelled. A scope is left with a task still alive only when nothing in the
+program can run: the task passes to the scope above, or, in the root's own scopes, stays
+there while the program reports the deadlock.
 
-## Containing a failure with supervise
+Task results and channel messages cross between tasks: plain data is copied, a resource
+made of plain data moves, and functions, task and channel handles, and anything holding
+one cannot cross.
 
-By default a panic ends the process. `supervise { body }` draws a smaller fault domain: the
-body runs as one task of its own, and the expression is a `Result<T, Fault>`. A panic or a
-call-depth overrun in the body unwinds that body only, closes what it owned in reverse
-order, and comes back as `Err(fault)` once the body has finished cleaning up. The code
-that receives the `Fault` runs outside the failed stack, so the failure is handled and
-never resumed:
+## Supervise
 
-```wzi
-fn lookup(items: List<Int>, id: Int) -> Int {
-    items[id]
-}
+`supervise { body }` runs the body as a task of its own. A panic or a call-depth overrun
+in it unwinds that body only, closes what it owned newest first, and comes back as
+`Err(fault)`; the code that receives the `Fault` runs outside the failed stack. The body
+captures like a spawned task, and its value must be one that can cross between tasks.
 
-fn handle(items: List<Int>, id: Int) -> String {
-    match supervise { lookup(items, id) } {
-        Ok(value) => "request {id}: {value}"
-        Err(fault) => "request {id} failed: {fault.message()}"
-    }
-}
+- `supervise restart(limit: n) { body }` runs the body again, up to `n` more times, before
+  it returns the last fault. A restarted body cannot capture a resource
+  (`restart-needs-copy-captures`), because a moved resource does not survive the first
+  run.
+- A `Fault` answers `kind()`, `message()`, `summary()`, `report()`, `site()`, `restarts()`
+  and `suppressed()`, and `propagate()` raises it again.
+- Cancellation, `exit` and a deadlock are not faults and pass through.
 
-fn main() uses io {
-    let items = [10, 20, 30]
-    for id in 1..5 {
-        print(handle(items, id))
-    }
-}
+The rules are in [chapter 7](../../reference/spec/07-errors/#supervised-domains).
+
+## Scheduling
+
+Tasks run on the bytecode VM, the default for `wzi run` and `wzi test`, one at a time on
+one host thread with a first-in, first-out ready queue. Under controlled inputs a run
+repeats, but time, randomness, the network and other host effects can still change a
+program's output. The policy is not a language guarantee: a later scheduler may run tasks
+in parallel ([chapter 11](../../reference/spec/11-concurrency/#preemption)).
+
+## See where tasks waited
+
+```sh
+wzi run examples/site/concurrency.wzi --observations obs
 ```
 
-The program prints `request 1: 20`, `request 2: 30`, and then one `failed` line for each of
-requests 3 and 4. Run without `supervise`, the same program stops at request 3 with exit
-code 1. The body captures like a spawned task, and its value must be one that can cross
-between tasks. `supervise restart(limit: n) { ... }` runs the body again, up to `n` more
-times, before it returns the last fault; a restarted body cannot capture a resource,
-because a moved resource does not survive the first run. A `Fault` answers `kind()`,
-`message()`, `summary()`, `report()`, `site()`, `restarts()` and
-`suppressed()`, and `propagate()` raises it again. Cancellation, `exit` and a deadlock are
-not faults and pass through. The specification is in
-[chapter 7](../../reference/spec/07-errors/#supervised-domains).
-
-## Where it runs
-
-Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi test`.
-The scheduler uses one host thread and a first-in, first-out ready queue. Under controlled
-inputs a run is reproducible, but declared time, randomness, network and other host effects
-can still change a program's output between runs. This scheduling policy is not a language guarantee; a future scheduler may run tasks in
-parallel, and a program cannot ask for the same result under every schedule
-([specification chapter 11](../../reference/spec/11-concurrency/#preemption)).
-
-To see where tasks waited, run the program with
-`wzi run examples/site/concurrency.wzi --observations obs`: the reports record each park,
-wake, ready-queue interval and cancellation checkpoint with its source line
-([runtime observations](../../reference/cli/#runtime-observations)). Hover shows the
-static side: `square_pair` has the `suspend` behavior fact because it joins its tasks.
-
-The design, including fuel-based preemption and the planned actor model, is in
-[Colorless concurrency](../../concepts/colorless-concurrency/).
+The reports in `obs` record each park, wake, ready-queue interval and cancellation
+checkpoint with its source line
+([runtime observations](../../reference/cli/#runtime-observations)). In an editor, hover
+shows the static side: `square_pair` has the `suspend` behavior fact because it joins its
+tasks.

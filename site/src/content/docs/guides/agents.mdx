@@ -51,9 +51,9 @@ query commands such as `wzi effects`.
 
 ## Install the skill
 
-The repository ships a portable skill in the open Agent Skills format. It tells an agent
-to resolve the toolchain version first, to treat diagnostics and advertised schemas as
-authoritative, and to finish every change with format, warning-denied check, and tests:
+The repository ships a portable skill in the open Agent Skills format. It carries
+[Writing Wizzy](../../learn/writing-wizzy/) as `references/language.md`, the loop of
+`wzi fmt`, `wzi check --deny-warnings` and `wzi test`, and the authority rule below:
 
 ```sh
 npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
@@ -61,8 +61,7 @@ npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
 
 Its source is
 [`skills/wizzy-language`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/skills/wizzy-language).
-A release will also carry a checksummed skill archive for installation without Node; no
-release exists yet.
+A release also carries it as a checksummed archive that names its toolchain.
 
 ## The one rule about authority
 
@@ -76,11 +75,10 @@ Inspect `wzi capabilities` before running a program, and leave any widening to t
 
 This program carries one warning on purpose. An agent queries the expected type (`Int`)
 and the ranked `fits`, applies an edit, then runs `wzi fmt --check`,
-`wzi check --deny-warnings`, and `wzi test`. CI stores the real JSON diagnostic for this
-file and fails if it drifts.
+`wzi check --deny-warnings`, and `wzi test`.
 
 The compiler remains the authority on syntax, types, effects, and edits, and no LLM is
-required to write, compile, or run Wizzy. For bulk context, start from the curated
-[`llms.txt`](../../llms.txt) and use the [full export](../../llms-full.txt) only when a
-task needs it. [Tooling](../../reference/tooling/) describes the shared query
-architecture.
+required to write, compile, or run Wizzy. For context without the skill, give an agent
+[`llms-small.txt`](../../llms-small.txt), the reference as one file; [`llms.txt`](../../llms.txt)
+indexes the writer's pages and the [full export](../../llms-full.txt) concatenates them.
+[Tooling](../../design/tooling/) describes the shared query architecture.

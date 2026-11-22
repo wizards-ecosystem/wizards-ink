@@ -49,8 +49,9 @@ If you have repository access, build the compiler from source:
    ```
 
    The first command builds in release mode and copies `wzi` to `~/.cargo/bin`, which rustup
-   adds to `PATH`. The second prints `wzi 0.3.0`. Rerun the install after pulling a new
-   revision, because the installed binary does not follow the checkout.
+   adds to `PATH`. The second prints `wzi` and the workspace version in `Cargo.toml`. Rerun
+   the install after pulling a new revision, because the installed binary does not follow the
+   checkout.
 
 If `cargo build` stops with ``error: linker `cc` not found``, step 2 is missing: install the
 linker and run the command again. The untested routes should fail differently. On the MSVC host,
@@ -62,7 +63,3 @@ dialog.
 The source-build contribution checks are in
 [Contributing](../../project/contributing/#getting-set-up). To write and run a program,
 continue with [Your first project](../first-project/).
-
-When a release gate is held, this page will be replaced by instructions that install and
-verify the published artifacts. A local build is not a public installation path; see
-[launch readiness](../../project/launch/readiness/).

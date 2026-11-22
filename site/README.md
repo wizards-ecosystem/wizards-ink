@@ -97,15 +97,17 @@ to the original source.
 | Authored lessons, guides, and navigation    | `src/content/docs/`, outside `canonical/`                                                                                         |
 | Staged pages, generated data, copied assets | Never edit `src/content/docs/canonical/`, `src/generated/`, or `public/canonical-assets/`; all are regenerated and ignored by Git |
 
-`/project/status/` is staged from `STATUS.md`. The authored CLI reference is bound to
-`wzi --help` by a test. Both follow the same ownership rule: change the source and
-regenerate its views.
+`/project/status/` is staged from `STATUS.md`, and `/learn/writing-wizzy/` from
+`docs/wizzy.md` with its included corpus files expanded. The authored CLI reference is read
+against `wzi --help` at each release.
 
 ## Machine-readable documentation
 
 Every public documentation page has a same-route `.md` twin linked from its HTML.
-`llms.txt` is the curated index; `llms-full.txt` concatenates that selection and excludes
-launch operations. MDX exports expand `WizzyExample` into its checked `.wzi` source.
+`llms.txt` leads with Writing Wizzy and indexes the writer's pages (Learn, Guides,
+Reference, Concepts), with design and project pages under Optional. `llms-small.txt` is
+Writing Wizzy alone, and `llms-full.txt` concatenates the writer's pages, the reference
+first. MDX exports expand `WizzyExample` into its checked `.wzi` source.
 
 Promoted builds also emit immutable `/versions/<toolchain-semver>/` documentation with
 SHA-256 manifests naming the toolchain version, language level, and source commit.

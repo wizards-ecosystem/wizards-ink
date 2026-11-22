@@ -1,0 +1,107 @@
+---
+title: Authority and launch grants
+description: What wzi capabilities reports, what --allow and --deny-all grant, what the root capability narrows to, and how a launch names a native binding.
+sidebar:
+  order: 5
+---
+
+import WizzyExample from "../../../components/WizzyExample.astro";
+
+Authority is what code may access or cause. The compiler infers it from the effects of the
+whole call graph; `wzi capabilities` reports it, and a launch that grants less than the
+entry needs is refused before `main` runs. A permitted launch hands `main(caps: Caps)` the
+root capability, which the standard modules narrow into the values their operations take.
+
+<WizzyExample name="authority" />
+
+## Inspect, then grant
+
+```sh
+wzi capabilities examples/site/authority.wzi
+wzi run examples/site/authority.wzi --allow io --allow fs.read
+```
+
+The report has three parts: what running the program can do, what calling its public API
+can do, and what running its tests can do. Each lists the inferred requirements, then each
+declaration with its inferred authority beside its written `uses` clause. Forwarded
+callbacks, cleanup obligations and possible suspension are listed separately, and a
+declaration marked `unknown` gives lower bounds. `--json` returns the same report as
+`program`, `package` and `tests`, each with `inferred` and `declarations`.
+
+The second command prints `cache: cold`. With only `--allow io` it is refused before any
+guest output:
+
+```text
+error: this program uses fs.read, which you did not allow
+  = help: add --allow fs.read, or drop the flags to grant everything it declares
+```
+
+## Grants
+
+`--allow` and `--deny-all` work on `wzi run`, `wzi test` and `wzi repl`, and with neither
+the launch grants everything the program declares.
+
+| Grant                                                             | What it grants                                                                            |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `--allow <effect>`                                                | The whole effect; `--allow fs` covers `fs.read` and `fs.write`                            |
+| `--deny-all`                                                      | Nothing                                                                                   |
+| `--allow fs.read:<path>`, `fs.write:<path>`, `fs:<path>`          | The effect inside the path: `fs.read_only` and `fs.read_write` return `Denied` outside it |
+| `--allow env:<NAME>[,<NAME>]`                                     | The named variables                                                                       |
+| `--allow net.connect:<host>[:<port>]`, `net.listen:<host>:<port>` | One endpoint                                                                              |
+| `--allow process:<executable>`                                    | Starting that program                                                                     |
+| `--allow native:<module>.<binding>`                               | Running that native binding                                                               |
+
+`io`, `time`, `random`, `proc` and `secrets` take no target: `--allow time:now` is refused
+because "`time` takes no target". A scoped grant bounds a capability, so a program that
+reaches the same effect through an ambient form such as `fs.exists(path)` is refused:
+`--allow fs.read:<path>` needs a program that reads through a `Dir`. Broader or redundant
+effect grants produce the same root, so an effect grant the program does not use is
+accepted and grants nothing.
+
+A restricted launch that grants `process` prints `warning[unconfined-child]`: a child
+process runs with the host's authority, and no other grant confines it.
+
+## The root capability
+
+`Caps` is a compiler-owned opaque type. Its only value is minted by the launch that
+authorized the run, and it stands for the effects the checked entry needs that the flags
+covered ([ADR-0123](../../design/decisions/0123-a-root-grant-is-what-was-checked-and-permitted/)).
+`fs.read_only(caps, path)` and `fs.read_write(caps, path)` narrow it to a `Dir`;
+`env.vars(caps)`, `time.clock(caps)`, `random.source(caps)`, `io.console(caps)`,
+`process.runner(caps)`, `net.host(caps, name)` and `secrets.source(caps)` narrow the rest.
+A collaborator handed a `Dir` holds that directory and no root to widen it with.
+
+- A capability enters a spawned task only as `delegate(value)`, which the task opens with
+  `receive`.
+- A function type with no `uses` holds no capability, so a closure that captures one cannot
+  be stored in it; `wzi check` says `capability-crossing`
+  ([ADR-0211](../../design/decisions/0211-a-function-type-with-no-uses-holds-no-capability/)).
+- `revocable(dir)` and `revocable(host)` return the capability and a revoker that stops it
+  and every file or socket opened from it.
+
+The ambient forms, such as `fs.read_text(path)`, still reach the host in a program that
+takes no `Caps`. Narrowing bounds what a collaborator can reach; it is not an
+operating-system sandbox.
+
+## Native bindings
+
+Under a restricted launch, every native binding the entry reaches, `trusted-native` or
+`opaque-native`, runs only when `--allow native:<module>.<binding>` names it; otherwise the
+launch is refused before `main`, naming the binding and the flag. A launch that grants one
+prints `warning[unconfined-native]` before `main`, since native code holds the process's
+full authority. A `native:` grant that names no binding the entry reaches is refused
+([ADR-0212](../../design/decisions/0212-a-restricted-launch-names-every-native-binding-it-runs/)).
+A launch opens only the libraries of the bindings it runs, after authorization and before
+`main`, because a library's initializers are native code
+([ADR-0223](../../design/decisions/0223-eight-corrections-close-the-security-audit/)).
+`wzi capabilities` lists an opaque binding as `opaque-native (full-authority equivalent)`.
+
+## Run reports
+
+`--audit <path>` on `wzi run`, `wzi test` and `wzi repl` writes a JSON report of what the
+launch minted, narrowed, handed on, exercised and refused. It changes what is observed,
+never what is permitted.
+
+Package authority, recorded in the lock and shown at each install, is in the
+[packages guide](../../guides/packages/). The design is
+[Authority](../../design/authority/).

@@ -16,13 +16,10 @@ Start with the [program map](#program-map), then the
 The program is dependency-ordered. Later work may prototype early, but no milestone is
 declared held out of order. Versions name gates, not maturity: `v0.3` is the version whose
 exit is the Foundation and Bootstrap Baseline, not a promise about what a `v0.3` compiler
-is fit for. The program began as one planning document, the
-[godfile of 2026-09-03](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md).
-It numbered its work items in a ledger from G-001 and its owner decisions D01 to D18;
-D17 is the six ergonomic forms of
-[ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md). Every one
-of its ledger items has exactly one row in the milestone tables below. [GOVERNANCE.md](GOVERNANCE.md) says how a row is added, moved, or
-removed.
+is fit for. Every item of the first planning ledger has exactly one row in the milestone
+tables below; its owner decisions are D01 to D18, and D17 is the six ergonomic forms of
+[ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md).
+[GOVERNANCE.md](GOVERNANCE.md) says how a row is added, moved, or removed.
 
 | Milestone | Version | Scope | Gate |
 | --- | --- | --- | --- |
@@ -43,11 +40,8 @@ law, and **Acceptance** as the condensed test. The G-020 and G-021 records are w
 their own slices.
 
 A row is `held` when its acceptance is met and its Acceptance links the declaration page, whose
-record binds the revision and the limitations; every other row is `open`. Through M2 the owner, or
-the release delegate
-[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for M1 and
-[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names for M2,
-declared it. From M3 on, the integrator holds it on retained evidence with no owner declaration
+record binds the revision and the limitations; every other row is `open`. The integrator
+holds a row on retained evidence
 ([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 There is no third value. Blocked is not a status but a reading of two columns: a row is
 ready when it is `open` and every unmarked dependency is `held`, and blocked when it is
@@ -60,19 +54,14 @@ and [docs/lanes.md](docs/lanes.md) assigns those rows to lanes owning disjoint p
 
 ## v0.3: Foundation (M0 to M3)
 
-v0.3 is the version whose exit is the Foundation and Bootstrap Baseline. It is four
-milestones, dependency-ordered: the law is reconciled (M0), the compiler is repaired and
-the final pre-baseline surface lands (M1), the authority, package, and interop vertical
-slice is built (M2), and the baseline is declared (M3). What is not in a table below is in
+v0.3 is four milestones: the law is reconciled (M0), the compiler is repaired and the final
+pre-baseline surface lands (M1), the authority, package, and interop vertical slice is
+built (M2), and the baseline is declared (M3). What is not in a table below is in
 [Roadmap subtraction](#roadmap-subtraction).
 
 ### M0: Law reconciliation
 
-M0 reconciled the law: the twelve records
-[ADR-0125](docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
-to [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) carry
-the planning document's owner decisions, D01 to D18, into law. The owner declared it held
-([declaration](docs/declarations/m0.md)).
+Held at `57a1d77` ([declaration](docs/declarations/m0.md)).
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
@@ -87,78 +76,13 @@ the planning document's owner decisions, D01 to D18, into law. The owner declare
 
 ### M1: Foundation repair and the final pre-baseline surface
 
-M1 repaired the compiler and landed the final pre-baseline surface. G-020 through G-028 held
-before explicit interfaces (G-046), as
-[ADR-0133's migration sequence](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md#migration-status)
-requires, and the batch rows and G-031 started on the implemented interface and query contracts
-([ADR-0162](docs/decisions/0162-the-surface-batch-starts-on-the-implemented-interface-contract.md)).
-
-After interfaces, the accepted surface comprises D17's six forms
-([ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md)),
-systems numerics and `Bytes` ([ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md)),
-stored-function effect rows, and `Transfer`
-([ADR-0132](docs/decisions/0132-a-resource-may-move-between-tasks-atomically.md)). Their rows
-carry the remaining dependencies. D17's six forms landed together in M1. Under G-055, which
-ADR-0136 calls closing the syntax faucet, no further syntax enters before the baseline without
-a superseding owner decision and an accepted program;
-[ADR-0164](docs/decisions/0164-a-query-reads-its-receiver.md) records
-`read` as such an exception. No additional surface is admitted by this sequencing.
-
-**Compiler query API (the queries below ship; partial-program execution is deferred)**
-([spec/04](docs/spec/04-expressions-and-control-flow.md),
-[design/compiler-architecture.md](docs/design/compiler-architecture.md)): typed holes
-(`???`) check as the type that belongs there, warn rather than error, never cascade,
-exempt their function's `uses` clause from checking, and trap identically on both
-backends when reached; `holes` and `fits` rank what would fill one (what already has
-the type, then what would after a call) and drop any candidate whose effects the
-enclosing clause does not allow. `expectedType`, `allowedEffects` and `contextFor` each take
-a file, line and column and answer on the recovered expression paths the query API supports,
-whether or not a hole is written there; all three have shipped
-([ADR-0029](docs/decisions/0029-marked-core.md)). A bare missing right-hand side recovers as
-`Unit` and offers no `fits`, not every incomplete parser state is a hole position, and
-`contextFor` returns nothing at a position with no expression to fill
-([compiler architecture](docs/design/compiler-architecture.md)). Partial-program execution
-(running *around* a hole rather than trapping at it, the marked calculus taken all the
-way to execution) is deferred from active scope under
-[Roadmap subtraction](#roadmap-subtraction); M1 ships the queries and the M1 checker
-repairs keep the hole machinery inside the G-021 transaction. The other half of
-[ADR-0023](docs/decisions/0023-theory-first.md) decision 5, a prefix-typability query,
-was built in M1 as G-031 (decided 2026-09-06).
-
-**Effect rows in function types** (`fn() -> T uses fs.read`), so an effectful function
-value can be stored or returned, which is the boundary of rank-1 inference. Rows are ordered by
-set inclusion, and that is the only subtyping in the language
-([ADR-0037](docs/decisions/0037-surface-forks.md) §4). By-value and `read` parameter
-callbacks stay implicitly capture-polymorphic; a bare `fn(A) -> B` that is stored, or that
-types an `inout` parameter
-([ADR-0169](docs/decisions/0169-an-inout-function-parameter-has-a-fixed-row.md)), stays
-authority-free unless a row is written or inferred, and tools label that position-dependent
-rule where the function type is shown (G-047). `Json` as an additional derived trait
-([ADR-0027](docs/decisions/0027-serialization.md)) landed in M1 after interfaces qualified.
-G-046's serializer and decoder crucible, one of its eight demanding test programs, uses explicit ordinary interface codecs to
-qualify dispatch; it does not require derived JSON. M1-S3 extends that program with
-derived codecs and ordinary `std.json`, including wide numerics and bytes from M1-S2.
-
-**Gate:** the [M1 delivery stages](#m1-delivery-stages) qualify the tree walker, VM and
-native tier where named, with applicable retained fuzz and resource-budget evidence and
-the syntax faucet closed. Every row below holds except the standing G-029, G-092,
-G-110 and G-120 obligations, whose M1 stages must qualify and whose later stages remain
-open. [ADR-0155](docs/decisions/0155-milestone-evidence-follows-delivery-stages.md)
-records this boundary; it removes no acceptance clause and declares no row held.
-
-**Held at `80cf76c`.** The release delegate
-[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names
-declared M1 held, and the record the [declaration page](docs/declarations/m1.md) links binds that
-revision and states the limitations. Every non-standing M1 row is `held`; G-029, G-092, G-110 and G-120 stay `open`
-with their M1 stages qualified, and their later stages are the
-[later-stages table's](#later-stages-of-m1-obligations). The owner may reopen any delegated
-declaration.
-
-The [LeetCode comparison suite](evals/leetcode/README.md) is the algorithm crucible of G-110:
-the corpus checks its 130 problems and runs each Wizzy driver against a pinned output, and
-`compare.py` runs the same problems in Python, Go and Rust; [ADR-0213](docs/decisions/0213-ten-corrections-close-the-m3-records-audit.md) adopts that as the
-Gate 1 box. The M1 qualification behind G-056
-is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/evals/leetcode/README.md).
+Held at `80cf76c` ([declaration](docs/declarations/m1.md)), declared by the release delegate of
+[ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md); the
+owner may reopen it. The standing rows G-029, G-092, G-110 and G-120 stay `open` with their
+M1 stages qualified and their later stages in the
+[table below](#later-stages-of-m1-obligations). The
+[LeetCode comparison suite](evals/leetcode/README.md) is G-110's algorithm crucible and a
+Gate 1 box ([ADR-0213](docs/decisions/0213-ten-corrections-close-the-m3-records-audit.md)).
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
@@ -203,8 +127,7 @@ is at the [evidence tag](https://github.com/wizards-ecosystem/wizards-ink/blob/e
 
 #### M1 delivery stages
 
-M1's eight delivery stages, M1-S1 to M1-S8, were declared qualified at `80cf76c`; the
-[declaration](docs/declarations/m1.md) and its record hold what each delivered.
+M1-S1 to M1-S8 are in the [declaration](docs/declarations/m1.md)'s record.
 
 #### Later stages of M1 obligations
 
@@ -224,70 +147,15 @@ the same contract; they do not replace or retroactively certify M1 evidence.
 
 ### M2: Authority, package, and interop vertical slice
 
-M2 is exactly the former v0.3 exit gate: a sandboxed third-party package can be
-installed, capability-audited, and run with attenuated authority end to end. It begins
-only after M1 holds, and its own entry gate is the G-072 threat model: attenuation code
-does not land before its authority semantics have been attacked.
-
-**Capability runtime**: `fn main(caps: Caps)`
-receives the root capability the authorizing launch minted, on every backend, standing
-for exactly what the check needed and the flags covered
-([ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)).
-Above the root, attenuation (`fs.read_only(caps, path)`),
-capability-taking standard-library operations and scoped launch grants are built
-([docs/design/authority.md](docs/design/authority.md)); [STATUS.md](STATUS.md) says where they stop.
-Portable bytecode v1 refuses the capability entry; `fn main()` and the programs under `examples/v0.1/` and `examples/v0.2/`
-stay ambient. A conventional host
-runs open by default, audit mode reports, and restricted mode mints only scoped grants;
-ordinary `wzi run` never prompts
-([ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)).
-
-**Package manifests auto-derived from capture summaries**: `wzi capabilities` is built in
-both halves (what running it can do, what its public API can cause, each effect naming
-where it comes from), with full-authority-equivalent effects called out rather than
-listed as peers. Its compiler inputs are now nominal and complete. The reproducible
-package model (G-073), install-time diffs with `allow`, `warn`, and `deny` policies
-(G-074), sandboxed build plugins in place of lifecycle scripts (G-075), and provenance
-beyond authority deltas (G-076) are this milestone. Effect-aware semver and
-`diff_certificate` ([ADR-0034](docs/decisions/0034-effect-versioning.md)) ride the same
-manifest: the registry listing and the install diff carry **declared beside inferred**,
-the way `wzi effects` already does, and `interface_diff` widens from effect-breaking to
-clause-breaking so every public clause carries the compatibility rule. `fip` is inferred
-and displayed, checked identically on every backend
-([ADR-0040](docs/decisions/0040-fip-compatibility.md)), and
-`error[ambient-across-boundary]` refuses a `pub` item in an imported package that reaches
-ambient authority ([ADR-0039](docs/decisions/0039-ambient-boundary.md)), with a
-capability-passing program promoted out of `examples/future/` into the running corpus
-the day attenuation lands.
-
-**Two foreign boundaries** ([ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md)).
-The component boundary ([ADR-0026](docs/decisions/0026-interop-components.md)) is also
-the Wasm backend: a Wizzy program *is* a component, receives only explicit imports and
-capabilities, and may be simulated with replacement capabilities. M2 builds the hosting half:
-a Wizzy program instantiates a component and calls it. The backend half is not started: CI
-type-checks `wizc` for `wasm32-unknown-unknown` with `cargo clippy` and warnings denied, which
-generates no code, nothing emits Wasm from Wizzy, and the executable Wasm smoke row of the memory
-benchmarks is still outstanding ([benchmarks/memory/README.md](benchmarks/memory/README.md)). Beside it, the native C-ABI
-boundary is a declarative binding contract with a generated safe wrapper; ordinary source
-never manipulates raw pointers, native modules are `trusted-native`, and unclassified
-opaque native code is full-authority-equivalent. Every foreign call exposes its evidence
-class (`checked`, `trusted-native`, `opaque-native`, `component-enforced`) in the compiler
-queries, `wzi capabilities`, the manifest, the lockfile, and the docs (G-079).
-
-**The standard library's outer ring** ([ADR-0028](docs/decisions/0028-stdlib-scope.md)),
-each minting capability shipping with its simulated twin. It brings `std.secrets` (G-134),
-the secure source `std.random` is not, under its own effect `secrets` so a manifest tells
-a replayable draw from a secret, together with the redacted `Secret` holder and the
-ordinary-Wizzy `std.crypto` digests
-([ADR-0139](docs/decisions/0139-secrets-are-minted-under-their-own-effect.md)); it lands
-before `net` does, because the first network service will need a session token and must
-not reach for the replayable name ([prelude inventory](docs/spec/prelude-inventory.md)).
+Held at `6af4707` on the Linux reference host ([declaration](docs/declarations/m2.md)),
+declared by the release delegate of
+[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md). Its
+exit was a sandboxed third-party package installed, capability-audited, and run with
+attenuated authority end to end; the Windows and macOS runs are G-139.
 
 **Named downstream test surfaces:** Courier, Conclave, and Charter are future application
-tests for the existing G-110 backend and package/interop crucibles once their required
-Wizzy capabilities are built. Their specifications can supply bounded standalone language
-fixtures while the applications remain gated. M1 and the G-072 entry still precede host
-implementation; the [M2 delivery stages](#m2-delivery-stages) order the shared foundations.
+tests for the G-110 backend and package/interop crucibles. Their specifications can supply
+bounded standalone language fixtures.
 
 | Project and requirement owner | When the application becomes a useful test surface | What it exercises |
 | --- | --- | --- |
@@ -297,45 +165,18 @@ implementation; the [M2 delivery stages](#m2-delivery-stages) order the shared f
 
 The [Foundation acceptance mapping](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/consumer-foundation-acceptance.md)
 indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
-trusted-core and ordinary-library split. Charter's linked plan owns its requirements;
-the consumer reference is not a Charter acceptance record. These projects add no fifth
-crucible and no application-specific builtins. Ink owns bounded standalone language
-fixtures; the owner will write the applications. No external corpus-green result,
-project delivery, or notification is an Ink prerequisite or assignment. Consumer
-qualification, baseline, and public gates stay separate; naming a test surface opens
-none of them.
-
-**Supervision (G-090) lands here.** The owner decided on 2026-09-06 that the first public
-preview advertises a long-running network service, which resolves the condition
-[ADR-0130](docs/decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)
-left open: one request's bug must end one request, so the backend crucible of G-110 can
-survive failure injection inside a supervised domain. Actors and their operability stay at
-M6.
-
-**Gate:** the G-072 threat model at entry; at exit, every row below holds, the
-package and interop crucible of G-110 runs with real dependencies, a sandboxed plugin, a
-native C-ABI library, a Wasm component, and locked provenance, and the backend crucible
-survives failure injection inside a supervised domain. Where one row's work waits on
-part of another's, the order is the [M2 delivery stages](#m2-delivery-stages) below, and
-the joint witness at exit is stage M2-S5.
+trusted-core and ordinary-library split; Charter's linked plan owns its requirements. These
+projects add no fifth crucible and no application-specific builtins. Ink owns bounded
+standalone language fixtures and the owner writes the applications; no external result is
+an Ink prerequisite, and naming a test surface opens no gate.
 
 #### M2 delivery stages
 
-The rows of this milestone deliver in stages where one row's work waits on part of
-another's. A stage is a named part of its owning row, never a row of its own: a
-dependency on a stage names the stage, and a row holds only when every stage it owns holds.
-The release delegate
-[ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md) names
-declared M2-S2 to M2-S5 qualified at `6af4707` ([declaration](docs/declarations/m2.md)); M2-S1 held with G-072. `Requires` reads as **Depends on** does,
-`(hold)` included. Rows not named here proceed by their own dependency columns in any
-order; the stages do not serialize independent M2 work.
+M2-S1 to M2-S4 are in the [declaration](docs/declarations/m2.md)'s record; the joint witness,
+which Gate 1 names, was:
 
 | Stage | Delivers | Owning row | Requires | Held when |
 | --- | --- | --- | --- | --- |
-| M2-S1 | The capability-runtime threat model | G-072 | G-047 (hold), G-051 (hold) | G-072's acceptance |
-| M2-S2 | The capability substrate needed before secrets: attenuation from the root `Caps` and capability-taking primitives over filesystem, environment, clocks, randomness, processes and target handles, with possession, delegation, attenuation, capture, task transfer, cleanup, simulation and replay and denied operations for them; owned process, pipe and private-channel primitives that preserve scheduler progress, partial I/O and cancellation; no path from an absent capability to an effect; and the driver request for secret bytes that ADR-0139 adds to ADR-0083 | G-070 | M2-S1 | The non-network share of G-070's acceptance passes on every backend; G-070 itself is not held until M2-S4 holds |
-| M2-S3 | `Secret`, `std.secrets` under the effect `secrets` with its seeded simulation twin, and the `std.crypto` SHA-256 and HMAC-SHA256 digests | G-134 | M2-S2 | G-134's acceptance, every clause of which is checkable without a network service |
-| M2-S4 | Networking: the `net` capability, sockets, listeners and the HTTP surface, admitted only now so that no session token is ever drawn from `std.random` or an improvised digest | G-070 | M2-S3 | The network share of G-070's acceptance passes on every backend, after which G-070 holds |
 | M2-S5 | The joint integration witness: the end-to-end attenuation program, in which a third-party package receives a deliberately narrowed capability, stores a callback that captures it, runs under a scope in open mode and again in restricted mode, performs the operations the grant permits, is refused outside it (FD-11), keeps every capability and resource with exactly one cleanup owner through cancellation and cleanup, never inherits authority its caller holds but did not hand it, and names per operation whether a language check, host enforcement, component isolation, trusted native code or an unsupported boundary stops it; the preview service minting and verifying its session token through `std.secrets` and nothing else, inside a supervised domain; the package and interop crucible of G-110 with real dependencies, a sandboxed plugin, a native C-ABI library, a Wasm component and locked provenance; and the promotion of the capabilities sketch into the running corpus under ADR-0039 | The M2 gate | M2-S4, G-071, G-073, G-074, G-075, G-076, G-077, G-078, G-079, G-090 | The M2 exit gate; it holds no row by itself |
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
@@ -401,28 +242,17 @@ fixtures do not create an earlier compatibility epoch
   level, and the syntax faucet closes under
   [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) after
   D17's six forms, so the interval a compiler written in Wizzy needs is the interval the
-  baseline creates. The memory half is closed: the deferred-drop path conforms to
-  ADR-0018. Self-hosting closes the compiler and the first-party tools, not the runtime:
+  baseline creates. Self-hosting closes the compiler and the first-party tools, not the runtime:
   the low-level runtime and code-generation substrate may stay Rust, and the last Rust
   stage 0 is frozen as an auditable seed rather than maintained as a second production
   compiler ([ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)).
   Removing a spelling the language never accepted does not move the baseline
   ([ADR-0118](docs/decisions/0118-unreleased-migrations-close-with-their-spelling.md)).
 - `wzi build compiler.wzi` needs an executable, so ahead-of-time native (G-109) and the value
-  layout it builds on (G-108) come before the fixed point ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)). Neither is M1 or M2 work.
+  layout it builds on (G-108) come before the fixed point ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)).
 - Reproducible builds: the deterministic resolver, source and artifact hashes, toolchain
   identity, target matrix, and reproducibility logs are what make the fixed point a
   retained fact rather than a one-time observation.
-- Re-homed from the old deferred list: sized and unsigned integers are M1 under
-  [ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md); the
-  native C ABI is M2 under
-  [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md); graph domains are
-  M6 under [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md), a
-  third route beside the refused cycle collector and the regions ADR-0032 once held out;
-  refinement and contract checking and metaprogramming (typed derives first) are deferred
-  from active scope under [Roadmap subtraction](#roadmap-subtraction). A cycle collector
-  for ordinary values remains refused.
-
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | G-108 | open | How values are laid out in memory: an aggregate's fields live in one block, and a list of copyable values is flat. Both engines gain, and the gain is unmeasured | G-111 | [ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md) | Every corpus program keeps its output, panic text and cleanup order on both engines, every guest counter law holds, and a comparison on a named machine is reported |
@@ -516,9 +346,7 @@ inheritance.
 
 **Wizzy Core's executable relation gates M2, and no theorem gates a milestone** ([ADR-0042](docs/decisions/0042-theory-sequencing.md),
 [ADR-0085](docs/decisions/0085-the-core-gate-is-an-executable-relation.md),
-[docs/design/formal.md](docs/design/formal.md)). The old rule (each theorem lands before
-or with its feature) is superseded, because it was unmeetable as written: a theorem is
-about an artifact, and the artifact did not exist. The closed relation exists
+[docs/design/formal.md](docs/design/formal.md)). The closed relation exists
 ([docs/formal/core.md](docs/formal/core.md)), and its coverage of the shipped surface is
 checked by an exhaustive match over the AST and the corpus
 ([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
@@ -553,22 +381,13 @@ stated once, in the Proofs row of [STATUS.md](STATUS.md), and nothing is `mechan
 - Imported, not re-proven: Perceus garbage-freedom, drop-guided reuse, TRMC (the Koka
   line's published proofs cover the algorithms we specified)
 
-Six more joined on 2026-08-24, when the last sixteen open forks were decided
-([ADRs 0026 to 0037](docs/decisions/README.md)). Each looks like a first: the
-published prior art stops one step short, or no prior art was found. None gates a
-release; one is deliberately a race.
-
-**Provenance, stated once for the whole table.** The absences below were established by a
-web-research pass on 2026-08-23/24, not by a human search of the venues that would carry
-the work. A keyword pass is good at finding prior art and poor at proving its absence, so
-each row reads *no treatment was found*, not *none exists*, and the claims share a fate,
-since one refutation costs the reader confidence in the other five. Any row promoted to
-an unqualified first carries the search that justifies it, and G-123 keeps the promotion
-conservative.
-
-A second pass on 2026-09-03 found treatment for two of them and narrowed both rows to what
-is actually open ([alignment-2026-09-03.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/alignment-2026-09-03.md)). An
-absence claim can stop being true, and this table records each time one does.
+Six more each look like a first: the published prior art stops one step short, or no prior
+art was found ([ADRs 0026 to 0037](docs/decisions/README.md)). None gates a release; one is
+deliberately a race. The absences come from web-research passes, not a human search of the
+venues that would carry the work, so each row reads *no treatment was found*, not *none
+exists*; any row promoted to an unqualified first carries the search that justifies it, and
+G-123 keeps the promotion conservative
+([alignment record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/alignment-2026-09-03.md)).
 
 | Theorem | Why it is open | Decided in |
 | --- | --- | --- |
@@ -583,26 +402,17 @@ absence claim can stop being true, and this table records each time one does.
 
 Choices the program defers on purpose, each with the event that decides it and the record
 that owns it. A row here is not open law: the owning record already fixed the mechanism,
-and only the named remainder waits for the evidence that decides it. Nothing above M2 is
-decided early, and nothing below it stays open.
+and only the named remainder waits for the evidence that decides it. A closed decision
+point is kept in the record that closed it: [ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md), [ADR-0189](docs/decisions/0189-a-package-is-a-directory-resolved-by-minimal-version-selection.md), [ADR-0190](docs/decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md), [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md), [ADR-0207](docs/decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md), [ADR-0210](docs/decisions/0210-neither-borrowing-across-helper-calls-nor-closure-set-dispatch-joins-the-pass-set.md), [ADR-0217](docs/decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md), [ADR-0185](docs/decisions/0185-a-host-wait-is-a-completion-the-driver-reports.md), [ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md), [ADR-0198](docs/decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md).
 
 | Decision | Decided when | Owner | Candidates on file |
 | --- | --- | --- | --- |
-| Any collision the six accepted bit operators cause | Closed at M1: the grammar validation found none (`bit_operators_parse_beside_generic_closers_and_inout_markers`) | [ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | None needed |
-| Lockfile, policy-file and registry-protocol names | Closed at M2 by [ADR-0189](docs/decisions/0189-a-package-is-a-directory-resolved-by-minimal-version-selection.md) and [ADR-0190](docs/decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md): `wzi.lock`, a `[policy]` table in the root `wzi.toml`, and the directory protocol `wizzy.registry-v1` | [ADR-0189](docs/decisions/0189-a-package-is-a-directory-resolved-by-minimal-version-selection.md), [ADR-0190](docs/decisions/0190-the-install-diff-has-six-facts-three-dispositions-and-one-hard-line.md) | None needed |
-| The graph-domain handle and method surface, the laws the design must settle, and whether a call may yield a scoped place | Closed at M3 by [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md): an `Arena<T>` is a value whose handles carry a tag the program names, a slot and a generation, checked on every access; copies share coordinates, exhausted slots retire, a domain encodes whole and a merge remaps explicitly, `Graph<N, E>` is a prelude type over two arenas, and no call yields a place | [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md), [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md), [ADR-0140](docs/decisions/0140-teardown-retires-through-bounded-synthetic-turns.md) | None needed |
-| How the self-hosted compiler of M4 obtains graph domains that are implemented at M6 | Closed at M3 by [ADR-0207](docs/decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md): ordinary Wizzy until M6, with append-only tables as `List<T>` indexed by typed id structs and removable stores as maps keyed by a never-reused serial; `Arena<T>` is adopted at M6 where the tag check and removal pay | [ADR-0207](docs/decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md), [ADR-0127](docs/decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md), [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md); G-096, G-112 | None needed |
-| Whether inferred borrowing across helper calls and closure-set specialization join the WIR-M pass set | Closed at M3 by [ADR-0210](docs/decisions/0210-neither-borrowing-across-helper-calls-nor-closure-set-dispatch-joins-the-pass-set.md): neither joins; E-5 stopped for lack of population (2 programs qualify, 3 required) and E-6 failed its compile-work ceiling (5.9 to 13.4 times against 1.10) with a no-result benefit (median 1.05 percent), so the current liveness pass with reference-counting fallback stays | [ADR-0210](docs/decisions/0210-neither-borrowing-across-helper-calls-nor-closure-set-dispatch-joins-the-pass-set.md), [ADR-0010](docs/decisions/0010-memory-optimized-rc.md), [ADR-0086](docs/decisions/0086-native-execution-holds-the-performance-gate.md), [ADR-0107](docs/decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md); G-023 | None needed |
 | Whether values whose lifetimes nest lexically leave reference counting for compiler-assigned bump regions | G-108's record, informed before the baseline by bounded experiment E-7: an engine-only prototype of these candidates and of the inline layout below on the native tier, with no syntax and no change to the VM's semantics, reporting a memory and time comparison on a named machine under [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md); it stops when a candidate needs an annotation, rejects an accepted program, or changes output, panic text or cleanup order | [ADR-0010](docs/decisions/0010-memory-optimized-rc.md), [ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md); G-108 | Data stacks the compiler counts and assigns, each freed in one store at scope exit with at most one growable value on top, as in [Goose](https://github.com/aardappel/goose), which reports beating safe Rust with no lifetime syntax in a language without a general heap; whole-program escape analysis after inlining that moves values which do not escape to the stack, as in [Inko 0.20](https://inko-lang.org/news/inko-0-20-0-reducing-heap-allocations-by-50/), which reports about half of heap values moved; or neither. No candidate adds a public annotation, rejects an accepted program, or changes output, panic text or cleanup order |
 | How far value layout goes past one block per aggregate | G-108's record, informed by E-7 | [ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md); G-029, G-108 | Variable-size inline payloads, where an enum takes its variant's size and nested text and lists sit inline with no internal pointer, as in [Goose](https://github.com/aardappel/goose/blob/master/docs/goose_spec.md); or one block per aggregate as G-108 states. Either way G-029's cost model and `wzi explain-memory` show which layout a value gets, because readers must still predict where copies happen |
 | Whether the verification dial reports a verdict per clause, and whether an opt-in proving notch returns | The record that brings refinement and contract checking back from [Roadmap subtraction](#roadmap-subtraction) | [ADR-0036](docs/decisions/0036-verification-dial.md) | A query that answers, for every `requires`, `ensures` and `where` clause, whether it was discharged statically, is checked at run time, or lies outside the decidable fragment, as [Vera](https://github.com/aallan/vera) reports its tiers; an off-by-default `wzi prove` over quantifier-free obligations, where a tool proposes invariants and the prover checks them, as in [MoonBit 0.9](https://www.moonbitlang.com/blog/moonbit-0-9-release) and Lean's `mvcgen`. The default build stays solver-free and quantifiers stay out either way |
-| The language-level manifest and compatibility modes | Closed at M3 by [ADR-0217](docs/decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md): `[package]` names a `level`, absent the first level `2026`, and a minimum `toolchain`, each refused before compiling; a level is switches in the lexer, parser and checker keyed with the source, at most two supported; `wzi fix --to` moves the root package one level in one commit and `wzi migrate` waits for ordered steps; packages at different levels depend on each other through checked interfaces | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0217](docs/decisions/0217-a-package-names-its-language-level-and-a-minimum-toolchain.md) | None needed |
 | Whether a program can ask for schedule independence under multicore, and how | M6's design, with G-093 | [ADR-0182](docs/decisions/0182-scope-deterministic-leaves-the-language.md) | Tasks with no channels and no nondeterministic effect; Kahn's one-sender, one-receiver rule from channel ends owned as resources; both unbuilt and unproved |
 | Actor mailbox bounds, backpressure, placement and shutdown, and what memory an actor owns | The M6 record that makes the first actor compile | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | One heap with ownership-checked transfer, or a heap or graph domain per actor that is freed in one step and carries its own quota; a send that moves a `Transfer` value without copying it; mailboxes bounded by default, with `send` returning an admission result |
 | Whether hot upgrade is in scope for long-lived services | Before the M6 record that makes the first actor compile, so the actor and module design does not rule it out by accident | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | Generation rollout: start a new generation, move traffic and handles to it, drain and retire the old one; or out of scope, said by that record |
-| How a parked task waits on a socket, and how the target driver reports readiness or completion while the simulation driver still replays it | Closed at M2 by [ADR-0185](docs/decisions/0185-a-host-wait-is-a-completion-the-driver-reports.md), decided at M2-S2 for pipes and timers before the first listener: the driver reports completions once per scheduler turn, with an abandon rule for an in-flight operation | [ADR-0185](docs/decisions/0185-a-host-wait-is-a-completion-the-driver-reports.md) | None needed |
-| Whether one process hosts mutually untrusted code, or the OS process boundary does | Closed at M2 by the G-072 threat model's declaration: mutually untrusted code is separated by the OS process boundary, and in-process tenancy is unsupported in M2 | [ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) | None needed |
-| Restart strategies: whether one-for-one and one-for-all restart belong to the language, the standard library, or neither | Closed at M2 by [ADR-0198](docs/decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md): neither; one `supervise` around a `scope` is one-for-all and one per child is one-for-one, and an incarnation is a fresh task no stale handle can reach | [ADR-0198](docs/decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) | None needed |
 | How reference counts and park, wake, cancel and shielded cleanup stay sound on several workers | M6's design, with G-093 | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | A value that turns atomic when it first crosses a worker, its cost shown by `wzi explain-memory`; a model-checked specification of the scheduler protocol beside the simulation driver, with a broken variant that must produce a counterexample |
 | What the runtime asks of Bedrock under multicore and on the OS driver | G-082's driver record, with G-093 | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) | Placement and preemption hints, a low-latency scheduling class, per-process handle tables with rights, ring I/O with cancel or abandon, timer wakeups, and a write-then-seal code primitive only if native code is generated on the OS |
 | Whether service benchmarks report tail latency | The first long-running service benchmark, at G-094's acceptance | [ADR-0176](docs/decisions/0176-performance-numbers-are-information-not-doors.md) | p99 and p99.9 per request beside throughput, reported as information |

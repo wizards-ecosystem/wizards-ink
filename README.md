@@ -13,15 +13,11 @@ Readability is not the reason to choose Wizzy. It is a non-negotiable constraint
 
 ## Status
 
-Wizzy is **experimental, source-only, and not for production use.** The workspace version is
-`0.3.0`, the Foundation Baseline candidate; the repository is private, and there is no released
-toolchain and no published site.
-
-Three milestones are declared held: M0 (the accepted decisions, the spec and the roadmap
-reconciled), M1 (compiler repairs and the last language surface before the Foundation Baseline)
-and M2 (authority, packages and interop), the last on one Linux x86-64 host. Windows and macOS
-have not run the M2 work. [STATUS.md](STATUS.md) owns what holds and where each
-part stops, and [ROADMAP.md](ROADMAP.md#program-map) owns what comes next.
+Wizzy is **experimental, source-only, and not for production use.** The workspace version in
+[Cargo.toml](Cargo.toml) is the Foundation Baseline candidate, language level `2026`; the
+repository is private, and there is no released toolchain and no published site.
+[STATUS.md](STATUS.md) owns what holds and where each part stops, and
+[ROADMAP.md](ROADMAP.md#program-map) owns what comes next.
 
 ## Run it
 

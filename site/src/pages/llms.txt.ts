@@ -4,77 +4,74 @@ import {
   siteDescription,
   siteName,
 } from "../../scripts/site-metadata.mjs";
+import { workspaceVersion } from "../generated/toolchain.mjs";
 import {
-  agentDocSections,
-  curatedAgentDocs,
   firstSegment,
   markdownPath,
   oneLine,
+  optionalIds,
+  referenceId,
+  writerDocs,
+  writerSections,
+  type AgentDoc,
 } from "../lib/agent-docs";
 import { sitePath } from "../lib/urls";
 
 export const prerender = true;
 
-const startHere = "learn/writing-wizzy";
-
 export async function buildLlmsIndex(
   origin: URL | undefined,
   version?: string,
 ) {
-  const absolute = (id: string) => {
-    const prefix = version ? `versions/${version}/` : "";
-    const route = sitePath(`${prefix}${markdownPath(id)}`);
-    return origin ? new URL(route, origin).href : route;
+  const prefix = version ? `versions/${version}/` : "";
+  const absolute = (route: string) => {
+    const path = sitePath(`${prefix}${route}`);
+    return origin ? new URL(path, origin).href : path;
   };
-  const pages = curatedAgentDocs(
-    (await getCollection("docs")).map((entry) => ({
-      id: entry.id,
-      title: entry.data.title,
-      description: oneLine(entry.data.description ?? ""),
-    })),
-  );
+  const all: AgentDoc[] = (await getCollection("docs")).map((entry) => ({
+    id: entry.id,
+    title: entry.data.title,
+    description: oneLine(entry.data.description ?? ""),
+  }));
+  const link = (page: AgentDoc) => {
+    const suffix = page.description ? `: ${page.description}` : "";
+    return `- [${page.title}](${absolute(markdownPath(page.id))})${suffix}`;
+  };
   const identity = documentationIdentity();
-  const releaseScope = identity.released
-    ? [
-        `This documentation was built from Wizzy toolchain ${identity.version}, language`,
-        `level ${identity.languageLevel}, at source commit ${identity.sourceCommit}.`,
-      ]
-    : [
-        "Wizzy is experimental and source-only in this build. Programs run,",
-        "but this build does not advertise released artifacts or a package ecosystem.",
-      ];
+  const scope = identity.released
+    ? `Built from Wizzy toolchain ${identity.version}, language level ${identity.languageLevel}, source commit ${identity.sourceCommit}.`
+    : `Built from the repository head, Wizzy ${workspaceVersion}, unreleased and source-only.`;
+  const find = (id: string) =>
+    all.find((page) => page.id === id || page.id === `${id}/index`);
+  const reference = find(referenceId);
+  if (!reference)
+    throw new Error(`llms.txt needs its first page: ${referenceId}`);
   const lines = [
     `# ${siteName}`,
     "",
     `> ${siteDescription}`,
     "",
-    ...releaseScope,
-    "Treat every page as scoped to what the repository can currently demonstrate:",
-    "the status page states what is built, the roadmap states what is planned, and",
-    "the accepted decisions and specification are language law over both.",
+    scope,
     "",
-  ];
-  const start = pages.find((page) => page.id === startHere);
-  if (!start) throw new Error(`llms.txt needs its first page: ${startHere}`);
-  lines.push(
     "## Start here",
     "",
-    `- [${start.title}](${absolute(start.id)}): ${start.description}`,
+    link(reference),
+    `- [The same page as one file](${absolute("llms-small.txt")}): the reference alone, sized to read in one go`,
     "",
-  );
-
-  for (const section of agentDocSections) {
-    const members = pages.filter(
-      (page) =>
-        page.id !== startHere && firstSegment(page.id) === section.prefix,
+  ];
+  const writer = writerDocs(all).filter((page) => page.id !== referenceId);
+  for (const section of writerSections) {
+    const members = writer.filter(
+      (page) => firstSegment(page.id) === section.prefix,
     );
     if (members.length === 0) continue;
-    lines.push(`## ${section.title}`, "");
-    for (const page of members) {
-      const suffix = page.description ? `: ${page.description}` : "";
-      lines.push(`- [${page.title}](${absolute(page.id)})${suffix}`);
-    }
-    lines.push("");
+    lines.push(`## ${section.title}`, "", ...members.map(link), "");
+  }
+  lines.push("## Optional", "");
+  for (const id of optionalIds) {
+    const page = find(id);
+    if (!page) throw new Error(`llms.txt names a missing page: ${id}`);
+    lines.push(link(page));
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
