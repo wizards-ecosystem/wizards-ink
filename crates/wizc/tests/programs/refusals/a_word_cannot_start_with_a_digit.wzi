@@ -1,0 +1,6 @@
+// check-fail
+let pio2_1 = 1.5707963267341256 //~ ERROR noncanonical-name
+
+fn main() uses io {
+    print("{pio2_1}")
+}

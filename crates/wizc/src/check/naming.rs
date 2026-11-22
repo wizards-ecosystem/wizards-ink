@@ -151,7 +151,9 @@ impl Names<'_> {
             return Ok(());
         }
         let expected = match class {
-            NameClass::Snake => "snake_case",
+            NameClass::Snake => {
+                "snake_case: lowercase words joined by `_`, each starting with a letter"
+            }
             NameClass::Binder => "snake_case with at most one leading underscore",
             NameClass::UpperCamel => "UpperCamel",
         };

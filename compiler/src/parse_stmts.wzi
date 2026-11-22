@@ -4,6 +4,7 @@ import parse_exprs
 import parse_items
 import parse_types
 import parser
+import parser.Mark
 import parser.Parser
 import report
 import token.TokenKind
@@ -344,9 +345,28 @@ fn arm(p: inout Parser, first: Int) {
     if p.at(Lbrace) {
         block(&p)
     } else {
+        let value = p.mark()
         parse_exprs.expression(&p, 0)
+        refused_assignment(&p, value)
     }
     p.close(start, MatchArm)
+}
+
+/// An arm's value followed by `=` is an assignment, which only a block arm holds: it is refused whole.
+fn refused_assignment(p: inout Parser, value: Mark) {
+    match p.nth(0) {
+        Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq => {
+            p.error_here(
+                "expected",
+                "an assignment is a statement, not a value, so it cannot be a match arm: write the arm as a block, `pattern => {{ place = value }}`",
+            )
+            p.advance()
+            p.skip_newlines()
+            parse_exprs.expression(&p, 0)
+            p.close(value, ErrorTree)
+        }
+        _ => {}
+    }
 }
 
 /// A string pattern whose hole read the arm's `=>` as code: the refusal names the hole.

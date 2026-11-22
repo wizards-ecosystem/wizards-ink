@@ -268,7 +268,9 @@ impl Checker<'_> {
         self.error(
             "const-expr",
             span,
-            "compile-time expressions can construct values but not call functions",
+            "a module constant or a default argument is evaluated before anything runs, so it \
+             holds literals, constants, constructors, arithmetic and collections of those, and \
+             calls no function (ADR-0021)",
         )?;
         materialize::error_type(self.budget)
     }

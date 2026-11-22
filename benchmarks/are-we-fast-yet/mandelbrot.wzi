@@ -1,0 +1,81 @@
+import std.env
+
+fn mandelbrot(size: Int) -> Int {
+    var sum = 0
+    var byte_acc = 0
+    var bit_num = 0
+    var y = 0
+    while y < size {
+        let ci = 2.0 * Float(y) / Float(size) - 1.0
+        var x = 0
+        while x < size {
+            var zrzr = 0.0
+            var zi = 0.0
+            var zizi = 0.0
+            let cr = 2.0 * Float(x) / Float(size) - 1.5
+            var z = 0
+            var not_done = true
+            var escape = 0
+            while not_done && z < 50 {
+                let zr = zrzr - zizi + cr
+                zi = 2.0 * zr * zi + ci
+                zrzr = zr * zr
+                zizi = zi * zi
+                if zrzr + zizi > 4.0 {
+                    not_done = false
+                    escape = 1
+                }
+                z += 1
+            }
+            byte_acc = (byte_acc << 1) + escape
+            bit_num += 1
+            if bit_num == 8 {
+                sum = sum ^ byte_acc
+                byte_acc = 0
+                bit_num = 0
+            } else if x == size - 1 {
+                byte_acc = byte_acc << (8 - bit_num)
+                sum = sum ^ byte_acc
+                byte_acc = 0
+                bit_num = 0
+            }
+            x += 1
+        }
+        y += 1
+    }
+    sum
+}
+
+fn verify_result(result: Int, size: Int) -> Bool {
+    match size {
+        500 => result == 191
+        750 => result == 50
+        1 => result == 128
+        _ => false
+    }
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    verify_result(mandelbrot(size), size)
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err(
+            "Mandelbrot {size}: the result is not the suite's expected value for this size",
+        )
+    }
+    print("Mandelbrot {size} ok")
+    Ok(())
+}

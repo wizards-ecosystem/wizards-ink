@@ -1,0 +1,90 @@
+import std.env
+
+struct Disk {
+    size: Int
+    next: Disk?
+}
+
+struct Towers {
+    piles: List<Disk?>
+    moves_done: Int
+}
+
+fn push_disk(towers: inout Towers, disk: Disk, pile: Int) {
+    let top = towers.piles[pile]
+    if let Some(top_disk) = top {
+        if disk.size >= top_disk.size {
+            panic("Cannot put a big disk on a smaller one")
+        }
+    }
+    towers.piles[pile] = Some(Disk(..disk, next: top))
+}
+
+fn pop_disk_from(towers: inout Towers, pile: Int) -> Disk {
+    match towers.piles[pile] {
+        None => panic("Attempting to remove a disk from an empty pile")
+        Some(top) => {
+            towers.piles[pile] = top.next
+            Disk(..top, next: None)
+        }
+    }
+}
+
+fn move_top_disk(towers: inout Towers, from_pile: Int, to_pile: Int) {
+    let disk = towers.pop_disk_from(from_pile)
+    towers.push_disk(disk, to_pile)
+    towers.moves_done += 1
+}
+
+fn build_tower_at(towers: inout Towers, pile: Int, disks: Int) {
+    for i in (0..disks + 1).reversed() {
+        towers.push_disk(Disk(size: i, next: None), pile)
+    }
+}
+
+fn move_disks(towers: inout Towers, disks: Int, from_pile: Int, to_pile: Int) {
+    if disks == 1 {
+        towers.move_top_disk(from_pile, to_pile)
+    } else {
+        let other_pile = 3 - from_pile - to_pile
+        towers.move_disks(disks - 1, from_pile, other_pile)
+        towers.move_top_disk(from_pile, to_pile)
+        towers.move_disks(disks - 1, other_pile, to_pile)
+    }
+}
+
+fn benchmark() -> Int {
+    var towers = Towers(piles: [None, None, None], moves_done: 0)
+    towers.build_tower_at(0, 13)
+    towers.moves_done = 0
+    towers.move_disks(13, 0, 1)
+    towers.moves_done
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if benchmark() != 8191 {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Towers {size}: the result is not the suite's expected value")
+    }
+    print("Towers {size} ok")
+    Ok(())
+}

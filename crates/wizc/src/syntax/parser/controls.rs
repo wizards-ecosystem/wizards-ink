@@ -26,6 +26,7 @@ pub(super) enum Frame {
     MatchNext(Delimited),
     MatchGuard { mark: MarkOpened, first: usize },
     MatchValue { mark: MarkOpened, first: usize },
+    MatchArmValue(MarkOpened),
     MatchAfter { delimited: Delimited, before: usize },
     Closure,
     ClosureNext(ClosureHead),
@@ -106,6 +107,7 @@ impl Parser<'_, '_, '_> {
                 }
             }
             Frame::MatchValue { mark, first } => self.match_value(mark, first, work)?,
+            Frame::MatchArmValue(mark) => self.match_arm_value(mark, work)?,
             Frame::MatchAfter { delimited, before } => {
                 self.match_after(delimited, before, work)?;
             }
@@ -208,12 +210,42 @@ impl Parser<'_, '_, '_> {
             return Ok(());
         }
         self.skip_newlines()?;
-        let rule = if self.at(T::LBrace)? {
-            Rule::Block
-        } else {
-            Rule::Expression(0)
-        };
-        work.schedule([Step::Parse(rule), Step::Close(mark, MatchArm)])
+        if self.at(T::LBrace)? {
+            return work.schedule([Step::Parse(Rule::Block), Step::Close(mark, MatchArm)]);
+        }
+        work.schedule([
+            Step::Parse(Rule::Expression(0)),
+            Step::Control(Frame::MatchArmValue(mark)),
+        ])
+    }
+
+    /// An arm's value followed by `=` is an assignment, which only a block arm holds: it is refused whole.
+    fn match_arm_value(
+        &mut self,
+        mark: MarkOpened,
+        work: &mut Work<'_, '_>,
+    ) -> Result<(), CompilerError> {
+        if !matches!(
+            self.nth(0)?,
+            T::Eq | T::PlusEq | T::MinusEq | T::StarEq | T::SlashEq | T::PercentEq
+        ) {
+            return work.emit(self.close(mark, MatchArm)?);
+        }
+        let assignment = self.open_before(work.closed()?)?;
+        self.error_here(
+            "expected",
+            format_args!(
+                "an assignment is a statement, not a value, so it cannot be a match arm: \
+                 write the arm as a block, `pattern => {{ place = value }}`"
+            ),
+        )?;
+        self.advance()?;
+        self.skip_newlines()?;
+        work.schedule([
+            Step::Parse(Rule::Expression(0)),
+            Step::Close(assignment, ErrorTree),
+            Step::Close(mark, MatchArm),
+        ])
     }
 
     fn match_after(

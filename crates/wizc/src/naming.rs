@@ -136,9 +136,10 @@ fn render<E>(
         if piece.is_empty() {
             continue;
         }
+        // Joining `pio2_1` into `pio21` would make another name, so snake_case offers none.
         if !all_digits(piece, work)? {
             render_words(piece, class, &mut rendering, work, append)?;
-        } else if rendering.after_word {
+        } else if rendering.after_word && class == NameClass::UpperCamel {
             append(&mut rendering.text, &mut rendering.capacity, piece)?;
         } else {
             return refuse(rendering.text, work, discard_text);

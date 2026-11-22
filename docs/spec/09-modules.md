@@ -158,8 +158,12 @@ availability, and cross-module diagnostics. The capability runtime can therefore
 the ordinary `pub opaque` mechanism rather than receiving a privileged representation.
 
 Constants are **top-level `let`** ([ADR-0021](../decisions/0021-calls-and-constants.md)).
-They are restricted to compile-time-evaluable expressions, so no initialization order exists;
-naming is `snake_case`, like every value binding
+They are restricted to compile-time-evaluable expressions, so no initialization order exists:
+literals, other constants, constructors, arithmetic, and lists, maps and tuples of those. A
+function call, even to a pure prelude function, a closure, `spawn`, `scope` and a read of a
+runtime value's field are `const-expr`; compile-time evaluation of pure functions is a separate
+design ADR-0021 leaves open. Default arguments follow the same rule. Naming is `snake_case`,
+like every value binding
 ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)). Top-level `var` does not exist:
 global mutable state is impossible.
 
@@ -168,8 +172,8 @@ let max_retries = 3
 pub let default_port = 443
 let origin = Point(x: 0.0, y: 0.0)
 
-let t = now()      // error[const-expr]: compile-time expressions can construct values
-                   //   but not call functions
+let t = now()      // error[const-expr]: ... holds literals, constants, constructors,
+                   //   arithmetic and collections of those, and calls no function
 ```
 
 ## Program limits

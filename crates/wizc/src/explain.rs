@@ -1894,11 +1894,14 @@ See docs/spec/08-strings.md and docs/spec/10-traits.md.",
     (
         "const-expr",
         "\
-This expression cannot appear in a `const`.
+This expression cannot appear in a module constant (a top-level `let`) or a
+default argument.
 
-A constant is evaluated once, before anything runs, so it may not do anything
-that depends on when it happens: no effects, no closures, no `spawn`, no
-`scope`.
+Both are evaluated before anything runs, so they hold only what needs no
+running code: literals, other constants, constructors, arithmetic, and lists,
+maps and tuples of those. A function call, even to a pure function, a
+closure, `spawn`, `scope`, or a read of a parameter or a runtime field is
+refused. Compute such a value in the function that needs it.
 
 See docs/decisions/0021-calls-and-constants.md.",
     ),

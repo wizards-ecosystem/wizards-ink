@@ -1,0 +1,79 @@
+// run
+// std.math across each function's reduction paths and edges, printed as the shortest text that reads
+// back to the same Float, so a changed last bit on either engine changes the output.
+import std.math
+
+fn main() uses io {
+    for x in [
+        0.0,
+        1.0e-10,
+        0.5,
+        1.0,
+        2.0,
+        3.0,
+        10.0,
+        100.0,
+        1.0e6,
+        1.0e22,
+        1.0e300,
+        -7.5,
+    ] {
+        print("{x}: sin {math.sin(x)} cos {math.cos(x)} tan {math.tan(x)}")
+    }
+    for x in [-1.0, -0.5, 0.0, 1.0e-9, 0.3, 0.5, 0.75, 0.99, 1.0] {
+        print("{x}: asin {math.asin(x)} acos {math.acos(x)}")
+    }
+    for x in [-1.0e20, -3.0, -1.0, -0.3, 0.0, 0.3, 0.6, 1.0, 1.4, 3.0, 1.0e20] {
+        print("{x}: atan {math.atan(x)}")
+    }
+    for (y, x) in [
+        (1.0, 1.0),
+        (1.0, -1.0),
+        (-1.0, -1.0),
+        (0.0, -1.0),
+        (2.0, 0.0),
+        (1.0e-300, 1.0e300),
+    ] {
+        print("({y}, {x}): atan2 {math.atan2(y, x)}")
+    }
+    for x in [-800.0, -745.0, -10.0, -1.0, -1.0e-10, 0.0, 0.3, 1.0, 2.5, 100.0, 709.7] {
+        print("{x}: exp {math.exp(x)}")
+    }
+    for x in [5.0e-324, 1.0e-300, 0.1, 0.5, 1.0, 1.5, 2.0, math.e, 10.0, 1.0e300] {
+        print("{x}: ln {math.ln(x)} log10 {math.log10(x)}")
+    }
+    let powers = [
+        (2.0, 10.0),
+        (2.0, 0.5),
+        (-2.0, 3.0),
+        (10.0, 308.0),
+        (1.0001, 100000.0),
+        (2.0, -1074.0),
+        (0.5, 2000.0),
+        (math.pi, math.e),
+    ]
+    for (x, y) in powers {
+        print("({x}, {y}): pow {math.pow(x, y)}")
+    }
+    for x in [-2.5, -1.0, -0.5, -0.0, 0.0, 0.5, 2.5, 4503599627370495.5, 1.0e300] {
+        print("{x}: floor {math.floor(x)} ceil {math.ceil(x)}")
+    }
+    print("asin 2: {math.checked_asin(2.0)}, acos -1.5: {math.checked_acos(-1.5)}")
+    print(
+        "ln 0: {math.checked_ln(0.0)}, ln -1: {math.checked_ln(-1.0)}, exp 710: {math.checked_exp(710.0)}",
+    )
+    print(
+        "pow -8 1/3: {math.checked_pow(-8.0, 1.0 / 3.0)}, pow 0 -1: {math.checked_pow(0.0, -1.0)}, pow 10 309: {math.checked_pow(10.0, 309.0)}",
+    )
+    let one: Float64 = 1.0
+    print("{math.infinity} {-math.infinity} {math.nan} {Float32(math.infinity)}")
+    print(
+        "nan {math.is_nan(math.nan)} {math.is_nan(one)} {math.is_nan(Float32(math.nan))}",
+    )
+    print(
+        "infinite {math.is_infinite(-math.infinity)} {math.is_infinite(one)} {math.is_infinite(Float32(math.infinity))}",
+    )
+    print(
+        "finite {math.is_finite(one)} {math.is_finite(math.nan)} {math.is_finite(Float32(one))}",
+    )
+}

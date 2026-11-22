@@ -1,0 +1,100 @@
+import std.env
+
+struct Random {
+    seed: Int
+}
+
+fn next(random: inout Random) -> Int {
+    random.seed = (random.seed * 1309 + 13849) & 65535
+    random.seed
+}
+
+struct Ball {
+    x: Int
+    y: Int
+    x_vel: Int
+    y_vel: Int
+}
+
+fn new_ball(random: inout Random) -> Ball {
+    let x = random.next() % 500
+    let y = random.next() % 500
+    let x_vel = random.next() % 300 - 150
+    let y_vel = random.next() % 300 - 150
+    Ball(x, y, x_vel, y_vel)
+}
+
+fn bounce(ball: inout Ball) -> Bool {
+    let x_limit = 500
+    let y_limit = 500
+    var bounced = false
+    ball.x += ball.x_vel
+    ball.y += ball.y_vel
+    if ball.x > x_limit {
+        ball.x = x_limit
+        ball.x_vel = -abs(ball.x_vel)
+        bounced = true
+    }
+    if ball.x < 0 {
+        ball.x = 0
+        ball.x_vel = abs(ball.x_vel)
+        bounced = true
+    }
+    if ball.y > y_limit {
+        ball.y = y_limit
+        ball.y_vel = -abs(ball.y_vel)
+        bounced = true
+    }
+    if ball.y < 0 {
+        ball.y = 0
+        ball.y_vel = abs(ball.y_vel)
+        bounced = true
+    }
+    bounced
+}
+
+fn benchmark() -> Int {
+    var random = Random(seed: 74755)
+    let ball_count = 100
+    var bounces = 0
+    var balls: List<Ball> = []
+    for _ in 0..ball_count {
+        balls.push(new_ball(&random))
+    }
+    for _ in 0..50 {
+        for i in 0..balls.len() {
+            if balls[i].bounce() {
+                bounces += 1
+            }
+        }
+    }
+    bounces
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if benchmark() != 1331 {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Bounce {size}: the result is not the suite's expected value")
+    }
+    print("Bounce {size} ok")
+    Ok(())
+}

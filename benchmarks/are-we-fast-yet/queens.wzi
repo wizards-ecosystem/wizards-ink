@@ -1,0 +1,81 @@
+import std.env
+
+struct Board {
+    free_rows: List<Bool>
+    free_maxs: List<Bool>
+    free_mins: List<Bool>
+    queen_rows: List<Int>
+}
+
+fn queens() -> Bool {
+    var board = Board(
+        free_rows: filled(count: 8, value: true),
+        free_maxs: filled(count: 16, value: true),
+        free_mins: filled(count: 16, value: true),
+        queen_rows: filled(count: 8, value: -1),
+    )
+    board.place_queen(0)
+}
+
+fn place_queen(board: inout Board, c: Int) -> Bool {
+    for r in 0..8 {
+        if board.get_row_column(r, c) {
+            board.queen_rows[r] = c
+            board.set_row_column(r, c, false)
+            if c == 7 {
+                return true
+            }
+            if board.place_queen(c + 1) {
+                return true
+            }
+            board.set_row_column(r, c, true)
+        }
+    }
+    false
+}
+
+fn get_row_column(board: Board, r: Int, c: Int) -> Bool {
+    board.free_rows[r] && board.free_maxs[c + r] && board.free_mins[c - r + 7]
+}
+
+fn set_row_column(board: inout Board, r: Int, c: Int, v: Bool) {
+    board.free_rows[r] = v
+    board.free_maxs[c + r] = v
+    board.free_mins[c - r + 7] = v
+}
+
+fn benchmark() -> Bool {
+    var result = true
+    for _ in 0..10 {
+        result = result && queens()
+    }
+    result
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if !benchmark() {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Queens {size}: the result is not the suite's expected value")
+    }
+    print("Queens {size} ok")
+    Ok(())
+}

@@ -1,0 +1,49 @@
+import std.env
+
+fn sieve(flags: inout List<Bool>, size: Int) -> Int {
+    var prime_count = 0
+    for i in 2..=size {
+        if flags[i - 1] {
+            prime_count += 1
+            var k = i + i
+            while k <= size {
+                flags[k - 1] = false
+                k += i
+            }
+        }
+    }
+    prime_count
+}
+
+fn benchmark() -> Int {
+    var flags = filled(count: 5000, value: true)
+    sieve(&flags, 5000)
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if benchmark() != 669 {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Sieve {size}: the result is not the suite's expected value")
+    }
+    print("Sieve {size} ok")
+    Ok(())
+}

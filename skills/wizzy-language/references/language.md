@@ -132,7 +132,8 @@ with an operator or a comma, or the next line starts with `.`, `?.` or an infix 
 
 Every ordinary type is a value: assigning, passing or returning a struct, list, map or
 string gives the receiver its own copy, and no change is ever visible through another
-name. There are no references or pointers.
+name. There are no references or pointers. A copy is shared until one side writes, so
+passing a large struct or list costs a reference count, and a write copies what it changes.
 
 ```wzi title="examples/site/intro.wzi"
 struct Service {
@@ -253,7 +254,9 @@ their first parameters cannot be the same value, such as a `close` for each reso
 Every string interpolates `{expression}`, with an optional format after a colon: `.2`
 decimals, a width (`5`), `<`, `>` or `^` to align, `0` to zero-pad. A bare width
 left-aligns text and right-aligns numbers. `{{` and `}}` are literal
-braces. `"""` spans lines and `raw"..."` turns off escapes and holes. There is no string
+braces. `"""` spans lines and `raw"..."` turns off escapes and holes. A `"""` value starts on
+the line after the opener and ends with the line break before the closer, so a raw string holding
+`"` always ends in a newline. There is no string
 `+`: build text by interpolation and lists of parts with `join`.
 
 ```wzi title="examples/v0.1/strings.wzi"
@@ -463,7 +466,8 @@ test "areas" {
 `match` is an expression and must cover every case; a missing case is a compile error
 that names one. Arms are separated by newlines and take literals, ranges (`0..=4`),
 alternatives (`6 | 7`), guards (`x if x >= 65`), struct patterns with `..` for the rest,
-tuples and `_`:
+tuples and `_`. An arm's value is an expression or a block, so an assignment needs braces:
+`None => { total = 0 }`.
 
 ```wzi title="examples/v0.1/pattern_matching.wzi"
 fn ticket_price(age: Int) -> Int {
@@ -612,7 +616,8 @@ fn parse_config(text: String) -> Result<Config, ConfigError> {
 }
 ```
 
-`a ?? b` is `a`'s value or `b`, `a?.f()` calls through an `Option` and gives `None` when
+`a ?? b` is `a`'s value or `b`, and `let x = found ?? return Err(e)` leaves early when there
+is none; `a?.f()` calls through an `Option` and gives `None` when
 `a` is `None`, and `unwrap`, `unwrap_or`, `is_some`, `is_none`, `is_ok`, `is_err` and
 `map` complete the set:
 
@@ -722,7 +727,7 @@ The prelude has two interfaces: `Iterator<T>` (`fn next(inout Self) -> T?`) and
 
 An effect is a kind of authority a function may exercise: `io` to print, `fs.read` and
 `fs.write` for files, `env` for arguments and variables, `time`, `random`, `secrets`,
-`net.connect`, `net.listen`, `process`. A function's `uses` clause names exactly the
+`net.connect`, `net.listen`, `process` to start programs, and `proc` for `exit`. A function's `uses` clause names exactly the
 effects its body reaches, directly or through what it calls; a function with no clause
 can exercise none. A private function's clause must match what the body does in both
 directions; a `pub` function's clause is a ceiling and may reserve more. Effects are
@@ -1074,7 +1079,11 @@ reports them as data.
 
 `wzi new name` makes a project: `wzi.toml`, `src/main.wzi`, `tests/main_test.wzi`, and the
 agent instruction files. Every file under `src/` and `tests/` is a module named by its
-filename. Items are private unless marked `pub`. `import geometry` binds the module
+filename. Items are private unless marked `pub`. Values, functions and modules are
+`snake_case`, each `_`-separated word starting with a letter (`pio2_1` is refused), and types and
+variants `UpperCamel`. A module-level `let` is a constant, evaluated before anything runs: literals,
+other constants, constructors, arithmetic and collections of those, and no function call
+(`const-expr`). `import geometry` binds the module
 `geometry`, `import geometry.Rect` binds one `pub` type, and `as` picks another name. The
 standard library is always `std.`: `import std.fs` binds `fs`. There are no glob or
 selective imports.
@@ -1140,7 +1149,13 @@ function that calls it declares the module's effect.
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |
-| `std.json`, `std.http`, `std.net`, `std.process`, `std.secrets`, `std.crypto`, `std.date`, `std.unicode`, `std.num`, `std.bytes` | JSON from derived encodings (`json.parse`, `json.write`), HTTP, TCP, child processes, secrets, SHA-256, UTC dates, display width, wrapping arithmetic, endian bytes | `net.connect`, `net.listen`, `process`, `secrets`; the rest none |
+| `std.secrets` | `token`, `bytes`, `int` (a `Secret`), `wrap`, `equal`, `expose` | `secrets` for minting |
+| `std.net` | `host(caps, name)`, `connect`, `listen`, `accept`, `read`, `write` | `net.connect`, `net.listen` |
+| `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
+| `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key | none |
+| `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
+| `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
+| `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/prelude-inventory.md).
 

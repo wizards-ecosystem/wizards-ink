@@ -1,0 +1,61 @@
+import std.env
+
+struct Random {
+    seed: Int
+}
+
+fn next(random: inout Random) -> Int {
+    random.seed = (random.seed * 1309 + 13849) & 65535
+    random.seed
+}
+
+struct Tree {
+    slots: List<Tree?>
+}
+
+fn build_tree_depth(depth: Int, random: inout Random, count: inout Int) -> Tree {
+    count += 1
+    if depth == 1 {
+        return Tree(slots: filled(count: random.next() % 10 + 1, value: None))
+    }
+    var slots: List<Tree?> = filled(count: 4, value: None)
+    for i in 0..4 {
+        slots[i] = Some(build_tree_depth(depth - 1, &random, &count))
+    }
+    Tree(slots)
+}
+
+fn benchmark() -> Int {
+    var random = Random(seed: 74755)
+    var count = 0
+    let _ = build_tree_depth(7, &random, &count)
+    count
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if benchmark() != 5461 {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Storage {size}: the result is not the suite's expected value")
+    }
+    print("Storage {size} ok")
+    Ok(())
+}

@@ -1,0 +1,53 @@
+import std.env
+
+struct Permute {
+    count: Int
+    v: List<Int>
+}
+
+fn permute(state: inout Permute, n: Int) {
+    state.count += 1
+    if n != 0 {
+        let n1 = n - 1
+        state.permute(n1)
+        for i in (0..n).reversed() {
+            state.v.swap(n1, i)
+            state.permute(n1)
+            state.v.swap(n1, i)
+        }
+    }
+}
+
+fn benchmark() -> Int {
+    var state = Permute(count: 0, v: filled(count: 6, value: 0))
+    state.permute(6)
+    state.count
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    for _ in 0..size {
+        if benchmark() != 8660 {
+            return false
+        }
+    }
+    true
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err("Permute {size}: the result is not the suite's expected value")
+    }
+    print("Permute {size} ok")
+    Ok(())
+}

@@ -164,3 +164,17 @@ second spelling is added.
   `pop(data: inout Bytes) -> Uint8?` are shaped like `List`'s, as prelude functions over slice
   assignment; a negative length panics.
 
+
+**Amended 2026-11-22.** The Are We Fast Yet port of CD needs `sin` and `cos`, and ordinary numeric code
+needs the rest of the elementary functions, so `std.math` is a standard module written in Wizzy: `sin`,
+`cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil` on `Float`, the
+constants `pi` and `e`, and a `checked_` form for each function whose result a `Float` may not hold
+(`asin`, `acos`, `exp`, `ln`, `log10`, `pow`), as `sqrt` has. Each is a port of FreeBSD msun's binary64
+routine (`k_sin`, `k_cos`, `k_tan`, `e_rem_pio2` with `k_rem_pio2`'s Payne and Hanek reduction,
+`e_asin`, `e_acos`, `s_atan`, `e_atan2`, `e_exp`, `e_log`, `e_log10`, `e_pow`), so it uses only binary64
+arithmetic and `num.to_bits` and `num.from_bits`: every engine and host computes the same bits, and a
+replay reproduces them. A host libm was rejected because glibc, the Windows CRT and macOS round some
+inputs differently, and correctly rounded libraries are not on every host. `sqrt` stays in the prelude.
+For raw floats the module adds `infinity` and `nan` as `Float64` constants and `is_nan`, `is_infinite`
+and `is_finite` for `Float32` and `Float64`. Raw floats keep ADR-0134's rule: no `==` and no ordering,
+`num.total_key` for an order and `num.to_bits` for identity; `Float` stays finite.

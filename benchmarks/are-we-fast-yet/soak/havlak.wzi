@@ -1,0 +1,462 @@
+import std.env
+
+let unvisited = 2147483647
+
+let max_non_back_preds = 32 * 1024
+
+struct BasicBlock {
+    name: Int
+    in_edges: List<Int>
+    out_edges: List<Int>
+}
+
+struct ControlFlowGraph {
+    start_basic_block: Int?
+    basic_blocks: List<BasicBlock>
+    edge_list: List<(Int, Int)>
+}
+
+fn num_nodes(cfg: ControlFlowGraph) -> Int {
+    cfg.basic_blocks.len()
+}
+
+fn create_node(cfg: inout ControlFlowGraph, name: Int) -> Int {
+    if name == cfg.basic_blocks.len() {
+        cfg.basic_blocks.push(BasicBlock(name, in_edges: [], out_edges: []))
+    } else if name > cfg.basic_blocks.len() {
+        panic("block {name} would leave a gap in the block table")
+    }
+    if cfg.num_nodes() == 1 {
+        cfg.start_basic_block = Some(name)
+    }
+    name
+}
+
+fn add_edge(cfg: inout ControlFlowGraph, from_name: Int, to_name: Int) {
+    let from = cfg.create_node(from_name)
+    let to = cfg.create_node(to_name)
+    cfg.basic_blocks[from].out_edges.push(to)
+    cfg.basic_blocks[to].in_edges.push(from)
+    cfg.edge_list.push((from, to))
+}
+
+fn add_to_set(set: inout List<Int>, element: Int) {
+    if !set.contains(element) {
+        set.push(element)
+    }
+}
+
+struct SimpleLoop {
+    basic_blocks: List<Int>
+    children: List<Int>
+    parent: Int?
+    header: Int?
+    is_reducible: Bool
+    is_root: Bool
+    nesting_level: Int
+    counter: Int
+    depth_level: Int
+}
+
+struct LoopStructureGraph {
+    root: Int
+    loops: List<SimpleLoop>
+    loop_counter: Int
+}
+
+fn new_loop(bb: Int?, is_reducible: Bool, counter: Int) -> SimpleLoop {
+    var basic_blocks: List<Int> = []
+    if let Some(block) = bb {
+        basic_blocks.push(block)
+    }
+    SimpleLoop(
+        basic_blocks,
+        children: [],
+        parent: None,
+        header: bb,
+        is_reducible,
+        is_root: false,
+        nesting_level: 0,
+        counter,
+        depth_level: 0,
+    )
+}
+
+fn set_nesting_level(simple_loop: inout SimpleLoop, level: Int) {
+    simple_loop.nesting_level = level
+    if level == 0 {
+        simple_loop.is_root = true
+    }
+}
+
+fn new_loop_structure_graph() -> LoopStructureGraph {
+    var root = new_loop(None, true, 0)
+    root.set_nesting_level(0)
+    LoopStructureGraph(root: 0, loops: [root], loop_counter: 1)
+}
+
+fn create_new_loop(lsg: inout LoopStructureGraph, bb: Int?, is_reducible: Bool) -> Int {
+    lsg.loops.push(new_loop(bb, is_reducible, lsg.loop_counter))
+    lsg.loop_counter += 1
+    lsg.loops.len() - 1
+}
+
+fn set_parent(lsg: inout LoopStructureGraph, child: Int, parent: Int) {
+    lsg.loops[child].parent = Some(parent)
+    add_to_set(&lsg.loops[parent].children, child)
+}
+
+fn calculate_nesting_level(lsg: inout LoopStructureGraph) {
+    for l in 0..lsg.loops.len() {
+        if !lsg.loops[l].is_root && lsg.loops[l].parent.is_none() {
+            lsg.set_parent(l, lsg.root)
+        }
+    }
+    lsg.calculate_nesting_level_rec(lsg.root, 0)
+}
+
+fn calculate_nesting_level_rec(lsg: inout LoopStructureGraph, l: Int, depth: Int) {
+    lsg.loops[l].depth_level = depth
+    for child in lsg.loops[l].children {
+        lsg.calculate_nesting_level_rec(child, depth + 1)
+        let level = max(lsg.loops[l].nesting_level, 1 + lsg.loops[child].nesting_level)
+        lsg.loops[l].set_nesting_level(level)
+    }
+}
+
+struct UnionFindNode {
+    parent: Int
+    bb: Int?
+    dfs_number: Int
+    loop_index: Int?
+}
+
+enum BasicBlockClass {
+    Top
+    NonHeader
+    Reducible
+    SelfLoop
+    Irreducible
+    Dead
+}
+
+struct HavlakLoopFinder {
+    non_back_preds: List<List<Int>>
+    back_preds: List<List<Int>>
+    number: Map<Int, Int>
+    header: List<Int>
+    types: List<BasicBlockClass>
+    last: List<Int>
+    nodes: List<UnionFindNode>
+}
+
+fn find_set(f: inout HavlakLoopFinder, start: Int) -> Int {
+    var node_list: List<Int> = []
+    var node = start
+    while node != f.nodes[node].parent {
+        let parent = f.nodes[node].parent
+        if parent != f.nodes[parent].parent {
+            node_list.push(node)
+        }
+        node = parent
+    }
+    for i in node_list {
+        f.nodes[i].parent = f.nodes[start].parent
+    }
+    node
+}
+
+fn is_ancestor(f: HavlakLoopFinder, w: Int, v: Int) -> Bool {
+    w <= v && v <= f.last[w]
+}
+
+fn do_dfs(
+    f: inout HavlakLoopFinder,
+    cfg: ControlFlowGraph,
+    current_node: Int,
+    current: Int,
+) -> Int {
+    f.nodes[current] = UnionFindNode(
+        parent: current,
+        bb: Some(current_node),
+        dfs_number: current,
+        loop_index: None,
+    )
+    f.number[current_node] = current
+    var last_id = current
+    for target in cfg.basic_blocks[current_node].out_edges {
+        if f.number[target] == Some(unvisited) {
+            last_id = f.do_dfs(cfg, target, last_id + 1)
+        }
+    }
+    f.last[current] = last_id
+    last_id
+}
+
+fn init_all_nodes(f: inout HavlakLoopFinder, cfg: ControlFlowGraph, start: Int) {
+    for bb in cfg.basic_blocks {
+        f.number[bb.name] = unvisited
+    }
+    let _ = f.do_dfs(cfg, start, 0)
+}
+
+fn identify_edges(f: inout HavlakLoopFinder, cfg: ControlFlowGraph, size: Int) {
+    for w in 0..size {
+        f.header[w] = 0
+        f.types[w] = NonHeader
+        match f.nodes[w].bb {
+            None => {
+                f.types[w] = Dead
+            }
+            Some(node_w) => f.process_edges(cfg, node_w, w)
+        }
+    }
+}
+
+fn process_edges(f: inout HavlakLoopFinder, cfg: ControlFlowGraph, node_w: Int, w: Int) {
+    if cfg.basic_blocks[node_w].in_edges.len() > 0 {
+        for node_v in cfg.basic_blocks[node_w].in_edges {
+            let v = f.number[node_v].unwrap()
+            if v != unvisited {
+                if f.is_ancestor(w, v) {
+                    f.back_preds[w].push(v)
+                } else {
+                    add_to_set(&f.non_back_preds[w], v)
+                }
+            }
+        }
+    }
+}
+
+fn step_d(f: inout HavlakLoopFinder, w: Int, node_pool: inout List<Int>) {
+    for v in f.back_preds[w] {
+        if v != w {
+            node_pool.push(f.find_set(v))
+        } else {
+            f.types[w] = SelfLoop
+        }
+    }
+}
+
+fn step_e_process_non_back_preds(
+    f: inout HavlakLoopFinder,
+    w: Int,
+    node_pool: inout List<Int>,
+    work_list: inout Deque<Int>,
+    x: Int,
+) {
+    for i in f.non_back_preds[f.nodes[x].dfs_number] {
+        let ydash = f.find_set(i)
+        let ydash_number = f.nodes[ydash].dfs_number
+        if !f.is_ancestor(w, ydash_number) {
+            f.types[w] = Irreducible
+            add_to_set(&f.non_back_preds[w], ydash_number)
+        } else if ydash_number != w && !node_pool.contains(ydash) {
+            work_list.push_back(ydash)
+            node_pool.push(ydash)
+        }
+    }
+}
+
+fn set_loop_attributes(
+    f: inout HavlakLoopFinder,
+    lsg: inout LoopStructureGraph,
+    w: Int,
+    node_pool: List<Int>,
+    simple_loop: Int,
+) {
+    f.nodes[w].loop_index = Some(simple_loop)
+    for node in node_pool {
+        f.header[f.nodes[node].dfs_number] = w
+        f.nodes[node].parent = w
+        match f.nodes[node].loop_index {
+            Some(inner) => lsg.set_parent(inner, simple_loop)
+            None =>
+                add_to_set(
+                    &lsg.loops[simple_loop].basic_blocks,
+                    f.nodes[node].bb.unwrap(),
+                )
+        }
+    }
+}
+
+fn find_loops(cfg: ControlFlowGraph, lsg: inout LoopStructureGraph) {
+    let start = cfg.start_basic_block ?? return
+    let size = cfg.num_nodes()
+    var f = HavlakLoopFinder(
+        non_back_preds: [],
+        back_preds: [],
+        number: Map<Int, Int>(),
+        header: filled(count: size, value: 0),
+        types: filled(count: size, value: Top),
+        last: filled(count: size, value: 0),
+        nodes: [],
+    )
+    for i in 0..size {
+        f.non_back_preds.push([])
+        f.back_preds.push([])
+        f.nodes.push(UnionFindNode(parent: i, bb: None, dfs_number: 0, loop_index: None))
+    }
+    f.init_all_nodes(cfg, start)
+    f.identify_edges(cfg, size)
+    f.header[0] = 0
+    for w in (0..size).reversed() {
+        var node_pool: List<Int> = []
+        let node_w = f.nodes[w].bb
+        if node_w.is_some() {
+            f.step_d(w, &node_pool)
+            var work_list = Deque<Int>()
+            for node in node_pool {
+                work_list.push_back(node)
+            }
+            if node_pool.len() != 0 {
+                f.types[w] = Reducible
+            }
+            while let Some(x) = work_list.pop_front() {
+                if f.non_back_preds[f.nodes[x].dfs_number].len() > max_non_back_preds {
+                    return
+                }
+                f.step_e_process_non_back_preds(w, &node_pool, &work_list, x)
+            }
+        }
+        if node_pool.len() > 0 || f.types[w] == SelfLoop {
+            let simple_loop = lsg.create_new_loop(node_w, f.types[w] != Irreducible)
+            f.set_loop_attributes(&lsg, w, node_pool, simple_loop)
+        }
+    }
+}
+
+struct LoopTesterApp {
+    cfg: ControlFlowGraph
+    lsg: LoopStructureGraph
+}
+
+fn build_diamond(cfg: inout ControlFlowGraph, start: Int) -> Int {
+    let bb0 = start
+    cfg.add_edge(bb0, bb0 + 1)
+    cfg.add_edge(bb0, bb0 + 2)
+    cfg.add_edge(bb0 + 1, bb0 + 3)
+    cfg.add_edge(bb0 + 2, bb0 + 3)
+    bb0 + 3
+}
+
+fn build_connect(cfg: inout ControlFlowGraph, start: Int, end: Int) {
+    cfg.add_edge(start, end)
+}
+
+fn build_straight(cfg: inout ControlFlowGraph, start: Int, n: Int) -> Int {
+    for i in 0..n {
+        cfg.build_connect(start + i, start + i + 1)
+    }
+    start + n
+}
+
+fn build_base_loop(cfg: inout ControlFlowGraph, from: Int) -> Int {
+    let header = cfg.build_straight(from, 1)
+    let diamond1 = cfg.build_diamond(header)
+    let d11 = cfg.build_straight(diamond1, 1)
+    let diamond2 = cfg.build_diamond(d11)
+    var footer = cfg.build_straight(diamond2, 1)
+    cfg.build_connect(diamond2, d11)
+    cfg.build_connect(diamond1, header)
+    cfg.build_connect(footer, from)
+    footer = cfg.build_straight(footer, 1)
+    footer
+}
+
+fn construct_simple_cfg(cfg: inout ControlFlowGraph) {
+    let _ = cfg.create_node(0)
+    let _ = cfg.build_base_loop(0)
+    let _ = cfg.create_node(1)
+    cfg.add_edge(0, 2)
+}
+
+fn construct_cfg(
+    cfg: inout ControlFlowGraph,
+    par_loops: Int,
+    ppar_loops: Int,
+    pppar_loops: Int,
+) {
+    var n = 2
+    for _ in 0..par_loops {
+        let _ = cfg.create_node(n + 1)
+        cfg.build_connect(2, n + 1)
+        n += 1
+        for _ in 0..ppar_loops {
+            let top = n
+            n = cfg.build_straight(n, 1)
+            for _ in 0..pppar_loops {
+                n = cfg.build_base_loop(n)
+            }
+            let bottom = cfg.build_straight(n, 1)
+            cfg.build_connect(n, top)
+            n = bottom
+        }
+        cfg.build_connect(n, 1)
+    }
+}
+
+fn run(
+    app: inout LoopTesterApp,
+    num_dummy_loops: Int,
+    find_loop_iterations: Int,
+    par_loops: Int,
+    ppar_loops: Int,
+    pppar_loops: Int,
+) -> (Int, Int) {
+    app.cfg.construct_simple_cfg()
+    for _ in 0..num_dummy_loops {
+        find_loops(app.cfg, &app.lsg)
+    }
+    app.cfg.construct_cfg(par_loops, ppar_loops, pppar_loops)
+    find_loops(app.cfg, &app.lsg)
+    for _ in 0..find_loop_iterations {
+        var lsg = new_loop_structure_graph()
+        find_loops(app.cfg, &lsg)
+    }
+    app.lsg.calculate_nesting_level()
+    (app.lsg.loops.len(), app.cfg.num_nodes())
+}
+
+fn verify_result(num_loops: Int, num_nodes: Int, size: Int) -> Bool {
+    let expected_loops = match size {
+        15000 => 46602
+        1500 => 6102
+        150 => 2052
+        15 => 1647
+        1 => 1605
+        _ => return false
+    }
+    num_loops == expected_loops && num_nodes == 5213
+}
+
+fn inner_benchmark_loop(size: Int) -> Bool {
+    var app = LoopTesterApp(
+        cfg: ControlFlowGraph(start_basic_block: None, basic_blocks: [], edge_list: []),
+        lsg: new_loop_structure_graph(),
+    )
+    let _ = app.cfg.create_node(0)
+    let (num_loops, num_nodes) = app.run(size, 50, 10, 10, 5)
+    verify_result(num_loops, num_nodes, size)
+}
+
+fn problem_size(smallest: Int) -> Result<Int, String> uses env {
+    match env.args().get(1) {
+        None => Ok(smallest)
+        Some(text) => match text.parse_int() {
+            Ok(size) => Ok(size)
+            Err(_) => Err("the problem size `{text}` is not a whole number")
+        }
+    }
+}
+
+fn main() -> Result<(), String> uses env, io {
+    let size = try problem_size(1)
+    if !inner_benchmark_loop(size) {
+        return Err(
+            "Havlak {size}: the result is not the suite's expected value for this size",
+        )
+    }
+    print("Havlak {size} ok")
+    Ok(())
+}

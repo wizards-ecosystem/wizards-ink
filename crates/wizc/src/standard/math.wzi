@@ -1,0 +1,1222 @@
+// std.math: elementary functions on `Float`, written in Wizzy as a port of FreeBSD msun. Every result
+// comes from the same binary64 operations on every engine and host, so it is reproducible bit for bit.
+// A result `Float` cannot hold panics, and the `checked_` form answers `None` instead.
+import std.num
+
+/// The ratio of a circle's circumference to its diameter, rounded to the nearest `Float`.
+pub let pi = 3.141592653589793
+
+/// The base of the natural logarithm, rounded to the nearest `Float`.
+pub let e = 2.718281828459045
+
+/// The raw binary64 positive infinity; `-infinity` is the negative one and `Float32(infinity)` the binary32 one.
+pub let infinity: Float64 = 1.0 / 0.0
+
+/// The raw binary64 quiet NaN that arithmetic produces, `0x7ff8000000000000`.
+pub let nan: Float64 = 0.0 / 0.0
+
+/// Whether `x` is a NaN, of any payload.
+pub fn is_nan(x: Float64) -> Bool {
+    num.to_bits(x) & 0x7fffffffffffffff > 0x7ff0000000000000
+}
+
+/// Whether `x` is a NaN, of any payload.
+pub fn is_nan(x: Float32) -> Bool {
+    num.to_bits(x) & 0x7fffffff > 0x7f800000
+}
+
+/// Whether `x` is either infinity.
+pub fn is_infinite(x: Float64) -> Bool {
+    num.to_bits(x) & 0x7fffffffffffffff == 0x7ff0000000000000
+}
+
+/// Whether `x` is either infinity.
+pub fn is_infinite(x: Float32) -> Bool {
+    num.to_bits(x) & 0x7fffffff == 0x7f800000
+}
+
+/// Whether `x` is neither an infinity nor a NaN, so that `Float(x)` holds it.
+pub fn is_finite(x: Float64) -> Bool {
+    num.to_bits(x) & 0x7fffffffffffffff < 0x7ff0000000000000
+}
+
+/// Whether `x` is neither an infinity nor a NaN, so that `Float(x)` holds it.
+pub fn is_finite(x: Float32) -> Bool {
+    num.to_bits(x) & 0x7fffffff < 0x7f800000
+}
+
+let two24 = 16777216.0
+
+let twon24 = 5.9604644775390625e-08
+
+let two53 = 9007199254740992.0
+
+let two54 = 18014398509481984.0
+
+let two1023 = 8.98846567431158e+307
+
+let twom1022 = 2.2250738585072014e-308
+
+fn bits(x: Float) -> Uint64 {
+    num.to_bits(Float64(x))
+}
+
+// The words are those of msun's `GET_HIGH_WORD` and `GET_LOW_WORD`: the high one signed.
+fn high_word(x: Float) -> Int {
+    let high = Int(bits(x) >> 32)
+    if high >= 0x80000000 { high - 0x100000000 } else { high }
+}
+
+fn low_word(x: Float) -> Int {
+    Int(bits(x) & 0xffffffff)
+}
+
+fn from_words(high: Int, low: Int) -> Float {
+    Float(num.from_bits(Uint64(high & 0xffffffff) << 32 | Uint64(low)))
+}
+
+fn with_low_word(x: Float, low: Int) -> Float {
+    from_words(high_word(x), low)
+}
+
+fn with_high_word(x: Float, high: Int) -> Float {
+    from_words(high, low_word(x))
+}
+
+fn scalbn(x: Float, n: Int) -> Float {
+    var y = x
+    var k = n
+    if k > 1023 {
+        y *= two1023
+        k -= 1023
+        if k > 1023 {
+            y *= two1023
+            k -= 1023
+            k = min(k, 1023)
+        }
+    } else if k < -1022 {
+        y *= twom1022 * two53
+        k += 1022 - 53
+        if k < -1022 {
+            y *= twom1022 * two53
+            k += 1022 - 53
+            k = max(k, -1022)
+        }
+    }
+    y * from_words((0x3ff + k) << 20, 0)
+}
+
+/// The largest whole number not above `x`.
+pub fn floor(x: Float) -> Float {
+    let raw = bits(x)
+    let exponent = Int(raw >> 52 & 0x7ff) - 0x3ff
+    if exponent >= 52 {
+        return x
+    }
+    if exponent < 0 {
+        if x > 0.0 {
+            return 0.0
+        }
+        if x < 0.0 {
+            return -1.0
+        }
+        return x
+    }
+    let fraction = (Uint64(1) << (52 - exponent)) - 1
+    if raw & fraction == 0 {
+        return x
+    }
+    let rounded = if x < 0.0 { raw + fraction + 1 } else { raw }
+    Float(num.from_bits(rounded & ~fraction))
+}
+
+/// The smallest whole number not below `x`.
+pub fn ceil(x: Float) -> Float {
+    -floor(-x)
+}
+
+let s1 = -1.66666666666666324348e-01
+
+let s2 = 8.33333333332248946124e-03
+
+let s3 = -1.98412698298579493134e-04
+
+let s4 = 2.75573137070700676789e-06
+
+let s5 = -2.50507602534068634195e-08
+
+let s6 = 1.58969099521155010221e-10
+
+fn kernel_sin(x: Float, y: Float, y_is_zero: Bool) -> Float {
+    let z = x * x
+    let w = z * z
+    let r = s2 + z * (s3 + z * s4) + z * w * (s5 + z * s6)
+    let v = z * x
+    if y_is_zero {
+        return x + v * (s1 + z * r)
+    }
+    x - (z * (0.5 * y - v * r) - y - v * s1)
+}
+
+let c1 = 4.16666666666666019037e-02
+
+let c2 = -1.38888888888741095749e-03
+
+let c3 = 2.48015872894767294178e-05
+
+let c4 = -2.75573143513906633035e-07
+
+let c5 = 2.08757232129817482790e-09
+
+let c6 = -1.13596475577881948265e-11
+
+fn kernel_cos(x: Float, y: Float) -> Float {
+    let z = x * x
+    let w = z * z
+    let r = z * (c1 + z * (c2 + z * c3)) + w * w * (c4 + z * (c5 + z * c6))
+    let hz = 0.5 * z
+    let near_one = 1.0 - hz
+    near_one + (1.0 - near_one - hz + (z * r - x * y))
+}
+
+let tan_terms =
+    [
+        3.33333333333334091986e-01,
+        1.33333333333201242699e-01,
+        5.39682539762260521377e-02,
+        2.18694882948595424599e-02,
+        8.86323982359930005737e-03,
+        3.59207910759131235356e-03,
+        1.45620945432529025516e-03,
+        5.88041240820264096874e-04,
+        2.46463134818469906812e-04,
+        7.81794442939557092300e-05,
+        7.14072491382608190305e-05,
+        -1.85586374855275456654e-05,
+        2.59073051863633712884e-05,
+    ]
+
+let pio4 = 7.85398163397448278999e-01
+
+let pio4_tail = 3.06161699786838301793e-17
+
+// `sign` is 1 for tan and -1 for -1/tan, msun's `iy`.
+fn kernel_tan(x: Float, y: Float, sign: Int) -> Float {
+    let t = tan_terms
+    let hx = high_word(x)
+    let near_pio4 = hx & 0x7fffffff >= 0x3fe59428
+    var a = x
+    var b = y
+    if near_pio4 {
+        if hx < 0 {
+            a = -a
+            b = -b
+        }
+        a = pio4 - a + (pio4_tail - b)
+        b = 0.0
+    }
+    let z = a * a
+    let w = z * z
+    var r = t[1] + w * (t[3] + w * (t[5] + w * (t[7] + w * (t[9] + w * t[11]))))
+    let v = z * (t[2] + w * (t[4] + w * (t[6] + w * (t[8] + w * (t[10] + w * t[12])))))
+    let s = z * a
+    r = b + z * (s * (r + v) + b)
+    r += t[0] * s
+    let sum = a + r
+    if near_pio4 {
+        let flip = Float(sign)
+        return Float(1 - (hx >> 30 & 2))
+            * (flip - 2.0 * (a - (sum * sum / (sum + flip) - r)))
+    }
+    if sign == 1 {
+        return sum
+    }
+    let head = with_low_word(sum, 0)
+    let tail = r - (head - a)
+    let inverse = -1.0 / sum
+    let inverse_head = with_low_word(inverse, 0)
+    let correction = 1.0 + inverse_head * head
+    inverse_head + inverse * (correction + inverse_head * tail)
+}
+
+let inv_pio2 = 6.36619772367581382433e-01
+
+let pio2_first = 1.57079632673412561417e+00
+
+let pio2_first_tail = 6.07710050650619224932e-11
+
+let pio2_second = 6.07710050630396597660e-11
+
+let pio2_second_tail = 2.02226624879595063154e-21
+
+let pio2_third = 2.02226624871116645580e-21
+
+let pio2_third_tail = 8.47842766036889956997e-32
+
+let round_to_integer = 6755399441055744.0
+
+// `x` reduced by pi/2: the quadrant, and the remainder as a head and a tail.
+fn rem_pio2(x: Float) -> (Int, Float, Float) {
+    let hx = high_word(x)
+    let ix = hx & 0x7fffffff
+    if ix >= 0x413921fb {
+        return rem_pio2_large(x, hx)
+    }
+    let multiple = x * inv_pio2 + round_to_integer - round_to_integer
+    var r = x - multiple * pio2_first
+    var w = multiple * pio2_first_tail
+    let j = ix >> 20
+    var y0 = r - w
+    if j - (high_word(y0) >> 20 & 0x7ff) > 16 {
+        var t = r
+        w = multiple * pio2_second
+        r = t - w
+        w = multiple * pio2_second_tail - (t - r - w)
+        y0 = r - w
+        if j - (high_word(y0) >> 20 & 0x7ff) > 49 {
+            t = r
+            w = multiple * pio2_third
+            r = t - w
+            w = multiple * pio2_third_tail - (t - r - w)
+            y0 = r - w
+        }
+    }
+    (Int(multiple), y0, r - y0 - w)
+}
+
+fn rem_pio2_large(x: Float, hx: Int) -> (Int, Float, Float) {
+    let ix = hx & 0x7fffffff
+    let e0 = (ix >> 20) - 1046
+    var z = from_words(ix - (e0 << 20), low_word(x))
+    var tx = [0.0, 0.0, 0.0]
+    for i in 0..2 {
+        tx[i] = Float(Int(z))
+        z = (z - tx[i]) * two24
+    }
+    tx[2] = z
+    var nx = 3
+    while tx[nx - 1] == 0.0 {
+        nx -= 1
+    }
+    let (n, y0, y1) = kernel_rem_pio2(tx, e0, nx)
+    if hx < 0 {
+        return (-n, -y0, -y1)
+    }
+    (n, y0, y1)
+}
+
+// 2/pi in 24-bit pieces, as many as a binary64 exponent needs.
+let two_over_pi =
+    [
+        0xA2F983,
+        0x6E4E44,
+        0x1529FC,
+        0x2757D1,
+        0xF534DD,
+        0xC0DB62,
+        0x95993C,
+        0x439041,
+        0xFE5163,
+        0xABDEBB,
+        0xC561B7,
+        0x246E3A,
+        0x424DD2,
+        0xE00649,
+        0x2EEA09,
+        0xD1921C,
+        0xFE1DEB,
+        0x1CB129,
+        0xA73EE8,
+        0x8235F5,
+        0x2EBB44,
+        0x84E99C,
+        0x7026B4,
+        0x5F7E41,
+        0x3991D6,
+        0x398353,
+        0x39F49C,
+        0x845F8B,
+        0xBDF928,
+        0x3B1FF8,
+        0x97FFDE,
+        0x05980F,
+        0xEF2F11,
+        0x8B5A0A,
+        0x6D1F6D,
+        0x367ECF,
+        0x27CB09,
+        0xB74F46,
+        0x3F669E,
+        0x5FEA2D,
+        0x7527BA,
+        0xC7EBE5,
+        0xF17B3D,
+        0x0739F7,
+        0x8A5292,
+        0xEA6BFB,
+        0x5FB11F,
+        0x8D5D08,
+        0x560330,
+        0x46FC7B,
+        0x6BABF0,
+        0xCFBC20,
+        0x9AF436,
+        0x1DA9E3,
+        0x91615E,
+        0xE61B08,
+        0x659985,
+        0x5F14A0,
+        0x68408D,
+        0xFFD880,
+        0x4D7327,
+        0x310606,
+        0x1556CA,
+        0x73A8C9,
+        0x60E27B,
+        0xC08C6B,
+    ]
+
+// pi/2 in pieces of 24 bits.
+let pio2_pieces =
+    [
+        1.57079625129699707031e+00,
+        7.54978941586159635335e-08,
+        5.39030252995776476554e-15,
+        3.28200341580791294123e-22,
+        1.27065575308067607349e-29,
+        1.22933308981111328932e-36,
+        2.73370053816464559624e-44,
+        2.16741683877804819444e-51,
+    ]
+
+// msun's `__kernel_rem_pio2` at double precision (Payne and Hanek's reduction).
+fn kernel_rem_pio2(x: List<Float>, e0: Int, nx: Int) -> (Int, Float, Float) {
+    let jk = 4
+    let jx = nx - 1
+    let jv = max((e0 - 3) / 24, 0)
+    var q0 = e0 - 24 * (jv + 1)
+    var f = filled(count: 20, value: 0.0)
+    var q = filled(count: 20, value: 0.0)
+    var fq = filled(count: 20, value: 0.0)
+    var iq = filled(count: 20, value: 0)
+    for i in 0..=jx + jk {
+        let j = jv - jx + i
+        f[i] = if j < 0 { 0.0 } else { Float(two_over_pi[j]) }
+    }
+    for i in 0..=jk {
+        var fw = 0.0
+        for j in 0..=jx {
+            fw += x[j] * f[jx + i - j]
+        }
+        q[i] = fw
+    }
+    var jz = jk
+    var z = 0.0
+    var n = 0
+    var ih = 0
+    loop {
+        z = q[jz]
+        var at = 0
+        for j in (1..=jz).reversed() {
+            let fw = Float(Int(twon24 * z))
+            iq[at] = Int(z - two24 * fw)
+            z = q[j - 1] + fw
+            at += 1
+        }
+        z = scalbn(z, q0)
+        z -= 8.0 * floor(z * 0.125)
+        n = Int(z)
+        z -= Float(n)
+        ih = 0
+        if q0 > 0 {
+            let carried = iq[jz - 1] >> (24 - q0)
+            n += carried
+            iq[jz - 1] -= carried << (24 - q0)
+            ih = iq[jz - 1] >> (23 - q0)
+        } else if q0 == 0 {
+            ih = iq[jz - 1] >> 23
+        } else if z >= 0.5 {
+            ih = 2
+        }
+        if ih > 0 {
+            n += 1
+            var carry = 0
+            for i in 0..jz {
+                let piece = iq[i]
+                if carry == 0 {
+                    if piece != 0 {
+                        carry = 1
+                        iq[i] = 0x1000000 - piece
+                    }
+                } else {
+                    iq[i] = 0xffffff - piece
+                }
+            }
+            if q0 == 1 {
+                iq[jz - 1] = iq[jz - 1] & 0x7fffff
+            } else if q0 == 2 {
+                iq[jz - 1] = iq[jz - 1] & 0x3fffff
+            }
+            if ih == 2 {
+                z = 1.0 - z
+                if carry != 0 {
+                    z -= scalbn(1.0, q0)
+                }
+            }
+        }
+        if z != 0.0 {
+            break
+        }
+        var any = 0
+        for i in (jk..jz).reversed() {
+            any = any | iq[i]
+        }
+        if any != 0 {
+            break
+        }
+        var k = 1
+        while iq[jk - k] == 0 {
+            k += 1
+        }
+        for i in jz + 1..=jz + k {
+            f[jx + i] = Float(two_over_pi[jv + i])
+            var fw = 0.0
+            for j in 0..=jx {
+                fw += x[j] * f[jx + i - j]
+            }
+            q[i] = fw
+        }
+        jz += k
+    }
+    if z == 0.0 {
+        jz -= 1
+        q0 -= 24
+        while iq[jz] == 0 {
+            jz -= 1
+            q0 -= 24
+        }
+    } else {
+        z = scalbn(z, -q0)
+        if z >= two24 {
+            let fw = Float(Int(twon24 * z))
+            iq[jz] = Int(z - two24 * fw)
+            jz += 1
+            q0 += 24
+            iq[jz] = Int(fw)
+        } else {
+            iq[jz] = Int(z)
+        }
+    }
+    var fw = scalbn(1.0, q0)
+    for i in (0..=jz).reversed() {
+        q[i] = fw * Float(iq[i])
+        fw *= twon24
+    }
+    for i in (0..=jz).reversed() {
+        var sum = 0.0
+        var k = 0
+        while k <= jk && k <= jz - i {
+            sum += pio2_pieces[k] * q[i + k]
+            k += 1
+        }
+        fq[jz - i] = sum
+    }
+    var sum = 0.0
+    for i in (0..=jz).reversed() {
+        sum += fq[i]
+    }
+    let y0 = if ih == 0 { sum } else { -sum }
+    sum = fq[0] - sum
+    for i in 1..=jz {
+        sum += fq[i]
+    }
+    let y1 = if ih == 0 { sum } else { -sum }
+    (n & 7, y0, y1)
+}
+
+/// The sine of `x` radians.
+pub fn sin(x: Float) -> Float {
+    let ix = high_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e500000 {
+            return x
+        }
+        return kernel_sin(x, 0.0, true)
+    }
+    let (n, y0, y1) = rem_pio2(x)
+    match n & 3 {
+        0 => kernel_sin(y0, y1, false)
+        1 => kernel_cos(y0, y1)
+        2 => -kernel_sin(y0, y1, false)
+        _ => -kernel_cos(y0, y1)
+    }
+}
+
+/// The cosine of `x` radians.
+pub fn cos(x: Float) -> Float {
+    let ix = high_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e46a09e {
+            return 1.0
+        }
+        return kernel_cos(x, 0.0)
+    }
+    let (n, y0, y1) = rem_pio2(x)
+    match n & 3 {
+        0 => kernel_cos(y0, y1)
+        1 => -kernel_sin(y0, y1, false)
+        2 => -kernel_cos(y0, y1)
+        _ => kernel_sin(y0, y1, false)
+    }
+}
+
+/// The tangent of `x` radians.
+pub fn tan(x: Float) -> Float {
+    let ix = high_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e400000 {
+            return x
+        }
+        return kernel_tan(x, 0.0, 1)
+    }
+    let (n, y0, y1) = rem_pio2(x)
+    kernel_tan(y0, y1, 1 - ((n & 1) << 1))
+}
+
+let pio2_hi = 1.57079632679489655800e+00
+
+let pio2_lo = 6.12323399573676603587e-17
+
+let pio4_hi = 7.85398163397448278999e-01
+
+let ps0 = 1.66666666666666657415e-01
+
+let ps1 = -3.25565818622400915405e-01
+
+let ps2 = 2.01212532134862925881e-01
+
+let ps3 = -4.00555345006794114027e-02
+
+let ps4 = 7.91534994289814532176e-04
+
+let ps5 = 3.47933107596021167570e-05
+
+let qs1 = -2.40339491173441421878e+00
+
+let qs2 = 2.02094576023350569471e+00
+
+let qs3 = -6.88283971605453293030e-01
+
+let qs4 = 7.70381505559019352791e-02
+
+fn asin_ratio(t: Float) -> Float {
+    let p = t * (ps0 + t * (ps1 + t * (ps2 + t * (ps3 + t * (ps4 + t * ps5)))))
+    let q = 1.0 + t * (qs1 + t * (qs2 + t * (qs3 + t * qs4)))
+    p / q
+}
+
+/// The angle in [-pi/2, pi/2] whose sine is `x`, or `None` outside [-1, 1].
+pub fn checked_asin(x: Float) -> Float? {
+    let hx = high_word(x)
+    let ix = hx & 0x7fffffff
+    if ix >= 0x3ff00000 {
+        if (ix - 0x3ff00000 | low_word(x)) == 0 {
+            return Some(x * pio2_hi + x * pio2_lo)
+        }
+        return None
+    }
+    if ix < 0x3fe00000 {
+        if ix < 0x3e500000 {
+            return Some(x)
+        }
+        return Some(x + x * asin_ratio(x * x))
+    }
+    let t = (1.0 - abs(x)) * 0.5
+    let s = sqrt(t)
+    var result = 0.0
+    if ix >= 0x3fef3333 {
+        result = pio2_hi - (2.0 * (s + s * asin_ratio(t)) - pio2_lo)
+    } else {
+        let w = with_low_word(s, 0)
+        let c = (t - w * w) / (s + w)
+        let p = 2.0 * s * asin_ratio(t) - (pio2_lo - 2.0 * c)
+        let q = pio4_hi - 2.0 * w
+        result = pio4_hi - (p - q)
+    }
+    if hx > 0 { Some(result) } else { Some(-result) }
+}
+
+/// The angle in [-pi/2, pi/2] whose sine is `x`; a panic outside [-1, 1].
+pub fn asin(x: Float) -> Float {
+    checked_asin(x) ?? panic("asin of {x}, which is outside [-1, 1]")
+}
+
+/// The angle in [0, pi] whose cosine is `x`, or `None` outside [-1, 1].
+pub fn checked_acos(x: Float) -> Float? {
+    let hx = high_word(x)
+    let ix = hx & 0x7fffffff
+    if ix >= 0x3ff00000 {
+        if (ix - 0x3ff00000 | low_word(x)) == 0 {
+            return if hx > 0 { Some(0.0) } else { Some(pi + 2.0 * pio2_lo) }
+        }
+        return None
+    }
+    if ix < 0x3fe00000 {
+        if ix <= 0x3c600000 {
+            return Some(pio2_hi + pio2_lo)
+        }
+        return Some(pio2_hi - (x - (pio2_lo - x * asin_ratio(x * x))))
+    }
+    if hx < 0 {
+        let z = (1.0 + x) * 0.5
+        let s = sqrt(z)
+        let w = asin_ratio(z) * s - pio2_lo
+        return Some(pi - 2.0 * (s + w))
+    }
+    let z = (1.0 - x) * 0.5
+    let s = sqrt(z)
+    let df = with_low_word(s, 0)
+    let c = (z - df * df) / (s + df)
+    let w = asin_ratio(z) * s + c
+    Some(2.0 * (df + w))
+}
+
+/// The angle in [0, pi] whose cosine is `x`; a panic outside [-1, 1].
+pub fn acos(x: Float) -> Float {
+    checked_acos(x) ?? panic("acos of {x}, which is outside [-1, 1]")
+}
+
+let atan_hi =
+    [
+        4.63647609000806093515e-01,
+        7.85398163397448278999e-01,
+        9.82793723247329054082e-01,
+        1.57079632679489655800e+00,
+    ]
+
+let atan_lo =
+    [
+        2.26987774529616870924e-17,
+        3.06161699786838301793e-17,
+        1.39033110312309984516e-17,
+        6.12323399573676603587e-17,
+    ]
+
+let atan_terms =
+    [
+        3.33333333333329318027e-01,
+        -1.99999999998764832476e-01,
+        1.42857142725034663711e-01,
+        -1.11111104054623557880e-01,
+        9.09088713343650656196e-02,
+        -7.69187620504482999495e-02,
+        6.66107313738753120669e-02,
+        -5.83357013379057348645e-02,
+        4.97687799461593236017e-02,
+        -3.65315727442169155270e-02,
+        1.62858201153657823623e-02,
+    ]
+
+/// The angle in [-pi/2, pi/2] whose tangent is `x`.
+pub fn atan(x: Float) -> Float {
+    let hx = high_word(x)
+    let ix = hx & 0x7fffffff
+    if ix >= 0x44100000 {
+        return if hx > 0 { atan_hi[3] + atan_lo[3] } else { -atan_hi[3] - atan_lo[3] }
+    }
+    var id = -1
+    var reduced = x
+    if ix < 0x3fdc0000 {
+        if ix < 0x3e400000 {
+            return x
+        }
+    } else {
+        let a = abs(x)
+        if ix < 0x3ff30000 {
+            if ix < 0x3fe60000 {
+                id = 0
+                reduced = (2.0 * a - 1.0) / (2.0 + a)
+            } else {
+                id = 1
+                reduced = (a - 1.0) / (a + 1.0)
+            }
+        } else if ix < 0x40038000 {
+            id = 2
+            reduced = (a - 1.5) / (1.0 + 1.5 * a)
+        } else {
+            id = 3
+            reduced = -1.0 / a
+        }
+    }
+    let t = atan_terms
+    let z = reduced * reduced
+    let w = z * z
+    let sum1 = z * (t[0] + w * (t[2] + w * (t[4] + w * (t[6] + w * (t[8] + w * t[10])))))
+    let sum2 = w * (t[1] + w * (t[3] + w * (t[5] + w * (t[7] + w * t[9]))))
+    if id < 0 {
+        return reduced - reduced * (sum1 + sum2)
+    }
+    let angle = atan_hi[id] - (reduced * (sum1 + sum2) - atan_lo[id] - reduced)
+    if hx < 0 { -angle } else { angle }
+}
+
+let pi_lo = 1.2246467991473531772e-16
+
+/// The angle in [-pi, pi] of the point (`x`, `y`) from the positive x axis.
+pub fn atan2(y: Float, x: Float) -> Float {
+    let hx = high_word(x)
+    let ix = hx & 0x7fffffff
+    let lx = low_word(x)
+    let hy = high_word(y)
+    let iy = hy & 0x7fffffff
+    let ly = low_word(y)
+    if hx == 0x3ff00000 && lx == 0 {
+        return atan(y)
+    }
+    var m = hy >> 31 & 1 | hx >> 30 & 2
+    if (iy | ly) == 0 {
+        return match m {
+            0 | 1 => y
+            2 => pi
+            _ => -pi
+        }
+    }
+    if (ix | lx) == 0 {
+        return if hy < 0 { -pio2_hi } else { pio2_hi }
+    }
+    let k = (iy - ix) >> 20
+    var z = 0.0
+    if k > 60 {
+        z = pio2_hi + 0.5 * pi_lo
+        m = m & 1
+    } else if hx < 0 && k < -60 {
+        z = 0.0
+    } else {
+        z = atan(abs(y / x))
+    }
+    match m {
+        0 => z
+        1 => -z
+        2 => pi - (z - pi_lo)
+        _ => z - pi_lo - pi
+    }
+}
+
+let o_threshold = 7.09782712893383973096e+02
+
+let u_threshold = -7.45133219101941108420e+02
+
+let ln2_hi = 6.93147180369123816490e-01
+
+let ln2_lo = 1.90821492927058770002e-10
+
+let inv_ln2 = 1.44269504088896338700e+00
+
+let p1 = 1.66666666666666019037e-01
+
+let p2 = -2.77777777770155933842e-03
+
+let p3 = 6.61375632143793436117e-05
+
+let p4 = -1.65339022054652515390e-06
+
+let p5 = 4.13813679705723846039e-08
+
+let twom1000 = 9.33263618503218878990e-302
+
+/// e to the power `x`, or `None` when that is past `Float`'s range.
+pub fn checked_exp(x: Float) -> Float? {
+    let hx = high_word(x)
+    let negative = hx < 0
+    let ix = hx & 0x7fffffff
+    if ix >= 0x40862e42 {
+        if x > o_threshold {
+            return None
+        }
+        if x < u_threshold {
+            return Some(0.0)
+        }
+    }
+    var k = 0
+    var hi = 0.0
+    var lo = 0.0
+    var reduced = x
+    if ix > 0x3fd62e42 {
+        if ix < 0x3ff0a2b2 {
+            hi = if negative { x + ln2_hi } else { x - ln2_hi }
+            lo = if negative { -ln2_lo } else { ln2_lo }
+            k = if negative { -1 } else { 1 }
+        } else {
+            k = Int(inv_ln2 * x + (if negative { -0.5 } else { 0.5 }))
+            let t = Float(k)
+            hi = x - t * ln2_hi
+            lo = t * ln2_lo
+        }
+        reduced = hi - lo
+    } else if ix < 0x3e300000 {
+        return Some(1.0 + x)
+    }
+    let t = reduced * reduced
+    let c = reduced - t * (p1 + t * (p2 + t * (p3 + t * (p4 + t * p5))))
+    if k == 0 {
+        return Some(1.0 - (reduced * c / (c - 2.0) - reduced))
+    }
+    let y = 1.0 - (lo - reduced * c / (2.0 - c) - hi)
+    if k >= -1021 {
+        if k == 1024 {
+            return Some(y * 2.0 * two1023)
+        }
+        return Some(y * from_words((0x3ff + k) << 20, 0))
+    }
+    Some(y * from_words((0x3ff + k + 1000) << 20, 0) * twom1000)
+}
+
+/// e to the power `x`; a panic when that is past `Float`'s range.
+pub fn exp(x: Float) -> Float {
+    checked_exp(x) ?? panic("exp of {x} is past Float's range")
+}
+
+let lg1 = 6.666666666666735130e-01
+
+let lg2 = 3.999999999940941908e-01
+
+let lg3 = 2.857142874366239149e-01
+
+let lg4 = 2.222219843214978396e-01
+
+let lg5 = 1.818357216161805012e-01
+
+let lg6 = 1.531383769920937332e-01
+
+let lg7 = 1.479819860511658591e-01
+
+// `x` as 2^k * (1 + f) with sqrt(2)/2 < 1 + f < sqrt(2), for positive `x`: (k, f, the high word of 1 + f's fraction).
+fn split_log(x: Float) -> (Int, Float, Int) {
+    var k = 0
+    var value = x
+    var hx = high_word(x)
+    if hx < 0x00100000 {
+        k -= 54
+        value *= two54
+        hx = high_word(value)
+    }
+    k += (hx >> 20) - 1023
+    let fraction = hx & 0x000fffff
+    let i = fraction + 0x95f64 & 0x100000
+    let normal = with_high_word(value, fraction | i ^ 0x3ff00000)
+    k += i >> 20
+    (k, normal - 1.0, fraction)
+}
+
+/// The natural logarithm of `x`, or `None` when `x` is not positive.
+pub fn checked_ln(x: Float) -> Float? {
+    if x <= 0.0 {
+        return None
+    }
+    let (k, f, hx) = split_log(x)
+    let dk = Float(k)
+    if (0x000fffff & 2 + hx) < 3 {
+        if f == 0.0 {
+            if k == 0 {
+                return Some(0.0)
+            }
+            return Some(dk * ln2_hi + dk * ln2_lo)
+        }
+        let r = f * f * (0.5 - 0.33333333333333333 * f)
+        if k == 0 {
+            return Some(f - r)
+        }
+        return Some(dk * ln2_hi - (r - dk * ln2_lo - f))
+    }
+    let s = f / (2.0 + f)
+    let z = s * s
+    let w = z * z
+    let t1 = w * (lg2 + w * (lg4 + w * lg6))
+    let t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)))
+    let r = t2 + t1
+    if (hx - 0x6147a | 0x6b851 - hx) > 0 {
+        let hfsq = 0.5 * f * f
+        if k == 0 {
+            return Some(f - (hfsq - s * (hfsq + r)))
+        }
+        return Some(dk * ln2_hi - (hfsq - (s * (hfsq + r) + dk * ln2_lo) - f))
+    }
+    if k == 0 {
+        return Some(f - s * (f - r))
+    }
+    Some(dk * ln2_hi - (s * (f - r) - dk * ln2_lo - f))
+}
+
+/// The natural logarithm of `x`; a panic when `x` is not positive.
+pub fn ln(x: Float) -> Float {
+    checked_ln(x) ?? panic("ln of {x}, which is not positive")
+}
+
+let ivln10_hi = 4.34294481878168880939e-01
+
+let ivln10_lo = 2.50829467116452752298e-11
+
+let log10_of_two_hi = 3.01029995663611771306e-01
+
+let log10_of_two_lo = 3.69423907715893078616e-13
+
+/// The base-10 logarithm of `x`, or `None` when `x` is not positive.
+pub fn checked_log10(x: Float) -> Float? {
+    if x <= 0.0 {
+        return None
+    }
+    if x == 1.0 {
+        return Some(0.0)
+    }
+    let (k, f, _) = split_log(x)
+    let y = Float(k)
+    let hfsq = 0.5 * f * f
+    let s = f / (2.0 + f)
+    let z = s * s
+    let w = z * z
+    let t1 = w * (lg2 + w * (lg4 + w * lg6))
+    let t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)))
+    let r = s * (hfsq + (t2 + t1))
+    let hi = with_low_word(f - hfsq, 0)
+    let lo = f - hi - hfsq + r
+    var val_hi = hi * ivln10_hi
+    let y2 = y * log10_of_two_hi
+    var val_lo = y * log10_of_two_lo + (lo + hi) * ivln10_lo + lo * ivln10_hi
+    let w2 = y2 + val_hi
+    val_lo += y2 - w2 + val_hi
+    val_hi = w2
+    Some(val_lo + val_hi)
+}
+
+/// The base-10 logarithm of `x`; a panic when `x` is not positive.
+pub fn log10(x: Float) -> Float {
+    checked_log10(x) ?? panic("log10 of {x}, which is not positive")
+}
+
+let dp_h = [0.0, 5.84962487220764160156e-01]
+
+let dp_l = [0.0, 1.35003920212974897128e-08]
+
+let bp = [1.0, 1.5]
+
+let l1 = 5.99999999999994648725e-01
+
+let l2 = 4.28571428578550184252e-01
+
+let l3 = 3.33333329818377432918e-01
+
+let l4 = 2.72728123808534006489e-01
+
+let l5 = 2.30660745775561754067e-01
+
+let l6 = 2.06975017800338417784e-01
+
+let lg2_full = 6.93147180559945286227e-01
+
+let lg2_h = 6.93147182464599609375e-01
+
+let lg2_l = -1.90465429995776804525e-09
+
+let ovt = 8.0085662595372944372e-17
+
+let cp = 9.61796693925975554329e-01
+
+let cp_h = 9.61796700954437255859e-01
+
+let cp_l = -7.02846165095275826516e-09
+
+let ivln2 = 1.44269504088896338700e+00
+
+let ivln2_h = 1.44269502162933349609e+00
+
+let ivln2_l = 1.92596299112661746887e-08
+
+/// `x` to the power `y`, or `None` when the result is not a `Float`: past its range, a negative
+/// `x` to a power that is not whole, or zero to a negative power.
+pub fn checked_pow(x: Float, y: Float) -> Float? {
+    let hx = high_word(x)
+    let lx = low_word(x)
+    let hy = high_word(y)
+    let ly = low_word(y)
+    let ix = hx & 0x7fffffff
+    let iy = hy & 0x7fffffff
+    if (iy | ly) == 0 || hx == 0x3ff00000 && lx == 0 {
+        return Some(1.0)
+    }
+    var yisint = 0
+    if hx < 0 {
+        if iy >= 0x43400000 {
+            yisint = 2
+        } else if iy >= 0x3ff00000 {
+            let k = (iy >> 20) - 0x3ff
+            if k > 20 {
+                let j = ly >> (52 - k)
+                if j << (52 - k) == ly {
+                    yisint = 2 - (j & 1)
+                }
+            } else if ly == 0 {
+                let j = iy >> (20 - k)
+                if j << (20 - k) == iy {
+                    yisint = 2 - (j & 1)
+                }
+            }
+        }
+    }
+    if ly == 0 {
+        if iy == 0x3ff00000 {
+            if hy < 0 {
+                return if x == 0.0 { None } else { Some(1.0 / x) }
+            }
+            return Some(x)
+        }
+        if hy == 0x40000000 {
+            return checked_product(x, x)
+        }
+        if hy == 0x3fe00000 && hx >= 0 {
+            return Some(sqrt(x))
+        }
+    }
+    let ax = abs(x)
+    if lx == 0 && (ix == 0 || ix == 0x3ff00000) {
+        if hy < 0 && ix == 0 {
+            return None
+        }
+        var z = if hy < 0 { 1.0 / ax } else { ax }
+        if hx < 0 {
+            if (ix - 0x3ff00000 | yisint) == 0 {
+                return None
+            }
+            if yisint == 1 {
+                z = -z
+            }
+        }
+        return Some(z)
+    }
+    let positive = hx >= 0
+    if !positive && yisint == 0 {
+        return None
+    }
+    let s = if !positive && yisint == 1 { -1.0 } else { 1.0 }
+    var t1 = 0.0
+    var t2 = 0.0
+    if iy > 0x41e00000 {
+        if iy > 0x43f00000 {
+            if ix <= 0x3fefffff {
+                return if hy < 0 { None } else { Some(0.0) }
+            }
+            if ix >= 0x3ff00000 {
+                return if hy > 0 { None } else { Some(0.0) }
+            }
+        }
+        if ix < 0x3fefffff {
+            return if hy < 0 { None } else { Some(s * 0.0) }
+        }
+        if ix > 0x3ff00000 {
+            return if hy > 0 { None } else { Some(s * 0.0) }
+        }
+        let t = ax - 1.0
+        let w = t * t * (0.5 - t * (0.3333333333333333 - t * 0.25))
+        let u = ivln2_h * t
+        let v = t * ivln2_l - w * ivln2
+        t1 = with_low_word(u + v, 0)
+        t2 = v - (t1 - u)
+    } else {
+        var n = 0
+        var a = ax
+        var high = ix
+        if high < 0x00100000 {
+            a *= two53
+            n -= 53
+            high = high_word(a)
+        }
+        n += (high >> 20) - 0x3ff
+        let j = high & 0x000fffff
+        high = j | 0x3ff00000
+        var k = 0
+        if j <= 0x3988e {
+            k = 0
+        } else if j < 0xbb67a {
+            k = 1
+        } else {
+            k = 0
+            n += 1
+            high -= 0x00100000
+        }
+        a = with_high_word(a, high)
+        let u = a - bp[k]
+        let v = 1.0 / (a + bp[k])
+        let ss = u * v
+        let s_h = with_low_word(ss, 0)
+        let t_h = from_words((high >> 1 | 0x20000000) + 0x00080000 + (k << 18), 0)
+        let t_l = a - (t_h - bp[k])
+        let s_l = v * (u - s_h * t_h - s_h * t_l)
+        var s2 = ss * ss
+        var r = s2 * s2 * (l1 + s2 * (l2 + s2 * (l3 + s2 * (l4 + s2 * (l5 + s2 * l6)))))
+        r += s_l * (s_h + ss)
+        s2 = s_h * s_h
+        let t_h2 = with_low_word(3.0 + s2 + r, 0)
+        let t_l2 = r - (t_h2 - 3.0 - s2)
+        let u2 = s_h * t_h2
+        let v2 = s_l * t_h2 + t_l2 * ss
+        let p_h = with_low_word(u2 + v2, 0)
+        let p_l = v2 - (p_h - u2)
+        let z_h = cp_h * p_h
+        let z_l = cp_l * p_h + p_l * cp + dp_l[k]
+        let t = Float(n)
+        t1 = with_low_word(z_h + z_l + dp_h[k] + t, 0)
+        t2 = z_l - (t1 - t - dp_h[k] - z_h)
+    }
+    let y1 = with_low_word(y, 0)
+    let p_l = (y - y1) * t1 + y * t2
+    var p_h = y1 * t1
+    let z = p_l + p_h
+    let j = high_word(z)
+    let i = low_word(z)
+    if j >= 0x40900000 {
+        if j != 0x40900000 || i != 0 || p_l + ovt > z - p_h {
+            return None
+        }
+    } else if j & 0x7fffffff >= 0x4090cc00 {
+        if j & 0xffffffff != 0xc090cc00 || i != 0 || p_l <= z - p_h {
+            return Some(s * 0.0)
+        }
+    }
+    let ij = j & 0x7fffffff
+    var k = (ij >> 20) - 0x3ff
+    var n = 0
+    if ij > 0x3fe00000 {
+        n = j + (0x00100000 >> (k + 1))
+        k = ((n & 0x7fffffff) >> 20) - 0x3ff
+        let t = from_words(n & ~(0x000fffff >> k), 0)
+        n = (n & 0x000fffff | 0x00100000) >> (20 - k)
+        if j < 0 {
+            n = -n
+        }
+        p_h -= t
+    }
+    let t = with_low_word(p_l + p_h, 0)
+    let u = t * lg2_h
+    let v = (p_l - (t - p_h)) * lg2_full + t * lg2_l
+    var z2 = u + v
+    let w = v - (z2 - u)
+    let tt = z2 * z2
+    let t3 = z2 - tt * (p1 + tt * (p2 + tt * (p3 + tt * (p4 + tt * p5))))
+    let r = z2 * t3 / (t3 - 2.0) - (w + z2 * w)
+    z2 = 1.0 - (r - z2)
+    let shifted = high_word(z2) + (n << 20)
+    if shifted >> 20 <= 0 {
+        z2 = scalbn(z2, n)
+    } else {
+        z2 = with_high_word(z2, shifted)
+    }
+    Some(s * z2)
+}
+
+fn checked_product(a: Float, b: Float) -> Float? {
+    a.checked_mul(b)
+}
+
+/// `x` to the power `y`; a panic when the result is not a `Float` (see `checked_pow`).
+pub fn pow(x: Float, y: Float) -> Float {
+    checked_pow(x, y) ?? panic("pow({x}, {y}) is not a Float")
+}

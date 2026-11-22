@@ -365,6 +365,21 @@ fn text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
+/// The programs directly in `dir`, each run with no arguments against the output beside it.
+fn run_cases(dir: &str) -> Vec<Case> {
+    wzi_files(&repo().join(dir), false)
+        .iter()
+        .map(|path| {
+            program_case(
+                path,
+                Some(Mode::Run),
+                Golden::Beside(path.with_extension("")),
+                Vec::new(),
+            )
+        })
+        .collect()
+}
+
 fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for dir in ["v0.1", "v0.2", "v0.3", "site"] {
@@ -398,14 +413,8 @@ fn cases() -> Vec<Case> {
             args,
         ));
     }
-    for path in wzi_files(&repo().join("generated/problems"), false) {
-        cases.push(program_case(
-            &path,
-            Some(Mode::Run),
-            Golden::Beside(path.with_extension("")),
-            Vec::new(),
-        ));
-    }
+    cases.extend(run_cases("generated/problems"));
+    cases.extend(run_cases("benchmarks/are-we-fast-yet"));
     for level in Level::SUPPORTED {
         let dir = levels.join(level.name());
         for path in wzi_files(&dir, false) {
@@ -1334,6 +1343,21 @@ fn every_program_behaves_as_recorded() {
         ));
     }
     failures.extend(oracle_summary());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "benchmarks too slow for a debug run, run by the nightly soak"]
+fn every_slow_benchmark_behaves_as_recorded() {
+    let failures: Vec<String> = run_cases("benchmarks/are-we-fast-yet/soak")
+        .iter()
+        .flat_map(|case| {
+            let (found, _) = check_case(case, false);
+            found
+                .into_iter()
+                .map(|failure| format!("{}: {failure}", case.label))
+        })
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

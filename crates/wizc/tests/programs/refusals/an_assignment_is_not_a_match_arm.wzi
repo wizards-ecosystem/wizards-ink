@@ -1,0 +1,11 @@
+// check-fail
+fn main() uses io {
+    var root: Int? = None
+    match root {
+        None => root = Some(1) //~ ERROR expected
+        Some(n) => {
+            root = Some(n + 1)
+        }
+    }
+    print("{root ?? 0}")
+}
