@@ -74,7 +74,7 @@ pub fn host_modules() -> List<(String, List<String>)> {
 
 /// The standard modules written in Wizzy, in the order stage 0 lists them.
 pub fn written_modules() -> List<String> {
-    ["json", "crypto", "http", "date", "unicode"]
+    ["json", "crypto", "http", "date", "unicode", "math"]
 }
 
 pub fn resolve(program: Program, module: ModuleKey) -> Resolution {

@@ -82,7 +82,7 @@ pub fn canonicalize(name: String, class: NameClass) -> String? {
         }
         if !all_digits(piece) {
             words(piece, class, &out)
-        } else if out.after_word {
+        } else if out.after_word && class == UpperCamel {
             out.text.extend(piece)
         } else {
             return None
