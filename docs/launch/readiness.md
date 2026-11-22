@@ -79,8 +79,9 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   ([declaration](../declarations/m1.md)).
 - [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held at `80cf76c`
   ([declaration](../declarations/m1.md)). [ADR-0200](../decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)
-  retired its Miri job, so at the candidate the AddressSanitizer nightly is the current evidence,
-  and the Gate 1 record cites that run.
+  retired its Miri job and Miri returned on 2026-11-21 over the native tier's direct helper and view
+  unit tests; at the candidate the AddressSanitizer nightly and, once it has run, the Miri nightly are
+  the current evidence, and the Gate 1 record cites those runs.
 - [ ] Compiler service scale at 1M lines is measured and reported on a named machine, with
   peak resident memory and concurrent clients, beside the reference values in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds). The record is the

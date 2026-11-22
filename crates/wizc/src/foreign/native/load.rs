@@ -102,7 +102,8 @@ mod os {
 }
 
 /// Loads `bytes`, the verified contents of the library `file` is open on at `path`.
-/// On Linux the loader maps a sealed private copy of exactly those bytes; elsewhere it maps the open file.
+/// On Unix the loader maps a private copy of exactly those bytes, sealed on Linux; Windows loads
+/// the path while `file` denies writers and deleters.
 pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, String> {
     #[cfg(target_os = "linux")]
     {
@@ -117,12 +118,15 @@ pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, S
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
-        use std::os::fd::AsRawFd;
-        let _ = (bytes, path);
-        let handle = os::open(Path::new(&format!("/dev/fd/{}", file.as_raw_fd())))?;
+        let _ = (file, path);
+        let (backing, copy) = private_copy(bytes)?;
+        let handle = os::open(&copy);
+        let removed = std::fs::remove_file(&copy);
+        let handle = handle?;
+        removed.map_err(|error| format!("cannot remove the verified library's copy: {error}"))?;
         Ok(Library {
             handle,
-            _backing: file,
+            _backing: backing,
         })
     }
     #[cfg(windows)]
@@ -157,6 +161,38 @@ fn sealed_copy(bytes: &[u8]) -> Result<File, String> {
     )
     .map_err(|error| failed(error.into()))?;
     Ok(copy)
+}
+
+/// A new file only this user can read, holding `bytes`; another user can neither write it nor,
+/// in a sticky or private temporary directory, replace it before it is loaded.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn private_copy(bytes: &[u8]) -> Result<(File, std::path::PathBuf), String> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    let failed = |error: std::io::Error| {
+        format!("cannot write a private copy of the verified library: {error}")
+    };
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "wizzy-native-library-{}-{started}-{}",
+        std::process::id(),
+        COPIES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut copy = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&path)
+        .map_err(failed)?;
+    copy.write_all(bytes).map_err(failed)?;
+    copy.set_permissions(std::fs::Permissions::from_mode(0o400))
+        .map_err(failed)?;
+    Ok((copy, path))
 }
 
 impl Library {

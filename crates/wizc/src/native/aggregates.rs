@@ -934,6 +934,10 @@ impl NativeObject {
                 let len = usize::try_from(view.len).expect("native list length fits the host");
                 let values = list.values_mut().expect("dirty native lists are unique");
                 assert!(
+                    std::ptr::eq(view.data, values.as_mut_ptr()),
+                    "a dirty native list view names this list's buffer"
+                );
+                assert!(
                     (values.len()..=values.capacity()).contains(&len),
                     "native list length stays within its initialized append window"
                 );
@@ -945,12 +949,22 @@ impl NativeObject {
                 }
             }
             Self::IntMap(map) if view.dirty != 0 => {
+                assert!(
+                    view.data.addr() == map.entries().as_ptr().addr(),
+                    "a dirty native map view names this map's entries"
+                );
                 map.sync(usize::try_from(view.len).expect("native map length fits the host"));
             }
-            Self::Packed(value) if view.dirty != 0 => value.sync(
-                usize::try_from(view.len).expect("packed aggregate length fits the host"),
-                usize::try_from(view.root).expect("packed aggregate root fits the host"),
-            ),
+            Self::Packed(value) if view.dirty != 0 => {
+                assert!(
+                    view.data.addr() == value.nodes().as_ptr().addr(),
+                    "a dirty packed aggregate view names this aggregate's nodes"
+                );
+                value.sync(
+                    usize::try_from(view.len).expect("packed aggregate length fits the host"),
+                    usize::try_from(view.root).expect("packed aggregate root fits the host"),
+                );
+            }
             Self::IntList(_)
             | Self::IntMap(_)
             | Self::Packed(_)

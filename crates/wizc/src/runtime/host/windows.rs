@@ -74,7 +74,9 @@ pub(super) struct Os {
 }
 
 impl Drop for Os {
+    // A run that unwound past `finish` may still have operations writing into their buffers.
     fn drop(&mut self) {
+        self.finish();
         if let Some(port) = &self.port {
             super::signals::clear_wake_port(raw(port) as isize);
         }

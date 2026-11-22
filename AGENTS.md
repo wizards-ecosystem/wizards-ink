@@ -56,7 +56,7 @@ contributor, human or AI. Design docs are law:
 - The job is shipping the roadmap. Write substantial code between expensive checks, never
   long stretches without the cheap ones: the writing and commit tiers are feedback, the
   merge and nightly tiers are evidence.
-- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, ASan, soak)
+- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, ASan, Miri, soak)
   inside a task. They run unattended; read their retained results.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
   commits.

@@ -384,7 +384,7 @@ pub(super) enum NativeChunk {
 }
 
 pub struct NativeProgram {
-    _module: JITModule,
+    module: mem::ManuallyDrop<JITModule>,
     bodies: Vec<Option<CompiledBody>>,
     identities: Vec<CallableIdentity>,
     spans: Vec<Vec<crate::span::Span>>,
@@ -649,7 +649,7 @@ impl NativeProgram {
             })
             .collect();
         Ok(Ok(Self {
-            _module: module,
+            module: mem::ManuallyDrop::new(module),
             bodies,
             identities: program
                 .bodies
@@ -677,6 +677,14 @@ impl NativeProgram {
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
         }))
+    }
+}
+
+impl Drop for NativeProgram {
+    fn drop(&mut self) {
+        // SAFETY: JIT-only. Every entry into this code lives in `self.bodies` and is called only
+        // through a borrow of this program, so none runs now and none is called after this.
+        unsafe { mem::ManuallyDrop::take(&mut self.module).free_memory() };
     }
 }
 
@@ -1074,8 +1082,8 @@ fn finished_body(
         // SAFETY: JIT-only. `compile_body` declared and
         // emitted this finalized code with the exact
         // `NativeFn` calling convention and signature. The
-        // module owns the executable allocation for the
-        // program's lifetime.
+        // module owns the executable allocation until the
+        // program drops and frees it.
         entry: unsafe {
             mem::transmute::<*const u8, NativeFn>(
                 module.get_finalized_function(function.expect("compiled body has a function")),

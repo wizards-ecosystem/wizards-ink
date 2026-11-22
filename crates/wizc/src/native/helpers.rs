@@ -175,7 +175,7 @@ pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Optio
     }
     let handle = materialized_slot_handle(state, value, tag)?;
     let object = state.objects.get_mut(handle)?.take()?;
-    let view = std::mem::take(state.views[handle].as_mut());
+    let view = state.views.take(handle)?;
     state.free_objects.push(handle);
     state.registers[at + 1] = SLOT_UNINIT;
     Some(object.into_value_with_view(view))
@@ -466,7 +466,9 @@ pub(super) unsafe extern "C" fn list_push(
     let Some(NativeValue::Int(value_to_push)) = state.read(value) else {
         return push_object(state, dst, list, value, writeback, handle);
     };
-    let view = *state.views[handle];
+    let Some(view) = state.views.get(handle) else {
+        return HELPER_FALLBACK;
+    };
     let Some(object) = state.objects[handle].as_mut() else {
         return HELPER_FALLBACK;
     };
@@ -977,10 +979,7 @@ fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
 fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
     let handle = if is_view_tag(tag) {
         let address = value as usize;
-        state
-            .views
-            .iter()
-            .position(|view| std::ptr::from_ref(view.as_ref()).addr() == address)?
+        state.views.position(address)?
     } else if tag == SLOT_OBJECT {
         usize::try_from(value).ok()?
     } else {

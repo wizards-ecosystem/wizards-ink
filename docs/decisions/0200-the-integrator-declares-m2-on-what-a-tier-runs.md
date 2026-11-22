@@ -118,3 +118,10 @@ A delegated M2 declaration is reopened because its evidence did not hold, or a W
 becomes available before M5, in which case G-139 can hold early.
 
 **Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** ADR-0218 gives the naming that the Interactions line "M3 and later need their own naming" asks for. It is standing, not per milestone. The integrator named in [docs/lanes.md](../lanes.md) holds every row, stage, milestone and gate from M3 on, with no owner declaration. Decision 2's evidence bar is the bar ADR-0218 holds against. This record's M2 declarations stand as made, and "declared" in them reads as "held". `scripts/declare_rows.py` left the tree on this date, so the Tooling line describes the tool as it was. The tag `evidence-2026-11-15-m2` keeps the script.
+
+**Amended 2026-11-21 (decision 6).** With the owner's approval Miri returns to the nightly jobs as a
+small, named set: the native tier's unit tests that call its helpers and views directly, with no
+compiled code, foreign call or host I/O, under Stacked and then Tree Borrows (`scripts/nightly.py`,
+job `miri`). Decision 6's reason for the retirement, a scope of unit tests that no longer existed,
+no longer holds for this set. The AddressSanitizer job and the fuzz targets keep the rest of the
+unsafe runtime. G-026 stays held as its record states.

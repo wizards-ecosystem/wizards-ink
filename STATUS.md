@@ -58,9 +58,11 @@ runners and start only on a public repository, and the nightly jobs run on reque
 [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
 Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
 which `scripts/nightly.py` runs unattended outside Actions; those manifests, not the hosted
-scheduled jobs, are the nightly evidence. The coverage and Miri jobs have since been retired
-([ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)); the nightly
-jobs are now compiler-memory, fuzz, AddressSanitizer and soak. No Actions run is bound to `80cf76c`. macOS has never been exercised, no hosted runner has
+scheduled jobs, are the nightly evidence. The coverage job has since been retired
+([ADR-0200](docs/decisions/0200-the-integrator-declares-m2-on-what-a-tier-runs.md)), and Miri,
+retired with it, returned on 2026-11-21 over the native tier's direct helper and view unit tests;
+the nightly jobs are now compiler-memory, fuzz, AddressSanitizer, Miri and soak, and the Miri job
+has not yet run. No Actions run is bound to `80cf76c`. macOS has never been exercised, no hosted runner has
 executed a job, and hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
@@ -243,6 +245,13 @@ plugins, and `supervise`.
   total stack bounds ([repair evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-stack-repair-2026-09-05.md)).
   The [merge tier](CONTRIBUTING.md#checks-run-in-tiers) also checks the measurement
   runner behind `stack-profile`, which plain Clippy does not build.
+- Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
+  private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
+  library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
+  `noexec` temporary directory refuses the load. Windows loads the verified path while the open file
+  denies writers and deleters; it has no load from a handle, so a swap of a parent directory between
+  the check and the load is excluded only by NTFS refusing to rename a directory that holds an open
+  file, which no test exercises.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - A running program has no memory budget. The guest call-depth budget stops explicit
   recursion near its 65,536 default, but implicit cleanup is exempt and depth bounds neither

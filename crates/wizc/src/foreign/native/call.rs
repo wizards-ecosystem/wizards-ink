@@ -18,6 +18,7 @@ pub struct Prepared<'function> {
     callback: Option<(usize, Value)>,
 }
 
+/// The address of a text or region already in its final place in `Prepared`, so no later move retags it.
 fn pointer(address: *const u8) -> Arg {
     Arg::I(address.expose_provenance() as u64)
 }
@@ -57,18 +58,22 @@ pub fn prepare<'function>(
                         error.nul_position()
                     ))
                 })?;
-                prepared.args.push(pointer(text.as_ptr().cast()));
                 prepared.texts.push(text);
+                let text = prepared.texts.last().expect("the text was just stored");
+                prepared.args.push(pointer(text.as_ptr().cast()));
             }
             (Cross::View { writable }, Value::Bytes(bytes)) => {
-                let mut copy: Box<[u8]> = bytes.as_slice().into();
-                prepared.args.push(pointer(copy.as_mut_ptr()));
-                prepared.args.push(Arg::I(copy.len() as u64));
                 if *writable {
-                    prepared.capacity.get_or_insert(copy.len());
+                    prepared.capacity.get_or_insert(bytes.len());
                     prepared.writable.push(prepared.regions.len());
                 }
-                prepared.regions.push(copy);
+                prepared.regions.push(bytes.as_slice().into());
+                let copy = prepared
+                    .regions
+                    .last_mut()
+                    .expect("the copy was just stored");
+                prepared.args.push(pointer(copy.as_mut_ptr()));
+                prepared.args.push(Arg::I(copy.len() as u64));
             }
             (Cross::Handle, Value::Int(handle)) if *handle > 0 => {
                 prepared.args.push(Arg::I(*handle as u64));

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use cranelift::codegen::ir::MemFlagsData;
@@ -89,6 +90,64 @@ impl Default for NativeView {
     }
 }
 
+/// Each object's view at an address that stays fixed while the state lives.
+///
+/// Compiled code and `object_handle` reach a view through the integer `address` hands out, so
+/// every slot is one allocation owned through the raw pointer `Box::into_raw` returned, every
+/// access here goes through that pointer, and no reference to a view outlives its expression.
+#[derive(Default)]
+pub(super) struct NativeViews(Vec<NonNull<NativeView>>);
+
+impl NativeViews {
+    pub(super) fn get(&self, handle: usize) -> Option<NativeView> {
+        let slot = self.0.get(handle)?;
+        // SAFETY: a slot is a live allocation this type owns; nothing holds a reference to it.
+        Some(unsafe { slot.as_ptr().read() })
+    }
+
+    pub(super) fn set(&mut self, handle: usize, view: NativeView) {
+        if let Some(slot) = self.0.get(handle) {
+            // SAFETY: a slot is a live allocation this type owns; nothing holds a reference to it.
+            unsafe { slot.as_ptr().write(view) };
+        } else {
+            assert_eq!(handle, self.0.len(), "views grow with objects");
+            let slot = Box::into_raw(Box::new(view));
+            self.0
+                .push(NonNull::new(slot).expect("a box is never null"));
+        }
+    }
+
+    pub(super) fn take(&mut self, handle: usize) -> Option<NativeView> {
+        let view = self.get(handle)?;
+        self.set(handle, NativeView::default());
+        Some(view)
+    }
+
+    /// The address compiled code and `object_handle` read the view at.
+    pub(super) fn address(&self, handle: usize) -> i64 {
+        self.0[handle].as_ptr().expose_provenance() as i64
+    }
+
+    pub(super) fn position(&self, address: usize) -> Option<usize> {
+        self.0
+            .iter()
+            .position(|slot| slot.as_ptr().addr() == address)
+    }
+
+    pub(super) fn clear(&mut self) {
+        for slot in self.0.drain(..) {
+            // SAFETY: each slot came from `Box::into_raw` and is freed only here, once.
+            drop(unsafe { Box::from_raw(slot.as_ptr()) });
+        }
+    }
+}
+
+impl Drop for NativeViews {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 #[repr(C)]
 pub(crate) struct NativeState {
     pub(super) root_body: BodyId,
@@ -104,8 +163,7 @@ pub(crate) struct NativeState {
     pub(super) registers: Vec<i64>,
     pub(super) objects: Vec<Option<NativeObject>>,
     /// Stable addresses for list pointers held by generated code.
-    #[expect(clippy::vec_box)]
-    pub(super) views: Vec<Box<NativeView>>,
+    pub(super) views: NativeViews,
     pub(super) free_objects: Vec<usize>,
     pub(super) materialize_elided_allocations: bool,
     pub(super) pc: u32,
@@ -168,7 +226,7 @@ impl NativeState {
                     .expect("native register storage fits the host")
             ],
             objects: Vec::new(),
-            views: Vec::new(),
+            views: NativeViews::default(),
             free_objects: Vec::new(),
             materialize_elided_allocations: crate::interp::heap::tracking(),
             pc: 0,
@@ -364,10 +422,9 @@ impl NativeState {
                 | SLOT_PACKED_BORROWED
                 | SLOT_SHARED_PACKED_BORROWED
         ) {
-            let view = self.registers[at] as usize as *const NativeView;
-            // SAFETY: specialized tags are installed only beside pointers to
-            // boxed entries in `self.views`, whose addresses remain stable for
-            // the lifetime of this state.
+            let view = std::ptr::with_exposed_provenance::<NativeView>(self.registers[at] as usize);
+            // SAFETY: specialized tags are installed only beside an address `NativeViews`
+            // handed out, whose allocation lives as long as this state.
             let view = unsafe { view.as_ref() }?;
             usize::try_from(view.handle).ok()
         } else {
@@ -407,13 +464,9 @@ impl NativeState {
             .map(NativeObject::view)
             .unwrap_or_default();
         view.handle = handle as u64;
-        if let Some(slot) = self.views.get_mut(handle) {
-            **slot = view;
-        } else {
-            self.views.push(Box::new(view));
-        }
+        self.views.set(handle, view);
         let value = if is_view_tag(tag) {
-            std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64
+            self.views.address(handle)
         } else {
             handle as i64
         };
@@ -466,14 +519,17 @@ impl NativeState {
             .map(NativeObject::view)
             .unwrap_or_default();
         view.handle = handle as u64;
-        *self.views[handle] = view;
+        self.views.set(handle, view);
     }
 
     pub(super) fn sync_object(&mut self, handle: usize) -> bool {
         let Some(object) = self.objects.get_mut(handle).and_then(Option::as_mut) else {
             return false;
         };
-        object.sync(*self.views[handle]);
+        let Some(view) = self.views.get(handle) else {
+            return false;
+        };
+        object.sync(view);
         self.refresh_view(handle);
         true
     }
@@ -536,7 +592,9 @@ impl NativeState {
         let Some(handle) = self.object_handle(src) else {
             return false;
         };
-        let view = *self.views[handle];
+        let Some(view) = self.views.get(handle) else {
+            return false;
+        };
         let Some(object) = self.objects[handle].as_mut() else {
             return false;
         };
@@ -689,7 +747,7 @@ impl NativeState {
         let at = reg as usize * 2;
         let handle = self.object_handle(reg)?;
         let object = self.objects.get_mut(handle)?.take()?;
-        let view = std::mem::take(self.views.get_mut(handle)?.as_mut());
+        let view = self.views.take(handle)?;
         self.free_objects.push(handle);
         self.registers[at + 1] = SLOT_UNINIT;
         Some((object, view))
@@ -704,7 +762,7 @@ impl NativeState {
     ) {
         let owned_tag = owned[usize::from(!unique)];
         let borrowed_tag = borrowed[usize::from(!unique)];
-        let view = std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64;
+        let view = self.views.address(handle);
         let retag = |registers: &mut [i64]| {
             for slot in registers.as_chunks_mut::<2>().0 {
                 if slot[0] != view {
@@ -819,3 +877,6 @@ pub(super) fn is_view_tag(tag: i64) -> bool {
             | SLOT_SHARED_PACKED_OBJECT
     )
 }
+
+#[cfg(test)]
+mod tests;

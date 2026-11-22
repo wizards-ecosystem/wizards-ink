@@ -34,9 +34,14 @@ DEFAULT_TIMEOUT_HOURS = 4.0
 
 Command = tuple[str, ...]
 
-# The sanitizer job needs nightly features; the channel is pinned by date so a manifest
+# The sanitizer and Miri jobs need nightly features; the channel is pinned by date so a manifest
 # names the compiler that produced it, and moving it is a change of its own.
 NIGHTLY = "+nightly-2026-09-01"
+
+# Miri runs only the unit tests that call the native tier's helpers and views directly, which
+# reach no compiled code, foreign call or host I/O, under Stacked and then Tree Borrows.
+MIRI_TESTS: Command = ("native::state::tests::", "native::tests::")
+MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizc", "--lib", "--locked", "--")
 
 # The native tier places its stack floor by a local's address, which the sanitizer's fake
 # stack for use-after-return would move off the thread's stack, so that check is off.
@@ -50,6 +55,11 @@ JOBS: dict[str, tuple[Command, ...]] = {
             "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
             "-p", "wizc", "--test", "corpus", "--test", "differential", "--locked",
         ),
+    ),
+    "miri": (
+        ("cargo", NIGHTLY, "miri", "setup"),
+        (*MIRI_TEST, *MIRI_TESTS),
+        ("env", "MIRIFLAGS=-Zmiri-tree-borrows", *MIRI_TEST, *MIRI_TESTS),
     ),
     "soak": (
         ("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),
