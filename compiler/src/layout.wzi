@@ -1,0 +1,345 @@
+// The layout algebra the formatter builds into, and its printer: Wadler's pretty printer with
+// Lindig's strict measure. A group prints flat when everything up to the next real break fits
+// in what is left of the line, and a hard break inside a group breaks it and every group around it.
+
+import width
+
+let indent_step: Int = 4
+
+pub enum Piece {
+    Text
+    /// Source text whose line breaks and indentation are meaning: it breaks what holds it.
+    Verbatim
+    /// Source text with a line break that leaves the groups around it free to stay flat.
+    Multiline
+    /// A space when flat, a line break when broken.
+    Line
+    /// Nothing when flat, a line break when broken.
+    SoftLine
+    /// Ends the line in either mode, unless it is already ended.
+    HardLine
+    /// An empty line, then a line break.
+    Blank
+    /// Prints nothing, but breaks every group around it.
+    BreakParent
+    /// A space, only when something is already on the line.
+    SoftSpace
+    /// A comma that only a broken list prints.
+    BrokenComma
+    Concat
+    Indent
+    Group
+}
+
+/// Documents as columns. A concatenation's parts are a run of `parts`, from `first` for `count`;
+/// an indent's or a group's inner document is its `first`.
+pub struct Docs {
+    pieces: List<Piece>
+    texts: List<String>
+    first: List<Int>
+    count: List<Int>
+    must_break: List<Bool>
+    parts: List<Int>
+}
+
+pub fn docs() -> Docs {
+    Docs(pieces: [], texts: [], first: [], count: [], must_break: [], parts: [])
+}
+
+fn add(
+    d: inout Docs,
+    piece: Piece,
+    text: String,
+    first: Int,
+    count: Int,
+    breaks: Bool,
+) -> Int {
+    d.pieces.push(piece)
+    d.texts.push(text)
+    d.first.push(first)
+    d.count.push(count)
+    d.must_break.push(breaks)
+    d.pieces.len() - 1
+}
+
+pub fn text(d: inout Docs, text: String) -> Int {
+    add(&d, Text, text, 0, 0, false)
+}
+
+pub fn verbatim(d: inout Docs, text: String) -> Int {
+    add(&d, Verbatim, text, 0, 0, true)
+}
+
+pub fn multiline(d: inout Docs, text: String) -> Int {
+    add(&d, Multiline, text, 0, 0, false)
+}
+
+pub fn line(d: inout Docs) -> Int {
+    add(&d, Line, "", 0, 0, false)
+}
+
+pub fn soft_line(d: inout Docs) -> Int {
+    add(&d, SoftLine, "", 0, 0, false)
+}
+
+pub fn hard_line(d: inout Docs) -> Int {
+    add(&d, HardLine, "", 0, 0, true)
+}
+
+pub fn blank(d: inout Docs) -> Int {
+    add(&d, Blank, "", 0, 0, true)
+}
+
+pub fn break_parent(d: inout Docs) -> Int {
+    add(&d, BreakParent, "", 0, 0, true)
+}
+
+pub fn soft_space(d: inout Docs) -> Int {
+    add(&d, SoftSpace, "", 0, 0, false)
+}
+
+pub fn broken_comma(d: inout Docs) -> Int {
+    add(&d, BrokenComma, "", 0, 0, false)
+}
+
+pub fn nil(d: inout Docs) -> Int {
+    add(&d, Concat, "", d.parts.len(), 0, false)
+}
+
+pub fn concat(d: inout Docs, parts: List<Int>) -> Int {
+    if parts.len() == 1 {
+        return parts[0]
+    }
+    var breaks = false
+    for part in parts {
+        if d.must_break[part] {
+            breaks = true
+            break
+        }
+    }
+    let first = d.parts.len()
+    d.parts.extend(parts)
+    add(&d, Concat, "", first, parts.len(), breaks)
+}
+
+pub fn indent(d: inout Docs, inner: Int) -> Int {
+    add(&d, Indent, "", inner, 0, d.must_break[inner])
+}
+
+pub fn group(d: inout Docs, inner: Int) -> Int {
+    add(&d, Group, "", inner, 0, d.must_break[inner])
+}
+
+// Printing.
+
+/// Documents still to print, top last: each with its indentation and whether it prints flat.
+struct Frames {
+    indents: List<Int>
+    flats: List<Bool>
+    docs: List<Int>
+}
+
+fn push(frames: inout Frames, indent: Int, flat: Bool, doc: Int) {
+    frames.indents.push(indent)
+    frames.flats.push(flat)
+    frames.docs.push(doc)
+}
+
+fn push_parts(frames: inout Frames, d: Docs, doc: Int, indent: Int, flat: Bool) {
+    var at = d.first[doc] + d.count[doc]
+    while at > d.first[doc] {
+        at -= 1
+        push(&frames, indent, flat, d.parts[at])
+    }
+}
+
+struct Output {
+    bytes: Bytes
+    column: Int
+    line_indent: Int
+}
+
+/// The document laid out in `limit` columns, ending in exactly one line break.
+pub fn render(d: Docs, root: Int, limit: Int) -> String {
+    var out = Output(bytes: Bytes(), column: 0, line_indent: 0)
+    var stack = Frames(indents: [0], flats: [false], docs: [root])
+    while stack.docs.len() > 0 {
+        let indent = stack.indents.pop() ?? 0
+        let flat = stack.flats.pop() ?? false
+        let doc = stack.docs.pop() ?? 0
+        match d.pieces[doc] {
+            Text => {
+                append(&out, d.texts[doc])
+                out.column += width.of(d.texts[doc])
+            }
+            Verbatim | Multiline => {
+                append(&out, d.texts[doc])
+                out.column = width.of(last_line(d.texts[doc]))
+                out.line_indent = 0
+            }
+            Line => {
+                if flat {
+                    append(&out, " ")
+                    out.column += 1
+                } else {
+                    end_line(&out, indent)
+                }
+            }
+            HardLine => end_line(&out, indent)
+            SoftLine => {
+                if !flat {
+                    new_line(&out, indent)
+                }
+            }
+            Blank => {
+                trim_spaces(&out)
+                if out.bytes.len() > 0 && !ends_with(out, 0x0a) {
+                    append(&out, "\n")
+                }
+                append(&out, "\n")
+                indent_to(&out, indent)
+            }
+            BreakParent => {}
+            SoftSpace => {
+                if out.column > out.line_indent && !ends_with(out, 0x20) {
+                    append(&out, " ")
+                    out.column += 1
+                }
+            }
+            BrokenComma => {
+                if !flat {
+                    append(&out, ",")
+                    out.column += 1
+                }
+            }
+            Concat => push_parts(&stack, d, doc, indent, flat)
+            Indent => push(&stack, indent + indent_step, flat, d.first[doc])
+            Group => {
+                let fits_flat =
+                    !d.must_break[doc]
+                        && fits(d, limit - out.column, indent, d.first[doc], stack)
+                push(&stack, indent, fits_flat, d.first[doc])
+            }
+        }
+    }
+    trim_spaces(&out)
+    while ends_with(out, 0x0a) {
+        drop_last(&out)
+    }
+    append(&out, "\n")
+    match out.bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+/// Whether `doc`, printed flat, and what follows it up to the next real break fit in `remaining`.
+fn fits(d: Docs, remaining: Int, indent: Int, doc: Int, rest: Frames) -> Bool {
+    var left = remaining
+    var pending = Frames(indents: [indent], flats: [true], docs: [doc])
+    var rest_left = rest.docs.len()
+    loop {
+        if left < 0 {
+            return false
+        }
+        var at = 0
+        var flat = true
+        var depth = 0
+        if pending.docs.len() > 0 {
+            depth = pending.indents.pop() ?? 0
+            flat = pending.flats.pop() ?? true
+            at = pending.docs.pop() ?? 0
+        } else {
+            if rest_left == 0 {
+                return true
+            }
+            rest_left -= 1
+            depth = rest.indents[rest_left]
+            flat = rest.flats[rest_left]
+            at = rest.docs[rest_left]
+        }
+        match d.pieces[at] {
+            Text => {
+                left -= width.of(d.texts[at])
+            }
+            Verbatim | HardLine | Blank => return true
+            Multiline => return left >= width.of(first_line(d.texts[at]))
+            Line => {
+                if !flat {
+                    return true
+                }
+                left -= 1
+            }
+            SoftLine => {
+                if !flat {
+                    return true
+                }
+            }
+            SoftSpace => {
+                left -= 1
+            }
+            BreakParent => {}
+            BrokenComma => {
+                if !flat {
+                    left -= 1
+                }
+            }
+            Concat => push_parts(&pending, d, at, depth, flat)
+            Indent => push(&pending, depth + indent_step, flat, d.first[at])
+            Group => push(&pending, depth, flat && !d.must_break[at], d.first[at])
+        }
+    }
+}
+
+fn append(out: inout Output, text: String) {
+    out.bytes.extend(text.encode_utf8())
+}
+
+fn ends_with(out: Output, byte: Int) -> Bool {
+    let length = out.bytes.len()
+    length > 0 && Int(out.bytes[length - 1]) == byte
+}
+
+fn trim_spaces(out: inout Output) {
+    while ends_with(out, 0x20) {
+        drop_last(&out)
+    }
+}
+
+fn drop_last(out: inout Output) {
+    let length = out.bytes.len()
+    out.bytes[length - 1..length] = Bytes()
+}
+
+fn indent_to(out: inout Output, indent: Int) {
+    for _ in 0..indent {
+        append(&out, " ")
+    }
+    out.column = indent
+    out.line_indent = indent
+}
+
+fn new_line(out: inout Output, indent: Int) {
+    trim_spaces(&out)
+    append(&out, "\n")
+    indent_to(&out, indent)
+}
+
+// The indent is this node's: a `}` sits a level out from a comment that ended the line.
+fn end_line(out: inout Output, indent: Int) {
+    trim_spaces(&out)
+    if out.bytes.len() == 0 || ends_with(out, 0x0a) {
+        indent_to(&out, indent)
+    } else {
+        new_line(&out, indent)
+    }
+}
+
+fn last_line(text: String) -> String {
+    let lines = text.split("\n")
+    lines[lines.len() - 1]
+}
+
+fn first_line(text: String) -> String {
+    text.split("\n")[0]
+}

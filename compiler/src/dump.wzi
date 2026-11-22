@@ -65,6 +65,14 @@ fn token_lines(lines: inout List<String>, first: Int, end: Int) {
     }
 }
 
+/// The formatter's canonical text, or `refused` for a source it does not format.
+pub fn formatted(text: String?) -> String {
+    match text {
+        Some(text) => "format {quoted(text)}"
+        None => "format refused"
+    }
+}
+
 /// A kind as the dump names it; only the literals are spelled differently inside the compiler.
 fn kind_name(kind: TokenKind) -> String {
     match kind {

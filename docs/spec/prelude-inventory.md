@@ -424,6 +424,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate |
+| `prelude` | `extend` | `fn extend(inout Bytes, Bytes) -> ()` | Wizzy | none | none |
 | `prelude` | `extend` | `fn extend<resource T>(inout List<T>, List<T>) -> ()` | Wizzy | none | forwards cleanup T |
 | `prelude` | `filled` | `fn filled<T>(Int, T) -> List<T>` | Wizzy | none | none |
 | `prelude` | `filter` | `fn filter<T>(List<T>, fn(T) -> Bool) -> List<T>` | Wizzy | none | forwards callback |

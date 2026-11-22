@@ -1,0 +1,659 @@
+// The formatter's rules for items: imports, declarations with members, functions and their
+// signatures, effect rows, constants, tests, conformances and foreign declarations.
+
+import format
+import format.Emit
+import format.Formatter
+import format.Part
+import format_exprs
+import layout
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+
+pub fn item(f: inout Formatter, node: NodeId) -> Int {
+    match f.tree.kind(node) {
+        ImportItem | EffectItem => dotted_path(&f, node)
+        StructItem => with_members(&f, node, FieldDef, AsField)
+        EnumItem => with_members(&f, node, VariantDef, AsVariant)
+        FnItem => fn_item(&f, node)
+        ConstItem => const_item(&f, node)
+        TestItem => test_item(&f, node)
+        InterfaceItem => with_members(&f, node, RequirementItem, AsRequirement)
+        ConformItem => conform_item(&f, node)
+        ForeignItem => foreign_item(&f, node)
+        _ => format.verbatim(&f, node)
+    }
+}
+
+pub fn field_def(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                let kind = format.kind_of(f, index)
+                if kind == As {
+                    format.push_space(&f, &parts)
+                }
+                format.push_token(&f, &parts, index)
+                if kind == Colon || kind == As {
+                    format.push_space(&f, &parts)
+                }
+            }
+            Sub(child) => {
+                if f.tree.kind(child) == StringExpr {
+                    parts.push(format_exprs.expression(&f, child, false))
+                } else {
+                    parts.push(format_exprs.type_ref(&f, child))
+                }
+            }
+        }
+    }
+    format.concat(&f, parts)
+}
+
+pub fn variant_def(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    var payload = List<NodeId>()
+    var open = -1
+    var close = -1
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Lparen => {
+                        open = index
+                    }
+                    Rparen => {
+                        close = index
+                    }
+                    // The payload list owns its own commas.
+                    Comma => {}
+                    _ => format.push_token(&f, &parts, index)
+                }
+            }
+            Sub(child) => payload.push(child)
+        }
+    }
+    let name = format.concat(&f, parts)
+    if open < 0 {
+        return name
+    }
+    let list = format.list(
+        &f,
+        format.delimiters(open, close, "(", ")"),
+        payload,
+        AsPayload,
+        true,
+    )
+    format.concat(&f, [name, list])
+}
+
+pub fn fn_item(f: inout Formatter, node: NodeId) -> Int {
+    var signature = List<Int>()
+    var parameters_at = -1
+    var effects: NodeId? = None
+    var body: NodeId? = None
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Pub | Fn => format.push_token_space(&f, &signature, index)
+                    Arrow => {
+                        format.push_space_token(&f, &signature, index)
+                        format.push_space(&f, &signature)
+                    }
+                    _ => format.push_token(&f, &signature, index)
+                }
+            }
+            Sub(child) => {
+                match f.tree.kind(child) {
+                    GenericParamList => signature.push(generic_params(&f, child))
+                    ParamList => {
+                        parameters_at = signature.len()
+                        signature.push(parameters(&f, child))
+                    }
+                    UsesClause => {
+                        effects = Some(child)
+                    }
+                    Block => {
+                        body = Some(child)
+                    }
+                    _ => signature.push(format_exprs.type_ref(&f, child))
+                }
+            }
+        }
+    }
+    let grouped = grouped_signature(&f, signature, parameters_at)
+    let head = match effects {
+        Some(clause) => signature_with_uses(&f, grouped, clause, body != None)
+        None => {
+            if body == None {
+                grouped
+            } else {
+                let gap = format.space(&f)
+                format.concat(&f, [grouped, gap])
+            }
+        }
+    }
+    let block = match body {
+        Some(child) => format.block(&f, child, false, true, true)
+        None => layout.nil(&f.d)
+    }
+    format.concat(&f, [head, block])
+}
+
+// One group breaks at the parameters; if something else must break, they decide alone.
+fn grouped_signature(
+    f: inout Formatter,
+    signature: List<Int>,
+    parameters_at: Int,
+) -> Int {
+    var forced = false
+    for index in 0..signature.len() {
+        if index != parameters_at && f.d.must_break[signature[index]] {
+            forced = true
+            break
+        }
+    }
+    if forced && parameters_at >= 0 {
+        var parts = signature
+        parts[parameters_at] = format.group(&f, parts[parameters_at])
+        return format.concat(&f, parts)
+    }
+    let all = format.concat(&f, signature)
+    format.group(&f, all)
+}
+
+fn signature_with_uses(
+    f: inout Formatter,
+    signature: Int,
+    clause: NodeId,
+    has_body: Bool,
+) -> Int {
+    // A comment on the signature's line stays about the signature, not the effects.
+    let same_line = format.trailing_comment_or_nil(&f)
+    let (row, stray) = uses_clause(&f, clause)
+    // A comment after the clause joins the header, wherever a newline put it.
+    let trailing = format.trailing_comment_before_break(&f)
+    var below = List<Int>()
+    var after = layout.nil(&f.d)
+    match stray {
+        Some(comments) => {
+            for comment in comments {
+                let lead = layout.hard_line(&f.d)
+                push_row_comment(&f, lead, comment, &below)
+            }
+            if trailing >= 0 {
+                below.push(layout.hard_line(&f.d))
+                below.push(trailing)
+            }
+        }
+        None => {
+            if trailing >= 0 {
+                after = trailing
+            }
+        }
+    }
+    let line = layout.line(&f.d)
+    var inner = format.concat(&f, [line, row, after])
+    inner = format.indent(&f, inner)
+    // A requirement has no body, so no break is owed after the clause.
+    var tail = if has_body { layout.line(&f.d) } else { layout.nil(&f.d) }
+    if below.len() > 0 {
+        below.push(tail)
+        tail = format.concat(&f, below)
+    }
+    let all = format.concat(&f, [signature, same_line, inner, tail])
+    format.group(&f, all)
+}
+
+/// The clause with its effects sorted, so `wzi fmt` and `wzi fix` spell one set alike, and the
+/// comments among them that a bare row puts below it.
+pub fn uses_clause(f: inout Formatter, node: NodeId) -> (Int, List<String>?) {
+    // A row in a function type keeps its parentheses: they tell its comma from a parameter's.
+    let parenthesised = format.has_token(f, node, Lparen)
+    var parts = List<Int>()
+    var paths = List<String>()
+    var stray = List<String>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                if format.kind_of(f, index) == Uses {
+                    uses_keyword(&f, index, &parts)
+                } else {
+                    format.consume_quietly(&f, index, &stray)
+                }
+            }
+            Sub(path) => paths.push(effect_path_text(&f, path, &stray))
+        }
+    }
+    let sorted = sorted_unique(paths)
+    var row = effect_row(&f, sorted)
+    var below: List<String>? = None
+    // A `)` can have more of its line after it, so a comment goes inside; a bare row ends its
+    // line, so one goes after and the rest below.
+    if parenthesised {
+        for index in 0..stray.len() {
+            let lead = if index == 0 {
+                layout.soft_space(&f.d)
+            } else {
+                layout.hard_line(&f.d)
+            }
+            push_row_comment(&f, lead, stray[index], &row)
+        }
+        parts.push(parenthesised_row(&f, row))
+    } else {
+        parts.push(bare_row(&f, row))
+        if stray.len() > 0 {
+            let lead = layout.soft_space(&f.d)
+            push_row_comment(&f, lead, stray[0], &parts)
+            var rest = stray
+            let _ = rest.remove(0)
+            below = Some(rest)
+        }
+    }
+    (format.concat(&f, parts), below)
+}
+
+fn sorted_unique(paths: List<String>) -> List<String> {
+    var found = List<String>()
+    for path in paths.sorted() {
+        if found.last() != Some(path) {
+            found.push(path)
+        }
+    }
+    found
+}
+
+// An own-line comment before `uses` stays: nothing after it can be commented out.
+fn uses_keyword(f: inout Formatter, index: Int, parts: inout List<Int>) {
+    var before = List<String>()
+    format.collect_comments(&f, index, &before)
+    for comment in before {
+        parts.push(layout.text(&f.d, comment))
+        parts.push(layout.hard_line(&f.d))
+    }
+    format.push_token(&f, &parts, index)
+}
+
+fn effect_path_text(
+    f: inout Formatter,
+    path: NodeId,
+    stray: inout List<String>,
+) -> String {
+    var pieces = List<String>()
+    for part in format.parts_of(f, path) {
+        if let Tok(index) = part {
+            format.consume_quietly(&f, index, &stray)
+            pieces.push(format.text_of(f, index))
+        }
+    }
+    pieces.join("")
+}
+
+fn effect_row(f: inout Formatter, paths: List<String>) -> List<Int> {
+    var row = List<Int>()
+    for index in 0..paths.len() {
+        let text = layout.text(&f.d, paths[index])
+        if index == 0 {
+            row.push(text)
+        } else {
+            let comma = layout.text(&f.d, ",")
+            let line = layout.line(&f.d)
+            row.push(format.concat(&f, [comma, line, text]))
+        }
+    }
+    row
+}
+
+fn push_row_comment(
+    f: inout Formatter,
+    lead: Int,
+    comment: String,
+    parts: inout List<Int>,
+) {
+    parts.push(lead)
+    parts.push(layout.text(&f.d, comment))
+    parts.push(layout.break_parent(&f.d))
+}
+
+fn parenthesised_row(f: inout Formatter, row: List<Int>) -> Int {
+    if row.len() == 0 {
+        return layout.text(&f.d, " ()")
+    }
+    let row = format.concat(&f, row)
+    let open = layout.text(&f.d, " (")
+    let first = layout.soft_line(&f.d)
+    var inner = format.concat(&f, [first, row])
+    inner = format.indent(&f, inner)
+    let last = layout.soft_line(&f.d)
+    let close = layout.text(&f.d, ")")
+    let all = format.concat(&f, [open, inner, last, close])
+    format.group(&f, all)
+}
+
+// Spec 01: a line continues after a comma, not after `uses`, so the first path stays.
+fn bare_row(f: inout Formatter, row: List<Int>) -> Int {
+    if row.len() == 0 {
+        return layout.text(&f.d, " ")
+    }
+    let gap = format.space(&f)
+    var others = row
+    let head = others.remove(0)
+    let rest = format.concat(&f, others)
+    let indented = format.indent(&f, rest)
+    let all = format.concat(&f, [gap, head, indented])
+    format.group(&f, all)
+}
+
+/// `T`, or `T: Ord + Hash`, or `I: Iterator<Int>`.
+pub fn generic_param(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Sub(bound) => parts.push(format_exprs.type_ref(&f, bound))
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Colon | Resource => format.push_token_space(&f, &parts, index)
+                    Plus => {
+                        format.push_space_token(&f, &parts, index)
+                        format.push_space(&f, &parts)
+                    }
+                    _ => format.push_token(&f, &parts, index)
+                }
+            }
+        }
+    }
+    format.concat(&f, parts)
+}
+
+/// `import std.fs`, `pub effect fs.read`: keywords spaced, dots flush.
+fn dotted_path(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    var previous: TokenKind? = None
+    var tokens = List<Int>()
+    path_tokens(f, node, &tokens)
+    for index in tokens {
+        let kind = format.kind_of(f, index)
+        let doc = format.token(&f, index)
+        if previous != None && kind != Dot && previous != Some(Dot) {
+            format.push_space(&f, &parts)
+        }
+        parts.push(doc)
+        previous = Some(kind)
+    }
+    format.concat(&f, parts)
+}
+
+fn path_tokens(f: Formatter, node: NodeId, found: inout List<Int>) {
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => found.push(index)
+            Sub(child) => path_tokens(f, child, &found)
+        }
+    }
+}
+
+/// The `{` goes out first: deferred past the members, their comments would be taken twice.
+fn with_members(f: inout Formatter, node: NodeId, member: NodeKind, emit: Emit) -> Int {
+    var head = List<Int>()
+    var members = List<NodeId>()
+    var close = -1
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Lbrace => format.push_space_token(&f, &head, index)
+                    Rbrace => {
+                        close = index
+                    }
+                    // Separator commas belong to the members; the cursor only moves forward.
+                    Comma => {}
+                    Pub | Opaque | Struct | Enum | Resource | Interface =>
+                        format.push_token_space(&f, &head, index)
+                    _ => format.push_token(&f, &head, index)
+                }
+            }
+            Sub(child) => {
+                if f.tree.kind(child) == member {
+                    members.push(child)
+                } else {
+                    head.push(generic_params(&f, child))
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    format.braced(&f, opening, close, members, emit, false, false, false)
+}
+
+fn foreign_item(f: inout Formatter, node: NodeId) -> Int {
+    var head = List<Int>()
+    var lines = List<NodeId>()
+    var close = -1
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Lbrace => format.push_space_token(&f, &head, index)
+                    Rbrace => {
+                        close = index
+                    }
+                    _ => format.push_token_space(&f, &head, index)
+                }
+            }
+            Sub(child) => {
+                if f.tree.kind(child) == StringExpr {
+                    head.push(format_exprs.expression(&f, child, false))
+                } else {
+                    lines.push(child)
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    format.braced(&f, opening, close, lines, AsForeign, false, false, false)
+}
+
+pub fn foreign_line(f: inout Formatter, node: NodeId) -> Int {
+    match f.tree.kind(node) {
+        ForeignMember => foreign_member(&f, node)
+        ForeignClause => foreign_clause(&f, node)
+        MemberClause => {
+            let lead = layout.text(&f.d, "    ")
+            let clause = foreign_clause(&f, node)
+            format.concat(&f, [lead, clause])
+        }
+        UsesClause => {
+            let lead = layout.text(&f.d, "    ")
+            let (clause, _) = uses_clause(&f, node)
+            format.concat(&f, [lead, clause])
+        }
+        _ => format.verbatim(&f, node)
+    }
+}
+
+fn foreign_clause(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => format.push_token(&f, &parts, index)
+            Sub(child) => {
+                format.push_space(&f, &parts)
+                if f.tree.kind(child) == ClauseWord {
+                    var word = List<Int>()
+                    for inner in format.parts_of(f, child) {
+                        if let Tok(index) = inner {
+                            format.push_token(&f, &word, index)
+                        }
+                    }
+                    parts.push(format.concat(&f, word))
+                } else {
+                    parts.push(format_exprs.expression(&f, child, false))
+                }
+            }
+        }
+    }
+    format.concat(&f, parts)
+}
+
+fn foreign_member(f: inout Formatter, node: NodeId) -> Int {
+    var head = List<Int>()
+    var methods = List<NodeId>()
+    var close = -1
+    var has_braces = false
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Fn | Import | Resource => format.push_token_space(&f, &head, index)
+                    Arrow => {
+                        format.push_space_token(&f, &head, index)
+                        format.push_space(&f, &head)
+                    }
+                    Lbrace => {
+                        has_braces = true
+                        format.push_space_token(&f, &head, index)
+                    }
+                    Rbrace => {
+                        close = index
+                    }
+                    _ => format.push_token(&f, &head, index)
+                }
+            }
+            Sub(child) => {
+                match f.tree.kind(child) {
+                    ParamList => head.push(parameters(&f, child))
+                    UsesClause => {
+                        format.push_space(&f, &head)
+                        let (clause, _) = uses_clause(&f, child)
+                        head.push(clause)
+                    }
+                    ForeignMember => methods.push(child)
+                    _ => head.push(format_exprs.type_ref(&f, child))
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    if has_braces {
+        return format.braced(&f, opening, close, methods, AsForeign, false, false, false)
+    }
+    format.group(&f, opening)
+}
+
+fn const_item(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    var seen_eq = false
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Pub | Let | Colon => format.push_token_space(&f, &parts, index)
+                    Eq => {
+                        format.push_space_token(&f, &parts, index)
+                        seen_eq = true
+                    }
+                    _ => format.push_token(&f, &parts, index)
+                }
+            }
+            Sub(child) => {
+                if seen_eq {
+                    let value = format_exprs.expression(&f, child, false)
+                    let inner = format.hanging(&f, value)
+                    parts.push(format.group(&f, inner))
+                } else {
+                    parts.push(format_exprs.type_ref(&f, child))
+                }
+            }
+        }
+    }
+    format.concat(&f, parts)
+}
+
+fn test_item(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => format.push_token_space(&f, &parts, index)
+            Sub(child) => {
+                match f.tree.kind(child) {
+                    Block => parts.push(format.block(&f, child, false, false, true))
+                    ParamList => {
+                        let list = parameters(&f, child)
+                        parts.push(format.group(&f, list))
+                        format.push_space(&f, &parts)
+                    }
+                    _ => {
+                        parts.push(format_exprs.expression(&f, child, false))
+                        format.push_space(&f, &parts)
+                    }
+                }
+            }
+        }
+    }
+    format.concat(&f, parts)
+}
+
+/// `conform Type<Params> to Interface<Args> {`, then functions with a blank line between each.
+fn conform_item(f: inout Formatter, node: NodeId) -> Int {
+    var head = List<Int>()
+    var members = List<NodeId>()
+    var close = -1
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Lbrace => format.push_space_token(&f, &head, index)
+                    Rbrace => {
+                        close = index
+                    }
+                    _ => format.push_token_space(&f, &head, index)
+                }
+            }
+            Sub(child) => {
+                match f.tree.kind(child) {
+                    FnItem => members.push(child)
+                    ConformTarget => {
+                        var target = List<Int>()
+                        for inner in format.parts_of(f, child) {
+                            match inner {
+                                Tok(index) => target.push(format.token(&f, index))
+                                Sub(list) => target.push(generic_params(&f, list))
+                            }
+                        }
+                        head.push(format.concat(&f, target))
+                        format.push_space(&f, &head)
+                    }
+                    _ => head.push(format_exprs.type_ref(&f, child))
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    format.braced(&f, opening, close, members, AsItem, true, false, false)
+}
+
+fn generic_params(f: inout Formatter, node: NodeId) -> Int {
+    let marks = format.split_delimited(f, node)
+    format.list(
+        &f,
+        format.delimiters(marks.open, marks.close, "<", ">"),
+        marks.elements,
+        AsGeneric,
+        true,
+    )
+}
+
+/// No group: in one, measuring stops at the next break and the return type breaks instead.
+fn parameters(f: inout Formatter, node: NodeId) -> Int {
+    let marks = format.split_delimited(f, node)
+    format.list(
+        &f,
+        format.delimiters(marks.open, marks.close, "(", ")"),
+        marks.elements,
+        AsParam,
+        false,
+    )
+}

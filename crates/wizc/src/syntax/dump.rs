@@ -46,6 +46,20 @@ pub fn parsed(tree: &SyntaxTree, diagnostics: &[Diagnostic]) -> String {
     text
 }
 
+/// The formatter's canonical text as one quoted line, or `format refused` where it formats nothing.
+pub fn formatted(text: Option<&str>) -> String {
+    match text {
+        Some(text) => format!(
+            "format {}
+",
+            quoted(text)
+        ),
+        None => "format refused
+"
+        .to_string(),
+    }
+}
+
 fn write_node(text: &mut String, tree: &SyntaxTree, id: NodeId) {
     let node = tree.node(id);
     line(

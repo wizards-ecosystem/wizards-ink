@@ -1,0 +1,12 @@
+// run
+fn main() uses io {
+    let source = "lossless".encode_utf8()
+    var out = "a ".encode_utf8()
+    out.extend(source[4..8])
+    out.extend(Bytes())
+    let text = match out.decode_utf8() {
+        Ok(text) => text
+        Err(_) => "not UTF-8"
+    }
+    print("{out.len()} {text} {source.len()}")
+}

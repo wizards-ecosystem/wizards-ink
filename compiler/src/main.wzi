@@ -2,6 +2,7 @@
 
 import std.io
 import dump
+import format
 import lexer
 import parser
 import syntax
@@ -36,8 +37,30 @@ fn main() uses io {
             for line in dump.parsed(parsed.tree, lexed.tokens, diagnostics) {
                 io.write("{line}\n")
             }
+            let formatted = canonical(text)
+            if let Some(once) = formatted {
+                if canonical(once) != formatted {
+                    panic("formatting the formatter's output changes it")
+                }
+            }
+            io.write("{dump.formatted(formatted)}\n")
             io.flush()
         }
         Err(_) => io.eprint("the source is not UTF-8\n")
     }
+}
+
+/// The canonical text of a source, or None when it has a syntax complaint; a blank source stays
+/// as it is.
+fn canonical(text: String) -> String? {
+    if text.trim() == "" {
+        return Some(text)
+    }
+    let lexed = lexer.lex(text)
+    let source = text.encode_utf8()
+    let parsed = parser.parse(source, lexed.tokens)
+    if syntax.diagnostics(lexed, parsed).len() > 0 {
+        return None
+    }
+    Some(format.format(source, lexed.tokens, parsed.tree))
 }

@@ -535,8 +535,15 @@ fn operator_name(p: inout Parser) -> Bool {
 
 fn is_operator_token(kind: TokenKind) -> Bool {
     match kind {
-        Bang | Tilde | Lbracket | Rbracket | PlusEq | MinusEq | StarEq | SlashEq | PercentEq =>
-            true
+        Bang |
+            Tilde |
+            Lbracket |
+            Rbracket |
+            PlusEq |
+            MinusEq |
+            StarEq |
+            SlashEq |
+            PercentEq => true
         _ => parser.binding_power(kind) > 0
     }
 }

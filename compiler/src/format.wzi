@@ -1,0 +1,1074 @@
+// `wzi fmt` in Wizzy: one canonical style, re-emitted from the lossless tree into a layout
+// document and printed in 90 columns. Only comments and blank lines carry over from the source.
+// The comments between tokens are taken in order by one cursor, so a construct asks for its
+// tokens in the order they print.
+
+import format_exprs
+import format_items
+import layout
+import layout.Docs
+import token.TokenKind
+import token.Tokens
+import tree
+import tree.NodeId
+import tree.NodeKind
+import tree.Tree
+
+pub let max_width: Int = 90
+
+/// A width nothing reaches: a hole's reading is printed in it to lay it out on one line.
+pub let flat_width: Int = 16777216
+
+pub struct Formatter {
+    bytes: Bytes
+    tokens: Tokens
+    tree: Tree
+    d: Docs
+    /// The next raw token whose comments have not been taken.
+    cursor: Int
+    emitted_any: Bool
+    /// Inside a string hole, where match arms take commas instead of lines.
+    in_hole: Bool
+}
+
+/// A significant child: a token that is not trivia or a line break, or a node.
+pub enum Part {
+    Tok(Int)
+    Sub(NodeId)
+}
+
+/// How a node is emitted where its parent puts it.
+pub enum Emit {
+    AsExpr
+    AsStatementExpr
+    AsType
+    AsPattern
+    AsBlock(inline: Bool, tail: Bool, grouped: Bool)
+    AsStatement(tail: Bool)
+    AsParam
+    AsArg
+    AsEntry
+    AsArm
+    AsGuard
+    AsHole
+    AsGeneric
+    AsItem
+    AsField
+    AsVariant
+    AsPayload
+    AsRequirement
+    AsForeign
+}
+
+pub struct Piece {
+    doc: Int
+    blank_before: Bool
+}
+
+/// The canonical text of a source that lexes and parses with no complaint.
+pub fn format(bytes: Bytes, tokens: Tokens, tree: Tree) -> String {
+    var f = Formatter(
+        bytes,
+        tokens,
+        tree,
+        d: layout.docs(),
+        cursor: 0,
+        emitted_any: false,
+        in_hole: false,
+    )
+    let items = child_nodes(f, f.tree.root())
+    var pieces = sequence(&f, items, AsItem, true)
+    let _ = leading_pieces(&f, f.tokens.kinds.len(), &pieces)
+    let root = join_pieces(&f, pieces)
+    layout.render(f.d, root, max_width)
+}
+
+pub fn node_doc(f: inout Formatter, node: NodeId, how: Emit) -> Int {
+    match how {
+        AsExpr => format_exprs.expression(&f, node, false)
+        AsStatementExpr => format_exprs.expression(&f, node, true)
+        AsType => format_exprs.type_ref(&f, node)
+        AsPattern => format_exprs.pattern(&f, node)
+        AsBlock(inline, tail, grouped) => block(&f, node, inline, tail, grouped)
+        AsStatement(tail) => format_exprs.statement(&f, node, tail)
+        AsParam => flat(&f, node, style(Parameter))
+        AsArg => flat(&f, node, emitting(Labeled, AsExpr))
+        AsEntry => flat(&f, node, emitting(Spaced, AsExpr))
+        AsArm => format_exprs.match_arm(&f, node)
+        AsGuard => flat(&f, node, style(Guarding))
+        AsHole => flat(&f, node, style(Interpolating))
+        AsGeneric => format_items.generic_param(&f, node)
+        AsItem => format_items.item(&f, node)
+        AsField => format_items.field_def(&f, node)
+        AsVariant => format_items.variant_def(&f, node)
+        AsPayload => {
+            if f.tree.kind(node) == FieldDef {
+                format_items.field_def(&f, node)
+            } else {
+                format_exprs.type_ref(&f, node)
+            }
+        }
+        AsRequirement => format_items.fn_item(&f, node)
+        AsForeign => format_items.foreign_line(&f, node)
+    }
+}
+
+// The tree as the formatter reads it.
+
+pub fn is_significant(kind: TokenKind) -> Bool {
+    !tree.is_trivia(kind) && kind != Newline && kind != Eof
+}
+
+pub fn kind_of(f: Formatter, index: Int) -> TokenKind {
+    f.tokens.kinds[index]
+}
+
+pub fn text_of(f: Formatter, index: Int) -> String {
+    match f.bytes[f.tokens.starts[index]..f.tokens.starts[index + 1]].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+/// A node's significant children in source order; layout is made again, not copied.
+pub fn parts_of(f: Formatter, node: NodeId) -> List<Part> {
+    var found = List<Part>()
+    var next = f.tree.first_token[node.index]
+    for child in f.tree.children(node) {
+        significant_tokens(f, next, f.tree.first_token[child.index], &found)
+        found.push(Sub(child))
+        next = f.tree.token_end[child.index]
+    }
+    significant_tokens(f, next, f.tree.token_end[node.index], &found)
+    found
+}
+
+fn significant_tokens(f: Formatter, first: Int, end: Int, found: inout List<Part>) {
+    for index in first..end {
+        if is_significant(f.tokens.kinds[index]) {
+            found.push(Tok(index))
+        }
+    }
+}
+
+pub fn child_nodes(f: Formatter, node: NodeId) -> List<NodeId> {
+    f.tree.children(node)
+}
+
+pub fn has_token(f: Formatter, node: NodeId, kind: TokenKind) -> Bool {
+    for part in parts_of(f, node) {
+        if let Tok(index) = part {
+            if kind_of(f, index) == kind {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The first significant token under `node`, or -1.
+pub fn first_token(f: Formatter, node: NodeId) -> Int {
+    for index in f.tree.first_token[node.index]..f.tree.token_end[node.index] {
+        if is_significant(f.tokens.kinds[index]) {
+            return index
+        }
+    }
+    -1
+}
+
+pub fn last_token(f: Formatter, node: NodeId) -> Int {
+    var index = f.tree.token_end[node.index]
+    while index > f.tree.first_token[node.index] {
+        index -= 1
+        if is_significant(f.tokens.kinds[index]) {
+            return index
+        }
+    }
+    -1
+}
+
+/// The first child node of one of the kinds `keep` accepts, or None.
+pub fn find_node(f: Formatter, node: NodeId, keep: fn(NodeKind) -> Bool) -> NodeId? {
+    for child in f.tree.children(node) {
+        if keep(f.tree.kind(child)) {
+            return Some(child)
+        }
+    }
+    None
+}
+
+pub fn is_type(kind: NodeKind) -> Bool {
+    match kind {
+        PathType | TupleType | FnType | OptionalType => true
+        _ => false
+    }
+}
+
+pub fn is_pattern(kind: NodeKind) -> Bool {
+    match kind {
+        PathPat | TuplePat | LiteralPat | RangePat | OrPat | RestPat => true
+        _ => false
+    }
+}
+
+// Tokens and the documents they make.
+
+pub fn token(f: inout Formatter, index: Int) -> Int {
+    let leading = skip(&f, index)
+    let doc = layout.text(&f.d, text_of(f, index))
+    layout.concat(&f.d, [leading, doc])
+}
+
+/// Takes a token the caller writes again in canonical form, keeping the comments before it.
+pub fn skip(f: inout Formatter, index: Int) -> Int {
+    let leading = gap_doc(&f, index)
+    advance_past(&f, index)
+    leading
+}
+
+// Never back: collecting again would write comments twice.
+pub fn advance_past(f: inout Formatter, index: Int) {
+    if f.cursor < index + 1 {
+        f.cursor = index + 1
+    }
+    f.emitted_any = true
+}
+
+/// The token at `index`, or the text it is written as when the source lacks it, or nothing.
+pub fn token_or(f: inout Formatter, index: Int, missing: String) -> Int {
+    if index >= 0 {
+        token(&f, index)
+    } else if missing != "" {
+        layout.text(&f.d, missing)
+    } else {
+        layout.nil(&f.d)
+    }
+}
+
+pub fn space(f: inout Formatter) -> Int {
+    layout.text(&f.d, " ")
+}
+
+pub fn push_space(f: inout Formatter, parts: inout List<Int>) {
+    parts.push(space(&f))
+}
+
+pub fn push_token(f: inout Formatter, parts: inout List<Int>, index: Int) {
+    parts.push(token(&f, index))
+}
+
+pub fn push_token_space(f: inout Formatter, parts: inout List<Int>, index: Int) {
+    push_token(&f, &parts, index)
+    push_space(&f, &parts)
+}
+
+pub fn push_space_token(f: inout Formatter, parts: inout List<Int>, index: Int) {
+    push_space(&f, &parts)
+    push_token(&f, &parts, index)
+}
+
+pub fn concat(f: inout Formatter, parts: List<Int>) -> Int {
+    layout.concat(&f.d, parts)
+}
+
+pub fn group(f: inout Formatter, doc: Int) -> Int {
+    layout.group(&f.d, doc)
+}
+
+pub fn indent(f: inout Formatter, doc: Int) -> Int {
+    layout.indent(&f.d, doc)
+}
+
+/// `doc` on a line of its own when its group breaks, indented.
+pub fn hanging(f: inout Formatter, doc: Int) -> Int {
+    let line = layout.line(&f.d)
+    let inner = concat(&f, [line, doc])
+    indent(&f, inner)
+}
+
+pub fn tokens_flush(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in parts_of(f, node) {
+        match part {
+            Tok(index) => push_token(&f, &parts, index)
+            Sub(inner) => parts.push(verbatim(&f, inner))
+        }
+    }
+    concat(&f, parts)
+}
+
+/// Single-spaced tokens, for node kinds without a rule, which a clean parse never makes.
+pub fn verbatim(f: inout Formatter, node: NodeId) -> Int {
+    var parts = List<Int>()
+    for part in parts_of(f, node) {
+        let doc = match part {
+            Tok(index) => token(&f, index)
+            Sub(inner) => verbatim(&f, inner)
+        }
+        if parts.len() > 0 {
+            push_space(&f, &parts)
+        }
+        parts.push(doc)
+    }
+    concat(&f, parts)
+}
+
+// Comments.
+
+struct Comment {
+    text: String
+    own_line: Bool
+    blank_before: Bool
+}
+
+struct Gap {
+    comments: List<Comment>
+    /// Line breaks between the last comment, or the previous token, and the target.
+    newlines: Int
+}
+
+/// Takes the raw tokens up to `target`, collecting the comments and blank lines between.
+fn gap(f: inout Formatter, target: Int) -> Gap {
+    var found = Gap(comments: [], newlines: 0)
+    while f.cursor < target {
+        let index = f.cursor
+        f.cursor += 1
+        match kind_of(f, index) {
+            Newline => {
+                found.newlines += 1
+            }
+            Comment | DocComment => {
+                let own_line = found.newlines > 0 || !f.emitted_any
+                found
+                    .comments
+                    .push(
+                        Comment(
+                            text: comment_text(f, index),
+                            own_line,
+                            blank_before: found.newlines >= 2,
+                        ),
+                    )
+                found.newlines = 0
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn comment_text(f: Formatter, index: Int) -> String {
+    let start = f.tokens.starts[index]
+    var end = f.tokens.starts[index + 1]
+    while end > start
+        && (Int(f.bytes[end - 1]) == 0x20 || Int(f.bytes[end - 1]) == 0x09) {
+        end -= 1
+    }
+    match f.bytes[start..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+/// Comments mid-construct; the printed line decides on a space or a break.
+pub fn gap_doc(f: inout Formatter, target: Int) -> Int {
+    let found = gap(&f, target)
+    if found.comments.len() == 0 {
+        return layout.nil(&f.d)
+    }
+    var parts = List<Int>()
+    for comment in found.comments {
+        let lead = if !comment.own_line {
+            layout.soft_space(&f.d)
+        } else if comment.blank_before {
+            layout.blank(&f.d)
+        } else {
+            layout.hard_line(&f.d)
+        }
+        parts.push(lead)
+        parts.push(layout.text(&f.d, comment.text))
+        parts.push(layout.hard_line(&f.d))
+    }
+    concat(&f, parts)
+}
+
+pub fn leading_doc(f: inout Formatter, child: NodeId) -> Int {
+    let first = first_token(f, child)
+    if first >= 0 { gap_doc(&f, first) } else { layout.nil(&f.d) }
+}
+
+/// Comments before a closing delimiter, or -1, which tells `( // note )` from `()`.
+pub fn closing_comments(f: inout Formatter, target: Int) -> Int {
+    let found = gap(&f, target)
+    if found.comments.len() == 0 {
+        return -1
+    }
+    var parts = List<Int>()
+    for comment in found.comments {
+        parts.push(
+            if comment.blank_before {
+                layout.blank(&f.d)
+            } else {
+                layout.hard_line(&f.d)
+            },
+        )
+        parts.push(layout.text(&f.d, comment.text))
+    }
+    concat(&f, parts)
+}
+
+pub fn closing_doc(f: inout Formatter, close: Int) -> Int {
+    if close >= 0 {
+        let doc = closing_comments(&f, close)
+        if doc >= 0 {
+            return doc
+        }
+    }
+    layout.nil(&f.d)
+}
+
+/// The comments before `target` as pieces of their own, and how many line breaks follow the last.
+pub fn leading_pieces(f: inout Formatter, target: Int, pieces: inout List<Piece>) -> Int {
+    let found = gap(&f, target)
+    for comment in found.comments {
+        let text = layout.text(&f.d, comment.text)
+        // A comment runs to the end of its line, so what holds one cannot measure as flat.
+        let breaks = layout.break_parent(&f.d)
+        pieces.push(
+            Piece(doc: concat(&f, [text, breaks]), blank_before: comment.blank_before),
+        )
+    }
+    found.newlines
+}
+
+/// A same-line comment and the end of its line, so nothing emitted next lands inside it; or -1.
+pub fn trailing_comment(f: inout Formatter) -> Int {
+    let comment = trailing_comment_before_break(&f)
+    if comment < 0 {
+        return -1
+    }
+    let line_end = layout.hard_line(&f.d)
+    concat(&f, [comment, line_end])
+}
+
+/// The same comment, for a caller about to break the line itself; or -1.
+// One space, never column-aligned: alignment makes an edit rewrite its neighbours.
+pub fn trailing_comment_before_break(f: inout Formatter) -> Int {
+    var index = f.cursor
+    var passed_comma = false
+    while index < f.tokens.kinds.len() {
+        match kind_of(f, index) {
+            Whitespace => {
+                index += 1
+            }
+            Comma => {
+                // Which separator the author used must not decide what a comment documents.
+                if passed_comma {
+                    return -1
+                }
+                passed_comma = true
+                index += 1
+            }
+            Comment | DocComment => {
+                let text = comment_text(f, index)
+                f.cursor = index + 1
+                let lead = layout.soft_space(&f.d)
+                let body = layout.text(&f.d, text)
+                let breaks = layout.break_parent(&f.d)
+                return concat(&f, [lead, body, breaks])
+            }
+            _ => return -1
+        }
+    }
+    -1
+}
+
+pub fn trailing_comment_or_nil(f: inout Formatter) -> Int {
+    let comment = trailing_comment_before_break(&f)
+    if comment >= 0 { comment } else { layout.nil(&f.d) }
+}
+
+pub fn collect_comments(f: inout Formatter, target: Int, comments: inout List<String>) {
+    for comment in gap(&f, target).comments {
+        comments.push(comment.text)
+    }
+}
+
+/// Takes a token without writing it, setting its comments aside.
+pub fn consume_quietly(f: inout Formatter, index: Int, comments: inout List<String>) {
+    collect_comments(&f, index, &comments)
+    advance_past(&f, index)
+}
+
+pub fn has_comments(f: Formatter, first: Int, last: Int) -> Bool {
+    for index in first..=last {
+        match kind_of(f, index) {
+            Comment | DocComment => return true
+            _ => {}
+        }
+    }
+    false
+}
+
+// Sequences: braced members one a line, and comma lists flat or one element a line.
+
+/// Members one a line, with the comments and blank lines before each kept as pieces.
+pub fn sequence(
+    f: inout Formatter,
+    elements: List<NodeId>,
+    emit: Emit,
+    blank_between: Bool,
+) -> List<Piece> {
+    var pieces = List<Piece>()
+    var previous: NodeKind? = None
+    let last = if elements.len() > 0 { elements.len() - 1 } else { 0 }
+    for index in 0..elements.len() {
+        let element = elements[index]
+        let first = first_token(f, element)
+        if first < 0 {
+            continue
+        }
+        let kind = f.tree.kind(element)
+        let separate =
+            blank_between && !(previous == Some(ImportItem) && kind == ImportItem)
+        let before = pieces.len()
+        let newlines = leading_pieces(&f, first, &pieces)
+        let commented = pieces.len() > before
+        if separate && previous != None && commented {
+            pieces[before].blank_before = true
+        }
+        let as_emitted = match emit {
+            AsStatement(tail) => AsStatement(tail: tail && index == last)
+            other => other
+        }
+        var doc = node_doc(&f, element, as_emitted)
+        let trailing = trailing_comment(&f)
+        if trailing >= 0 {
+            doc = concat(&f, [doc, trailing])
+        }
+        let blank_before =
+            pieces.len() > 0
+                && (newlines >= 2 || (separate && previous != None && !commented))
+        pieces.push(Piece(doc, blank_before))
+        previous = Some(kind)
+    }
+    pieces
+}
+
+pub fn join_pieces(f: inout Formatter, pieces: List<Piece>) -> Int {
+    var parts = List<Int>()
+    for index in 0..pieces.len() {
+        if index > 0 {
+            parts.push(
+                if pieces[index].blank_before {
+                    layout.blank(&f.d)
+                } else {
+                    layout.hard_line(&f.d)
+                },
+            )
+        }
+        parts.push(pieces[index].doc)
+    }
+    concat(&f, parts)
+}
+
+/// `head` and a brace around members one a line, or on the brace's line when `inline` and it fits.
+pub fn braced(
+    f: inout Formatter,
+    open: Int,
+    close: Int,
+    elements: List<NodeId>,
+    emit: Emit,
+    blank_between: Bool,
+    inline: Bool,
+    grouped: Bool,
+) -> Int {
+    var pieces = sequence(&f, elements, emit, blank_between)
+    if close >= 0 {
+        let _ = leading_pieces(&f, close, &pieces)
+    }
+    let closing = token_or(&f, close, "")
+    if pieces.len() == 0 {
+        return concat(&f, [open, closing])
+    }
+    let body = join_pieces(&f, pieces)
+    let first_break = block_break(&f, inline)
+    var inner = concat(&f, [first_break, body])
+    inner = indent(&f, inner)
+    let last_break = block_break(&f, inline)
+    let doc = concat(&f, [open, inner, last_break, closing])
+    if inline && grouped { group(&f, doc) } else { doc }
+}
+
+fn block_break(f: inout Formatter, inline: Bool) -> Int {
+    if inline { layout.line(&f.d) } else { layout.hard_line(&f.d) }
+}
+
+pub fn block(
+    f: inout Formatter,
+    node: NodeId,
+    inline_allowed: Bool,
+    tail: Bool,
+    grouped: Bool,
+) -> Int {
+    var open = -1
+    var close = -1
+    var elements = List<NodeId>()
+    for part in parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                if kind_of(f, index) == Lbrace {
+                    open = index
+                } else if kind_of(f, index) == Rbrace {
+                    close = index
+                }
+            }
+            Sub(inner) => elements.push(inner)
+        }
+    }
+    let opening = token_or(&f, open, "")
+    let inline =
+        inline_allowed && elements.len() == 1 && f.tree.kind(elements[0]) == ExprStmt
+            && !statement_is_control(f, elements[0])
+    braced(&f, opening, close, elements, AsStatement(tail), false, inline, grouped)
+}
+
+/// Whether a statement is a control-flow form that always takes its own lines.
+fn statement_is_control(f: Formatter, node: NodeId) -> Bool {
+    let parts = parts_of(f, node)
+    if parts.len() == 0 {
+        return false
+    }
+    match parts[0] {
+        Sub(inner) => {
+            match f.tree.kind(inner) {
+                MatchExpr | Block | IfExpr => true
+                _ => false
+            }
+        }
+        Tok(_) => false
+    }
+}
+
+/// The brackets around a comma list, and whether a single element keeps its comma: `(x,)`.
+pub struct Delimiters {
+    open: Int
+    close: Int
+    open_text: String
+    close_text: String
+    keep_trailing_comma: Bool
+}
+
+pub fn delimiters(
+    open: Int,
+    close: Int,
+    open_text: String,
+    close_text: String,
+) -> Delimiters {
+    Delimiters(open, close, open_text, close_text, keep_trailing_comma: false)
+}
+
+/// A delimited node's brackets and elements; the separating commas stay in the token stream.
+pub struct Delimited {
+    open: Int
+    close: Int
+    elements: List<NodeId>
+}
+
+pub fn split_delimited(f: Formatter, node: NodeId) -> Delimited {
+    var found = Delimited(open: -1, close: -1, elements: [])
+    for part in parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match kind_of(f, index) {
+                    Lparen | Lbracket | Lt => {
+                        if found.open < 0 {
+                            found.open = index
+                        }
+                    }
+                    Rparen | Rbracket | Gt => {
+                        found.close = index
+                    }
+                    _ => {}
+                }
+            }
+            Sub(inner) => found.elements.push(inner)
+        }
+    }
+    found
+}
+
+pub fn delimited_list(
+    f: inout Formatter,
+    node: NodeId,
+    emit: Emit,
+    keep_single: Bool,
+) -> Int {
+    let parts = split_delimited(f, node)
+    let (open_text, close_text) = if parts.open >= 0
+        && kind_of(f, parts.open) == Lbracket {
+        ("[", "]")
+    } else if parts.open >= 0 && kind_of(f, parts.open) == Lt {
+        ("<", ">")
+    } else {
+        ("(", ")")
+    }
+    var marks = delimiters(parts.open, parts.close, open_text, close_text)
+    marks.keep_trailing_comma = keep_single && parts.elements.len() == 1
+    list(&f, marks, parts.elements, emit, true)
+}
+
+/// `open a, b, c close`: flat when it fits, else one element a line with a trailing comma.
+pub fn list(
+    f: inout Formatter,
+    marks: Delimiters,
+    elements: List<NodeId>,
+    emit: Emit,
+    grouped: Bool,
+) -> Int {
+    let open = token_or(&f, marks.open, marks.open_text)
+    if elements.len() == 0 {
+        let inside = if marks.close >= 0 { closing_comments(&f, marks.close) } else { -1 }
+        let close = token_or(&f, marks.close, marks.close_text)
+        let doc = if inside >= 0 {
+            let inner = indent(&f, inside)
+            let line = layout.soft_line(&f.d)
+            concat(&f, [open, inner, line, close])
+        } else {
+            concat(&f, [open, close])
+        }
+        return if grouped { group(&f, doc) } else { doc }
+    }
+    let last = elements.len() - 1
+    var parts = List<Int>()
+    var ended_line = false
+    for index in 0..elements.len() {
+        let element = elements[index]
+        if index > 0 && !ended_line {
+            parts.push(layout.line(&f.d))
+        }
+        ended_line = false
+        var piece = List<Int>()
+        let first = first_token(f, element)
+        if first >= 0 {
+            piece.push(gap_doc(&f, first))
+        }
+        piece.push(node_doc(&f, element, emit))
+        let comma = next_comma(f)
+        if comma >= 0 {
+            piece.push(skip(&f, comma))
+        }
+        if index < last || marks.keep_trailing_comma {
+            piece.push(layout.text(&f.d, ","))
+        } else {
+            piece.push(layout.broken_comma(&f.d))
+        }
+        let trailing = if index == last {
+            trailing_comment_before_break(&f)
+        } else {
+            trailing_comment(&f)
+        }
+        if trailing >= 0 {
+            piece.push(trailing)
+            ended_line = index < last
+        }
+        parts.push(concat(&f, piece))
+    }
+    let body = concat(&f, parts)
+    let inside = closing_doc(&f, marks.close)
+    let first_line = layout.soft_line(&f.d)
+    var inner = concat(&f, [first_line, body, inside])
+    inner = indent(&f, inner)
+    let last_line = layout.soft_line(&f.d)
+    let close = token_or(&f, marks.close, marks.close_text)
+    let doc = concat(&f, [open, inner, last_line, close])
+    if grouped { group(&f, doc) } else { doc }
+}
+
+fn next_comma(f: Formatter) -> Int {
+    var index = f.cursor
+    while index < f.tokens.kinds.len() {
+        match kind_of(f, index) {
+            Whitespace | Newline => {
+                index += 1
+            }
+            Comma => return index
+            _ => return -1
+        }
+    }
+    -1
+}
+
+// Flat runs: a node's tokens and children in order, spaced by a style.
+
+pub enum Flat {
+    Flush
+    Spaced
+    Supervising
+    Labeled
+    Jumping
+    Asserting
+    Guarding
+    Binding
+    Assigning
+    Parameter
+    Closure
+    Conditional
+    Interpolating
+}
+
+/// A flat style and what it has seen: `equal` and `colon` change how the rest is spaced.
+pub struct Style {
+    flat: Flat
+    emit: Emit
+    equal: Bool
+    colon: Bool
+    statement: Bool
+    grouped: Bool
+}
+
+pub fn style(flat: Flat) -> Style {
+    Style(
+        flat,
+        emit: AsExpr,
+        equal: false,
+        colon: false,
+        statement: false,
+        grouped: false,
+    )
+}
+
+pub fn emitting(flat: Flat, emit: Emit) -> Style {
+    Style(..style(flat), emit)
+}
+
+pub fn flat(f: inout Formatter, node: NodeId, start: Style) -> Int {
+    var s = start
+    var parts = List<Int>()
+    for part in parts_of(f, node) {
+        match part {
+            Tok(index) => flat_token(&f, &parts, &s, index)
+            Sub(child) => {
+                let doc = flat_child(&f, &parts, s, child)
+                parts.push(doc)
+            }
+        }
+    }
+    let doc = concat(&f, parts)
+    if s.flat == Conditional && s.grouped { group(&f, doc) } else { doc }
+}
+
+fn flat_token(f: inout Formatter, parts: inout List<Int>, s: inout Style, index: Int) {
+    let kind = kind_of(f, index)
+    var before = false
+    var after = false
+    match s.flat {
+        Spaced | Supervising => {
+            after = true
+        }
+        Labeled => {
+            after = kind == Colon
+        }
+        Guarding => {
+            before = true
+        }
+        Binding => {
+            if kind == Eq {
+                s.equal = true
+            }
+            before = kind == Eq
+            after = kind == Let || kind == Var || kind == Colon
+        }
+        Assigning => {
+            s.equal = true
+            before = true
+        }
+        Parameter => {
+            if kind == Eq {
+                s.equal = true
+            }
+            if kind == Colon {
+                s.colon = true
+            }
+            before = kind == Eq
+            after = kind == Colon || kind == Inout || kind == Ident || kind == Eq
+        }
+        Closure => {
+            before = kind == Arrow
+            after = kind == Arrow
+        }
+        Conditional => {
+            before = kind == Else
+            after = kind == If || kind == Else
+        }
+        _ => {}
+    }
+    if before {
+        push_space(&f, &parts)
+    }
+    if s.flat == Asserting && kind == Comma {
+        parts.push(skip(&f, index))
+        parts.push(layout.text(&f.d, ","))
+    } else {
+        push_token(&f, &parts, index)
+    }
+    if after {
+        push_space(&f, &parts)
+    }
+}
+
+/// A child of a flat run, made and finished as the style asks; spaces go into `parts` first.
+fn flat_child(
+    f: inout Formatter,
+    parts: inout List<Int>,
+    s: Style,
+    child: NodeId,
+) -> Int {
+    let kind = f.tree.kind(child)
+    match s.flat {
+        Flush | Spaced | Labeled => node_doc(&f, child, s.emit)
+        Jumping | Asserting | Guarding => {
+            push_space(&f, &parts)
+            node_doc(&f, child, AsExpr)
+        }
+        Supervising => {
+            let doc = node_doc(&f, child, AsExpr)
+            if kind != Block { push_space_after(&f, &parts, doc) } else { doc }
+        }
+        Binding | Assigning => {
+            if s.equal {
+                assigned(&f, child)
+            } else if s.flat == Assigning {
+                node_doc(&f, child, AsExpr)
+            } else if is_type(kind) {
+                node_doc(&f, child, AsType)
+            } else {
+                node_doc(&f, child, AsPattern)
+            }
+        }
+        Parameter => {
+            if s.equal {
+                node_doc(&f, child, AsExpr)
+            } else if s.colon {
+                node_doc(&f, child, AsType)
+            } else {
+                node_doc(&f, child, AsPattern)
+            }
+        }
+        Closure => {
+            if kind == ParamList {
+                delimited_list(&f, child, AsParam, false)
+            } else if kind == Block {
+                push_space(&f, &parts)
+                node_doc(&f, child, AsBlock(inline: true, tail: true, grouped: true))
+            } else {
+                node_doc(&f, child, AsType)
+            }
+        }
+        Conditional => {
+            if kind == Block {
+                node_doc(
+                    &f,
+                    child,
+                    AsBlock(inline: !s.statement, tail: !s.statement, grouped: false),
+                )
+            } else if kind == IfExpr {
+                format_exprs.if_expression(&f, child, s.statement, false)
+            } else {
+                let doc = node_doc(&f, child, AsExpr)
+                push_space_after(&f, &parts, doc)
+            }
+        }
+        Interpolating => hole_reading(&f, child)
+    }
+}
+
+/// Puts `doc` into the run and gives the space that follows it.
+fn push_space_after(f: inout Formatter, parts: inout List<Int>, doc: Int) -> Int {
+    parts.push(doc)
+    space(&f)
+}
+
+/// The value after `=`: on the line when it breaks on its own, else hanging on the next.
+fn assigned(f: inout Formatter, child: NodeId) -> Int {
+    let doc = node_doc(&f, child, AsExpr)
+    if breaks_itself(f, child) {
+        let gap = space(&f)
+        return concat(&f, [gap, doc])
+    }
+    let inner = hanging(&f, doc)
+    group(&f, inner)
+}
+
+/// A hole's reading, on one line unless it holds a block of two statements or more.
+fn hole_reading(f: inout Formatter, child: NodeId) -> Int {
+    let needs_lines = hole_needs_lines(f, child)
+    let outer = f.in_hole
+    f.in_hole = true
+    let doc = node_doc(&f, child, AsExpr)
+    f.in_hole = outer
+    if needs_lines {
+        return doc
+    }
+    let rendered = layout.render(f.d, doc, flat_width)
+    layout.text(&f.d, flatten(rendered))
+}
+
+fn hole_needs_lines(f: Formatter, node: NodeId) -> Bool {
+    let children = f.tree.children(node)
+    if f.tree.kind(node) == Block && children.len() >= 2 {
+        return true
+    }
+    for child in children {
+        if hole_needs_lines(f, child) {
+            return true
+        }
+    }
+    false
+}
+
+/// The text on one line: each line break and the indentation after it become one space.
+fn flatten(rendered: String) -> String {
+    var lines = rendered.split("\n")
+    if lines.len() > 1 && lines[lines.len() - 1] == "" {
+        lines.truncate(lines.len() - 1)
+    }
+    for index in 1..lines.len() {
+        lines[index] = without_indentation(lines[index])
+    }
+    lines.join(" ")
+}
+
+fn without_indentation(line: String) -> String {
+    let bytes = line.encode_utf8()
+    var start = 0
+    while start < bytes.len() && Int(bytes[start]) == 0x20 {
+        start += 1
+    }
+    line.byte_slice(start..bytes.len())
+}
+
+/// Whether a value has its own break points, so `=` needs none; a prefix defers to its operand.
+fn breaks_itself(f: Formatter, node: NodeId) -> Bool {
+    match f.tree.kind(node) {
+        MatchExpr |
+            IfExpr |
+            ListExpr |
+            MapExpr |
+            TupleExpr |
+            ParenExpr |
+            CallExpr |
+            Block => true
+        UnaryExpr | RefExpr | TryExpr | SpawnExpr | ScopeExpr | SuperviseExpr => {
+            let parts = parts_of(f, node)
+            var at = parts.len()
+            while at > 0 {
+                at -= 1
+                if let Sub(inner) = parts[at] {
+                    return breaks_itself(f, inner)
+                }
+            }
+            false
+        }
+        _ => false
+    }
+}

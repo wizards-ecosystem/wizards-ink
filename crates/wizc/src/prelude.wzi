@@ -139,6 +139,11 @@ pub fn extend<resource T>(items: inout List<T>, more: List<T>) {
     }
 }
 
+pub fn extend(data: inout Bytes, more: Bytes) {
+    let end = data.len()
+    data[end..end] = more
+}
+
 pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {
     var out = List<T>()
     for item in items {

@@ -3,6 +3,7 @@ use crate::syntax::kind::NodeKind as N;
 use crate::syntax::tree::NodeId;
 
 use super::buffer::Buffer;
+use super::doc::DocId;
 use super::walk::{Emit, Flat};
 use super::{Builder, SignificantChild};
 
@@ -12,7 +13,11 @@ impl Builder<'_> {
             N::PathPat => self.emit_path(node, Emit::Pattern),
             N::TuplePat => self.emit_tuple(node, Emit::Pattern),
             N::LiteralPat | N::RangePat | N::RestPat => self.flat(node, Flat::Flush(Emit::Expr)),
-            N::OrPat => self.flat(node, Flat::OrPattern),
+            N::OrPat => self.or_next(
+                self.significant_children(node)?.into_iter(),
+                None,
+                Buffer::new(),
+            ),
             N::PatArg => self.flat(node, Flat::Labeled(Emit::Pattern)),
             _ => self.emit_verbatim(node),
         }
@@ -37,5 +42,45 @@ impl Builder<'_> {
             this.complete_concat([head, list])
         })?;
         self.emit_delimited(args, emit)
+    }
+
+    /// `A | B | C` flat when it fits, else one alternative a line, each `|` ending its line: a
+    /// line that starts with `|` does not continue a pattern.
+    fn or_next(
+        &mut self,
+        mut children: std::vec::IntoIter<SignificantChild>,
+        mut head: Option<DocId>,
+        mut rest: Buffer<DocId>,
+    ) -> Result<(), CompilerError> {
+        while let Some(child) = children.next() {
+            self.budget.work(1)?;
+            match child {
+                SignificantChild::Token(index) => {
+                    self.push_space(&mut rest)?;
+                    self.push_token(&mut rest, index)?;
+                    rest.push(self.budget, self.arena.line()?)?;
+                }
+                SignificantChild::Node(alternative) => {
+                    self.later(move |this| {
+                        let doc = this.take_doc()?;
+                        match head {
+                            None => head = Some(doc),
+                            Some(_) => rest.push(this.budget, doc)?,
+                        }
+                        this.or_next(children, head, rest)
+                    })?;
+                    return self.emit(alternative, Emit::Pattern);
+                }
+            }
+        }
+        let head = match head {
+            Some(head) => head,
+            None => self.arena.nil()?,
+        };
+        let rest = self.arena.concat(rest)?;
+        let rest = self.arena.indent(rest)?;
+        let doc = self.concat([head, rest])?;
+        let doc = self.arena.group(doc)?;
+        self.complete(doc)
     }
 }

@@ -205,8 +205,15 @@ fn word_operator(
 
 fn starts_word_operand(kind: TokenKind) -> Bool {
     match kind {
-        Ident | IntLiteral | FloatLiteral | True | False | StringOpen | Hole | Bang | Try =>
-            true
+        Ident |
+            IntLiteral |
+            FloatLiteral |
+            True |
+            False |
+            StringOpen |
+            Hole |
+            Bang |
+            Try => true
         _ => false
     }
 }

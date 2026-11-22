@@ -140,3 +140,11 @@ end changes nothing, and a negative one panics. `extend(items: inout List<T>, mo
 `more`'s elements in order. `more` is an ordinary by-value argument, so a temporary moves, a named
 list of copyable elements is shared and copied only if written, and a named list of resources moves
 and is dead afterwards. Neither takes a range, a count from the end or a second spelling.
+
+**Amended 2026-11-21.** The Wizzy compiler writes a source back out from its tokens, appending a range
+of one `Bytes` onto another, which `push` does a byte at a time and `concat` does by building a new
+value. `Bytes` already replaces a range in place with slice assignment, so the smallest answer is one
+prelude function in Wizzy over it, named as `List`'s is: `extend(data: inout Bytes, more: Bytes)`
+assigns `more` to the empty range at `data`'s end. `data[a..b]` is the range to append, and it shares
+its source's storage, so nothing is copied but the appended bytes. No primitive, range parameter or
+second spelling is added.

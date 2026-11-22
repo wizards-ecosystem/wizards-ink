@@ -63,7 +63,6 @@ pub(super) enum Flat {
     Spaced(Emit),
     Supervise,
     Labeled(Emit),
-    OrPattern,
     KeywordStmt,
     Assert,
     Guard,
@@ -80,7 +79,6 @@ impl Flat {
         let (before, after) = match self {
             Self::Spaced(_) | Self::Supervise => (false, true),
             Self::Labeled(_) => (false, kind == T::Colon),
-            Self::OrPattern => (true, true),
             Self::Guard => (true, false),
             Self::Let { equal } => {
                 *equal |= kind == T::Eq;
@@ -337,9 +335,7 @@ impl<'builder> Builder<'builder> {
                 (Emit::Expr, ChildFinish::Plain)
             }
             Flat::Param { colon: true, .. } => (Emit::Type, ChildFinish::Plain),
-            Flat::OrPattern | Flat::Let { equal: false } | Flat::Param { .. } => {
-                (Emit::Pattern, ChildFinish::Plain)
-            }
+            Flat::Let { equal: false } | Flat::Param { .. } => (Emit::Pattern, ChildFinish::Plain),
             Flat::Closure if kind == N::ParamList => {
                 self.resume_flat(children, parts, style)?;
                 return self.emit_delimited(child, Emit::Param);

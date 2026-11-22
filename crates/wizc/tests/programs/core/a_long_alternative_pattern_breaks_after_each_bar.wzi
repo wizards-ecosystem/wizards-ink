@@ -1,0 +1,32 @@
+// run
+enum Color {
+    Crimson
+    Scarlet
+    Vermilion
+    Carmine
+    Tangerine
+    Saffron
+    Amber
+    Marigold
+    Ochre
+    Teal
+}
+
+fn warm(color: Color) -> Bool {
+    match color {
+        Crimson |
+            Scarlet |
+            Vermilion |
+            Carmine |
+            Tangerine |
+            Saffron |
+            Amber |
+            Marigold |
+            Ochre => true
+        Teal => false
+    }
+}
+
+fn main() uses io {
+    print("{warm(Amber)} {warm(Teal)}")
+}

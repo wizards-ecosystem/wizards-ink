@@ -1565,8 +1565,10 @@ fn frontend_dump(source: &str) -> Result<String, String> {
     }
 }
 
-/// Every `sample`th input's tokens, syntax tree and syntax diagnostics from the Wizzy frontend are stage 0's,
-/// byte for byte; the Wizzy frontend itself fails an input whose tree does not give back its source.
+/// Every `sample`th input's tokens, syntax tree, syntax diagnostics and canonical format from the Wizzy
+/// frontend are stage 0's, byte for byte; the Wizzy frontend itself fails an input whose tree does not
+/// give back its source or whose canonical text formats differently, and the Wizzy compiler's own sources
+/// are canonical, so the Wizzy formatter leaves them as they are.
 fn frontend_agrees(sample: usize) {
     let inputs = frontend_inputs();
     let started = std::time::Instant::now();
@@ -1582,6 +1584,13 @@ fn frontend_agrees(sample: usize) {
             &parsed.tree,
             &syntax::diagnostics(&lexed, &parsed),
         ));
+        let canonical = wizc::fmt::format(source).ok();
+        expected.push_str(&syntax::dump::formatted(canonical.as_deref()));
+        if label.starts_with("compiler/") && canonical.as_deref() != Some(source.as_str()) {
+            failures.push(format!(
+                "{label}: the Wizzy compiler's source is not canonical"
+            ));
+        }
         tokens += lexed.tokens.len();
         nodes += parsed.tree.nodes.len();
         compared += 1;
@@ -1614,13 +1623,13 @@ fn frontend_agrees(sample: usize) {
 }
 
 #[test]
-fn a_sample_of_inputs_lexes_and_parses_alike_in_wizzy_and_stage_0() {
+fn a_sample_of_inputs_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(64);
 }
 
 #[test]
 #[ignore = "every input, run by the nightly soak"]
-fn every_input_lexes_and_parses_alike_in_wizzy_and_stage_0() {
+fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(1);
 }
 

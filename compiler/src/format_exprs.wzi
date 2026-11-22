@@ -1,0 +1,692 @@
+// The formatter's rules for expressions, statements, patterns and types.
+
+import format
+import format.Emit
+import format.Flat
+import format.Formatter
+import format.Part
+import format_items
+import layout
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+
+pub fn expression(f: inout Formatter, node: NodeId, statement: Bool) -> Int {
+    match f.tree.kind(node) {
+        NameExpr | LiteralExpr => format.tokens_flush(&f, node)
+        StringExpr => string(&f, node)
+        ParenExpr => paren(&f, node)
+        TupleExpr => format.delimited_list(&f, node, AsExpr, true)
+        ListExpr => format.delimited_list(&f, node, AsExpr, false)
+        MapExpr => format.delimited_list(&f, node, AsEntry, false)
+        UnaryExpr | RefExpr | RangeExpr =>
+            format.flat(&f, node, format.emitting(Flush, AsExpr))
+        BinaryExpr => binary(&f, node)
+        TryExpr | SpawnExpr | ScopeExpr =>
+            format.flat(&f, node, format.emitting(Spaced, AsExpr))
+        SuperviseExpr => format.flat(&f, node, format.style(Supervising))
+        ReturnStmt | BreakStmt | ContinueStmt =>
+            format.flat(&f, node, format.style(Jumping))
+        FieldExpr | CallExpr | IndexExpr => postfix(&f, node)
+        IfExpr => if_expression(&f, node, statement, true)
+        LetCondition => format.flat(&f, node, format.style(Binding))
+        MatchExpr => match_expression(&f, node)
+        ClosureExpr => format.flat(&f, node, format.style(Closure))
+        Block => format.block(&f, node, false, true, true)
+        _ => format.verbatim(&f, node)
+    }
+}
+
+/// A string is written as its tokens, unless it spans lines or holds a comment: then as its text.
+fn string(f: inout Formatter, node: NodeId) -> Int {
+    let first = format.first_token(f, node)
+    let last = format.last_token(f, node)
+    if first >= 0 && last >= 0 {
+        let opening = format.text_of(f, first)
+        let multiline =
+            format.kind_of(f, first) == StringOpen && opening.ends_with("\"\"\"")
+        if multiline || format.has_comments(f, first, last) {
+            let leading = format.gap_doc(&f, first)
+            let text = source_text(f, first, last)
+            format.advance_past(&f, last)
+            let doc = if multiline {
+                layout.verbatim(&f.d, text)
+            } else {
+                layout.multiline(&f.d, text)
+            }
+            return format.concat(&f, [leading, doc])
+        }
+    }
+    format.flat(&f, node, format.emitting(Flush, AsHole))
+}
+
+/// The source from token `first` through `last`, with every line ending made `\n`.
+fn source_text(f: Formatter, first: Int, last: Int) -> String {
+    let raw = match f
+        .bytes[f.tokens.starts[first]..f.tokens.starts[last + 1]]
+        .decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+    raw.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+fn paren(f: inout Formatter, node: NodeId) -> Int {
+    var open = layout.nil(&f.d)
+    var close = -1
+    var inner = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                let kind = format.kind_of(f, index)
+                if kind == Rparen {
+                    close = index
+                } else if kind == Lparen && inner.len() == 0 {
+                    open = format.token(&f, index)
+                } else {
+                    format.push_token(&f, &inner, index)
+                }
+            }
+            Sub(child) => inner.push(expression(&f, child, false))
+        }
+    }
+    let inside = format.closing_doc(&f, close)
+    let closing = format.token_or(&f, close, "")
+    var pieces = [layout.soft_line(&f.d)]
+    pieces.extend(inner)
+    pieces.push(inside)
+    let joined = format.concat(&f, pieces)
+    let body = format.indent(&f, joined)
+    let line = layout.soft_line(&f.d)
+    let doc = format.concat(&f, [open, body, line, closing])
+    format.group(&f, doc)
+}
+
+/// `left op right`, breaking before the operator, which then leads the next line.
+fn binary(f: inout Formatter, node: NodeId) -> Int {
+    var left: NodeId? = None
+    var right: NodeId? = None
+    var operators = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Sub(child) => {
+                if left == None {
+                    left = Some(child)
+                } else {
+                    right = Some(child)
+                }
+            }
+            Tok(index) => operators.push(index)
+        }
+    }
+    var head = List<Int>()
+    if let Some(child) = left {
+        head.push(expression(&f, child, false))
+    }
+    var operator = List<Int>()
+    for index in operators {
+        format.push_token(&f, &operator, index)
+    }
+    let value = match right {
+        Some(child) => expression(&f, child, false)
+        None => {
+            for doc in operator {
+                format.push_space(&f, &head)
+                head.push(doc)
+            }
+            return format.concat(&f, head)
+        }
+    }
+    var after = [layout.line(&f.d)]
+    after.extend(operator)
+    format.push_space(&f, &after)
+    after.push(value)
+    let joined = format.concat(&f, after)
+    let tail = format.indent(&f, joined)
+    let first = format.concat(&f, head)
+    let doc = format.concat(&f, [first, tail])
+    format.group(&f, doc)
+}
+
+/// One link of a postfix chain: a field, a call's arguments or an index.
+struct Link {
+    dot: Bool
+    doc: Int
+    ended_line: Bool
+}
+
+/// `base.a().b[i]`: with two dots or more, one link a line when the chain does not fit.
+fn postfix(f: inout Formatter, node: NodeId) -> Int {
+    var spine = List<NodeId>()
+    var base = node
+    while is_postfix(f.tree.kind(base)) {
+        let parts = format.parts_of(f, base)
+        if parts.len() == 0 {
+            break
+        }
+        match parts[0] {
+            Sub(inner) => {
+                spine.push(base)
+                base = inner
+            }
+            Tok(_) => break
+        }
+    }
+    if spine.len() == 0 {
+        return format.tokens_flush(&f, node)
+    }
+    let base_doc = expression(&f, base, false)
+    let links = spine.reversed()
+    var made = List<Link>()
+    for index in 0..links.len() {
+        made.push(link(&f, links[index], index < links.len() - 1))
+    }
+    var dots = 0
+    for each in made {
+        if each.dot {
+            dots += 1
+        }
+    }
+    if dots < 2 {
+        var indented = false
+        var docs = List<Int>()
+        for each in made {
+            if each.ended_line || (each.dot && f.d.must_break[each.doc]) {
+                indented = true
+            }
+            docs.push(each.doc)
+        }
+        var tail = format.concat(&f, docs)
+        tail = if indented { format.indent(&f, tail) } else { tail }
+        return format.concat(&f, [base_doc, tail])
+    }
+    var parts = List<Int>()
+    var line_ended = false
+    for each in made {
+        if each.dot && !line_ended {
+            parts.push(layout.soft_line(&f.d))
+        }
+        parts.push(each.doc)
+        line_ended = each.ended_line
+    }
+    var tail = format.concat(&f, parts)
+    tail = format.indent(&f, tail)
+    let doc = format.concat(&f, [base_doc, tail])
+    format.group(&f, doc)
+}
+
+fn is_postfix(kind: NodeKind) -> Bool {
+    match kind {
+        FieldExpr | CallExpr | IndexExpr => true
+        _ => false
+    }
+}
+
+/// A link's tokens and lists after the operand; a dot waits for what follows it, so the comments
+/// between them stay in order.
+fn link(f: inout Formatter, node: NodeId, inner: Bool) -> Link {
+    var parts = List<Int>()
+    var dot = false
+    var pending = List<Int>()
+    let all = format.parts_of(f, node)
+    for at in 1..all.len() {
+        match all[at] {
+            Tok(index) => {
+                let kind = format.kind_of(f, index)
+                if kind == Dot || kind == QuestionDot {
+                    dot = true
+                    let leading = format.gap_doc(&f, index)
+                    pending = [leading, format.token(&f, index)]
+                } else {
+                    if pending.len() > 0 {
+                        let between = format.gap_doc(&f, index)
+                        parts.extend([pending[0], between, pending[1]])
+                        pending = []
+                    }
+                    format.push_token(&f, &parts, index)
+                }
+            }
+            Sub(child) => {
+                if pending.len() > 0 {
+                    let between = format.leading_doc(&f, child)
+                    parts.extend([pending[0], between, pending[1]])
+                    pending = []
+                }
+                parts.push(
+                    match f.tree.kind(child) {
+                        ArgList => format.delimited_list(&f, child, AsArg, false)
+                        TypeArgList => format.delimited_list(&f, child, AsType, false)
+                        _ => expression(&f, child, false)
+                    },
+                )
+            }
+        }
+    }
+    parts.extend(pending)
+    var ended_line = false
+    if inner {
+        let trailing = format.trailing_comment(&f)
+        if trailing >= 0 {
+            parts.push(trailing)
+            ended_line = true
+        }
+    }
+    Link(dot, doc: format.concat(&f, parts), ended_line)
+}
+
+// Statements and control.
+
+pub fn statement(f: inout Formatter, node: NodeId, tail: Bool) -> Int {
+    match f.tree.kind(node) {
+        LetStmt => format.flat(&f, node, format.style(Binding))
+        AssignStmt => format.flat(&f, node, format.style(Assigning))
+        ForStmt | WhileStmt | LoopStmt => loop_statement(&f, node)
+        ReturnStmt | BreakStmt | ContinueStmt =>
+            format.flat(&f, node, format.style(Jumping))
+        AssertStmt => format.flat(&f, node, format.style(Asserting))
+        ExprStmt => {
+            let parts = format.parts_of(f, node)
+            if parts.len() > 0 {
+                if let Sub(inner) = parts[0] {
+                    return expression(&f, inner, !tail)
+                }
+            }
+            format.verbatim(&f, node)
+        }
+        _ => format.verbatim(&f, node)
+    }
+}
+
+pub fn if_expression(
+    f: inout Formatter,
+    node: NodeId,
+    statement: Bool,
+    grouped: Bool,
+) -> Int {
+    let as_statement = statement || !format.has_token(f, node, Else)
+    let start = format.style(Conditional)
+    format.flat(&f, node, format.Style(..start, statement: as_statement, grouped))
+}
+
+fn loop_statement(f: inout Formatter, node: NodeId) -> Int {
+    let all = format.parts_of(f, node)
+    var last_block = -1
+    var at = all.len()
+    while at > 0 && last_block < 0 {
+        at -= 1
+        if let Sub(child) = all[at] {
+            if f.tree.kind(child) == Block {
+                last_block = at
+            }
+        }
+    }
+    var parts = List<Int>()
+    var body: NodeId? = None
+    for index in 0..all.len() {
+        match all[index] {
+            Tok(token) => {
+                if format.kind_of(f, token) == In {
+                    format.push_space(&f, &parts)
+                }
+                format.push_token(&f, &parts, token)
+            }
+            Sub(child) => {
+                if index == last_block {
+                    body = Some(child)
+                } else {
+                    format.push_space(&f, &parts)
+                    let as_emitted = if format.is_pattern(f.tree.kind(child)) {
+                        AsPattern
+                    } else {
+                        AsExpr
+                    }
+                    parts.push(format.node_doc(&f, child, as_emitted))
+                }
+            }
+        }
+    }
+    if let Some(child) = body {
+        format.push_space(&f, &parts)
+        parts.push(format.block(&f, child, false, false, true))
+    }
+    format.concat(&f, parts)
+}
+
+fn match_expression(f: inout Formatter, node: NodeId) -> Int {
+    var head = List<Int>()
+    var arms = List<NodeId>()
+    var close = -1
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Lbrace => format.push_space_token(&f, &head, index)
+                    Rbrace => {
+                        close = index
+                    }
+                    Comma => {}
+                    _ => format.push_token(&f, &head, index)
+                }
+            }
+            Sub(child) => {
+                if f.tree.kind(child) == MatchArm {
+                    arms.push(child)
+                } else {
+                    format.push_space(&f, &head)
+                    head.push(expression(&f, child, false))
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    if !f.in_hole {
+        return format.braced(&f, opening, close, arms, AsArm, false, false, false)
+    }
+    var parts = [opening]
+    for index in 0..arms.len() {
+        if index > 0 {
+            parts.push(layout.text(&f.d, ","))
+        }
+        format.push_space(&f, &parts)
+        parts.push(match_arm(&f, arms[index]))
+    }
+    format.push_space(&f, &parts)
+    parts.push(format.token_or(&f, close, "}}"))
+    format.concat(&f, parts)
+}
+
+pub fn match_arm(f: inout Formatter, node: NodeId) -> Int {
+    var head = List<Int>()
+    var body: NodeId? = None
+    var arrow = false
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                format.push_space_token(&f, &head, index)
+                arrow = true
+            }
+            Sub(child) => {
+                if arrow {
+                    body = Some(child)
+                } else {
+                    let as_emitted = if f.tree.kind(child) == MatchGuard {
+                        AsGuard
+                    } else {
+                        AsPattern
+                    }
+                    head.push(format.node_doc(&f, child, as_emitted))
+                }
+            }
+        }
+    }
+    let opening = format.concat(&f, head)
+    let value_node = match body {
+        Some(child) => child
+        None => return opening
+    }
+    let braced = match f.tree.kind(value_node) {
+        Block | MatchExpr => true
+        _ => false
+    }
+    let value = expression(&f, value_node, false)
+    if braced {
+        let gap = format.space(&f)
+        return format.concat(&f, [opening, gap, value])
+    }
+    // The value's group is its own, so a pattern that breaks keeps `=> value` on its last line.
+    let hung = format.hanging(&f, value)
+    let tail = format.group(&f, hung)
+    format.concat(&f, [opening, tail])
+}
+
+// Patterns.
+
+pub fn pattern(f: inout Formatter, node: NodeId) -> Int {
+    match f.tree.kind(node) {
+        PathPat => path(&f, node, AsPattern)
+        TuplePat => format.delimited_list(&f, node, AsPattern, true)
+        LiteralPat | RangePat | RestPat =>
+            format.flat(&f, node, format.emitting(Flush, AsExpr))
+        OrPat => or_pattern(&f, node)
+        PatArg => format.flat(&f, node, format.emitting(Labeled, AsPattern))
+        _ => format.verbatim(&f, node)
+    }
+}
+
+/// A name or path and, after it, its argument list.
+pub fn path(f: inout Formatter, node: NodeId, emit: Emit) -> Int {
+    var parts = List<Int>()
+    var arguments: NodeId? = None
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => format.push_token(&f, &parts, index)
+            Sub(child) => {
+                arguments = Some(child)
+            }
+        }
+    }
+    let head = format.concat(&f, parts)
+    match arguments {
+        Some(child) => {
+            let list = format.delimited_list(&f, child, emit, false)
+            format.concat(&f, [head, list])
+        }
+        None => head
+    }
+}
+
+/// `A | B | C` flat when it fits, else one alternative a line, each `|` ending its line: a
+/// line that starts with `|` does not continue a pattern.
+fn or_pattern(f: inout Formatter, node: NodeId) -> Int {
+    var head = -1
+    var rest = List<Int>()
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                format.push_space(&f, &rest)
+                format.push_token(&f, &rest, index)
+                rest.push(layout.line(&f.d))
+            }
+            Sub(child) => {
+                let doc = pattern(&f, child)
+                if head < 0 {
+                    head = doc
+                } else {
+                    rest.push(doc)
+                }
+            }
+        }
+    }
+    let first = if head >= 0 { head } else { layout.nil(&f.d) }
+    let joined = format.concat(&f, rest)
+    let indented = format.indent(&f, joined)
+    let doc = format.concat(&f, [first, indented])
+    format.group(&f, doc)
+}
+
+// Types.
+
+pub fn type_ref(f: inout Formatter, node: NodeId) -> Int {
+    match f.tree.kind(node) {
+        PathType => {
+            if let Some(inner) = option_inner(f, node) {
+                if !needs_explicit_option(f, inner) && !has_inner_comments(f, node) {
+                    return option_path(&f, node, inner)
+                }
+            }
+            path(&f, node, AsType)
+        }
+        TupleType => format.delimited_list(&f, node, AsType, false)
+        FnType => fn_type(&f, node)
+        OptionalType => optional(&f, node)
+        _ => format.verbatim(&f, node)
+    }
+}
+
+/// `Option<T>`'s `T`, when the path is exactly that.
+fn option_inner(f: Formatter, node: NodeId) -> NodeId? {
+    if f.tree.kind(node) != PathType {
+        return None
+    }
+    var head = -1
+    for part in format.parts_of(f, node) {
+        if let Tok(index) = part {
+            if head >= 0 || format.kind_of(f, index) != Ident
+                || format.text_of(f, index) != "Option" {
+                return None
+            }
+            head = index
+        }
+    }
+    if head < 0 {
+        return None
+    }
+    let arguments = match format.find_node(f, node, fn(kind) { kind == TypeArgList }) {
+        Some(child) => child
+        None => return None
+    }
+    var inner: NodeId? = None
+    for child in f.tree.children(arguments) {
+        if format.is_type(f.tree.kind(child)) {
+            if inner != None {
+                return None
+            }
+            inner = Some(child)
+        }
+    }
+    inner
+}
+
+/// What a type makes optional, when it is `T?` or `Option<T>`.
+fn optional_inner(f: Formatter, node: NodeId) -> NodeId? {
+    match f.tree.kind(node) {
+        OptionalType => format.find_node(f, node, format.is_type)
+        PathType => option_inner(f, node)
+        _ => None
+    }
+}
+
+/// Whether `T?` would misread: a function type, or an option of an option.
+fn needs_explicit_option(f: Formatter, inner: NodeId) -> Bool {
+    f.tree.kind(inner) == FnType || optional_inner(f, inner) != None
+}
+
+fn has_inner_comments(f: Formatter, node: NodeId) -> Bool {
+    let first = format.first_token(f, node)
+    let last = format.last_token(f, node)
+    first >= 0 && last >= 0 && format.has_comments(f, first, last)
+}
+
+/// `Option<T>` written `T?`.
+fn option_path(f: inout Formatter, node: NodeId, inner: NodeId) -> Int {
+    var head = -1
+    for part in format.parts_of(f, node) {
+        if let Tok(index) = part {
+            if head < 0 {
+                head = index
+            }
+        }
+    }
+    let arguments = format.find_node(f, node, fn(kind) { kind == TypeArgList }) ?? inner
+    let marks = format.split_delimited(f, arguments)
+    let leading = format.skip(&f, head)
+    let before = format.skip(&f, marks.open)
+    let made = type_ref(&f, inner)
+    let before_question = format.skip(&f, marks.close)
+    let question = layout.text(&f.d, "?")
+    format.concat(&f, [leading, before, made, before_question, question])
+}
+
+fn fn_type(f: inout Formatter, node: NodeId) -> Int {
+    var open = -1
+    var close = -1
+    var arrow = -1
+    var keyword = -1
+    var parameters = List<NodeId>()
+    var result: NodeId? = None
+    var row: NodeId? = None
+    for part in format.parts_of(f, node) {
+        match part {
+            Tok(index) => {
+                match format.kind_of(f, index) {
+                    Fn => {
+                        keyword = index
+                    }
+                    Lparen => {
+                        open = index
+                    }
+                    Rparen => {
+                        close = index
+                    }
+                    Arrow => {
+                        arrow = index
+                    }
+                    _ => {}
+                }
+            }
+            Sub(child) => {
+                if f.tree.kind(child) == UsesClause {
+                    row = Some(child)
+                } else if arrow >= 0 {
+                    result = Some(child)
+                } else {
+                    parameters.push(child)
+                }
+            }
+        }
+    }
+    var parts = List<Int>()
+    if keyword >= 0 {
+        format.push_token(&f, &parts, keyword)
+    }
+    parts.push(
+        format.list(
+            &f,
+            format.delimiters(open, close, "(", ")"),
+            parameters,
+            AsType,
+            true,
+        ),
+    )
+    if arrow >= 0 {
+        format.push_space_token(&f, &parts, arrow)
+        format.push_space(&f, &parts)
+    }
+    if let Some(child) = result {
+        parts.push(type_ref(&f, child))
+    }
+    if let Some(child) = row {
+        format.push_space(&f, &parts)
+        let (clause, _) = format_items.uses_clause(&f, child)
+        parts.push(clause)
+    }
+    format.concat(&f, parts)
+}
+
+fn optional(f: inout Formatter, node: NodeId) -> Int {
+    let inner = match format.find_node(f, node, format.is_type) {
+        Some(child) => child
+        None => return format.verbatim(&f, node)
+    }
+    var question = -1
+    for part in format.parts_of(f, node) {
+        if let Tok(index) = part {
+            if question < 0 && format.kind_of(f, index) == Question {
+                question = index
+            }
+        }
+    }
+    if question < 0 {
+        return format.verbatim(&f, node)
+    }
+    let explicit = needs_explicit_option(f, inner)
+    let made = type_ref(&f, inner)
+    if explicit {
+        let open = layout.text(&f.d, "Option<")
+        let before_close = format.skip(&f, question)
+        let close = layout.text(&f.d, ">")
+        return format.concat(&f, [open, made, before_close, close])
+    }
+    let mark = format.token(&f, question)
+    format.concat(&f, [made, mark])
+}

@@ -170,10 +170,10 @@ impl Builder<'_> {
             if let Some(space) = space {
                 return this.complete_concat([head, space, value]);
             }
+            // The value's group is its own, so a pattern that breaks keeps `=> value` on its last line.
             let tail = this.hanging(value)?;
-            let doc = this.concat([head, tail])?;
-            let doc = this.arena.group(doc)?;
-            this.complete(doc)
+            let tail = this.arena.group(tail)?;
+            this.complete_concat([head, tail])
         })?;
         self.emit(body, Emit::Expr)
     }

@@ -224,9 +224,7 @@ fn write(tree: Tree, tokens: Tokens, source: Bytes, node: NodeId, out: inout Byt
 }
 
 fn copy(tokens: Tokens, source: Bytes, first: Int, end: Int, out: inout Bytes) {
-    for at in tokens.starts[first]..tokens.starts[end] {
-        out.push(source[at])
-    }
+    out.extend(source[tokens.starts[first]..tokens.starts[end]])
 }
 
 /// Forgets every node from `count` on, as a parse that tried a reading and gave it up does.

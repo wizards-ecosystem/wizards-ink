@@ -74,8 +74,8 @@ Pre-baseline under [ADR-0126](0126-stability-is-earned-in-stages.md). No program
 ## Acceptance
 
 `cargo test -p wizc --test corpus`: the `compiler` project checks and is canonical, and a sample of the
-inputs lexes and parses identically; `every_input_lexes_and_parses_alike_in_wizzy_and_stage_0`, ignored,
-sweeps every input.
+inputs lexes, parses and formats identically; `every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0`,
+ignored, sweeps every input.
 
 ## Rationale
 
@@ -96,3 +96,9 @@ compiler's node numbering is compared. Stops at the `work` and `storage` request
 the comparison, since those limits are not verdicts ([tooling.md](../design/tooling.md)). The Wizzy
 compiler's WIR-M images must verify and behave as stage 0's do, not equal their bytes; byte
 equality is between the Wizzy compiler's own generations, as G-113 asks.
+
+**Amended 2026-11-21.** The dump ends with the formatter's answer, `format` and the canonical text as
+one quoted line, or `format refused` for a source with a syntax complaint (`wizc::syntax::dump::formatted`
+over `wizc::fmt::format`). The Wizzy frontend also formats its own output again and fails an input whose
+canonical text would change, and the sweep holds the Wizzy compiler's own sources to their canonical
+form.

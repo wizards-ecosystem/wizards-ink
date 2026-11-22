@@ -732,16 +732,58 @@ fn refuse_colons(p: inout Parser, message: String, fix: String, replacement: Str
 /// A name or any keyword, reserved words included.
 pub fn is_word(kind: TokenKind) -> Bool {
     match kind {
-        Ident | Fn | Let | Var | Struct | Enum | Match | If | Else | For | While | Loop | In | Break | Continue | Return | Try | Import | As | Pub | Inout | True | False | Test | Assert | Uses | Effect | Spawn | Scope | Supervise | Resource | Opaque | Interface | Conform | Reserved =>
-            true
+        Ident |
+            Fn |
+            Let |
+            Var |
+            Struct |
+            Enum |
+            Match |
+            If |
+            Else |
+            For |
+            While |
+            Loop |
+            In |
+            Break |
+            Continue |
+            Return |
+            Try |
+            Import |
+            As |
+            Pub |
+            Inout |
+            True |
+            False |
+            Test |
+            Assert |
+            Uses |
+            Effect |
+            Spawn |
+            Scope |
+            Supervise |
+            Resource |
+            Opaque |
+            Interface |
+            Conform |
+            Reserved => true
         _ => false
     }
 }
 
 pub fn is_closer(kind: TokenKind) -> Bool {
     match kind {
-        Rparen | Rbracket | Rbrace | Comma | Newline | FatArrow | Colon | HoleClose | HoleRejected | StringClose | StringRejected =>
-            true
+        Rparen |
+            Rbracket |
+            Rbrace |
+            Comma |
+            Newline |
+            FatArrow |
+            Colon |
+            HoleClose |
+            HoleRejected |
+            StringClose |
+            StringRejected => true
         _ => false
     }
 }
