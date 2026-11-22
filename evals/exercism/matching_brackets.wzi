@@ -1,0 +1,44 @@
+// run
+// Exercism `matching-brackets`; `main` checks every case of its canonical data.
+fn is_paired(value: String) -> Bool {
+    let pairs = [")": "(", "]": "[", "}}": "{{"]
+    var open: List<String> = []
+    for c in value.chars() {
+        if c == "(" || c == "[" || c == "{{" {
+            open.push(c)
+        } else if let Some(opener) = pairs[c] {
+            if open.pop() != Some(opener) {
+                return false
+            }
+        }
+    }
+    open.len() == 0
+}
+
+fn main() uses io {
+    assert is_paired("[]") == true, "paired square brackets"
+    assert is_paired("") == true, "empty string"
+    assert is_paired("[[") == false, "unpaired brackets"
+    assert is_paired("}}{{") == false, "wrong ordered brackets"
+    assert is_paired("{{]") == false, "wrong closing bracket"
+    assert is_paired("{{ }}") == true, "paired with whitespace"
+    assert is_paired("{{[])") == false, "partially paired brackets"
+    assert is_paired("{{[]}}") == true, "simple nested brackets"
+    assert is_paired("{{}}[]") == true, "several paired brackets"
+    assert is_paired("([{{}}({{}}[])])") == true, "paired and nested brackets"
+    assert is_paired("{{[)][]}}") == false, "unopened closing brackets"
+    assert is_paired("([{{])") == false, "unpaired and nested brackets"
+    assert is_paired("[({{]}})") == false, "paired and wrong nested brackets"
+    assert is_paired("[({{}}])")
+        == false, "paired and wrong nested brackets but innermost are correct"
+    assert is_paired("{{}}[") == false, "paired and incomplete brackets"
+    assert is_paired("[]]") == false, "too many closing brackets"
+    assert is_paired(")()") == false, "early unexpected brackets"
+    assert is_paired("{{)()") == false, "early mismatched brackets"
+    assert is_paired("(((185 + 223.85) * 15) - 543)/2") == true, "math expression"
+    assert is_paired(
+        "\\left(\\begin{{array}}{{cc}} \\frac{{1}}{{3}} & x\\\\ \\mathrm{{e}}^{{x}} &... x^2 \\end{{array}}\\right)",
+    )
+        == true, "complex latex expression"
+    print("matching-brackets: 20 cases")
+}

@@ -1,0 +1,64 @@
+// run
+// Exercism `largest-series-product`; `main` checks every case of its canonical data.
+fn largest_product(digits: String, span: Int) -> Result<Int, String> {
+    if span < 0 {
+        return Err("span must not be negative")
+    }
+    let values = digits.chars()
+    if span > values.len() {
+        return Err("span must not exceed string length")
+    }
+    var numbers: List<Int> = []
+    for c in values {
+        if !c.is_ascii_digit() {
+            return Err("digits input must only contain digits")
+        }
+        numbers.push(c.code_point() - 48)
+    }
+    var best = 0
+    for start in 0..=numbers.len() - span {
+        var product = 1
+        for at in start..start + span {
+            product *= numbers[at]
+        }
+        best = max(best, product)
+    }
+    Ok(best)
+}
+
+fn main() uses io {
+    assert largest_product("29", 2)
+        == Ok(18), "finds the largest product if span equals length"
+    assert largest_product("0123456789", 2)
+        == Ok(72), "can find the largest product of 2 with numbers in order"
+    assert largest_product("576802143", 2) == Ok(48), "can find the largest product of 2"
+    assert largest_product("0123456789", 3)
+        == Ok(504), "can find the largest product of 3 with numbers in order"
+    assert largest_product("1027839564", 3)
+        == Ok(270), "can find the largest product of 3"
+    assert largest_product("0123456789", 5)
+        == Ok(15120), "can find the largest product of 5 with numbers in order"
+    assert largest_product("73167176531330624919225119674426574742355349194934", 6)
+        == Ok(23520), "can get the largest product of a big number"
+    assert largest_product("0000", 2) == Ok(0), "reports zero if the only digits are zero"
+    assert largest_product("99099", 3) == Ok(0), "reports zero if all spans include zero"
+    assert largest_product("123", 4)
+        == Err(
+            "span must not exceed string length",
+        ), "rejects span longer than string length"
+    assert largest_product("", 0)
+        == Ok(1), "reports 1 for empty string and empty product (0 span)"
+    assert largest_product("123", 0)
+        == Ok(1), "reports 1 for nonempty string and empty product (0 span)"
+    assert largest_product("", 1)
+        == Err(
+            "span must not exceed string length",
+        ), "rejects empty string and nonzero span"
+    assert largest_product("1234a5", 2)
+        == Err(
+            "digits input must only contain digits",
+        ), "rejects invalid character in digits"
+    assert largest_product("12345", -1)
+        == Err("span must not be negative"), "rejects negative span"
+    print("largest-series-product: 15 cases")
+}

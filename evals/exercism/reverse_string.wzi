@@ -1,0 +1,16 @@
+// run
+// Exercism `reverse-string`; `main` checks every case of its canonical data.
+fn reverse(value: String) -> String {
+    value.chars().reversed().join("")
+}
+
+fn main() uses io {
+    assert reverse("") == "", "an empty string"
+    assert reverse("robot") == "tobor", "a word"
+    assert reverse("Ramen") == "nemaR", "a capitalized word"
+    assert reverse("I'm hungry!") == "!yrgnuh m'I", "a sentence with punctuation"
+    assert reverse("racecar") == "racecar", "a palindrome"
+    assert reverse("drawer") == "reward", "an even-sized word"
+    assert reverse("子猫") == "猫子", "wide characters"
+    print("reverse-string: 7 cases")
+}

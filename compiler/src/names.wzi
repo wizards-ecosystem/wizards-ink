@@ -80,6 +80,7 @@ pub fn canonicalize(name: String, class: NameClass) -> String? {
         if piece.len() == 0 {
             continue
         }
+        // Joining `pio2_1` into `pio21` would make another name, so snake_case offers none.
         if !all_digits(piece) {
             words(piece, class, &out)
         } else if out.after_word && class == UpperCamel {

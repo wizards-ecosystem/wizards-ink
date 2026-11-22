@@ -1,0 +1,19 @@
+// run
+// Exercism `square-root`; `main` checks every case of its canonical data.
+fn square_root(radicand: Int) -> Int {
+    var root = 0
+    while (root + 1) * (root + 1) <= radicand {
+        root += 1
+    }
+    root
+}
+
+fn main() uses io {
+    assert square_root(1) == 1, "root of 1"
+    assert square_root(4) == 2, "root of 4"
+    assert square_root(25) == 5, "root of 25"
+    assert square_root(81) == 9, "root of 81"
+    assert square_root(196) == 14, "root of 196"
+    assert square_root(65025) == 255, "root of 65025"
+    print("square-root: 6 cases")
+}

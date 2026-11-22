@@ -1,0 +1,26 @@
+// run
+// Exercism `gigasecond`; `main` checks every case of its canonical data.
+import std.date
+
+fn add(moment: String) -> String {
+    let text = if moment.len() == 10 { "{moment}T00:00:00Z" } else { "{moment}Z" }
+    let start = match date.parse(text) {
+        Ok(start) => start
+        Err(error) => panic("{moment}: {date.message(error)}")
+    }
+    let later = date.from_unix(date.to_unix(start) + 1000000000)
+    let c = later.civil
+    "{c.year:04}-{c.month:02}-{c.day:02}T{later.hour:02}:{later.minute:02}:{later.second:02}"
+}
+
+fn main() uses io {
+    assert add("2011-04-25") == "2043-01-01T01:46:40", "date only specification of time"
+    assert add("1977-06-13")
+        == "2009-02-19T01:46:40", "second test for date only specification of time"
+    assert add("1959-07-19")
+        == "1991-03-27T01:46:40", "third test for date only specification of time"
+    assert add("2015-01-24T22:00:00") == "2046-10-02T23:46:40", "full time specified"
+    assert add("2015-01-24T23:59:59")
+        == "2046-10-03T01:46:39", "full time with day roll-over"
+    print("gigasecond: 5 cases")
+}

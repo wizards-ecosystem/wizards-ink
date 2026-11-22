@@ -1,0 +1,72 @@
+// run
+// Exercism `queen-attack`; `main` checks every case of its canonical data.
+struct Queen {
+    row: Int
+    column: Int
+}
+
+fn create(position: (Int, Int)) -> Result<Queen, String> {
+    let (row, column) = position
+    if row < 0 {
+        return Err("row not positive")
+    }
+    if row > 7 {
+        return Err("row not on board")
+    }
+    if column < 0 {
+        return Err("column not positive")
+    }
+    if column > 7 {
+        return Err("column not on board")
+    }
+    Ok(Queen(row, column))
+}
+
+fn queen(position: (Int, Int)) -> Queen {
+    create(position).unwrap()
+}
+
+fn can_attack(white: Queen, black: Queen) -> Bool {
+    let rows = abs(white.row - black.row)
+    let columns = abs(white.column - black.column)
+    rows == 0 || columns == 0 || rows == columns
+}
+
+fn main() uses io {
+    assert create(
+        (2, 2),
+    ).is_ok(), "Test creation of Queens with valid and invalid positions / queen with a valid position"
+    assert create((-2, 2))
+        == Err(
+            "row not positive",
+        ), "Test creation of Queens with valid and invalid positions / queen must have positive row"
+    assert create((8, 4))
+        == Err(
+            "row not on board",
+        ), "Test creation of Queens with valid and invalid positions / queen must have row on board"
+    assert create((2, -2))
+        == Err(
+            "column not positive",
+        ), "Test creation of Queens with valid and invalid positions / queen must have positive column"
+    assert create((4, 8))
+        == Err(
+            "column not on board",
+        ), "Test creation of Queens with valid and invalid positions / queen must have column on board"
+    assert can_attack(queen((2, 4)), queen((6, 6)))
+        == false, "Test the ability of one queen to attack another / cannot attack"
+    assert can_attack(queen((2, 4)), queen((2, 6)))
+        == true, "Test the ability of one queen to attack another / can attack on same row"
+    assert can_attack(queen((4, 5)), queen((2, 5)))
+        == true, "Test the ability of one queen to attack another / can attack on same column"
+    assert can_attack(queen((2, 2)), queen((0, 4)))
+        == true, "Test the ability of one queen to attack another / can attack on first diagonal"
+    assert can_attack(queen((2, 2)), queen((3, 1)))
+        == true, "Test the ability of one queen to attack another / can attack on second diagonal"
+    assert can_attack(queen((2, 2)), queen((1, 1)))
+        == true, "Test the ability of one queen to attack another / can attack on third diagonal"
+    assert can_attack(queen((1, 7)), queen((0, 6)))
+        == true, "Test the ability of one queen to attack another / can attack on fourth diagonal"
+    assert can_attack(queen((4, 1)), queen((2, 5)))
+        == false, "Test the ability of one queen to attack another / cannot attack if falling diagonals are only the same when reflected across the longest falling diagonal"
+    print("queen-attack: 13 cases")
+}

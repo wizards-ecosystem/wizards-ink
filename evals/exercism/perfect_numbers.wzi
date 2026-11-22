@@ -1,0 +1,85 @@
+// run
+// Exercism `perfect-numbers`; `main` checks every case of its canonical data.
+fn classify(number: Int) -> Result<String, String> {
+    if number < 1 {
+        return Err("Classification is only possible for positive integers.")
+    }
+    var total = 0
+    var divisor = 1
+    while divisor * divisor <= number {
+        if number % divisor == 0 {
+            total += divisor
+            let pair = number / divisor
+            if pair != divisor {
+                total += pair
+            }
+        }
+        divisor += 1
+    }
+    total -= number
+    if total == number {
+        Ok("perfect")
+    } else if total > number {
+        Ok("abundant")
+    } else {
+        Ok("deficient")
+    }
+}
+
+fn main() uses io {
+    assert classify(6)
+        == Ok(
+            "perfect",
+        ), "Perfect numbers / Smallest perfect number is classified correctly"
+    assert classify(28)
+        == Ok(
+            "perfect",
+        ), "Perfect numbers / Medium perfect number is classified correctly"
+    assert classify(33550336)
+        == Ok("perfect"), "Perfect numbers / Large perfect number is classified correctly"
+    assert classify(12)
+        == Ok(
+            "abundant",
+        ), "Abundant numbers / Smallest abundant number is classified correctly"
+    assert classify(30)
+        == Ok(
+            "abundant",
+        ), "Abundant numbers / Medium abundant number is classified correctly"
+    assert classify(33550335)
+        == Ok(
+            "abundant",
+        ), "Abundant numbers / Large abundant number is classified correctly"
+    assert classify(196)
+        == Ok(
+            "abundant",
+        ), "Abundant numbers / Perfect square abundant number is classified correctly"
+    assert classify(2)
+        == Ok(
+            "deficient",
+        ), "Deficient numbers / Smallest prime deficient number is classified correctly"
+    assert classify(4)
+        == Ok(
+            "deficient",
+        ), "Deficient numbers / Smallest non-prime deficient number is classified correctly"
+    assert classify(32)
+        == Ok(
+            "deficient",
+        ), "Deficient numbers / Medium deficient number is classified correctly"
+    assert classify(33550337)
+        == Ok(
+            "deficient",
+        ), "Deficient numbers / Large deficient number is classified correctly"
+    assert classify(1)
+        == Ok(
+            "deficient",
+        ), "Deficient numbers / Edge case (no factors other than itself) is classified correctly"
+    assert classify(0)
+        == Err(
+            "Classification is only possible for positive integers.",
+        ), "Invalid inputs / Zero is rejected (as it is not a positive integer)"
+    assert classify(-1)
+        == Err(
+            "Classification is only possible for positive integers.",
+        ), "Invalid inputs / Negative integer is rejected (as it is not a positive integer)"
+    print("perfect-numbers: 14 cases")
+}

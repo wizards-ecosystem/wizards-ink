@@ -1,0 +1,31 @@
+// run
+// Exercism `nucleotide-count`; `main` checks every case of its canonical data.
+fn nucleotide_counts(strand: String) -> Result<Map<String, Int>, String> {
+    var counts = ["A": 0, "C": 0, "G": 0, "T": 0]
+    for c in strand.chars() {
+        match counts[c] {
+            Some(n) => {
+                counts[c] = n + 1
+            }
+            None => return Err("Invalid nucleotide in strand")
+        }
+    }
+    Ok(counts)
+}
+
+fn main() uses io {
+    assert nucleotide_counts("") == Ok(["A": 0, "C": 0, "G": 0, "T": 0]), "empty strand"
+    assert nucleotide_counts("G")
+        == Ok(
+            ["A": 0, "C": 0, "G": 1, "T": 0],
+        ), "can count one nucleotide in single-character input"
+    assert nucleotide_counts("GGGGGGG")
+        == Ok(["A": 0, "C": 0, "G": 7, "T": 0]), "strand with repeated nucleotide"
+    assert nucleotide_counts(
+        "AGCTTTTCATTCTGACTGCAACGGGCAATATGTCTCTGTGTGGATTAAAAAAAGAGTGTCTGATAGCAGC",
+    )
+        == Ok(["A": 20, "C": 12, "G": 17, "T": 21]), "strand with multiple nucleotides"
+    assert nucleotide_counts("AGXXACT")
+        == Err("Invalid nucleotide in strand"), "strand with invalid nucleotides"
+    print("nucleotide-count: 5 cases")
+}

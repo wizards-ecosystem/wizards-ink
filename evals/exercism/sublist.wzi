@@ -1,0 +1,52 @@
+// run
+// Exercism `sublist`; `main` checks every case of its canonical data.
+fn contains_run(outer: List<Int>, inner: List<Int>) -> Bool {
+    if inner.len() == 0 {
+        return true
+    }
+    for start in 0..outer.len() - inner.len() + 1 {
+        if outer[start..start + inner.len()] == inner {
+            return true
+        }
+    }
+    false
+}
+
+fn sublist(list_one: List<Int>, list_two: List<Int>) -> String {
+    if list_one == list_two {
+        "equal"
+    } else if list_one.len() > list_two.len() && contains_run(list_one, list_two) {
+        "superlist"
+    } else if list_one.len() < list_two.len() && contains_run(list_two, list_one) {
+        "sublist"
+    } else {
+        "unequal"
+    }
+}
+
+fn main() uses io {
+    assert sublist(List<Int>(), List<Int>()) == "equal", "empty lists"
+    assert sublist(List<Int>(), [1, 2, 3])
+        == "sublist", "empty list within non empty list"
+    assert sublist([1, 2, 3], List<Int>())
+        == "superlist", "non empty list contains empty list"
+    assert sublist([1, 2, 3], [1, 2, 3]) == "equal", "list equals itself"
+    assert sublist([1, 2, 3], [2, 3, 4]) == "unequal", "different lists"
+    assert sublist([1, 2, 5], [0, 1, 2, 3, 1, 2, 5, 6]) == "sublist", "false start"
+    assert sublist([1, 1, 2], [0, 1, 1, 1, 2, 1, 2]) == "sublist", "consecutive"
+    assert sublist([0, 1, 2], [0, 1, 2, 3, 4, 5]) == "sublist", "sublist at start"
+    assert sublist([2, 3, 4], [0, 1, 2, 3, 4, 5]) == "sublist", "sublist in middle"
+    assert sublist([3, 4, 5], [0, 1, 2, 3, 4, 5]) == "sublist", "sublist at end"
+    assert sublist([0, 1, 2, 3, 4, 5], [0, 1, 2]) == "superlist", "at start of superlist"
+    assert sublist([0, 1, 2, 3, 4, 5], [2, 3]) == "superlist", "in middle of superlist"
+    assert sublist([0, 1, 2, 3, 4, 5], [3, 4, 5]) == "superlist", "at end of superlist"
+    assert sublist([1, 3], [1, 2, 3])
+        == "unequal", "first list missing element from second list"
+    assert sublist([1, 2, 3], [1, 3])
+        == "unequal", "second list missing element from first list"
+    assert sublist([1, 2], [1, 22])
+        == "unequal", "first list missing additional digits from second list"
+    assert sublist([1, 2, 3], [3, 2, 1]) == "unequal", "order matters to a list"
+    assert sublist([1, 0, 1], [10, 1]) == "unequal", "same digits but different numbers"
+    print("sublist: 18 cases")
+}

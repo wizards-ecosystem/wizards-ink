@@ -1,0 +1,64 @@
+import std.env
+
+fn fannkuch(n: Int) -> (Int, Int) {
+    var perm1 = (0..n).to_list()
+    var count = filled(count: n, value: 0)
+    var max_flips = 0
+    var checksum = 0
+    var permutations = 0
+    var r = n
+    loop {
+        while r != 1 {
+            count[r - 1] = r
+            r -= 1
+        }
+        var perm = perm1
+        var flips = 0
+        var k = perm[0]
+        while k != 0 {
+            var lo = 0
+            var hi = k
+            while lo < hi {
+                perm.swap(lo, hi)
+                lo += 1
+                hi -= 1
+            }
+            flips += 1
+            k = perm[0]
+        }
+        max_flips = max(max_flips, flips)
+        checksum += if permutations % 2 == 0 { flips } else { -flips }
+        loop {
+            if r == n {
+                return (checksum, max_flips)
+            }
+            let first = perm1[0]
+            for i in 0..r {
+                perm1[i] = perm1[i + 1]
+            }
+            perm1[r] = first
+            count[r] -= 1
+            if count[r] > 0 {
+                break
+            }
+            r += 1
+        }
+        permutations += 1
+    }
+}
+
+fn size(default: Int) -> Int uses env {
+    match env.args().get(1) {
+        Some(text) => match text.parse_int() {
+            Ok(n) => n
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+        None => default
+    }
+}
+
+fn main() uses env, io {
+    let n = size(7)
+    let (checksum, max_flips) = fannkuch(n)
+    print("{checksum}\nPfannkuchen({n}) = {max_flips}")
+}

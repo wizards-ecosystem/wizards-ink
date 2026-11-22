@@ -1,0 +1,50 @@
+// run
+// Exercism `flower-field`; `main` checks every case of its canonical data.
+fn annotate(garden: List<String>) -> List<String> {
+    let cells = garden.map(fn(row) { row.chars() })
+    var out: List<String> = []
+    for r in 0..cells.len() {
+        var row: List<String> = []
+        for c in 0..cells[r].len() {
+            if cells[r][c] == "*" {
+                row.push("*")
+                continue
+            }
+            var flowers = 0
+            for nr in max(r - 1, 0)..min(r + 2, cells.len()) {
+                for nc in max(c - 1, 0)..min(c + 2, cells[r].len()) {
+                    if cells[nr][nc] == "*" {
+                        flowers += 1
+                    }
+                }
+            }
+            row.push(if flowers == 0 { " " } else { "{flowers}" })
+        }
+        out.push(row.join(""))
+    }
+    out
+}
+
+fn main() uses io {
+    assert annotate(List<String>()) == List<String>(), "no rows"
+    assert annotate([""]) == [""], "no columns"
+    assert annotate(["   ", "   ", "   "]) == ["   ", "   ", "   "], "no flowers"
+    assert annotate(["***", "***", "***"])
+        == ["***", "***", "***"], "garden full of flowers"
+    assert annotate(["   ", " * ", "   "])
+        == ["111", "1*1", "111"], "flower surrounded by spaces"
+    assert annotate(["***", "* *", "***"])
+        == ["***", "*8*", "***"], "space surrounded by flowers"
+    assert annotate([" * * "]) == ["1*2*1"], "horizontal line"
+    assert annotate(["*   *"]) == ["*1 1*"], "horizontal line, flowers at edges"
+    assert annotate([" ", "*", " ", "*", " "])
+        == ["1", "*", "2", "*", "1"], "vertical line"
+    assert annotate(["*", " ", " ", " ", "*"])
+        == ["*", "1", " ", "1", "*"], "vertical line, flowers at edges"
+    assert annotate(["  *  ", "  *  ", "*****", "  *  ", "  *  "])
+        == [" 2*2 ", "25*52", "*****", "25*52", " 2*2 "], "cross"
+    assert annotate([" *  * ", "  *   ", "    * ", "   * *", " *  * ", "      "])
+        == ["1*22*1", "12*322", " 123*2", "112*4*", "1*22*2", "111111"], "large garden"
+    assert annotate([" ** "]) == ["1**1"], "multiple adjacent flowers"
+    print("flower-field: 13 cases")
+}

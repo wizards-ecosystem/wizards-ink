@@ -1,0 +1,61 @@
+// run
+// Exercism `all-your-base`; `main` checks every case of its canonical data.
+fn rebase(
+    input_base: Int,
+    digits: List<Int>,
+    output_base: Int,
+) -> Result<List<Int>, String> {
+    if input_base < 2 {
+        return Err("input base must be >= 2")
+    }
+    if output_base < 2 {
+        return Err("output base must be >= 2")
+    }
+    var value = 0
+    for digit in digits {
+        if digit < 0 || digit >= input_base {
+            return Err("all digits must satisfy 0 <= d < input base")
+        }
+        value = value * input_base + digit
+    }
+    var out: List<Int> = []
+    loop {
+        out.push(value % output_base)
+        value = value / output_base
+        if value == 0 {
+            break
+        }
+    }
+    Ok(out.reversed())
+}
+
+fn main() uses io {
+    assert rebase(2, [1], 10) == Ok([1]), "single bit one to decimal"
+    assert rebase(2, [1, 0, 1], 10) == Ok([5]), "binary to single decimal"
+    assert rebase(10, [5], 2) == Ok([1, 0, 1]), "single decimal to binary"
+    assert rebase(2, [1, 0, 1, 0, 1, 0], 10) == Ok([4, 2]), "binary to multiple decimal"
+    assert rebase(10, [4, 2], 2) == Ok([1, 0, 1, 0, 1, 0]), "decimal to binary"
+    assert rebase(3, [1, 1, 2, 0], 16) == Ok([2, 10]), "trinary to hexadecimal"
+    assert rebase(16, [2, 10], 3) == Ok([1, 1, 2, 0]), "hexadecimal to trinary"
+    assert rebase(97, [3, 46, 60], 73) == Ok([6, 10, 45]), "15-bit integer"
+    assert rebase(2, List<Int>(), 10) == Ok([0]), "empty list"
+    assert rebase(10, [0], 2) == Ok([0]), "single zero"
+    assert rebase(10, [0, 0, 0], 2) == Ok([0]), "multiple zeros"
+    assert rebase(7, [0, 6, 0], 10) == Ok([4, 2]), "leading zeros"
+    assert rebase(1, [0], 10) == Err("input base must be >= 2"), "input base is one"
+    assert rebase(0, List<Int>(), 10)
+        == Err("input base must be >= 2"), "input base is zero"
+    assert rebase(-2, [1], 10) == Err("input base must be >= 2"), "input base is negative"
+    assert rebase(2, [1, -1, 1, 0, 1, 0], 10)
+        == Err("all digits must satisfy 0 <= d < input base"), "negative digit"
+    assert rebase(2, [1, 2, 1, 0, 1, 0], 10)
+        == Err("all digits must satisfy 0 <= d < input base"), "invalid positive digit"
+    assert rebase(2, [1, 0, 1, 0, 1, 0], 1)
+        == Err("output base must be >= 2"), "output base is one"
+    assert rebase(10, [7], 0) == Err("output base must be >= 2"), "output base is zero"
+    assert rebase(2, [1], -7)
+        == Err("output base must be >= 2"), "output base is negative"
+    assert rebase(-2, [1], -7)
+        == Err("input base must be >= 2"), "both bases are negative"
+    print("all-your-base: 21 cases")
+}

@@ -1,0 +1,42 @@
+// run
+// Exercism `spiral-matrix`; `main` checks every case of its canonical data.
+fn spiral_matrix(size: Int) -> List<List<Int>> {
+    var grid = filled(count: size, value: filled(count: size, value: 0))
+    var row = 0
+    var column = 0
+    var (dr, dc) = (0, 1)
+    for n in 1..=size * size {
+        grid[row][column] = n
+        let (next_row, next_column) = (row + dr, column + dc)
+        if next_row < 0 || next_row >= size || next_column < 0 || next_column >= size
+            || grid[next_row][next_column] != 0 {
+            (dr, dc) = (dc, -dr)
+        }
+        row += dr
+        column += dc
+    }
+    grid
+}
+
+fn main() uses io {
+    assert spiral_matrix(0) == List<List<Int>>(), "empty spiral"
+    assert spiral_matrix(1) == [[1]], "trivial spiral"
+    assert spiral_matrix(2) == [[1, 2], [4, 3]], "spiral of size 2"
+    assert spiral_matrix(3) == [[1, 2, 3], [8, 9, 4], [7, 6, 5]], "spiral of size 3"
+    assert spiral_matrix(4)
+        == [
+            [1, 2, 3, 4],
+            [12, 13, 14, 5],
+            [11, 16, 15, 6],
+            [10, 9, 8, 7],
+        ], "spiral of size 4"
+    assert spiral_matrix(5)
+        == [
+            [1, 2, 3, 4, 5],
+            [16, 17, 18, 19, 6],
+            [15, 24, 25, 20, 7],
+            [14, 23, 22, 21, 8],
+            [13, 12, 11, 10, 9],
+        ], "spiral of size 5"
+    print("spiral-matrix: 6 cases")
+}

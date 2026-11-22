@@ -1,0 +1,92 @@
+// run
+// Exercism `wordy`; `main` checks every case of its canonical data.
+fn number(word: String) -> Int? {
+    match word.parse_int() {
+        Ok(n) => Some(n)
+        Err(_) => None
+    }
+}
+
+fn answer(question: String) -> Result<Int, String> {
+    if !question.starts_with("What is") || !question.ends_with("?") {
+        return Err("unknown operation")
+    }
+    let body = question
+        .slice(7..question.len() - 1)
+        .replace("multiplied by", "multiplied")
+        .replace("divided by", "divided")
+    let words = body.split(" ").filter(fn(word) { word != "" })
+    if words.len() == 0 {
+        return Err("syntax error")
+    }
+    var total =
+        number(words[0])
+            ?? return Err(
+                if is_operation(words[0]) { "syntax error" } else { "unknown operation" },
+            )
+    var at = 1
+    while at < words.len() {
+        let operation = words[at]
+        if !is_operation(operation) {
+            return Err(
+                if number(operation).is_some() {
+                    "syntax error"
+                } else {
+                    "unknown operation"
+                },
+            )
+        }
+        let operand = words.get(at + 1) ?? return Err("syntax error")
+        let value = number(operand) ?? return Err("syntax error")
+        total = match operation {
+            "plus" => total + value
+            "minus" => total - value
+            "multiplied" => total * value
+            _ => total / value
+        }
+        at += 2
+    }
+    Ok(total)
+}
+
+fn is_operation(word: String) -> Bool {
+    word == "plus" || word == "minus" || word == "multiplied" || word == "divided"
+}
+
+fn main() uses io {
+    assert answer("What is 5?") == Ok(5), "just a number"
+    assert answer("What is 0?") == Ok(0), "just a zero"
+    assert answer("What is -123?") == Ok(-123), "just a negative number"
+    assert answer("What is 1 plus 1?") == Ok(2), "addition"
+    assert answer("What is 0 plus 2?") == Ok(2), "addition with a left hand zero"
+    assert answer("What is 3 plus 0?") == Ok(3), "addition with a right hand zero"
+    assert answer("What is 53 plus 2?") == Ok(55), "more addition"
+    assert answer("What is -1 plus -10?") == Ok(-11), "addition with negative numbers"
+    assert answer("What is 123 plus 45678?") == Ok(45801), "large addition"
+    assert answer("What is 4 minus -12?") == Ok(16), "subtraction"
+    assert answer("What is -3 multiplied by 25?") == Ok(-75), "multiplication"
+    assert answer("What is 33 divided by -3?") == Ok(-11), "division"
+    assert answer("What is 1 plus 1 plus 1?") == Ok(3), "multiple additions"
+    assert answer("What is 1 plus 5 minus -2?") == Ok(8), "addition and subtraction"
+    assert answer("What is 20 minus 4 minus 13?") == Ok(3), "multiple subtraction"
+    assert answer("What is 17 minus 6 plus 3?") == Ok(14), "subtraction then addition"
+    assert answer("What is 2 multiplied by -2 multiplied by 3?")
+        == Ok(-12), "multiple multiplication"
+    assert answer("What is -3 plus 7 multiplied by -2?")
+        == Ok(-8), "addition and multiplication"
+    assert answer("What is -12 divided by 2 divided by -3?") == Ok(2), "multiple division"
+    assert answer("What is 52 cubed?") == Err("unknown operation"), "unknown operation"
+    assert answer("Who is the President of the United States?")
+        == Err("unknown operation"), "Non math question"
+    assert answer("What is 1 plus?")
+        == Err("syntax error"), "reject problem missing an operand"
+    assert answer("What is?")
+        == Err("syntax error"), "reject problem with no operands or operators"
+    assert answer("What is 1 plus plus 2?")
+        == Err("syntax error"), "reject two operations in a row"
+    assert answer("What is 1 plus 2 1?")
+        == Err("syntax error"), "reject two numbers in a row"
+    assert answer("What is 1 2 plus?") == Err("syntax error"), "reject postfix notation"
+    assert answer("What is plus 1 2?") == Err("syntax error"), "reject prefix notation"
+    print("wordy: 27 cases")
+}

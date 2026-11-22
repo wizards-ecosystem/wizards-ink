@@ -1,0 +1,79 @@
+// run
+// Exercism `pig-latin`; `main` checks every case of its canonical data.
+fn is_vowel(c: String) -> Bool {
+    "aeiou".contains(c)
+}
+
+fn translate_word(word: String) -> String {
+    let letters = word.chars()
+    if is_vowel(letters[0]) || word.starts_with("xr") || word.starts_with("yt") {
+        return "{word}ay"
+    }
+    var split = 0
+    while split < letters.len() && !is_vowel(letters[split]) {
+        if split > 0 && letters[split] == "y" {
+            break
+        }
+        if letters[split] == "q" && split + 1 < letters.len()
+            && letters[split + 1] == "u" {
+            split += 2
+            break
+        }
+        split += 1
+    }
+    "{word.slice(split..letters.len())}{word.slice(0..split)}ay"
+}
+
+fn translate(phrase: String) -> String {
+    phrase.split(" ").map(fn(word) { translate_word(word) }).join(" ")
+}
+
+fn main() uses io {
+    assert translate("apple")
+        == "appleay", "ay is added to words that start with vowels / word beginning with a"
+    assert translate("ear")
+        == "earay", "ay is added to words that start with vowels / word beginning with e"
+    assert translate("igloo")
+        == "iglooay", "ay is added to words that start with vowels / word beginning with i"
+    assert translate("object")
+        == "objectay", "ay is added to words that start with vowels / word beginning with o"
+    assert translate("under")
+        == "underay", "ay is added to words that start with vowels / word beginning with u"
+    assert translate("equal")
+        == "equalay", "ay is added to words that start with vowels / word beginning with a vowel and followed by a qu"
+    assert translate("pig")
+        == "igpay", "first letter and ay are moved to the end of words that start with consonants / word beginning with p"
+    assert translate("koala")
+        == "oalakay", "first letter and ay are moved to the end of words that start with consonants / word beginning with k"
+    assert translate("xenon")
+        == "enonxay", "first letter and ay are moved to the end of words that start with consonants / word beginning with x"
+    assert translate("qat")
+        == "atqay", "first letter and ay are moved to the end of words that start with consonants / word beginning with q without a following u"
+    assert translate("liquid")
+        == "iquidlay", "first letter and ay are moved to the end of words that start with consonants / word beginning with consonant and vowel containing qu"
+    assert translate("chair")
+        == "airchay", "some letter clusters are treated like a single consonant / word beginning with ch"
+    assert translate("queen")
+        == "eenquay", "some letter clusters are treated like a single consonant / word beginning with qu"
+    assert translate("square")
+        == "aresquay", "some letter clusters are treated like a single consonant / word beginning with qu and a preceding consonant"
+    assert translate("therapy")
+        == "erapythay", "some letter clusters are treated like a single consonant / word beginning with th"
+    assert translate("thrush")
+        == "ushthray", "some letter clusters are treated like a single consonant / word beginning with thr"
+    assert translate("school")
+        == "oolschay", "some letter clusters are treated like a single consonant / word beginning with sch"
+    assert translate("yttria")
+        == "yttriaay", "some letter clusters are treated like a single vowel / word beginning with yt"
+    assert translate("xray")
+        == "xrayay", "some letter clusters are treated like a single vowel / word beginning with xr"
+    assert translate("yellow")
+        == "ellowyay", "position of y in a word determines if it is a consonant or a vowel / y is treated like a consonant at the beginning of a word"
+    assert translate("rhythm")
+        == "ythmrhay", "position of y in a word determines if it is a consonant or a vowel / y is treated like a vowel at the end of a consonant cluster"
+    assert translate("my")
+        == "ymay", "position of y in a word determines if it is a consonant or a vowel / y as second letter in two letter word"
+    assert translate("why do squids enjoy xrays")
+        == "ywhay oday idssquay enjoyay xraysay", "phrases are translated / a whole phrase"
+    print("pig-latin: 23 cases")
+}

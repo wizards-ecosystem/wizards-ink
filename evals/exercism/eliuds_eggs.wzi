@@ -1,0 +1,19 @@
+// run
+// Exercism `eliuds-eggs`; `main` checks every case of its canonical data.
+fn egg_count(number: Int) -> Int {
+    var n = number
+    var eggs = 0
+    while n > 0 {
+        eggs += n % 2
+        n = n / 2
+    }
+    eggs
+}
+
+fn main() uses io {
+    assert egg_count(0) == 0, "0 eggs"
+    assert egg_count(16) == 1, "1 egg"
+    assert egg_count(89) == 4, "4 eggs"
+    assert egg_count(2000000000) == 13, "13 eggs"
+    print("eliuds-eggs: 4 cases")
+}

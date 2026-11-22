@@ -1,0 +1,58 @@
+// run
+// Exercism `atbash-cipher`; `main` checks every case of its canonical data.
+fn transpose_letters(text: String) -> List<String> {
+    var out: List<String> = []
+    for c in text.to_lower().chars() {
+        if c.is_ascii_digit() {
+            out.push(c)
+        } else if c.is_ascii_alpha() {
+            out.push((219 - c.code_point()).character() ?? c)
+        }
+    }
+    out
+}
+
+fn encode(phrase: String) -> String {
+    var groups: List<String> = []
+    var group = ""
+    for c in transpose_letters(phrase) {
+        group = "{group}{c}"
+        if group.len() == 5 {
+            groups.push(group)
+            group = ""
+        }
+    }
+    if group != "" {
+        groups.push(group)
+    }
+    groups.join(" ")
+}
+
+fn decode(phrase: String) -> String {
+    transpose_letters(phrase).join("")
+}
+
+fn main() uses io {
+    assert encode("yes") == "bvh", "encode / encode yes"
+    assert encode("no") == "ml", "encode / encode no"
+    assert encode("OMG") == "lnt", "encode / encode OMG"
+    assert encode("O M G") == "lnt", "encode / encode spaces"
+    assert encode("mindblowingly") == "nrmwy oldrm tob", "encode / encode mindblowingly"
+    assert encode("Testing,1 2 3, testing.")
+        == "gvhgr mt123 gvhgr mt", "encode / encode numbers"
+    assert encode("Truth is fiction.")
+        == "gifgs rhurx grlm", "encode / encode deep thought"
+    assert encode("The quick brown fox jumps over the lazy dog.")
+        == "gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt", "encode / encode all the letters"
+    assert decode("vcvix rhn") == "exercism", "decode / decode exercism"
+    assert decode("zmlyh gzxov rhlug vmzhg vkkrm thglm v")
+        == "anobstacleisoftenasteppingstone", "decode / decode a sentence"
+    assert decode("gvhgr mt123 gvhgr mt")
+        == "testing123testing", "decode / decode numbers"
+    assert decode("gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt")
+        == "thequickbrownfoxjumpsoverthelazydog", "decode / decode all the letters"
+    assert decode("vc vix    r hn") == "exercism", "decode / decode with too many spaces"
+    assert decode("zmlyhgzxovrhlugvmzhgvkkrmthglmv")
+        == "anobstacleisoftenasteppingstone", "decode / decode with no spaces"
+    print("atbash-cipher: 14 cases")
+}

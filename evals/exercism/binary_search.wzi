@@ -1,0 +1,51 @@
+// run
+// Exercism `binary-search`; `main` checks every case of its canonical data.
+fn find(array: List<Int>, value: Int) -> Result<Int, String> {
+    var low = 0
+    var high = array.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if array[middle] == value {
+            return Ok(middle)
+        }
+        if array[middle] < value {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    Err("value not in array")
+}
+
+fn main() uses io {
+    assert find([6], 6) == Ok(0), "finds a value in an array with one element"
+    assert find([1, 3, 4, 6, 8, 9, 11], 6)
+        == Ok(3), "finds a value in the middle of an array"
+    assert find([1, 3, 4, 6, 8, 9, 11], 1)
+        == Ok(0), "finds a value at the beginning of an array"
+    assert find([1, 3, 4, 6, 8, 9, 11], 11)
+        == Ok(6), "finds a value at the end of an array"
+    assert find([1, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 634], 144)
+        == Ok(9), "finds a value in an array of odd length"
+    assert find([1, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377], 21)
+        == Ok(5), "finds a value in an array of even length"
+    assert find([1, 3, 4, 6, 8, 9, 11], 7)
+        == Err(
+            "value not in array",
+        ), "identifies that a value is not included in the array"
+    assert find([1, 3, 4, 6, 8, 9, 11], 0)
+        == Err(
+            "value not in array",
+        ), "a value smaller than the array's smallest value is not found"
+    assert find([1, 3, 4, 6, 8, 9, 11], 13)
+        == Err(
+            "value not in array",
+        ), "a value larger than the array's largest value is not found"
+    assert find(List<Int>(), 1)
+        == Err("value not in array"), "nothing is found in an empty array"
+    assert find([1, 2], 0)
+        == Err(
+            "value not in array",
+        ), "nothing is found when the left and right bounds cross"
+    print("binary-search: 11 cases")
+}

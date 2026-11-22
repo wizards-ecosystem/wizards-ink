@@ -1,0 +1,99 @@
+// run
+// Exercism `protein-translation`; `main` checks every case of its canonical data.
+fn protein(codon: String) -> String? {
+    match codon {
+        "AUG" => Some("Methionine")
+        "UUU" | "UUC" => Some("Phenylalanine")
+        "UUA" | "UUG" => Some("Leucine")
+        "UCU" | "UCC" | "UCA" | "UCG" => Some("Serine")
+        "UAU" | "UAC" => Some("Tyrosine")
+        "UGU" | "UGC" => Some("Cysteine")
+        "UGG" => Some("Tryptophan")
+        "UAA" | "UAG" | "UGA" => Some("STOP")
+        _ => None
+    }
+}
+
+fn proteins(strand: String) -> Result<List<String>, String> {
+    let bases = strand.chars()
+    var out: List<String> = []
+    var at = 0
+    while at < bases.len() {
+        if at + 3 > bases.len() {
+            return Err("Invalid codon")
+        }
+        let name = protein(strand.slice(at..at + 3)) ?? return Err("Invalid codon")
+        if name == "STOP" {
+            break
+        }
+        out.push(name)
+        at += 3
+    }
+    Ok(out)
+}
+
+fn main() uses io {
+    assert proteins("") == Ok(List<String>()), "Empty RNA sequence results in no proteins"
+    assert proteins("AUG") == Ok(["Methionine"]), "Methionine RNA sequence"
+    assert proteins("UUU") == Ok(["Phenylalanine"]), "Phenylalanine RNA sequence 1"
+    assert proteins("UUC") == Ok(["Phenylalanine"]), "Phenylalanine RNA sequence 2"
+    assert proteins("UUA") == Ok(["Leucine"]), "Leucine RNA sequence 1"
+    assert proteins("UUG") == Ok(["Leucine"]), "Leucine RNA sequence 2"
+    assert proteins("UCU") == Ok(["Serine"]), "Serine RNA sequence 1"
+    assert proteins("UCC") == Ok(["Serine"]), "Serine RNA sequence 2"
+    assert proteins("UCA") == Ok(["Serine"]), "Serine RNA sequence 3"
+    assert proteins("UCG") == Ok(["Serine"]), "Serine RNA sequence 4"
+    assert proteins("UAU") == Ok(["Tyrosine"]), "Tyrosine RNA sequence 1"
+    assert proteins("UAC") == Ok(["Tyrosine"]), "Tyrosine RNA sequence 2"
+    assert proteins("UGU") == Ok(["Cysteine"]), "Cysteine RNA sequence 1"
+    assert proteins("UGC") == Ok(["Cysteine"]), "Cysteine RNA sequence 2"
+    assert proteins("UGG") == Ok(["Tryptophan"]), "Tryptophan RNA sequence"
+    assert proteins("UAA") == Ok(List<String>()), "STOP codon RNA sequence 1"
+    assert proteins("UAG") == Ok(List<String>()), "STOP codon RNA sequence 2"
+    assert proteins("UGA") == Ok(List<String>()), "STOP codon RNA sequence 3"
+    assert proteins("UUUUUU")
+        == Ok(
+            ["Phenylalanine", "Phenylalanine"],
+        ), "Sequence of two protein codons translates into proteins"
+    assert proteins("UUAUUG")
+        == Ok(
+            ["Leucine", "Leucine"],
+        ), "Sequence of two different protein codons translates into proteins"
+    assert proteins("AUGUUUUGG")
+        == Ok(
+            ["Methionine", "Phenylalanine", "Tryptophan"],
+        ), "Translate RNA strand into correct protein list"
+    assert proteins("UAGUGG")
+        == Ok(List<String>()), "Translation stops if STOP codon at beginning of sequence"
+    assert proteins("UGGUAG")
+        == Ok(
+            ["Tryptophan"],
+        ), "Translation stops if STOP codon at end of two-codon sequence"
+    assert proteins("AUGUUUUAA")
+        == Ok(
+            ["Methionine", "Phenylalanine"],
+        ), "Translation stops if STOP codon at end of three-codon sequence"
+    assert proteins("UGGUAGUGG")
+        == Ok(
+            ["Tryptophan"],
+        ), "Translation stops if STOP codon in middle of three-codon sequence"
+    assert proteins("UGGUGUUAUUAAUGGUUU")
+        == Ok(
+            ["Tryptophan", "Cysteine", "Tyrosine"],
+        ), "Translation stops if STOP codon in middle of six-codon sequence"
+    assert proteins("AUGAUG")
+        == Ok(
+            ["Methionine", "Methionine"],
+        ), "Sequence of two non-STOP codons does not translate to a STOP codon"
+    assert proteins("XYZ")
+        == Err(
+            "Invalid codon",
+        ), "Unknown amino acids, not part of a codon, can't translate"
+    assert proteins("AUGU")
+        == Err("Invalid codon"), "Incomplete RNA sequence can't translate"
+    assert proteins("UUCUUCUAAUGGU")
+        == Ok(
+            ["Phenylalanine", "Phenylalanine"],
+        ), "Incomplete RNA sequence can translate if valid until a STOP codon"
+    print("protein-translation: 30 cases")
+}

@@ -1,0 +1,58 @@
+// run
+// Exercism `anagram`; `main` checks every case of its canonical data.
+fn letters(word: String) -> List<String> {
+    word.to_lower().chars().sorted()
+}
+
+fn find_anagrams(subject: String, candidates: List<String>) -> List<String> {
+    let key = letters(subject)
+    let lower = subject.to_lower()
+    candidates.filter(fn(word) { word.to_lower() != lower && letters(word) == key })
+}
+
+fn main() uses io {
+    assert find_anagrams("diaper", ["hello", "world", "zombies", "pants"])
+        == List<String>(), "no matches"
+    assert find_anagrams("solemn", ["lemons", "cherry", "melons"])
+        == ["lemons", "melons"], "detects two anagrams"
+    assert find_anagrams("good", ["dog", "goody"])
+        == List<String>(), "does not detect anagram subsets"
+    assert find_anagrams("listen", ["enlists", "google", "inlets", "banana"])
+        == ["inlets"], "detects anagram"
+    assert find_anagrams(
+        "allergy",
+        ["gallery", "ballerina", "regally", "clergy", "largely", "leading"],
+    )
+        == ["gallery", "regally", "largely"], "detects three anagrams"
+    assert find_anagrams("nose", ["Eons", "ONES"])
+        == ["Eons", "ONES"], "detects multiple anagrams with different case"
+    assert find_anagrams("mass", ["last"])
+        == List<String>(), "does not detect non-anagrams with identical checksum"
+    assert find_anagrams("Orchestra", ["cashregister", "Carthorse", "radishes"])
+        == ["Carthorse"], "detects anagrams case-insensitively"
+    assert find_anagrams("Orchestra", ["cashregister", "carthorse", "radishes"])
+        == ["carthorse"], "detects anagrams using case-insensitive subject"
+    assert find_anagrams("orchestra", ["cashregister", "Carthorse", "radishes"])
+        == ["Carthorse"], "detects anagrams using case-insensitive possible matches"
+    assert find_anagrams("go", ["goGoGO"])
+        == List<String>(), "does not detect an anagram if the original word is repeated"
+    assert find_anagrams("tapper", ["patter"])
+        == List<String>(), "anagrams must use all letters exactly once"
+    assert find_anagrams("BANANA", ["BANANA"])
+        == List<String>(), "words are not anagrams of themselves"
+    assert find_anagrams("BANANA", ["Banana"])
+        == List<
+            String,
+        >(), "words are not anagrams of themselves even if letter case is partially different"
+    assert find_anagrams("BANANA", ["banana"])
+        == List<
+            String,
+        >(), "words are not anagrams of themselves even if letter case is completely different"
+    assert find_anagrams("LISTEN", ["LISTEN", "Silent"])
+        == ["Silent"], "words other than themselves can be anagrams"
+    assert find_anagrams("ΑΒΓ", ["ΒΓΑ", "ΒΓΔ", "γβα", "αβγ"])
+        == ["ΒΓΑ", "γβα"], "handles case of greek letters"
+    assert find_anagrams("a⬂", ["€a"])
+        == List<String>(), "different characters may have the same bytes"
+    print("anagram: 18 cases")
+}

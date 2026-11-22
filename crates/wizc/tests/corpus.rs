@@ -415,6 +415,8 @@ fn cases() -> Vec<Case> {
     }
     cases.extend(run_cases("generated/problems"));
     cases.extend(run_cases("benchmarks/are-we-fast-yet"));
+    cases.extend(run_cases("benchmarks/benchmarks-game"));
+    cases.extend(run_cases("evals/exercism"));
     for level in Level::SUPPORTED {
         let dir = levels.join(level.name());
         for path in wzi_files(&dir, false) {
@@ -1349,7 +1351,14 @@ fn every_program_behaves_as_recorded() {
 #[test]
 #[ignore = "benchmarks too slow for a debug run, run by the nightly soak"]
 fn every_slow_benchmark_behaves_as_recorded() {
-    let failures: Vec<String> = run_cases("benchmarks/are-we-fast-yet/soak")
+    let slow: Vec<Case> = [
+        "benchmarks/are-we-fast-yet/soak",
+        "benchmarks/benchmarks-game/soak",
+    ]
+    .into_iter()
+    .flat_map(run_cases)
+    .collect();
+    let failures: Vec<String> = slow
         .iter()
         .flat_map(|case| {
             let (found, _) = check_case(case, false);

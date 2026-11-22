@@ -1,0 +1,100 @@
+// run
+// Exercism `transpose`; `main` checks every case of its canonical data.
+fn transpose(lines: List<String>) -> List<String> {
+    let rows = lines.map(fn(line) { line.chars() })
+    var width = 0
+    for row in rows {
+        width = max(width, row.len())
+    }
+    var out: List<String> = []
+    for column in 0..width {
+        var last = 0
+        for r in 0..rows.len() {
+            if column < rows[r].len() {
+                last = r
+            }
+        }
+        var cells: List<String> = []
+        for r in 0..=last {
+            cells.push(rows[r].get(column) ?? " ")
+        }
+        out.push(cells.join(""))
+    }
+    out
+}
+
+fn main() uses io {
+    assert transpose(List<String>()) == List<String>(), "empty string"
+    assert transpose(["A1"]) == ["A", "1"], "two characters in a row"
+    assert transpose(["A", "1"]) == ["A1"], "two characters in a column"
+    assert transpose(["ABC", "123"]) == ["A1", "B2", "C3"], "simple"
+    assert transpose(["Single line."])
+        == ["S", "i", "n", "g", "l", "e", " ", "l", "i", "n", "e", "."], "single line"
+    assert transpose(["The fourth line.", "The fifth line."])
+        == [
+            "TT",
+            "hh",
+            "ee",
+            "  ",
+            "ff",
+            "oi",
+            "uf",
+            "rt",
+            "th",
+            "h ",
+            " l",
+            "li",
+            "in",
+            "ne",
+            "e.",
+            ".",
+        ], "first line longer than second line"
+    assert transpose(["The first line.", "The second line."])
+        == [
+            "TT",
+            "hh",
+            "ee",
+            "  ",
+            "fs",
+            "ie",
+            "rc",
+            "so",
+            "tn",
+            " d",
+            "l ",
+            "il",
+            "ni",
+            "en",
+            ".e",
+            " .",
+        ], "second line longer than first line"
+    assert transpose(["The longest line.", "A long line.", "A longer line.", "A line."])
+        == [
+            "TAAA",
+            "h   ",
+            "elll",
+            " ooi",
+            "lnnn",
+            "ogge",
+            "n e.",
+            "glr",
+            "ei ",
+            "snl",
+            "tei",
+            " .n",
+            "l e",
+            "i .",
+            "n",
+            "e",
+            ".",
+        ], "mixed line length"
+    assert transpose(["HEART", "EMBER", "ABUSE", "RESIN", "TREND"])
+        == ["HEART", "EMBER", "ABUSE", "RESIN", "TREND"], "square"
+    assert transpose(["FRACTURE", "OUTLINED", "BLOOMING", "SEPTETTE"])
+        == ["FOBS", "RULE", "ATOP", "CLOT", "TIME", "UNIT", "RENT", "EDGE"], "rectangle"
+    assert transpose(["T", "EE", "AAA", "SSSS", "EEEEE", "RRRRRR"])
+        == ["TEASER", " EASER", "  ASER", "   SER", "    ER", "     R"], "triangle"
+    assert transpose(["11", "2", "3333", "444", "555555", "66666"])
+        == ["123456", "1 3456", "  3456", "  3 56", "    56", "    5"], "jagged triangle"
+    print("transpose: 12 cases")
+}

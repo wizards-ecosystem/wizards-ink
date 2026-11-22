@@ -1,0 +1,48 @@
+// run
+// Exercism `grains`; `main` checks every case of its canonical data.
+fn square(square: Int) -> Result<Uint64, String> {
+    if square < 1 || square > 64 {
+        return Err("square must be between 1 and 64")
+    }
+    Ok(Uint64(1) << (square - 1))
+}
+
+fn total() -> Uint64 {
+    ~Uint64(0)
+}
+
+fn main() uses io {
+    assert square(1)
+        == Ok(1), "returns the number of grains on the square / grains on square 1"
+    assert square(2)
+        == Ok(2), "returns the number of grains on the square / grains on square 2"
+    assert square(3)
+        == Ok(4), "returns the number of grains on the square / grains on square 3"
+    assert square(4)
+        == Ok(8), "returns the number of grains on the square / grains on square 4"
+    assert square(16)
+        == Ok(32768), "returns the number of grains on the square / grains on square 16"
+    assert square(32)
+        == Ok(
+            2147483648,
+        ), "returns the number of grains on the square / grains on square 32"
+    assert square(64)
+        == Ok(
+            9223372036854775808,
+        ), "returns the number of grains on the square / grains on square 64"
+    assert square(0)
+        == Err(
+            "square must be between 1 and 64",
+        ), "returns the number of grains on the square / square 0 is invalid"
+    assert square(-1)
+        == Err(
+            "square must be between 1 and 64",
+        ), "returns the number of grains on the square / negative square is invalid"
+    assert square(65)
+        == Err(
+            "square must be between 1 and 64",
+        ), "returns the number of grains on the square / square greater than 64 is invalid"
+    assert total()
+        == 18446744073709551615, "returns the total number of grains on the board"
+    print("grains: 11 cases")
+}

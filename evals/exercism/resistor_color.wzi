@@ -1,0 +1,40 @@
+// run
+// Exercism `resistor-color`; `main` checks every case of its canonical data.
+fn colors() -> List<String> {
+    [
+        "black",
+        "brown",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "violet",
+        "grey",
+        "white",
+    ]
+}
+
+fn color_code(color: String) -> Int {
+    colors().index_of(color) ?? panic("{color} is not a resistor color")
+}
+
+fn main() uses io {
+    assert color_code("black") == 0, "Color codes / Black"
+    assert color_code("white") == 9, "Color codes / White"
+    assert color_code("orange") == 3, "Color codes / Orange"
+    assert colors()
+        == [
+            "black",
+            "brown",
+            "red",
+            "orange",
+            "yellow",
+            "green",
+            "blue",
+            "violet",
+            "grey",
+            "white",
+        ], "Colors"
+    print("resistor-color: 4 cases")
+}

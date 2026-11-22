@@ -1,0 +1,59 @@
+// run
+// Exercism `high-scores`; `main` checks every case of its canonical data.
+fn latest(scores: List<Int>) -> Int {
+    scores.last() ?? 0
+}
+
+fn personal_best(scores: List<Int>) -> Int {
+    scores.max() ?? 0
+}
+
+fn personal_top_three(scores: List<Int>) -> List<Int> {
+    let best = scores.sorted().reversed()
+    best[0..min(3, best.len())]
+}
+
+fn latest_after_top_three(scores: List<Int>) -> Int {
+    let _ = personal_top_three(scores)
+    latest(scores)
+}
+
+fn scores_after_top_three(scores: List<Int>) -> List<Int> {
+    let _ = personal_top_three(scores)
+    scores
+}
+
+fn latest_after_best(scores: List<Int>) -> Int {
+    let _ = personal_best(scores)
+    latest(scores)
+}
+
+fn scores_after_best(scores: List<Int>) -> List<Int> {
+    let _ = personal_best(scores)
+    scores
+}
+
+fn main() uses io {
+    assert [30, 50, 20, 70] == [30, 50, 20, 70], "List of scores"
+    assert latest([100, 0, 90, 30]) == 30, "Latest score"
+    assert personal_best([40, 100, 70]) == 100, "Personal best"
+    assert personal_top_three([10, 30, 90, 30, 100, 20, 10, 0, 30, 40, 40, 70, 70])
+        == [100, 90, 70], "Top 3 scores / Personal top three from a list of scores"
+    assert personal_top_three([20, 10, 30])
+        == [30, 20, 10], "Top 3 scores / Personal top highest to lowest"
+    assert personal_top_three([40, 20, 40, 30])
+        == [40, 40, 30], "Top 3 scores / Personal top when there is a tie"
+    assert personal_top_three([30, 70])
+        == [70, 30], "Top 3 scores / Personal top when there are less than 3"
+    assert personal_top_three([40])
+        == [40], "Top 3 scores / Personal top when there is only one"
+    assert latest_after_top_three([70, 50, 20, 30])
+        == 30, "Top 3 scores / Latest score after personal top scores"
+    assert scores_after_top_three([30, 50, 20, 70])
+        == [30, 50, 20, 70], "Top 3 scores / Scores after personal top scores"
+    assert latest_after_best([20, 70, 15, 25, 30])
+        == 30, "Top 3 scores / Latest score after personal best"
+    assert scores_after_best([20, 70, 15, 25, 30])
+        == [20, 70, 15, 25, 30], "Top 3 scores / Scores after personal best"
+    print("high-scores: 12 cases")
+}

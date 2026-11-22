@@ -1,0 +1,50 @@
+import std.env
+
+fn a(i: Int, j: Int) -> Float {
+    1.0 / Float((i + j) * (i + j + 1) / 2 + i + 1)
+}
+
+fn times(u: List<Float>, transposed: Bool) -> List<Float> {
+    let n = u.len()
+    var v = filled(count: n, value: 0.0)
+    for i in 0..n {
+        var sum = 0.0
+        for j in 0..n {
+            let entry = if transposed { a(j, i) } else { a(i, j) }
+            sum += entry * u[j]
+        }
+        v[i] = sum
+    }
+    v
+}
+
+fn times_transpose(u: List<Float>) -> List<Float> {
+    times(times(u, false), true)
+}
+
+fn size(default: Int) -> Int uses env {
+    match env.args().get(1) {
+        Some(text) => match text.parse_int() {
+            Ok(n) => n
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+        None => default
+    }
+}
+
+fn main() uses env, io {
+    let n = size(100)
+    var u = filled(count: n, value: 1.0)
+    var v = filled(count: n, value: 0.0)
+    for _ in 0..10 {
+        v = times_transpose(u)
+        u = times_transpose(v)
+    }
+    var vbv = 0.0
+    var vv = 0.0
+    for i in 0..n {
+        vbv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    print("{sqrt(vbv / vv):.9}")
+}

@@ -1,0 +1,69 @@
+// run
+// Exercism `yacht`; `main` checks every case of its canonical data.
+fn count(dice: List<Int>, face: Int) -> Int {
+    dice.count(fn(d) { d == face })
+}
+
+fn score(dice: List<Int>, category: String) -> Int {
+    let sorted = dice.sorted()
+    let counts = (1..=6).map(fn(face) { count(dice, face) }).sorted()
+    match category {
+        "ones" => count(dice, 1)
+        "twos" => 2 * count(dice, 2)
+        "threes" => 3 * count(dice, 3)
+        "fours" => 4 * count(dice, 4)
+        "fives" => 5 * count(dice, 5)
+        "sixes" => 6 * count(dice, 6)
+        "full house" => if counts[5] == 3 && counts[4] == 2 { dice.sum() } else { 0 }
+        "four of a kind" =>
+            if sorted[1] == sorted[4] || sorted[0] == sorted[3] {
+                4 * sorted[1]
+            } else {
+                0
+            }
+        "little straight" => if sorted == [1, 2, 3, 4, 5] { 30 } else { 0 }
+        "big straight" => if sorted == [2, 3, 4, 5, 6] { 30 } else { 0 }
+        "choice" => dice.sum()
+        "yacht" => if counts[5] == 5 { 50 } else { 0 }
+        _ => 0
+    }
+}
+
+fn main() uses io {
+    assert score([5, 5, 5, 5, 5], "yacht") == 50, "Yacht"
+    assert score([1, 3, 3, 2, 5], "yacht") == 0, "Not Yacht"
+    assert score([1, 1, 1, 3, 5], "ones") == 3, "Ones"
+    assert score([3, 1, 1, 5, 1], "ones") == 3, "Ones, out of order"
+    assert score([4, 3, 6, 5, 5], "ones") == 0, "No ones"
+    assert score([2, 3, 4, 5, 6], "twos") == 2, "Twos"
+    assert score([1, 4, 1, 4, 1], "fours") == 8, "Fours"
+    assert score([3, 3, 3, 3, 3], "threes") == 15, "Yacht counted as threes"
+    assert score([3, 3, 3, 3, 3], "fives") == 0, "Yacht of 3s counted as fives"
+    assert score([1, 5, 3, 5, 3], "fives") == 10, "Fives"
+    assert score([2, 3, 4, 5, 6], "sixes") == 6, "Sixes"
+    assert score([2, 2, 4, 4, 4], "full house") == 16, "Full house two small, three big"
+    assert score([5, 3, 3, 5, 3], "full house") == 19, "Full house three small, two big"
+    assert score([2, 2, 4, 4, 5], "full house") == 0, "Two pair is not a full house"
+    assert score([1, 4, 4, 4, 4], "full house") == 0, "Four of a kind is not a full house"
+    assert score([2, 2, 2, 2, 2], "full house") == 0, "Yacht is not a full house"
+    assert score([6, 6, 4, 6, 6], "four of a kind") == 24, "Four of a Kind"
+    assert score([3, 3, 3, 3, 3], "four of a kind")
+        == 12, "Yacht can be scored as Four of a Kind"
+    assert score([3, 3, 3, 5, 5], "four of a kind")
+        == 0, "Full house is not Four of a Kind"
+    assert score([3, 5, 4, 1, 2], "little straight") == 30, "Little Straight"
+    assert score([1, 2, 3, 4, 5], "big straight") == 0, "Little Straight as Big Straight"
+    assert score([1, 1, 2, 3, 4], "little straight")
+        == 0, "Four in order but not a little straight"
+    assert score([1, 2, 3, 4, 6], "little straight")
+        == 0, "No pairs but not a little straight"
+    assert score([1, 1, 3, 4, 5], "little straight")
+        == 0, "Minimum is 1, maximum is 5, but not a little straight"
+    assert score([4, 6, 2, 5, 3], "big straight") == 30, "Big Straight"
+    assert score([6, 5, 4, 3, 2], "little straight")
+        == 0, "Big Straight as little straight"
+    assert score([6, 5, 4, 3, 1], "big straight") == 0, "No pairs but not a big straight"
+    assert score([3, 3, 5, 6, 6], "choice") == 23, "Choice"
+    assert score([2, 2, 2, 2, 2], "choice") == 10, "Yacht as choice"
+    print("yacht: 29 cases")
+}

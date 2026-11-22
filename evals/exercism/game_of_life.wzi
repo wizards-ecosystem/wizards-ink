@@ -1,0 +1,72 @@
+// run
+// Exercism `game-of-life`; `main` checks every case of its canonical data.
+fn tick(matrix: List<List<Int>>) -> List<List<Int>> {
+    var next = matrix
+    for r in 0..matrix.len() {
+        for c in 0..matrix[r].len() {
+            var alive = 0
+            for dr in -1..=1 {
+                for dc in -1..=1 {
+                    let (nr, nc) = (r + dr, c + dc)
+                    if (dr != 0 || dc != 0) && nr >= 0 && nr < matrix.len() && nc >= 0
+                        && nc < matrix[r].len() {
+                        alive += matrix[nr][nc]
+                    }
+                }
+            }
+            next[r][c] = if alive == 3 || alive == 2 && matrix[r][c] == 1 { 1 } else { 0 }
+        }
+    }
+    next
+}
+
+fn main() uses io {
+    assert tick(List<List<Int>>()) == List<List<Int>>(), "empty matrix"
+    assert tick([[0, 0, 0], [0, 1, 0], [0, 0, 0]])
+        == [[0, 0, 0], [0, 0, 0], [0, 0, 0]], "live cells with zero live neighbors die"
+    assert tick([[0, 0, 0], [0, 1, 0], [0, 1, 0]])
+        == [[0, 0, 0], [0, 0, 0], [0, 0, 0]], "live cells with only one live neighbor die"
+    assert tick([[1, 0, 1], [1, 0, 1], [1, 0, 1]])
+        == [
+            [0, 0, 0],
+            [1, 0, 1],
+            [0, 0, 0],
+        ], "live cells with two live neighbors stay alive"
+    assert tick([[0, 1, 0], [1, 0, 0], [1, 1, 0]])
+        == [
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+        ], "live cells with three live neighbors stay alive"
+    assert tick([[1, 1, 0], [0, 0, 0], [1, 0, 0]])
+        == [
+            [0, 0, 0],
+            [1, 1, 0],
+            [0, 0, 0],
+        ], "dead cells with three live neighbors become alive"
+    assert tick([[1, 1, 1], [1, 1, 1], [1, 1, 1]])
+        == [[1, 0, 1], [0, 0, 0], [1, 0, 1]], "live cells with four or more neighbors die"
+    assert tick(
+        [
+            [1, 1, 0, 1, 1, 0, 0, 0],
+            [1, 0, 1, 1, 0, 0, 0, 0],
+            [1, 1, 1, 0, 0, 1, 1, 1],
+            [0, 0, 0, 0, 0, 1, 1, 0],
+            [1, 0, 0, 0, 1, 1, 0, 0],
+            [1, 1, 0, 0, 0, 1, 1, 1],
+            [0, 0, 1, 0, 1, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 1],
+        ],
+    )
+        == [
+            [1, 1, 0, 1, 1, 0, 0, 0],
+            [0, 0, 0, 0, 0, 1, 1, 0],
+            [1, 0, 1, 1, 1, 1, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 1],
+            [1, 1, 0, 0, 1, 0, 0, 1],
+            [1, 1, 0, 1, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 1, 1],
+        ], "bigger matrix"
+    print("game-of-life: 8 cases")
+}

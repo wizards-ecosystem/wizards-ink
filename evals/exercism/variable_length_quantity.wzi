@@ -1,0 +1,219 @@
+// run
+// Exercism `variable-length-quantity`; `main` checks every case of its canonical data.
+fn encode(integers: List<Int>) -> List<Int> {
+    var out: List<Int> = []
+    for value in integers {
+        var groups = [value & 0x7f]
+        var rest = value >> 7
+        while rest > 0 {
+            groups.push(rest & 0x7f | 0x80)
+            rest = rest >> 7
+        }
+        out.extend(groups.reversed())
+    }
+    out
+}
+
+fn decode(integers: List<Int>) -> Result<List<Int>, String> {
+    var out: List<Int> = []
+    var value = 0
+    var open = false
+    for byte in integers {
+        value = value << 7 | byte & 0x7f
+        open = byte & 0x80 != 0
+        if !open {
+            out.push(value)
+            value = 0
+        }
+    }
+    if open {
+        return Err("incomplete sequence")
+    }
+    Ok(out)
+}
+
+fn main() uses io {
+    assert encode([0])
+        == [0], "Encode a series of integers, producing a series of bytes. / zero"
+    assert encode([64])
+        == [
+            64,
+        ], "Encode a series of integers, producing a series of bytes. / arbitrary single byte"
+    assert encode([83])
+        == [
+            83,
+        ], "Encode a series of integers, producing a series of bytes. / asymmetric single byte"
+    assert encode([127])
+        == [
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / largest single byte"
+    assert encode([128])
+        == [
+            129,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / smallest double byte"
+    assert encode([8192])
+        == [
+            192,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / arbitrary double byte"
+    assert encode([173])
+        == [
+            129,
+            45,
+        ], "Encode a series of integers, producing a series of bytes. / asymmetric double byte"
+    assert encode([16383])
+        == [
+            255,
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / largest double byte"
+    assert encode([16384])
+        == [
+            129,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / smallest triple byte"
+    assert encode([1048576])
+        == [
+            192,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / arbitrary triple byte"
+    assert encode([120220])
+        == [
+            135,
+            171,
+            28,
+        ], "Encode a series of integers, producing a series of bytes. / asymmetric triple byte"
+    assert encode([2097151])
+        == [
+            255,
+            255,
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / largest triple byte"
+    assert encode([2097152])
+        == [
+            129,
+            128,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / smallest quadruple byte"
+    assert encode([134217728])
+        == [
+            192,
+            128,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / arbitrary quadruple byte"
+    assert encode([3503876])
+        == [
+            129,
+            213,
+            238,
+            4,
+        ], "Encode a series of integers, producing a series of bytes. / asymmetric quadruple byte"
+    assert encode([268435455])
+        == [
+            255,
+            255,
+            255,
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / largest quadruple byte"
+    assert encode([268435456])
+        == [
+            129,
+            128,
+            128,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / smallest quintuple byte"
+    assert encode([4278190080])
+        == [
+            143,
+            248,
+            128,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / arbitrary quintuple byte"
+    assert encode([2254790917])
+        == [
+            136,
+            179,
+            149,
+            194,
+            5,
+        ], "Encode a series of integers, producing a series of bytes. / asymmetric quintuple byte"
+    assert encode([4294967295])
+        == [
+            143,
+            255,
+            255,
+            255,
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / maximum 32-bit integer input"
+    assert encode([64, 127])
+        == [
+            64,
+            127,
+        ], "Encode a series of integers, producing a series of bytes. / two single-byte values"
+    assert encode([16384, 1193046])
+        == [
+            129,
+            128,
+            0,
+            200,
+            232,
+            86,
+        ], "Encode a series of integers, producing a series of bytes. / two multi-byte values"
+    assert encode([8192, 1193046, 268435455, 0, 16383, 16384])
+        == [
+            192,
+            0,
+            200,
+            232,
+            86,
+            255,
+            255,
+            255,
+            127,
+            0,
+            255,
+            127,
+            129,
+            128,
+            0,
+        ], "Encode a series of integers, producing a series of bytes. / many multi-byte values"
+    assert decode([127])
+        == Ok(
+            [127],
+        ), "Decode a series of bytes, producing a series of integers. / one byte"
+    assert decode([192, 0])
+        == Ok(
+            [8192],
+        ), "Decode a series of bytes, producing a series of integers. / two bytes"
+    assert decode([255, 255, 127])
+        == Ok(
+            [2097151],
+        ), "Decode a series of bytes, producing a series of integers. / three bytes"
+    assert decode([129, 128, 128, 0])
+        == Ok(
+            [2097152],
+        ), "Decode a series of bytes, producing a series of integers. / four bytes"
+    assert decode([143, 255, 255, 255, 127])
+        == Ok(
+            [4294967295],
+        ), "Decode a series of bytes, producing a series of integers. / maximum 32-bit integer"
+    assert decode([255])
+        == Err(
+            "incomplete sequence",
+        ), "Decode a series of bytes, producing a series of integers. / incomplete sequence causes error"
+    assert decode([128])
+        == Err(
+            "incomplete sequence",
+        ), "Decode a series of bytes, producing a series of integers. / incomplete sequence causes error, even if value is zero"
+    assert decode([192, 0, 200, 232, 86, 255, 255, 255, 127, 0, 255, 127, 129, 128, 0])
+        == Ok(
+            [8192, 1193046, 268435455, 0, 16383, 16384],
+        ), "Decode a series of bytes, producing a series of integers. / multiple values"
+    print("variable-length-quantity: 31 cases")
+}

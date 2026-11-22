@@ -1,0 +1,51 @@
+// run
+// Exercism `dominoes`; `main` checks every case of its canonical data.
+fn extend_chain(end: Int, first: Int, rest: List<(Int, Int)>) -> Bool {
+    if rest.len() == 0 {
+        return end == first
+    }
+    for i in 0..rest.len() {
+        let (a, b) = rest[i]
+        var others = rest
+        let _ = others.remove(i)
+        if a == end && extend_chain(b, first, others)
+            || b == end && extend_chain(a, first, others) {
+            return true
+        }
+    }
+    false
+}
+
+fn can_chain(dominoes: List<(Int, Int)>) -> Bool {
+    if dominoes.len() == 0 {
+        return true
+    }
+    let (first, end) = dominoes[0]
+    var rest = dominoes
+    let _ = rest.remove(0)
+    extend_chain(end, first, rest)
+}
+
+fn main() uses io {
+    assert can_chain(List<(Int, Int)>()) == true, "empty input = empty output"
+    assert can_chain([(1, 1)]) == true, "singleton input = singleton output"
+    assert can_chain([(1, 2)]) == false, "singleton that can't be chained"
+    assert can_chain([(1, 2), (3, 1), (2, 3)]) == true, "three elements"
+    assert can_chain([(1, 2), (1, 3), (2, 3)]) == true, "can reverse dominoes"
+    assert can_chain([(1, 2), (4, 1), (2, 3)]) == false, "can't be chained"
+    assert can_chain([(1, 1), (2, 2)]) == false, "disconnected - simple"
+    assert can_chain([(1, 2), (2, 1), (3, 4), (4, 3)])
+        == false, "disconnected - double loop"
+    assert can_chain([(1, 2), (2, 3), (3, 1), (4, 4)])
+        == false, "disconnected - single isolated"
+    assert can_chain([(1, 2), (2, 3), (3, 1), (2, 4), (2, 4)]) == true, "need backtrack"
+    assert can_chain([(1, 2), (2, 3), (3, 1), (1, 1), (2, 2), (3, 3)])
+        == true, "separate loops"
+    assert can_chain(
+        [(1, 2), (5, 3), (3, 1), (1, 2), (2, 4), (1, 6), (2, 3), (3, 4), (5, 6)],
+    )
+        == true, "nine elements"
+    assert can_chain([(1, 2), (2, 3), (3, 1), (4, 5), (5, 6), (6, 4)])
+        == false, "separate three-domino loops"
+    print("dominoes: 13 cases")
+}

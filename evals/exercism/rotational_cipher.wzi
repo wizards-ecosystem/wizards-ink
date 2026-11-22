@@ -1,0 +1,34 @@
+// run
+// Exercism `rotational-cipher`; `main` checks every case of its canonical data.
+fn shift(c: String, base: Int, key: Int) -> String {
+    ((c.code_point() - base + key) % 26 + base).character() ?? c
+}
+
+fn rotate(text: String, shift_key: Int) -> String {
+    var out: List<String> = []
+    for c in text.chars() {
+        if c.is_ascii_alpha() {
+            let base = if c.to_upper() == c { 65 } else { 97 }
+            out.push(shift(c, base, shift_key))
+        } else {
+            out.push(c)
+        }
+    }
+    out.join("")
+}
+
+fn main() uses io {
+    assert rotate("a", 0) == "a", "rotate a by 0, same output as input"
+    assert rotate("a", 1) == "b", "rotate a by 1"
+    assert rotate("a", 26) == "a", "rotate a by 26, same output as input"
+    assert rotate("m", 13) == "z", "rotate m by 13"
+    assert rotate("n", 13) == "a", "rotate n by 13 with wrap around alphabet"
+    assert rotate("OMG", 5) == "TRL", "rotate capital letters"
+    assert rotate("O M G", 5) == "T R L", "rotate spaces"
+    assert rotate("Testing 1 2 3 testing", 4) == "Xiwxmrk 1 2 3 xiwxmrk", "rotate numbers"
+    assert rotate("Let's eat, Grandma!", 21)
+        == "Gzo'n zvo, Bmviyhv!", "rotate punctuation"
+    assert rotate("The quick brown fox jumps over the lazy dog.", 13)
+        == "Gur dhvpx oebja sbk whzcf bire gur ynml qbt.", "rotate all letters"
+    print("rotational-cipher: 10 cases")
+}

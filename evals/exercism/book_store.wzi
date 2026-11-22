@@ -1,0 +1,64 @@
+// run
+// Exercism `book-store`; `main` checks every case of its canonical data.
+let group_price = [0, 800, 1520, 2160, 2560, 3000]
+
+fn total(basket: List<Int>) -> Int {
+    var counts = filled(count: 5, value: 0)
+    for book in basket {
+        counts[book - 1] += 1
+    }
+    var groups = filled(count: 6, value: 0)
+    loop {
+        let size = counts.count(fn(n) { n > 0 })
+        if size == 0 {
+            break
+        }
+        groups[size] += 1
+        for i in 0..5 {
+            if counts[i] > 0 {
+                counts[i] -= 1
+            }
+        }
+    }
+    let pairs = min(groups[5], groups[3])
+    groups[5] -= pairs
+    groups[3] -= pairs
+    groups[4] += 2 * pairs
+    var cost = 0
+    for size in 1..=5 {
+        cost += groups[size] * group_price[size]
+    }
+    cost
+}
+
+fn main() uses io {
+    assert total([1]) == 800, "Only a single book"
+    assert total([2, 2]) == 1600, "Two of the same book"
+    assert total(List<Int>()) == 0, "Empty basket"
+    assert total([1, 2]) == 1520, "Two different books"
+    assert total([1, 2, 3]) == 2160, "Three different books"
+    assert total([1, 2, 3, 4]) == 2560, "Four different books"
+    assert total([1, 2, 3, 4, 5]) == 3000, "Five different books"
+    assert total([1, 1, 2, 2, 3, 3, 4, 5])
+        == 5120, "Two groups of four is cheaper than group of five plus group of three"
+    assert total([1, 1, 2, 3, 4, 4, 5, 5])
+        == 5120, "Two groups of four is cheaper than groups of five and three"
+    assert total([1, 1, 2, 2, 3, 4])
+        == 4080, "Group of four plus group of two is cheaper than two groups of three"
+    assert total([1, 1, 2, 2, 3, 3, 4, 4, 5])
+        == 5560, "Two each of first four books and one copy each of rest"
+    assert total([1, 1, 2, 2, 3, 3, 4, 4, 5, 5]) == 6000, "Two copies of each book"
+    assert total([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 1])
+        == 6800, "Three copies of first book and two each of remaining"
+    assert total([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 1, 2])
+        == 7520, "Three each of first two books and two each of remaining books"
+    assert total([1, 1, 2, 2, 3, 3, 4, 5, 1, 1, 2, 2, 3, 3, 4, 5])
+        == 10240, "Four groups of four are cheaper than two groups each of five and three"
+    assert total([1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 5, 5])
+        == 14560, "Check that groups of four are created properly even when there are more groups of three than groups of five"
+    assert total([1, 1, 2, 3, 4])
+        == 3360, "One group of one and four is cheaper than one group of two and three"
+    assert total([1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5])
+        == 10000, "One group of one and two plus three groups of four is cheaper than one group of each size"
+    print("book-store: 18 cases")
+}

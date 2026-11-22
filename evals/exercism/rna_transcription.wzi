@@ -1,0 +1,27 @@
+// run
+// Exercism `rna-transcription`; `main` checks every case of its canonical data.
+fn to_rna(dna: String) -> String {
+    dna
+        .chars()
+        .map(
+            fn(c) {
+                match c {
+                    "G" => "C"
+                    "C" => "G"
+                    "T" => "A"
+                    _ => "U"
+                }
+            },
+        )
+        .join("")
+}
+
+fn main() uses io {
+    assert to_rna("") == "", "Empty RNA sequence"
+    assert to_rna("C") == "G", "RNA complement of cytosine is guanine"
+    assert to_rna("G") == "C", "RNA complement of guanine is cytosine"
+    assert to_rna("T") == "A", "RNA complement of thymine is adenine"
+    assert to_rna("A") == "U", "RNA complement of adenine is uracil"
+    assert to_rna("ACGTGGTCTTAA") == "UGCACCAGAAUU", "RNA complement"
+    print("rna-transcription: 6 cases")
+}

@@ -1,0 +1,135 @@
+// run
+// Exercism `palindrome-products`; `main` checks every case of its canonical data.
+fn is_palindrome(n: Int) -> Bool {
+    let digits = "{n}".chars()
+    digits == digits.reversed()
+}
+
+fn factors_of(value: Int, min: Int, max: Int) -> List<(Int, Int)> {
+    var out: List<(Int, Int)> = []
+    for a in min..=max {
+        if value % a == 0 {
+            let b = value / a
+            if b >= a && b <= max {
+                out.push((a, b))
+            }
+        }
+    }
+    out
+}
+
+fn smallest(min: Int, max: Int) -> Result<(Int?, List<(Int, Int)>), String> {
+    if min > max {
+        return Err("min must be <= max")
+    }
+    var best: Int? = None
+    for a in min..=max {
+        if best.is_some_and_at_most(a * a) {
+            break
+        }
+        for b in a..=max {
+            let product = a * b
+            if best.is_some_and_at_most(product) {
+                break
+            }
+            if is_palindrome(product) {
+                best = Some(product)
+            }
+        }
+    }
+    match best {
+        Some(value) => Ok((Some(value), factors_of(value, min, max)))
+        None => Ok((None, []))
+    }
+}
+
+fn largest(min: Int, max: Int) -> Result<(Int?, List<(Int, Int)>), String> {
+    if min > max {
+        return Err("min must be <= max")
+    }
+    var best: Int? = None
+    for a in (min..=max).reversed() {
+        if best.is_some_and_at_least(a * max) {
+            break
+        }
+        for b in (a..=max).reversed() {
+            let product = a * b
+            if best.is_some_and_at_least(product) {
+                break
+            }
+            if is_palindrome(product) {
+                best = Some(product)
+            }
+        }
+    }
+    match best {
+        Some(value) => Ok((Some(value), factors_of(value, min, max)))
+        None => Ok((None, []))
+    }
+}
+
+fn is_some_and_at_most(best: Int?, value: Int) -> Bool {
+    match best {
+        Some(b) => b <= value
+        None => false
+    }
+}
+
+fn is_some_and_at_least(best: Int?, value: Int) -> Bool {
+    match best {
+        Some(b) => b >= value
+        None => false
+    }
+}
+
+fn main() uses io {
+    assert smallest(1, 9)
+        == Ok(
+            (Some(1), [(1, 1)]),
+        ), "find the smallest palindrome from single digit factors"
+    assert largest(1, 9)
+        == Ok(
+            (Some(9), [(1, 9), (3, 3)]),
+        ), "find the largest palindrome from single digit factors"
+    assert smallest(10, 99)
+        == Ok(
+            (Some(121), [(11, 11)]),
+        ), "find the smallest palindrome from double digit factors"
+    assert largest(10, 99)
+        == Ok(
+            (Some(9009), [(91, 99)]),
+        ), "find the largest palindrome from double digit factors"
+    assert smallest(100, 999)
+        == Ok(
+            (Some(10201), [(101, 101)]),
+        ), "find the smallest palindrome from triple digit factors"
+    assert largest(100, 999)
+        == Ok(
+            (Some(906609), [(913, 993)]),
+        ), "find the largest palindrome from triple digit factors"
+    assert smallest(1000, 9999)
+        == Ok(
+            (Some(1002001), [(1001, 1001)]),
+        ), "find the smallest palindrome from four digit factors"
+    assert largest(1000, 9999)
+        == Ok(
+            (Some(99000099), [(9901, 9999)]),
+        ), "find the largest palindrome from four digit factors"
+    assert smallest(1002, 1003)
+        == Ok(
+            (None, List<(Int, Int)>()),
+        ), "empty result for smallest if no palindrome in the range"
+    assert largest(15, 15)
+        == Ok(
+            (None, List<(Int, Int)>()),
+        ), "empty result for largest if no palindrome in the range"
+    assert smallest(10000, 1)
+        == Err("min must be <= max"), "error result for smallest if min is more than max"
+    assert largest(2, 1)
+        == Err("min must be <= max"), "error result for largest if min is more than max"
+    assert smallest(3215, 4000)
+        == Ok(
+            (Some(10988901), [(3297, 3333)]),
+        ), "smallest product does not use the smallest factor"
+    print("palindrome-products: 13 cases")
+}

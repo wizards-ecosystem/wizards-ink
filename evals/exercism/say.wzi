@@ -1,0 +1,103 @@
+// run
+// Exercism `say`; `main` checks every case of its canonical data.
+let ones =
+    [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ]
+
+let tens =
+    ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+fn below_thousand(n: Int) -> String {
+    var words: List<String> = []
+    if n >= 100 {
+        words.push("{ones[n / 100]} hundred")
+    }
+    let rest = n % 100
+    if rest >= 20 {
+        words.push(
+            if rest % 10 == 0 {
+                tens[rest / 10]
+            } else {
+                "{tens[rest / 10]}-{ones[rest % 10]}"
+            },
+        )
+    } else if rest > 0 {
+        words.push(ones[rest])
+    }
+    words.join(" ")
+}
+
+fn say(number: Int) -> Result<String, String> {
+    if number < 0 || number > 999999999999 {
+        return Err("input out of range")
+    }
+    if number == 0 {
+        return Ok("zero")
+    }
+    var words: List<String> = []
+    for (scale, name) in [
+        (1000000000, " billion"),
+        (1000000, " million"),
+        (1000, " thousand"),
+        (1, ""),
+    ] {
+        let chunk = number / scale % 1000
+        if chunk > 0 {
+            words.push("{below_thousand(chunk)}{name}")
+        }
+    }
+    Ok(words.join(" "))
+}
+
+fn main() uses io {
+    assert say(0) == Ok("zero"), "zero"
+    assert say(1) == Ok("one"), "one"
+    assert say(14) == Ok("fourteen"), "fourteen"
+    assert say(20) == Ok("twenty"), "twenty"
+    assert say(22) == Ok("twenty-two"), "twenty-two"
+    assert say(30) == Ok("thirty"), "thirty"
+    assert say(99) == Ok("ninety-nine"), "ninety-nine"
+    assert say(100) == Ok("one hundred"), "one hundred"
+    assert say(123) == Ok("one hundred twenty-three"), "one hundred twenty-three"
+    assert say(200) == Ok("two hundred"), "two hundred"
+    assert say(999) == Ok("nine hundred ninety-nine"), "nine hundred ninety-nine"
+    assert say(1000) == Ok("one thousand"), "one thousand"
+    assert say(1234)
+        == Ok(
+            "one thousand two hundred thirty-four",
+        ), "one thousand two hundred thirty-four"
+    assert say(1000000) == Ok("one million"), "one million"
+    assert say(1002345)
+        == Ok(
+            "one million two thousand three hundred forty-five",
+        ), "one million two thousand three hundred forty-five"
+    assert say(1000000000) == Ok("one billion"), "one billion"
+    assert say(987654321123)
+        == Ok(
+            "nine hundred eighty-seven billion six hundred fifty-four million three hundred twenty-one thousand one hundred twenty-three",
+        ), "a big number"
+    assert say(-1) == Err("input out of range"), "numbers below zero are out of range"
+    assert say(1000000000000)
+        == Err("input out of range"), "numbers above 999,999,999,999 are out of range"
+    print("say: 19 cases")
+}

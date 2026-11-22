@@ -1,0 +1,92 @@
+// run
+// Exercism `knapsack`; `main` checks every case of its canonical data.
+struct Item {
+    weight: Int
+    value: Int
+}
+
+fn maximum_value(maximum_weight: Int, items: List<Item>) -> Int {
+    var best = filled(count: maximum_weight + 1, value: 0)
+    for item in items {
+        for capacity in (item.weight..maximum_weight + 1).reversed() {
+            best[capacity] = max(
+                best[capacity],
+                best[capacity - item.weight] + item.value,
+            )
+        }
+    }
+    best[maximum_weight]
+}
+
+fn main() uses io {
+    assert maximum_value(100, List<Item>()) == 0, "no items"
+    assert maximum_value(10, [Item(weight: 100, value: 1)]) == 0, "one item, too heavy"
+    assert maximum_value(
+        10,
+        [
+            Item(weight: 2, value: 5),
+            Item(weight: 2, value: 5),
+            Item(weight: 2, value: 5),
+            Item(weight: 2, value: 5),
+            Item(weight: 10, value: 21),
+        ],
+    )
+        == 21, "five items (cannot be greedy by weight)"
+    assert maximum_value(
+        10,
+        [
+            Item(weight: 2, value: 20),
+            Item(weight: 2, value: 20),
+            Item(weight: 2, value: 20),
+            Item(weight: 2, value: 20),
+            Item(weight: 10, value: 50),
+        ],
+    )
+        == 80, "five items (cannot be greedy by value)"
+    assert maximum_value(
+        10,
+        [
+            Item(weight: 5, value: 10),
+            Item(weight: 4, value: 40),
+            Item(weight: 6, value: 30),
+            Item(weight: 4, value: 50),
+        ],
+    )
+        == 90, "example knapsack"
+    assert maximum_value(
+        104,
+        [
+            Item(weight: 25, value: 350),
+            Item(weight: 35, value: 400),
+            Item(weight: 45, value: 450),
+            Item(weight: 5, value: 20),
+            Item(weight: 25, value: 70),
+            Item(weight: 3, value: 8),
+            Item(weight: 2, value: 5),
+            Item(weight: 2, value: 5),
+        ],
+    )
+        == 900, "8 items"
+    assert maximum_value(
+        750,
+        [
+            Item(weight: 70, value: 135),
+            Item(weight: 73, value: 139),
+            Item(weight: 77, value: 149),
+            Item(weight: 80, value: 150),
+            Item(weight: 82, value: 156),
+            Item(weight: 87, value: 163),
+            Item(weight: 90, value: 173),
+            Item(weight: 94, value: 184),
+            Item(weight: 98, value: 192),
+            Item(weight: 106, value: 201),
+            Item(weight: 110, value: 210),
+            Item(weight: 113, value: 214),
+            Item(weight: 115, value: 221),
+            Item(weight: 118, value: 229),
+            Item(weight: 120, value: 240),
+        ],
+    )
+        == 1458, "15 items"
+    print("knapsack: 7 cases")
+}

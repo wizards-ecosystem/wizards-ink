@@ -1,0 +1,49 @@
+// run
+// Exercism `series`; `main` checks every case of its canonical data.
+fn slices(series: String, slice_length: Int) -> Result<List<String>, String> {
+    let length = series.len()
+    if length == 0 {
+        return Err("series cannot be empty")
+    }
+    if slice_length < 0 {
+        return Err("slice length cannot be negative")
+    }
+    if slice_length == 0 {
+        return Err("slice length cannot be zero")
+    }
+    if slice_length > length {
+        return Err("slice length cannot be greater than series length")
+    }
+    Ok(
+        (0..length - slice_length + 1).map(
+            fn(start) { series.slice(start..start + slice_length) },
+        ),
+    )
+}
+
+fn main() uses io {
+    assert slices("1", 1) == Ok(["1"]), "slices of one from one"
+    assert slices("12", 1) == Ok(["1", "2"]), "slices of one from two"
+    assert slices("35", 2) == Ok(["35"]), "slices of two"
+    assert slices("9142", 2) == Ok(["91", "14", "42"]), "slices of two overlap"
+    assert slices("777777", 3)
+        == Ok(["777", "777", "777", "777"]), "slices can include duplicates"
+    assert slices("918493904243", 5)
+        == Ok(
+            ["91849", "18493", "84939", "49390", "93904", "39042", "90424", "04243"],
+        ), "slices of a long series"
+    assert slices("12345", 6)
+        == Err(
+            "slice length cannot be greater than series length",
+        ), "slice length is too large"
+    assert slices("12345", 42)
+        == Err(
+            "slice length cannot be greater than series length",
+        ), "slice length is way too large"
+    assert slices("12345", 0)
+        == Err("slice length cannot be zero"), "slice length cannot be zero"
+    assert slices("123", -1)
+        == Err("slice length cannot be negative"), "slice length cannot be negative"
+    assert slices("", 1) == Err("series cannot be empty"), "empty series is invalid"
+    print("series: 11 cases")
+}

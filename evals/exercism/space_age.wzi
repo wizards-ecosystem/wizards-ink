@@ -1,0 +1,34 @@
+// run
+// Exercism `space-age`; `main` checks every case of its canonical data.
+fn orbital_period(planet: String) -> Float? {
+    match planet {
+        "Mercury" => Some(0.2408467)
+        "Venus" => Some(0.61519726)
+        "Earth" => Some(1.0)
+        "Mars" => Some(1.8808158)
+        "Jupiter" => Some(11.862615)
+        "Saturn" => Some(29.447498)
+        "Uranus" => Some(84.016846)
+        "Neptune" => Some(164.79132)
+        _ => None
+    }
+}
+
+fn age(planet: String, seconds: Int) -> Result<Float, String> {
+    let period = orbital_period(planet) ?? return Err("not a planet")
+    let years = Float(seconds) / 31557600.0 / period
+    Ok(Float(Int(years * 100.0 + 0.5)) / 100.0)
+}
+
+fn main() uses io {
+    assert age("Earth", 1000000000) == Ok(31.69), "age on Earth"
+    assert age("Mercury", 2134835688) == Ok(280.88), "age on Mercury"
+    assert age("Venus", 189839836) == Ok(9.78), "age on Venus"
+    assert age("Mars", 2129871239) == Ok(35.88), "age on Mars"
+    assert age("Jupiter", 901876382) == Ok(2.41), "age on Jupiter"
+    assert age("Saturn", 2000000000) == Ok(2.15), "age on Saturn"
+    assert age("Uranus", 1210123456) == Ok(0.46), "age on Uranus"
+    assert age("Neptune", 1821023456) == Ok(0.35), "age on Neptune"
+    assert age("Sun", 680804807) == Err("not a planet"), "invalid planet causes error"
+    print("space-age: 9 cases")
+}

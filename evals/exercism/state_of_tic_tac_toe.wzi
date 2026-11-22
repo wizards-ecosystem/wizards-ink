@@ -1,0 +1,116 @@
+// run
+// Exercism `state-of-tic-tac-toe`; `main` checks every case of its canonical data.
+let lines =
+    [
+        [0, 1, 2],
+        [3, 4, 5],
+        [6, 7, 8],
+        [0, 3, 6],
+        [1, 4, 7],
+        [2, 5, 8],
+        [0, 4, 8],
+        [2, 4, 6],
+    ]
+
+fn wins(cells: List<String>, mark: String) -> Bool {
+    lines.any(fn(line) { line.all(fn(at) { cells[at] == mark }) })
+}
+
+fn gamestate(board: List<String>) -> Result<String, String> {
+    var cells: List<String> = []
+    for row in board {
+        cells.extend(row.chars())
+    }
+    let xs = cells.count(fn(c) { c == "X" })
+    let os = cells.count(fn(c) { c == "O" })
+    if xs - os > 1 {
+        return Err("Wrong turn order: X went twice")
+    }
+    if os > xs {
+        return Err("Wrong turn order: O started")
+    }
+    let x_wins = wins(cells, "X")
+    let o_wins = wins(cells, "O")
+    if x_wins && o_wins || x_wins && xs != os + 1 || o_wins && xs != os {
+        return Err("Impossible board: game should have ended after the game was won")
+    }
+    if x_wins || o_wins {
+        return Ok("win")
+    }
+    if xs + os == 9 {
+        return Ok("draw")
+    }
+    Ok("ongoing")
+}
+
+fn main() uses io {
+    assert gamestate(["XOO", "X  ", "X  "])
+        == Ok("win"), "Won games / Finished game where X won via left column victory"
+    assert gamestate(["OXO", " X ", " X "])
+        == Ok("win"), "Won games / Finished game where X won via middle column victory"
+    assert gamestate(["OOX", "  X", "  X"])
+        == Ok("win"), "Won games / Finished game where X won via right column victory"
+    assert gamestate(["OXX", "OX ", "O  "])
+        == Ok("win"), "Won games / Finished game where O won via left column victory"
+    assert gamestate(["XOX", " OX", " O "])
+        == Ok("win"), "Won games / Finished game where O won via middle column victory"
+    assert gamestate(["XXO", " XO", "  O"])
+        == Ok("win"), "Won games / Finished game where O won via right column victory"
+    assert gamestate(["XXX", "XOO", "O  "])
+        == Ok("win"), "Won games / Finished game where X won via top row victory"
+    assert gamestate(["O  ", "XXX", " O "])
+        == Ok("win"), "Won games / Finished game where X won via middle row victory"
+    assert gamestate([" OO", "O X", "XXX"])
+        == Ok("win"), "Won games / Finished game where X won via bottom row victory"
+    assert gamestate(["OOO", "XXO", "XX "])
+        == Ok("win"), "Won games / Finished game where O won via top row victory"
+    assert gamestate(["XX ", "OOO", "X  "])
+        == Ok("win"), "Won games / Finished game where O won via middle row victory"
+    assert gamestate(["XOX", " XX", "OOO"])
+        == Ok("win"), "Won games / Finished game where O won via bottom row victory"
+    assert gamestate(["XOO", " X ", "  X"])
+        == Ok("win"), "Won games / Finished game where X won via falling diagonal victory"
+    assert gamestate(["O X", "OX ", "X  "])
+        == Ok("win"), "Won games / Finished game where X won via rising diagonal victory"
+    assert gamestate(["OXX", "OOX", "X O"])
+        == Ok("win"), "Won games / Finished game where O won via falling diagonal victory"
+    assert gamestate(["  O", " OX", "OXX"])
+        == Ok("win"), "Won games / Finished game where O won via rising diagonal victory"
+    assert gamestate(["XXX", "XOO", "XOO"])
+        == Ok(
+            "win",
+        ), "Won games / Finished game where X won via a row and a column victory"
+    assert gamestate(["XOX", "OXO", "XOX"])
+        == Ok("win"), "Won games / Finished game where X won via two diagonal victories"
+    assert gamestate(["XOX", "XXO", "OXO"]) == Ok("draw"), "Drawn games / Draw"
+    assert gamestate(["XXO", "OXX", "XOO"]) == Ok("draw"), "Drawn games / Another draw"
+    assert gamestate(["   ", "X  ", "   "])
+        == Ok("ongoing"), "Ongoing games / Ongoing game: one move in"
+    assert gamestate(["O  ", " X ", "   "])
+        == Ok("ongoing"), "Ongoing games / Ongoing game: two moves in"
+    assert gamestate(["X  ", " XO", "OX "])
+        == Ok("ongoing"), "Ongoing games / Ongoing game: five moves in"
+    assert gamestate(["XX ", "   ", "   "])
+        == Err(
+            "Wrong turn order: X went twice",
+        ), "Invalid boards / Invalid board: X went twice"
+    assert gamestate(["OOX", "   ", "   "])
+        == Err("Wrong turn order: O started"), "Invalid boards / Invalid board: O started"
+    assert gamestate(["XXX", "OOO", "   "])
+        == Err(
+            "Impossible board: game should have ended after the game was won",
+        ), "Invalid boards / Invalid board: X won and O kept playing"
+    assert gamestate(["XXX", "OOO", "XOX"])
+        == Err(
+            "Impossible board: game should have ended after the game was won",
+        ), "Invalid boards / Invalid board: players kept playing after a win"
+    assert gamestate(["OO ", "XXX", " O "])
+        == Err(
+            "Impossible board: game should have ended after the game was won",
+        ), "Invalid boards / Invalid board: O kept playing after X wins"
+    assert gamestate(["XX ", "OOO", " XX"])
+        == Err(
+            "Impossible board: game should have ended after the game was won",
+        ), "Invalid boards / Invalid board: X kept playing after O wins"
+    print("state-of-tic-tac-toe: 29 cases")
+}

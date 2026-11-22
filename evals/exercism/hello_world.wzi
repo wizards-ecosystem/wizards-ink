@@ -1,0 +1,10 @@
+// run
+// Exercism `hello-world`; `main` checks every case of its canonical data.
+fn hello() -> String {
+    "Hello, World!"
+}
+
+fn main() uses io {
+    assert hello() == "Hello, World!", "Say Hi!"
+    print("hello-world: 1 cases")
+}

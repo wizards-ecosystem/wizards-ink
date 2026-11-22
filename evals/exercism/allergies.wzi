@@ -1,0 +1,146 @@
+// run
+// Exercism `allergies`; `main` checks every case of its canonical data.
+let allergens =
+    [
+        "eggs",
+        "peanuts",
+        "shellfish",
+        "strawberries",
+        "tomatoes",
+        "chocolate",
+        "pollen",
+        "cats",
+    ]
+
+fn is_allergic_to(score: Int, item: String) -> Bool {
+    match allergens.index_of(item) {
+        Some(bit) => score >> bit & 1 == 1
+        None => false
+    }
+}
+
+fn allergies(score: Int) -> List<String> {
+    allergens.filter(fn(item) { is_allergic_to(score, item) })
+}
+
+fn main() uses io {
+    assert is_allergic_to(0, "eggs")
+        == false, "testing for eggs allergy / not allergic to anything"
+    assert is_allergic_to(1, "eggs")
+        == true, "testing for eggs allergy / allergic only to eggs"
+    assert is_allergic_to(3, "eggs")
+        == true, "testing for eggs allergy / allergic to eggs and something else"
+    assert is_allergic_to(2, "eggs")
+        == false, "testing for eggs allergy / allergic to something, but not eggs"
+    assert is_allergic_to(255, "eggs")
+        == true, "testing for eggs allergy / allergic to everything"
+    assert is_allergic_to(0, "peanuts")
+        == false, "testing for peanuts allergy / not allergic to anything"
+    assert is_allergic_to(2, "peanuts")
+        == true, "testing for peanuts allergy / allergic only to peanuts"
+    assert is_allergic_to(7, "peanuts")
+        == true, "testing for peanuts allergy / allergic to peanuts and something else"
+    assert is_allergic_to(5, "peanuts")
+        == false, "testing for peanuts allergy / allergic to something, but not peanuts"
+    assert is_allergic_to(255, "peanuts")
+        == true, "testing for peanuts allergy / allergic to everything"
+    assert is_allergic_to(0, "shellfish")
+        == false, "testing for shellfish allergy / not allergic to anything"
+    assert is_allergic_to(4, "shellfish")
+        == true, "testing for shellfish allergy / allergic only to shellfish"
+    assert is_allergic_to(14, "shellfish")
+        == true, "testing for shellfish allergy / allergic to shellfish and something else"
+    assert is_allergic_to(10, "shellfish")
+        == false, "testing for shellfish allergy / allergic to something, but not shellfish"
+    assert is_allergic_to(255, "shellfish")
+        == true, "testing for shellfish allergy / allergic to everything"
+    assert is_allergic_to(0, "strawberries")
+        == false, "testing for strawberries allergy / not allergic to anything"
+    assert is_allergic_to(8, "strawberries")
+        == true, "testing for strawberries allergy / allergic only to strawberries"
+    assert is_allergic_to(28, "strawberries")
+        == true, "testing for strawberries allergy / allergic to strawberries and something else"
+    assert is_allergic_to(20, "strawberries")
+        == false, "testing for strawberries allergy / allergic to something, but not strawberries"
+    assert is_allergic_to(255, "strawberries")
+        == true, "testing for strawberries allergy / allergic to everything"
+    assert is_allergic_to(0, "tomatoes")
+        == false, "testing for tomatoes allergy / not allergic to anything"
+    assert is_allergic_to(16, "tomatoes")
+        == true, "testing for tomatoes allergy / allergic only to tomatoes"
+    assert is_allergic_to(56, "tomatoes")
+        == true, "testing for tomatoes allergy / allergic to tomatoes and something else"
+    assert is_allergic_to(40, "tomatoes")
+        == false, "testing for tomatoes allergy / allergic to something, but not tomatoes"
+    assert is_allergic_to(255, "tomatoes")
+        == true, "testing for tomatoes allergy / allergic to everything"
+    assert is_allergic_to(0, "chocolate")
+        == false, "testing for chocolate allergy / not allergic to anything"
+    assert is_allergic_to(32, "chocolate")
+        == true, "testing for chocolate allergy / allergic only to chocolate"
+    assert is_allergic_to(112, "chocolate")
+        == true, "testing for chocolate allergy / allergic to chocolate and something else"
+    assert is_allergic_to(80, "chocolate")
+        == false, "testing for chocolate allergy / allergic to something, but not chocolate"
+    assert is_allergic_to(255, "chocolate")
+        == true, "testing for chocolate allergy / allergic to everything"
+    assert is_allergic_to(0, "pollen")
+        == false, "testing for pollen allergy / not allergic to anything"
+    assert is_allergic_to(64, "pollen")
+        == true, "testing for pollen allergy / allergic only to pollen"
+    assert is_allergic_to(224, "pollen")
+        == true, "testing for pollen allergy / allergic to pollen and something else"
+    assert is_allergic_to(160, "pollen")
+        == false, "testing for pollen allergy / allergic to something, but not pollen"
+    assert is_allergic_to(255, "pollen")
+        == true, "testing for pollen allergy / allergic to everything"
+    assert is_allergic_to(0, "cats")
+        == false, "testing for cats allergy / not allergic to anything"
+    assert is_allergic_to(128, "cats")
+        == true, "testing for cats allergy / allergic only to cats"
+    assert is_allergic_to(192, "cats")
+        == true, "testing for cats allergy / allergic to cats and something else"
+    assert is_allergic_to(64, "cats")
+        == false, "testing for cats allergy / allergic to something, but not cats"
+    assert is_allergic_to(255, "cats")
+        == true, "testing for cats allergy / allergic to everything"
+    assert allergies(0) == List<String>(), "list when: / no allergies"
+    assert allergies(1) == ["eggs"], "list when: / just eggs"
+    assert allergies(2) == ["peanuts"], "list when: / just peanuts"
+    assert allergies(8) == ["strawberries"], "list when: / just strawberries"
+    assert allergies(3) == ["eggs", "peanuts"], "list when: / eggs and peanuts"
+    assert allergies(5)
+        == ["eggs", "shellfish"], "list when: / more than eggs but not peanuts"
+    assert allergies(248)
+        == [
+            "strawberries",
+            "tomatoes",
+            "chocolate",
+            "pollen",
+            "cats",
+        ], "list when: / lots of stuff"
+    assert allergies(255)
+        == [
+            "eggs",
+            "peanuts",
+            "shellfish",
+            "strawberries",
+            "tomatoes",
+            "chocolate",
+            "pollen",
+            "cats",
+        ], "list when: / everything"
+    assert allergies(509)
+        == [
+            "eggs",
+            "shellfish",
+            "strawberries",
+            "tomatoes",
+            "chocolate",
+            "pollen",
+            "cats",
+        ], "list when: / no allergen score parts"
+    assert allergies(257)
+        == ["eggs"], "list when: / no allergen score parts without highest valid score"
+    print("allergies: 50 cases")
+}

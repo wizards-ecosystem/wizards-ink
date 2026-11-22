@@ -1,0 +1,220 @@
+// stdin: >ONE Homo sapiens alu\n
+// stdin: GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGA\n
+// stdin: TCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACT\n
+// stdin: AAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAG\n
+// stdin: GCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCG\n
+// stdin: CCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAAGGCCGGGCGCGGT\n
+// stdin: GGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCA\n
+// stdin: GGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAA\n
+// stdin: TTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAG\n
+// stdin: AATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCA\n
+// stdin: GCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAAGGCCGGGCGCGGTGGCTCACGCCTGT\n
+// stdin: AATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACC\n
+// stdin: AGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTG\n
+// stdin: GTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACC\n
+// stdin: CGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAG\n
+// stdin: AGCGAGACTCCGTCTCAAAAAGGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTT\n
+// stdin: TGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACA\n
+// stdin: TGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCT\n
+// stdin: GTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGG\n
+// stdin: TTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGT\n
+// stdin: CTCAAAAAGGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGG\n
+// stdin: CGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCG\n
+// stdin: TCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTA\n
+// stdin: CTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCG\n
+// stdin: AGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAAGGCCG\n
+// stdin: GGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACC\n
+// stdin: TGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAA\n
+// stdin: TACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGA\n
+// stdin: GGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACT\n
+// stdin: GCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAAGGCCGGGCGCGGTGGCTC\n
+// stdin: ACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGT\n
+// stdin: TCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGC\n
+// stdin: CGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCG\n
+// stdin: CTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTG\n
+// stdin: GGCGACAGAGCGAGACTCCG\n
+// stdin: >TWO IUB ambiguity codes\n
+// stdin: cttBtatcatatgctaKggNcataaaSatgtaaaDcDRtBggDtctttataattcBgtcg\n
+// stdin: tactDtDagcctatttSVHtHttKtgtHMaSattgWaHKHttttagacatWatgtRgaaa\n
+// stdin: NtactMcSMtYtcMgRtacttctWBacgaaatatagScDtttgaagacacatagtVgYgt\n
+// stdin: cattHWtMMWcStgttaggKtSgaYaaccWStcgBttgcgaMttBYatcWtgacaYcaga\n
+// stdin: gtaBDtRacttttcWatMttDBcatWtatcttactaBgaYtcttgttttttttYaaScYa\n
+// stdin: HgtgttNtSatcMtcVaaaStccRcctDaataataStcYtRDSaMtDttgttSagtRRca\n
+// stdin: tttHatSttMtWgtcgtatSSagactYaaattcaMtWatttaSgYttaRgKaRtccactt\n
+// stdin: tattRggaMcDaWaWagttttgacatgttctacaaaRaatataataaMttcgDacgaSSt\n
+// stdin: acaStYRctVaNMtMgtaggcKatcttttattaaaaagVWaHKYagtttttatttaacct\n
+// stdin: tacgtVtcVaattVMBcttaMtttaStgacttagattWWacVtgWYagWVRctDattBYt\n
+// stdin: gtttaagaagattattgacVatMaacattVctgtBSgaVtgWWggaKHaatKWcBScSWa\n
+// stdin: accRVacacaaactaccScattRatatKVtactatatttHttaagtttSKtRtacaaagt\n
+// stdin: RDttcaaaaWgcacatWaDgtDKacgaacaattacaRNWaatHtttStgttattaaMtgt\n
+// stdin: tgDcgtMgcatBtgcttcgcgaDWgagctgcgaggggVtaaScNatttacttaatgacag\n
+// stdin: cccccacatYScaMgtaggtYaNgttctgaMaacNaMRaacaaacaKctacatagYWctg\n
+// stdin: ttWaaataaaataRattagHacacaagcgKatacBttRttaagtatttccgatctHSaat\n
+// stdin: actcNttMaagtattMtgRtgaMgcataatHcMtaBSaRattagttgatHtMttaaKagg\n
+// stdin: YtaaBataSaVatactWtataVWgKgttaaaacagtgcgRatatacatVtHRtVYataSa\n
+// stdin: KtWaStVcNKHKttactatccctcatgWHatWaRcttactaggatctataDtDHBttata\n
+// stdin: aaaHgtacVtagaYttYaKcctattcttcttaataNDaaggaaaDYgcggctaaWSctBa\n
+// stdin: aNtgctggMBaKctaMVKagBaactaWaDaMaccYVtNtaHtVWtKgRtcaaNtYaNacg\n
+// stdin: gtttNattgVtttctgtBaWgtaattcaagtcaVWtactNggattctttaYtaaagccgc\n
+// stdin: tcttagHVggaYtgtNcDaVagctctctKgacgtatagYcctRYHDtgBattDaaDgccK\n
+// stdin: tcHaaStttMcctagtattgcRgWBaVatHaaaataYtgtttagMDMRtaataaggatMt\n
+// stdin: ttctWgtNtgtgaaaaMaatatRtttMtDgHHtgtcattttcWattRSHcVagaagtacg\n
+// stdin: ggtaKVattKYagactNaatgtttgKMMgYNtcccgSKttctaStatatNVataYHgtNa\n
+// stdin: BKRgNacaactgatttcctttaNcgatttctctataScaHtataRagtcRVttacDSDtt\n
+// stdin: aRtSatacHgtSKacYagttMHtWataggatgactNtatSaNctataVtttRNKtgRacc\n
+// stdin: tttYtatgttactttttcctttaaacatacaHactMacacggtWataMtBVacRaSaatc\n
+// stdin: cgtaBVttccagccBcttaRKtgtgcctttttRtgtcagcRttKtaaacKtaaatctcac\n
+// stdin: aattgcaNtSBaaccgggttattaaBcKatDagttactcttcattVtttHaaggctKKga\n
+// stdin: tacatcBggScagtVcacattttgaHaDSgHatRMaHWggtatatRgccDttcgtatcga\n
+// stdin: aacaHtaagttaRatgaVacttagattVKtaaYttaaatcaNatccRttRRaMScNaaaD\n
+// stdin: gttVHWgtcHaaHgacVaWtgttScactaagSgttatcttagggDtaccagWattWtRtg\n
+// stdin: ttHWHacgattBtgVcaYatcggttgagKcWtKKcaVtgaYgWctgYggVctgtHgaNcV\n
+// stdin: taBtWaaYatcDRaaRtSctgaHaYRttagatMatgcatttNattaDttaattgttctaa\n
+// stdin: ccctcccctagaWBtttHtBccttagaVaatMcBHagaVcWcagBVttcBtaYMccagat\n
+// stdin: gaaaaHctctaacgttagNWRtcggattNatcRaNHttcagtKttttgWatWttcSaNgg\n
+// stdin: gaWtactKKMaacatKatacNattgctWtatctaVgagctatgtRaHtYcWcttagccaa\n
+// stdin: tYttWttaWSSttaHcaaaaagVacVgtaVaRMgattaVcDactttcHHggHRtgNcctt\n
+// stdin: tYatcatKgctcctctatVcaaaaKaaaagtatatctgMtWtaaaacaStttMtcgactt\n
+// stdin: taSatcgDataaactaaacaagtaaVctaggaSccaatMVtaaSKNVattttgHccatca\n
+// stdin: cBVctgcaVatVttRtactgtVcaattHgtaaattaaattttYtatattaaRSgYtgBag\n
+// stdin: aHSBDgtagcacRHtYcBgtcacttacactaYcgctWtattgSHtSatcataaatataHt\n
+// stdin: cgtYaaMNgBaatttaRgaMaatatttBtttaaaHHKaatctgatWatYaacttMctctt\n
+// stdin: ttVctagctDaaagtaVaKaKRtaacBgtatccaaccactHHaagaagaaggaNaaatBW\n
+// stdin: attccgStaMSaMatBttgcatgRSacgttVVtaaDMtcSgVatWcaSatcttttVatag\n
+// stdin: ttactttacgatcaccNtaDVgSRcgVcgtgaacgaNtaNatatagtHtMgtHcMtagaa\n
+// stdin: attBgtataRaaaacaYKgtRccYtatgaagtaataKgtaaMttgaaRVatgcagaKStc\n
+// stdin: tHNaaatctBBtcttaYaBWHgtVtgacagcaRcataWctcaBcYacYgatDgtDHccta\n
+// stdin: >THREE Homo sapiens frequency\n
+// stdin: aacacttcaccaggtatcgtgaaggctcaagattacccagagaacctttgcaatataaga\n
+// stdin: atatgtatgcagcattaccctaagtaattatattctttttctgactcaaagtgacaagcc\n
+// stdin: ctagtgtatattaaatcggtatatttgggaaattcctcaaactatcctaatcaggtagcc\n
+// stdin: atgaaagtgatcaaaaaagttcgtacttataccatacatgaattctggccaagtaaaaaa\n
+// stdin: tagattgcgcaaaattcgtaccttaagtctctcgccaagatattaggatcctattactca\n
+// stdin: tatcgtgtttttctttattgccgccatccccggagtatctcacccatccttctcttaaag\n
+// stdin: gcctaatattacctatgcaaataaacatatattgttgaaaattgagaacctgatcgtgat\n
+// stdin: tcttatgtgtaccatatgtatagtaatcacgcgactatatagtgctttagtatcgcccgt\n
+// stdin: gggtgagtgaatattctgggctagcgtgagatagtttcttgtcctaatatttttcagatc\n
+// stdin: gaatagcttctatttttgtgtttattgacatatgtcgaaactccttactcagtgaaagtc\n
+// stdin: atgaccagatccacgaacaatcttcggaatcagtctcgttttacggcggaatcttgagtc\n
+// stdin: taacttatatcccgtcgcttactttctaacaccccttatgtatttttaaaattacgttta\n
+// stdin: ttcgaacgtacttggcggaagcgttattttttgaagtaagttacattgggcagactcttg\n
+// stdin: acattttcgatacgactttctttcatccatcacaggactcgttcgtattgatatcagaag\n
+// stdin: ctcgtgatgattagttgtcttctttaccaatactttgaggcctattctgcgaaatttttg\n
+// stdin: ttgccctgcgaacttcacataccaaggaacacctcgcaacatgccttcatatccatcgtt\n
+// stdin: cattgtaattcttacacaatgaatcctaagtaattacatccctgcgtaaaagatggtagg\n
+// stdin: ggcactgaggatatattaccaagcatttagttatgagtaatcagcaatgtttcttgtatt\n
+// stdin: aagttctctaaaatagttacatcgtaatgttatctcgggttccgcgaataaacgagatag\n
+// stdin: attcattatatatggccctaagcaaaaacctcctcgtattctgttggtaattagaatcac\n
+// stdin: acaatacgggttgagatattaattatttgtagtacgaagagatataaaaagatgaacaat\n
+// stdin: tactcaagtcaagatgtatacgggatttataataaaaatcgggtagagatctgctttgca\n
+// stdin: attcagacgtgccactaaatcgtaatatgtcgcgttacatcagaaagggtaactattatt\n
+// stdin: aattaataaagggcttaatcactacatattagatcttatccgatagtcttatctattcgt\n
+// stdin: tgtatttttaagcggttctaattcagtcattatatcagtgctccgagttctttattattg\n
+// stdin: ttttaaggatgacaaaatgcctcttgttataacgctgggagaagcagactaagagtcgga\n
+// stdin: gcagttggtagaatgaggctgcaaaagacggtctcgacgaatggacagactttactaaac\n
+// stdin: caatgaaagacagaagtagagcaaagtctgaagtggtatcagcttaattatgacaaccct\n
+// stdin: taatacttccctttcgccgaatactggcgtggaaaggttttaaaagtcgaagtagttaga\n
+// stdin: ggcatctctcgctcataaataggtagactactcgcaatccaatgtgactatgtaatactg\n
+// stdin: ggaacatcagtccgcgatgcagcgtgtttatcaaccgtccccactcgcctggggagacat\n
+// stdin: gagaccacccccgtggggattattagtccgcagtaatcgactcttgacaatccttttcga\n
+// stdin: ttatgtcatagcaatttacgacagttcagcgaagtgactactcggcgaaatggtattact\n
+// stdin: aaagcattcgaacccacatgaatgtgattcttggcaatttctaatccactaaagcttttc\n
+// stdin: cgttgaatctggttgtagatatttatataagttcactaattaagatcacggtagtatatt\n
+// stdin: gatagtgatgtctttgcaagaggttggccgaggaatttacggattctctattgatacaat\n
+// stdin: ttgtctggcttataactcttaaggctgaaccaggcgtttttagacgacttgatcagctgt\n
+// stdin: tagaatggtttggactccctctttcatgtcagtaacatttcagccgttattgttacgata\n
+// stdin: tgcttgaacaatattgatctaccacacacccatagtatattttataggtcatgctgttac\n
+// stdin: ctacgagcatggtattccacttcccattcaatgagtattcaacatcactagcctcagaga\n
+// stdin: tgatgacccacctctaataacgtcacgttgcggccatgtgaaacctgaacttgagtagac\n
+// stdin: gatatcaagcgctttaaattgcatataacatttgagggtaaagctaagcggatgctttat\n
+// stdin: ataatcaatactcaataataagatttgattgcattttagagttatgacacgacatagttc\n
+// stdin: actaacgagttactattcccagatctagactgaagtactgatcgagacgatccttacgtc\n
+// stdin: gatgatcgttagttatcgacttaggtcgggtctctagcggtattggtacttaaccggaca\n
+// stdin: ctatactaataacccatgatcaaagcataacagaatacagacgataatttcgccaacata\n
+// stdin: tatgtacagaccccaagcatgagaagctcattgaaagctatcattgaagtcccgctcaca\n
+// stdin: atgtgtcttttccagacggtttaactggttcccgggagtcctggagtttcgacttacata\n
+// stdin: aatggaaacaatgtattttgctaatttatctatagcgtcatttggaccaatacagaatat\n
+// stdin: tatgttgcctagtaatccactataacccgcaagtgctgatagaaaatttttagacgattt\n
+// stdin: ataaatgccccaagtatccctcccgtgaatcctccgttatactaattagtattcgttcat\n
+// stdin: acgtataccgcgcatatatgaacatttggcgataaggcgcgtgaattgttacgtgacaga\n
+// stdin: gatagcagtttcttgtgatatggttaacagacgtacatgaagggaaactttatatctata\n
+// stdin: gtgatgcttccgtagaaataccgccactggtctgccaatgatgaagtatgtagctttagg\n
+// stdin: tttgtactatgaggctttcgtttgtttgcagagtataacagttgcgagtgaaaaaccgac\n
+// stdin: gaatttatactaatacgctttcactattggctacaaaatagggaagagtttcaatcatga\n
+// stdin: gagggagtatatggatgctttgtagctaaaggtagaacgtatgtatatgctgccgttcat\n
+// stdin: tcttgaaagatacataagcgataagttacgacaattataagcaacatccctaccttcgta\n
+// stdin: acgatttcactgttactgcgcttgaaatacactatggggctattggcggagagaagcaga\n
+// stdin: tcgcgccgagcatatacgagacctataatgttgatgatagagaaggcgtctgaattgata\n
+// stdin: catcgaagtacactttctttcgtagtatctctcgtcctctttctatctccggacacaaga\n
+// stdin: attaagttatatatatagagtcttaccaatcatgttgaatcctgattctcagagttcttt\n
+// stdin: ggcgggccttgtgatgactgagaaacaatgcaatattgctccaaatttcctaagcaaatt\n
+// stdin: ctcggttatgttatgttatcagcaaagcgttacgttatgttatttaaatctggaatgacg\n
+// stdin: gagcgaagttcttatgtcggtgtgggaataattcttttgaagacagcactccttaaataa\n
+// stdin: tatcgctccgtgtttgtatttatcgaatgggtctgtaaccttgcacaagcaaatcggtgg\n
+// stdin: tgtatatatcggataacaattaatacgatgttcatagtgacagtatactgatcgagtcct\n
+// stdin: ctaaagtcaattacctcacttaacaatctcattgatgttgtgtcattcccggtatcgccc\n
+// stdin: gtagtatgtgctctgattgaccgagtgtgaaccaaggaacatctactaatgcctttgtta\n
+// stdin: ggtaagatctctctgaattccttcgtgccaacttaaaacattatcaaaatttcttctact\n
+// stdin: tggattaactacttttacgagcatggcaaattcccctgtggaagacggttcattattatc\n
+// stdin: ggaaaccttatagaaattgcgtgttgactgaaattagatttttattgtaagagttgcatc\n
+// stdin: tttgcgattcctctggtctagcttccaatgaacagtcctcccttctattcgacatcgggt\n
+// stdin: ccttcgtacatgtctttgcgatgtaataattaggttcggagtgtggccttaatgggtgca\n
+// stdin: actaggaatacaacgcaaatttgctgacatgatagcaaatcggtatgccggcaccaaaac\n
+// stdin: gtgctccttgcttagcttgtgaatgagactcagtagttaaataaatccatatctgcaatc\n
+// stdin: gattccacaggtattgtccactatctttgaactactctaagagatacaagcttagctgag\n
+// stdin: accgaggtgtatatgactacgctgatatctgtaaggtaccaatgcaggcaaagtatgcga\n
+// stdin: gaagctaataccggctgtttccagctttataagattaaaatttggctgtcctggcggcct\n
+// stdin: cagaattgttctatcgtaatcagttggttcattaattagctaagtacgaggtacaactta\n
+// stdin: tctgtcccagaacagctccacaagtttttttacagccgaaacccctgtgtgaatcttaat\n
+// stdin: atccaagcgcgttatctgattagagtttacaactcagtattttatcagtacgttttgttt\n
+// stdin: ccaacattacccggtatgacaaaatgacgccacgtgtcgaataatggtctgaccaatgta\n
+// stdin: ggaagtgaaaagataaatat\n
+import std.io
+
+fn complement(c: String) -> String {
+    match c.to_upper() {
+        "A" => "T"
+        "C" => "G"
+        "G" => "C"
+        "T" => "A"
+        "U" => "A"
+        "M" => "K"
+        "R" => "Y"
+        "W" => "W"
+        "S" => "S"
+        "Y" => "R"
+        "K" => "M"
+        "V" => "B"
+        "H" => "D"
+        "D" => "H"
+        "B" => "V"
+        "N" => "N"
+        other => other
+    }
+}
+
+fn write_reversed(sequence: List<String>) uses io {
+    let reversed = sequence.reversed().map(fn(c) { complement(c) })
+    var at = 0
+    while at < reversed.len() {
+        let end = min(at + 60, reversed.len())
+        print(reversed[at..end].join(""))
+        at = end
+    }
+}
+
+fn main() uses io {
+    var sequence: List<String> = []
+    while let Some(line) = io.read_line() {
+        if line.starts_with(">") {
+            if sequence.len() > 0 {
+                write_reversed(sequence)
+                sequence = []
+            }
+            print(line)
+        } else {
+            sequence.extend(line.trim_end().chars())
+        }
+    }
+    write_reversed(sequence)
+}

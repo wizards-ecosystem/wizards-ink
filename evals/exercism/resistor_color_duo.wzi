@@ -1,0 +1,34 @@
+// run
+// Exercism `resistor-color-duo`; `main` checks every case of its canonical data.
+let bands =
+    [
+        "black",
+        "brown",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "violet",
+        "grey",
+        "white",
+    ]
+
+fn code(color: String) -> Int {
+    bands.index_of(color) ?? panic("{color} is not a resistor color")
+}
+
+fn value(colors: List<String>) -> Int {
+    code(colors[0]) * 10 + code(colors[1])
+}
+
+fn main() uses io {
+    assert value(["brown", "black"]) == 10, "Brown and black"
+    assert value(["blue", "grey"]) == 68, "Blue and grey"
+    assert value(["yellow", "violet"]) == 47, "Yellow and violet"
+    assert value(["white", "red"]) == 92, "White and red"
+    assert value(["orange", "orange"]) == 33, "Orange and orange"
+    assert value(["green", "brown", "orange"]) == 51, "Ignore additional colors"
+    assert value(["black", "brown"]) == 1, "Black and brown, one-digit"
+    print("resistor-color-duo: 7 cases")
+}

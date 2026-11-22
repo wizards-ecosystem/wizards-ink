@@ -1,0 +1,88 @@
+// run
+// Exercism `affine-cipher`; `main` checks every case of its canonical data.
+fn inverse(a: Int) -> Int? {
+    for x in 1..26 {
+        if a * x % 26 == 1 {
+            return Some(x)
+        }
+    }
+    None
+}
+
+fn letters(phrase: String) -> List<String> {
+    phrase.to_lower().chars().filter(fn(c) { c.is_ascii_alphanumeric() })
+}
+
+fn encode(phrase: String, a: Int, b: Int) -> Result<String, String> {
+    if inverse(a).is_none() {
+        return Err("a and m must be coprime.")
+    }
+    var groups: List<String> = []
+    var group = ""
+    for c in letters(phrase) {
+        let coded = if c.is_ascii_digit() {
+            c
+        } else {
+            ((a * (c.code_point() - 97) + b) % 26 + 97).character() ?? c
+        }
+        group = "{group}{coded}"
+        if group.len() == 5 {
+            groups.push(group)
+            group = ""
+        }
+    }
+    if group != "" {
+        groups.push(group)
+    }
+    Ok(groups.join(" "))
+}
+
+fn decode(phrase: String, a: Int, b: Int) -> Result<String, String> {
+    let a_inverse = inverse(a) ?? return Err("a and m must be coprime.")
+    let decoded = letters(phrase).map(
+        fn(c) {
+            if c.is_ascii_digit() {
+                c
+            } else {
+                ((a_inverse * (c.code_point() - 97 - b) % 26 + 26) % 26 + 97).character()
+                    ?? c
+            }
+        },
+    )
+    Ok(decoded.join(""))
+}
+
+fn main() uses io {
+    assert encode("yes", 5, 7) == Ok("xbt"), "encode / encode yes"
+    assert encode("no", 15, 18) == Ok("fu"), "encode / encode no"
+    assert encode("OMG", 21, 3) == Ok("lvz"), "encode / encode OMG"
+    assert encode("O M G", 25, 47) == Ok("hjp"), "encode / encode O M G"
+    assert encode("mindblowingly", 11, 15)
+        == Ok("rzcwa gnxzc dgt"), "encode / encode mindblowingly"
+    assert encode("Testing,1 2 3, testing.", 3, 4)
+        == Ok("jqgjc rw123 jqgjc rw"), "encode / encode numbers"
+    assert encode("Truth is fiction.", 5, 17)
+        == Ok("iynia fdqfb ifje"), "encode / encode deep thought"
+    assert encode("The quick brown fox jumps over the lazy dog.", 17, 33)
+        == Ok(
+            "swxtj npvyk lruol iejdc blaxk swxmh qzglf",
+        ), "encode / encode all the letters"
+    assert encode("This is a test.", 6, 17)
+        == Err("a and m must be coprime."), "encode / encode with a not coprime to m"
+    assert decode("tytgn fjr", 3, 7) == Ok("exercism"), "decode / decode exercism"
+    assert decode("qdwju nqcro muwhn odqun oppmd aunwd o", 19, 16)
+        == Ok("anobstacleisoftenasteppingstone"), "decode / decode a sentence"
+    assert decode("odpoz ub123 odpoz ub", 25, 7)
+        == Ok("testing123testing"), "decode / decode numbers"
+    assert decode("swxtj npvyk lruol iejdc blaxk swxmh qzglf", 17, 33)
+        == Ok("thequickbrownfoxjumpsoverthelazydog"), "decode / decode all the letters"
+    assert decode("swxtjnpvyklruoliejdcblaxkswxmhqzglf", 17, 33)
+        == Ok(
+            "thequickbrownfoxjumpsoverthelazydog",
+        ), "decode / decode with no spaces in input"
+    assert decode("vszzm    cly   yd cg    qdp", 15, 16)
+        == Ok("jollygreengiant"), "decode / decode with too many spaces"
+    assert decode("Test", 13, 5)
+        == Err("a and m must be coprime."), "decode / decode with a not coprime to m"
+    print("affine-cipher: 16 cases")
+}

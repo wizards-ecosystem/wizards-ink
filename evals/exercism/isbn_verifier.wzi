@@ -1,0 +1,51 @@
+// run
+// Exercism `isbn-verifier`; `main` checks every case of its canonical data.
+fn is_valid(isbn: String) -> Bool {
+    let symbols = isbn.chars().filter(fn(c) { c != "-" })
+    if symbols.len() != 10 {
+        return false
+    }
+    var total = 0
+    for i in 0..10 {
+        let c = symbols[i]
+        let value = if c.is_ascii_digit() {
+            c.code_point() - 48
+        } else if c == "X" && i == 9 {
+            10
+        } else {
+            return false
+        }
+        total += value * (10 - i)
+    }
+    total % 11 == 0
+}
+
+fn main() uses io {
+    assert is_valid("3-598-21508-8") == true, "valid isbn"
+    assert is_valid("3-598-21508-9") == false, "invalid isbn check digit"
+    assert is_valid("3-598-21507-X") == true, "valid isbn with a check digit of 10"
+    assert is_valid("3-598-21507-A") == false, "check digit is a character other than X"
+    assert is_valid("4-598-21507-B")
+        == false, "invalid check digit in isbn is not treated as zero"
+    assert is_valid("3-598-P1581-X")
+        == false, "invalid character in isbn is not treated as zero"
+    assert is_valid("3-598-2X507-9") == false, "X is only valid as a check digit"
+    assert is_valid("3-598-21508-96") == false, "only one check digit is allowed"
+    assert is_valid("3-598-2X507-5") == false, "X is not substituted by the value 10"
+    assert is_valid("3598215088") == true, "valid isbn without separating dashes"
+    assert is_valid("359821507X")
+        == true, "isbn without separating dashes and X as check digit"
+    assert is_valid("359821507") == false, "isbn without check digit and dashes"
+    assert is_valid("3598215078X") == false, "too long isbn and no dashes"
+    assert is_valid("00") == false, "too short isbn"
+    assert is_valid("3-598-21507") == false, "isbn without check digit"
+    assert is_valid("3-598-21515-X") == false, "check digit of X should not be used for 0"
+    assert is_valid("") == false, "empty isbn"
+    assert is_valid("134456729") == false, "input is 9 characters"
+    assert is_valid("3132P34035")
+        == false, "invalid characters are not ignored after checking length"
+    assert is_valid("3598P215088")
+        == false, "invalid characters are not ignored before checking length"
+    assert is_valid("98245726788") == false, "input is too long but contains a valid isbn"
+    print("isbn-verifier: 21 cases")
+}

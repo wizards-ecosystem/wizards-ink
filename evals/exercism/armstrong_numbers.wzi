@@ -1,0 +1,37 @@
+// run
+// Exercism `armstrong-numbers`; `main` checks every case of its canonical data.
+fn is_armstrong_number(number: Int128) -> Bool {
+    let digits = "{number}".chars()
+    var total: Int128 = 0
+    for digit in digits {
+        var term: Int128 = 1
+        for _ in 0..digits.len() {
+            term *= Int128(digit.code_point() - 48)
+        }
+        total += term
+    }
+    total == number
+}
+
+fn main() uses io {
+    assert is_armstrong_number(0) == true, "Zero is an Armstrong number"
+    assert is_armstrong_number(5) == true, "Single-digit numbers are Armstrong numbers"
+    assert is_armstrong_number(10) == false, "There are no two-digit Armstrong numbers"
+    assert is_armstrong_number(153)
+        == true, "Three-digit number that is an Armstrong number"
+    assert is_armstrong_number(100)
+        == false, "Three-digit number that is not an Armstrong number"
+    assert is_armstrong_number(9474)
+        == true, "Four-digit number that is an Armstrong number"
+    assert is_armstrong_number(9475)
+        == false, "Four-digit number that is not an Armstrong number"
+    assert is_armstrong_number(9926315)
+        == true, "Seven-digit number that is an Armstrong number"
+    assert is_armstrong_number(9926314)
+        == false, "Seven-digit number that is not an Armstrong number"
+    assert is_armstrong_number(186709961001538790100634132976990)
+        == true, "Armstrong number containing seven zeroes"
+    assert is_armstrong_number(115132219018763992565095597973971522401)
+        == true, "The largest and last Armstrong number"
+    print("armstrong-numbers: 11 cases")
+}

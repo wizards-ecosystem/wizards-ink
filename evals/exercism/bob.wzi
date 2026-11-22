@@ -1,0 +1,59 @@
+// run
+// Exercism `bob`; `main` checks every case of its canonical data.
+fn response(hey_bob: String) -> String {
+    let said = hey_bob.trim()
+    let letters = said.chars().filter(fn(c) { c.is_ascii_alpha() })
+    let yelling = letters.len() > 0 && said.to_upper() == said
+    let asking = said.ends_with("?")
+    if said == "" {
+        "Fine. Be that way!"
+    } else if yelling && asking {
+        "Calm down, I know what I'm doing!"
+    } else if yelling {
+        "Whoa, chill out!"
+    } else if asking {
+        "Sure."
+    } else {
+        "Whatever."
+    }
+}
+
+fn main() uses io {
+    assert response("Does this cryogenic chamber make me look fat?")
+        == "Sure.", "asking a question"
+    assert response("WATCH OUT!") == "Whoa, chill out!", "shouting"
+    assert response("WHAT'S GOING ON?")
+        == "Calm down, I know what I'm doing!", "forceful question"
+    assert response("") == "Fine. Be that way!", "silence"
+    assert response("Tom-ay-to, tom-aaaah-to.") == "Whatever.", "stating something"
+    assert response("You are, what, like 15?") == "Sure.", "asking a numeric question"
+    assert response("fffbbcbeab?") == "Sure.", "asking gibberish"
+    assert response("4?") == "Sure.", "question with no letters"
+    assert response(":) ?") == "Sure.", "non-letters with question"
+    assert response("Wait! Hang on. Are you going to be OK?") == "Sure.", "prattling on"
+    assert response("Okay if like my  spacebar  quite a bit?   ")
+        == "Sure.", "ending with whitespace"
+    assert response("\nDoes this cryogenic chamber make\n me look fat?")
+        == "Sure.", "multiple line question"
+    assert response("FCECDFCAAB") == "Whoa, chill out!", "shouting gibberish"
+    assert response("DO LIONS EAT PEOPLE? AHHHHH.")
+        == "Whoa, chill out!", "shouting a statement containing a question mark"
+    assert response("1, 2, 3 GO!") == "Whoa, chill out!", "shouting numbers"
+    assert response("ZOMG THE %^*@#$(*^ ZOMBIES ARE COMING!!11!!1!")
+        == "Whoa, chill out!", "shouting with special characters"
+    assert response("I HATE THE DENTIST")
+        == "Whoa, chill out!", "shouting with no exclamation mark"
+    assert response("          ") == "Fine. Be that way!", "prolonged silence"
+    assert response("\t\t\t\t\t\t\t\t\t\t") == "Fine. Be that way!", "alternate silence"
+    assert response("\n\r \t") == "Fine. Be that way!", "other whitespace"
+    assert response("Hi there!") == "Whatever.", "talking forcefully"
+    assert response("It's OK if you don't want to go work for NASA.")
+        == "Whatever.", "using acronyms in regular speech"
+    assert response("1, 2, 3") == "Whatever.", "no letters"
+    assert response("Ending with ? means a question.")
+        == "Whatever.", "statement containing question mark"
+    assert response("         hmmmmmmm...") == "Whatever.", "starting with whitespace"
+    assert response("This is a statement ending with whitespace      ")
+        == "Whatever.", "non-question ending with whitespace"
+    print("bob: 26 cases")
+}

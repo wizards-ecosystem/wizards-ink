@@ -1,0 +1,49 @@
+import std.env
+
+struct Tree {
+    left: Tree?
+    right: Tree?
+}
+
+fn bottom_up(depth: Int) -> Tree {
+    if depth == 0 {
+        return Tree(left: None, right: None)
+    }
+    Tree(left: Some(bottom_up(depth - 1)), right: Some(bottom_up(depth - 1)))
+}
+
+fn check(tree: Tree) -> Int {
+    match (tree.left, tree.right) {
+        (Some(left), Some(right)) => 1 + left.check() + right.check()
+        _ => 1
+    }
+}
+
+fn size(default: Int) -> Int uses env {
+    match env.args().get(1) {
+        Some(text) => match text.parse_int() {
+            Ok(n) => n
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+        None => default
+    }
+}
+
+fn main() uses env, io {
+    let min_depth = 4
+    let max_depth = max(min_depth + 2, size(10))
+    let stretch = max_depth + 1
+    print("stretch tree of depth {stretch}\t check: {bottom_up(stretch).check()}")
+    let long_lived = bottom_up(max_depth)
+    var depth = min_depth
+    while depth <= max_depth {
+        let iterations = 1 << (max_depth - depth + min_depth)
+        var total = 0
+        for _ in 0..iterations {
+            total += bottom_up(depth).check()
+        }
+        print("{iterations}\t trees of depth {depth}\t check: {total}")
+        depth += 2
+    }
+    print("long lived tree of depth {max_depth}\t check: {long_lived.check()}")
+}

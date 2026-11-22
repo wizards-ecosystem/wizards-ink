@@ -1,0 +1,151 @@
+// run
+// Exercism `robot-simulator`; `main` checks every case of its canonical data.
+struct Robot {
+    x: Int
+    y: Int
+    direction: String
+}
+
+let compass = ["north", "east", "south", "west"]
+
+fn turn(direction: String, steps: Int) -> String {
+    let at = compass.index_of(direction) ?? panic("{direction} is not a direction")
+    compass[(at + steps) % 4]
+}
+
+fn move(robot: Robot, instructions: String) -> Robot {
+    var r = robot
+    for instruction in instructions.chars() {
+        match instruction {
+            "R" => {
+                r.direction = turn(r.direction, 1)
+            }
+            "L" => {
+                r.direction = turn(r.direction, 3)
+            }
+            _ => match r.direction {
+                "north" => {
+                    r.y += 1
+                }
+                "south" => {
+                    r.y -= 1
+                }
+                "east" => {
+                    r.x += 1
+                }
+                _ => {
+                    r.x -= 1
+                }
+            }
+        }
+    }
+    r
+}
+
+fn main() uses io {
+    assert Robot(x: 0, y: 0, direction: "north")
+        == Robot(x: 0, y: 0, direction: "north"), "Create robot / at origin facing north"
+    assert Robot(x: -1, y: -1, direction: "south")
+        == Robot(
+            x: -1,
+            y: -1,
+            direction: "south",
+        ), "Create robot / at negative position facing south"
+    assert move(Robot(x: 0, y: 0, direction: "north"), "R")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "east",
+        ), "Rotating clockwise / changes north to east"
+    assert move(Robot(x: 0, y: 0, direction: "east"), "R")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "south",
+        ), "Rotating clockwise / changes east to south"
+    assert move(Robot(x: 0, y: 0, direction: "south"), "R")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "west",
+        ), "Rotating clockwise / changes south to west"
+    assert move(Robot(x: 0, y: 0, direction: "west"), "R")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "north",
+        ), "Rotating clockwise / changes west to north"
+    assert move(Robot(x: 0, y: 0, direction: "north"), "L")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "west",
+        ), "Rotating counter-clockwise / changes north to west"
+    assert move(Robot(x: 0, y: 0, direction: "west"), "L")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "south",
+        ), "Rotating counter-clockwise / changes west to south"
+    assert move(Robot(x: 0, y: 0, direction: "south"), "L")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "east",
+        ), "Rotating counter-clockwise / changes south to east"
+    assert move(Robot(x: 0, y: 0, direction: "east"), "L")
+        == Robot(
+            x: 0,
+            y: 0,
+            direction: "north",
+        ), "Rotating counter-clockwise / changes east to north"
+    assert move(Robot(x: 0, y: 0, direction: "north"), "A")
+        == Robot(
+            x: 0,
+            y: 1,
+            direction: "north",
+        ), "Moving forward one / facing north increments Y"
+    assert move(Robot(x: 0, y: 0, direction: "south"), "A")
+        == Robot(
+            x: 0,
+            y: -1,
+            direction: "south",
+        ), "Moving forward one / facing south decrements Y"
+    assert move(Robot(x: 0, y: 0, direction: "east"), "A")
+        == Robot(
+            x: 1,
+            y: 0,
+            direction: "east",
+        ), "Moving forward one / facing east increments X"
+    assert move(Robot(x: 0, y: 0, direction: "west"), "A")
+        == Robot(
+            x: -1,
+            y: 0,
+            direction: "west",
+        ), "Moving forward one / facing west decrements X"
+    assert move(Robot(x: 7, y: 3, direction: "north"), "RAALAL")
+        == Robot(
+            x: 9,
+            y: 4,
+            direction: "west",
+        ), "Follow series of instructions / moving east and north from README"
+    assert move(Robot(x: 0, y: 0, direction: "north"), "LAAARALA")
+        == Robot(
+            x: -4,
+            y: 1,
+            direction: "west",
+        ), "Follow series of instructions / moving west and north"
+    assert move(Robot(x: 2, y: -7, direction: "east"), "RRAAAAALA")
+        == Robot(
+            x: -3,
+            y: -8,
+            direction: "south",
+        ), "Follow series of instructions / moving west and south"
+    assert move(Robot(x: 8, y: 4, direction: "south"), "LAAARRRALLLL")
+        == Robot(
+            x: 11,
+            y: 5,
+            direction: "north",
+        ), "Follow series of instructions / moving east and north"
+    print("robot-simulator: 18 cases")
+}

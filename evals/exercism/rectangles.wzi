@@ -1,0 +1,97 @@
+// run
+// Exercism `rectangles`; `main` checks every case of its canonical data.
+fn rectangles(strings: List<String>) -> Int {
+    let grid = strings.map(fn(row) { row.chars() })
+    var count = 0
+    for top in 0..grid.len() {
+        for left in 0..grid[top].len() {
+            if grid[top][left] != "+" {
+                continue
+            }
+            for bottom in top + 1..grid.len() {
+                for right in left + 1..grid[top].len() {
+                    if grid[top][right] == "+" && grid[bottom][left] == "+"
+                        && grid[bottom][right] == "+"
+                        && closed(grid, top, left, bottom, right) {
+                        count += 1
+                    }
+                }
+            }
+        }
+    }
+    count
+}
+
+fn closed(
+    grid: List<List<String>>,
+    top: Int,
+    left: Int,
+    bottom: Int,
+    right: Int,
+) -> Bool {
+    for c in left..=right {
+        if !"+-".contains(grid[top][c]) || !"+-".contains(grid[bottom][c]) {
+            return false
+        }
+    }
+    for r in top..=bottom {
+        if !"+|".contains(grid[r][left]) || !"+|".contains(grid[r][right]) {
+            return false
+        }
+    }
+    true
+}
+
+fn main() uses io {
+    assert rectangles(List<String>()) == 0, "no rows"
+    assert rectangles([""]) == 0, "no columns"
+    assert rectangles([" "]) == 0, "no rectangles"
+    assert rectangles(["+-+", "| |", "+-+"]) == 1, "one rectangle"
+    assert rectangles(["  +-+", "  | |", "+-+-+", "| |  ", "+-+  "])
+        == 2, "two rectangles without shared parts"
+    assert rectangles(["  +-+", "  | |", "+-+-+", "| | |", "+-+-+"])
+        == 5, "five rectangles with shared parts"
+    assert rectangles(["+--+", "+--+"]) == 1, "rectangle of height 1 is counted"
+    assert rectangles(["++", "||", "++"]) == 1, "rectangle of width 1 is counted"
+    assert rectangles(["++", "++"]) == 1, "1x1 square is counted"
+    assert rectangles(["  +-+", "    |", "+-+-+", "| | -", "+-+-+"])
+        == 1, "only complete rectangles are counted"
+    assert rectangles(
+        [
+            "+------+----+",
+            "|      |    |",
+            "+---+--+    |",
+            "|   |       |",
+            "+---+-------+",
+        ],
+    )
+        == 3, "rectangles can be of different sizes"
+    assert rectangles(
+        [
+            "+------+----+",
+            "|      |    |",
+            "+------+    |",
+            "|   |       |",
+            "+---+-------+",
+        ],
+    )
+        == 2, "corner is required for a rectangle to be complete"
+    assert rectangles(
+        [
+            "+---+--+----+",
+            "|   +--+----+",
+            "+---+--+    |",
+            "|   +--+----+",
+            "+---+--+--+-+",
+            "+---+--+--+-+",
+            "+------+  | |",
+            "          +-+",
+        ],
+    )
+        == 60, "large input with many rectangles"
+    assert rectangles(
+        ["+-+ +-+", "| | | |", "+-+-+-+", "  | |  ", "+-+-+-+", "| | | |", "+-+ +-+"],
+    )
+        == 5, "rectangles must have four sides"
+    print("rectangles: 14 cases")
+}

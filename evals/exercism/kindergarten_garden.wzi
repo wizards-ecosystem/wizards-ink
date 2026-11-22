@@ -1,0 +1,120 @@
+// run
+// Exercism `kindergarten-garden`; `main` checks every case of its canonical data.
+let students =
+    [
+        "Alice",
+        "Bob",
+        "Charlie",
+        "David",
+        "Eve",
+        "Fred",
+        "Ginny",
+        "Harriet",
+        "Ileana",
+        "Joseph",
+        "Kincaid",
+        "Larry",
+    ]
+
+fn plant(code: String) -> String {
+    match code {
+        "G" => "grass"
+        "C" => "clover"
+        "R" => "radishes"
+        _ => "violets"
+    }
+}
+
+fn plants(diagram: String, student: String) -> List<String> {
+    let at = 2 * (students.index_of(student) ?? panic("{student} is not in the class"))
+    var out: List<String> = []
+    for row in diagram.split("\n") {
+        let cups = row.chars()
+        out.push(plant(cups[at]))
+        out.push(plant(cups[at + 1]))
+    }
+    out
+}
+
+fn main() uses io {
+    assert plants("RC\nGG", "Alice")
+        == [
+            "radishes",
+            "clover",
+            "grass",
+            "grass",
+        ], "partial garden / garden with single student"
+    assert plants("VC\nRC", "Alice")
+        == [
+            "violets",
+            "clover",
+            "radishes",
+            "clover",
+        ], "partial garden / different garden with single student"
+    assert plants("VVCG\nVVRC", "Bob")
+        == [
+            "clover",
+            "grass",
+            "radishes",
+            "clover",
+        ], "partial garden / garden with two students"
+    assert plants("VVCCGG\nVVCCGG", "Bob")
+        == [
+            "clover",
+            "clover",
+            "clover",
+            "clover",
+        ], "partial garden / multiple students for the same garden with three students / second student's garden"
+    assert plants("VVCCGG\nVVCCGG", "Charlie")
+        == [
+            "grass",
+            "grass",
+            "grass",
+            "grass",
+        ], "partial garden / multiple students for the same garden with three students / third student's garden"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Alice")
+        == [
+            "violets",
+            "radishes",
+            "violets",
+            "radishes",
+        ], "full garden / for Alice, first student's garden"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Bob")
+        == [
+            "clover",
+            "grass",
+            "clover",
+            "clover",
+        ], "full garden / for Bob, second student's garden"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Charlie")
+        == ["violets", "violets", "clover", "grass"], "full garden / for Charlie"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "David")
+        == ["radishes", "violets", "clover", "radishes"], "full garden / for David"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Eve")
+        == ["clover", "grass", "radishes", "grass"], "full garden / for Eve"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Fred")
+        == ["grass", "clover", "violets", "clover"], "full garden / for Fred"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Ginny")
+        == ["clover", "grass", "grass", "clover"], "full garden / for Ginny"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Harriet")
+        == ["violets", "radishes", "radishes", "violets"], "full garden / for Harriet"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Ileana")
+        == ["grass", "clover", "violets", "clover"], "full garden / for Ileana"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Joseph")
+        == ["violets", "clover", "violets", "grass"], "full garden / for Joseph"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Kincaid")
+        == [
+            "grass",
+            "clover",
+            "clover",
+            "grass",
+        ], "full garden / for Kincaid, second to last student's garden"
+    assert plants("VRCGVVRVCGGCCGVRGCVCGCGV\nVRCCCGCRRGVCGCRVVCVGCGCV", "Larry")
+        == [
+            "grass",
+            "violets",
+            "clover",
+            "violets",
+        ], "full garden / for Larry, last student's garden"
+    print("kindergarten-garden: 17 cases")
+}

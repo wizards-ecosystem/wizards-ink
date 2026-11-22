@@ -1,0 +1,50 @@
+import std.env
+import std.io
+
+fn row(y: Int, n: Int) -> Bytes {
+    var out = Bytes()
+    var bits = 0
+    var count = 0
+    let ci = 2.0 * Float(y) / Float(n) - 1.0
+    for x in 0..n {
+        let cr = 2.0 * Float(x) / Float(n) - 1.5
+        var zr = 0.0
+        var zi = 0.0
+        var tr = 0.0
+        var ti = 0.0
+        var i = 0
+        while i < 50 && tr + ti <= 4.0 {
+            zi = 2.0 * zr * zi + ci
+            zr = tr - ti + cr
+            tr = zr * zr
+            ti = zi * zi
+            i += 1
+        }
+        bits = bits << 1 | (if tr + ti <= 4.0 { 1 } else { 0 })
+        count += 1
+        if count == 8 || x == n - 1 {
+            out.push(Uint8(bits << (8 - count)))
+            bits = 0
+            count = 0
+        }
+    }
+    out
+}
+
+fn size(default: Int) -> Int uses env {
+    match env.args().get(1) {
+        Some(text) => match text.parse_int() {
+            Ok(n) => n
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+        None => default
+    }
+}
+
+fn main() uses env, io {
+    let n = size(200)
+    io.write("P4\n{n} {n}\n")
+    for y in 0..n {
+        io.write_bytes(row(y, n))
+    }
+}

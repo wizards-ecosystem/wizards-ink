@@ -1,0 +1,38 @@
+// run
+// Exercism `scrabble-score`; `main` checks every case of its canonical data.
+fn letter_score(c: String) -> Int {
+    let groups = [
+        ("AEIOULNRST", 1),
+        ("DG", 2),
+        ("BCMP", 3),
+        ("FHVWY", 4),
+        ("K", 5),
+        ("JX", 8),
+        ("QZ", 10),
+    ]
+    for (letters, points) in groups {
+        if letters.contains(c) {
+            return points
+        }
+    }
+    0
+}
+
+fn score(word: String) -> Int {
+    word.to_upper().chars().map(fn(c) { letter_score(c) }).sum()
+}
+
+fn main() uses io {
+    assert score("a") == 1, "lowercase letter"
+    assert score("A") == 1, "uppercase letter"
+    assert score("f") == 4, "valuable letter"
+    assert score("at") == 2, "short word"
+    assert score("zoo") == 12, "short, valuable word"
+    assert score("street") == 6, "medium word"
+    assert score("quirky") == 22, "medium, valuable word"
+    assert score("OxyphenButazone") == 41, "long, mixed-case word"
+    assert score("pinata") == 8, "english-like word"
+    assert score("") == 0, "empty input"
+    assert score("abcdefghijklmnopqrstuvwxyz") == 87, "entire alphabet available"
+    print("scrabble-score: 11 cases")
+}

@@ -1,0 +1,50 @@
+// run
+// Exercism `rail-fence-cipher`; `main` checks every case of its canonical data.
+fn rail_of(index: Int, rails: Int) -> Int {
+    let cycle = 2 * (rails - 1)
+    let at = index % cycle
+    if at < rails { at } else { cycle - at }
+}
+
+fn fence_order(length: Int, rails: Int) -> List<Int> {
+    var order: List<Int> = []
+    for rail in 0..rails {
+        for i in 0..length {
+            if rail_of(i, rails) == rail {
+                order.push(i)
+            }
+        }
+    }
+    order
+}
+
+fn encode(msg: String, rails: Int) -> String {
+    let letters = msg.chars()
+    fence_order(letters.len(), rails).map(fn(i) { letters[i] }).join("")
+}
+
+fn decode(msg: String, rails: Int) -> String {
+    let letters = msg.chars()
+    var out = filled(count: letters.len(), value: "")
+    let order = fence_order(letters.len(), rails)
+    for k in 0..order.len() {
+        out[order[k]] = letters[k]
+    }
+    out.join("")
+}
+
+fn main() uses io {
+    assert encode("XOXOXOXOXOXOXOXOXO", 2)
+        == "XXXXXXXXXOOOOOOOOO", "encode / encode with two rails"
+    assert encode("WEAREDISCOVEREDFLEEATONCE", 3)
+        == "WECRLTEERDSOEEFEAOCAIVDEN", "encode / encode with three rails"
+    assert encode("EXERCISES", 4)
+        == "ESXIEECSR", "encode / encode with ending in the middle"
+    assert decode("TEITELHDVLSNHDTISEIIEA", 3)
+        == "THEDEVILISINTHEDETAILS", "decode / decode with three rails"
+    assert decode("EIEXMSMESAORIWSCE", 5)
+        == "EXERCISMISAWESOME", "decode / decode with five rails"
+    assert decode("133714114238148966225439541018335470986172518171757571896261", 6)
+        == "112358132134558914423337761098715972584418167651094617711286", "decode / decode with six rails"
+    print("rail-fence-cipher: 6 cases")
+}

@@ -1,0 +1,115 @@
+import std.env
+import std.io
+
+let alu =
+    "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+let iub =
+    [
+        ("a", 0.27),
+        ("c", 0.12),
+        ("g", 0.12),
+        ("t", 0.27),
+        ("B", 0.02),
+        ("D", 0.02),
+        ("H", 0.02),
+        ("K", 0.02),
+        ("M", 0.02),
+        ("N", 0.02),
+        ("R", 0.02),
+        ("S", 0.02),
+        ("V", 0.02),
+        ("W", 0.02),
+        ("Y", 0.02),
+    ]
+
+let homo_sapiens =
+    [
+        ("a", 0.3029549426680),
+        ("c", 0.1979883004921),
+        ("g", 0.1975473066391),
+        ("t", 0.3015094502008),
+    ]
+
+let line_width = 60
+
+struct Random {
+    last: Int
+}
+
+fn next(random: inout Random) -> Float {
+    random.last = (random.last * 3877 + 29573) % 139968
+    Float(random.last) / 139968.0
+}
+
+fn repeat_fasta(header: String, source: String, n: Int) uses io {
+    print(header)
+    let letters = source.chars()
+    var at = 0
+    var left = n
+    while left > 0 {
+        let width = min(left, line_width)
+        var line: List<String> = []
+        for _ in 0..width {
+            line.push(letters[at])
+            at = (at + 1) % letters.len()
+        }
+        print(line.join(""))
+        left -= width
+    }
+}
+
+fn random_fasta(
+    header: String,
+    table: List<(String, Float)>,
+    n: Int,
+    random: inout Random,
+)
+    uses io
+{
+    print(header)
+    var cumulative: List<(String, Float)> = []
+    var total = 0.0
+    for (letter, probability) in table {
+        total += probability
+        cumulative.push((letter, total))
+    }
+    var left = n
+    while left > 0 {
+        let width = min(left, line_width)
+        var line: List<String> = []
+        for _ in 0..width {
+            let r = random.next()
+            var pick = cumulative.len() - 1
+            for i in 0..cumulative.len() {
+                let (_, bound) = cumulative[i]
+                if r < bound {
+                    pick = i
+                    break
+                }
+            }
+            let (letter, _) = cumulative[pick]
+            line.push(letter)
+        }
+        print(line.join(""))
+        left -= width
+    }
+}
+
+fn size(default: Int) -> Int uses env {
+    match env.args().get(1) {
+        Some(text) => match text.parse_int() {
+            Ok(n) => n
+            Err(_) => panic("the size `{text}` is not a whole number")
+        }
+        None => default
+    }
+}
+
+fn main() uses env, io {
+    let n = size(1000)
+    var random = Random(last: 42)
+    repeat_fasta(">ONE Homo sapiens alu", alu, 2 * n)
+    random_fasta(">TWO IUB ambiguity codes", iub, 3 * n, &random)
+    random_fasta(">THREE Homo sapiens frequency", homo_sapiens, 5 * n, &random)
+}

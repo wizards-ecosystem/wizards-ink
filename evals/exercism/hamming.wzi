@@ -1,0 +1,33 @@
+// run
+// Exercism `hamming`; `main` checks every case of its canonical data.
+fn distance(strand1: String, strand2: String) -> Result<Int, String> {
+    let left = strand1.chars()
+    let right = strand2.chars()
+    if left.len() != right.len() {
+        return Err("strands must be of equal length")
+    }
+    var count = 0
+    for i in 0..left.len() {
+        if left[i] != right[i] {
+            count += 1
+        }
+    }
+    Ok(count)
+}
+
+fn main() uses io {
+    assert distance("", "") == Ok(0), "empty strands"
+    assert distance("A", "A") == Ok(0), "single letter identical strands"
+    assert distance("G", "T") == Ok(1), "single letter different strands"
+    assert distance("GGACTGAAATCTG", "GGACTGAAATCTG") == Ok(0), "long identical strands"
+    assert distance("GGACGGATTCTG", "AGGACGGATTCT") == Ok(9), "long different strands"
+    assert distance("AATG", "AAA")
+        == Err("strands must be of equal length"), "disallow first strand longer"
+    assert distance("ATA", "AGTG")
+        == Err("strands must be of equal length"), "disallow second strand longer"
+    assert distance("", "G")
+        == Err("strands must be of equal length"), "disallow empty first strand"
+    assert distance("G", "")
+        == Err("strands must be of equal length"), "disallow empty second strand"
+    print("hamming: 9 cases")
+}

@@ -1,0 +1,58 @@
+// run
+// Exercism `run-length-encoding`; `main` checks every case of its canonical data.
+fn encode(string: String) -> String {
+    let letters = string.chars()
+    var out = ""
+    var at = 0
+    while at < letters.len() {
+        var end = at
+        while end < letters.len() && letters[end] == letters[at] {
+            end += 1
+        }
+        let run = end - at
+        out = if run == 1 { "{out}{letters[at]}" } else { "{out}{run}{letters[at]}" }
+        at = end
+    }
+    out
+}
+
+fn decode(string: String) -> String {
+    var out = ""
+    var count = 0
+    for c in string.chars() {
+        if c.is_ascii_digit() {
+            count = count * 10 + c.code_point() - 48
+        } else {
+            out = "{out}{c.repeat(max(count, 1))}"
+            count = 0
+        }
+    }
+    out
+}
+
+fn main() uses io {
+    assert encode("") == "", "run-length encode a string / empty string"
+    assert encode("XYZ")
+        == "XYZ", "run-length encode a string / single characters only are encoded without count"
+    assert encode("AABBBCCCC")
+        == "2A3B4C", "run-length encode a string / string with no single characters"
+    assert encode("WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWB")
+        == "12WB12W3B24WB", "run-length encode a string / single characters mixed with repeated characters"
+    assert encode("  hsqq qww  ")
+        == "2 hs2q q2w2 ", "run-length encode a string / multiple whitespace mixed in string"
+    assert encode("aabbbcccc")
+        == "2a3b4c", "run-length encode a string / lowercase characters"
+    assert decode("") == "", "run-length decode a string / empty string"
+    assert decode("XYZ") == "XYZ", "run-length decode a string / single characters only"
+    assert decode("2A3B4C")
+        == "AABBBCCCC", "run-length decode a string / string with no single characters"
+    assert decode("12WB12W3B24WB")
+        == "WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWB", "run-length decode a string / single characters with repeated characters"
+    assert decode("2 hs2q q2w2 ")
+        == "  hsqq qww  ", "run-length decode a string / multiple whitespace mixed in string"
+    assert decode("2a3b4c")
+        == "aabbbcccc", "run-length decode a string / lowercase string"
+    assert decode(encode("zzz ZZ  zZ"))
+        == "zzz ZZ  zZ", "encode and then decode / encode followed by decode gives original string"
+    print("run-length-encoding: 13 cases")
+}

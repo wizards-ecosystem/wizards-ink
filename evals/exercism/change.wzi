@@ -1,0 +1,64 @@
+// run
+// Exercism `change`; `main` checks every case of its canonical data.
+fn find_fewest_coins(coins: List<Int>, target: Int) -> Result<List<Int>, String> {
+    if target < 0 {
+        return Err("target can't be negative")
+    }
+    var best: List<List<Int>?> = filled(count: target + 1, value: None)
+    best[0] = Some([])
+    for amount in 1..=target {
+        for coin in coins {
+            if coin <= amount {
+                if let Some(rest) = best[amount - coin] {
+                    let shorter = match best[amount] {
+                        Some(current) => rest.len() + 1 < current.len()
+                        None => true
+                    }
+                    if shorter {
+                        var used = rest
+                        used.push(coin)
+                        best[amount] = Some(used)
+                    }
+                }
+            }
+        }
+    }
+    match best[target] {
+        Some(used) => Ok(used.sorted())
+        None => Err("can't make target with given coins")
+    }
+}
+
+fn main() uses io {
+    assert find_fewest_coins([1, 5, 10, 25], 1) == Ok([1]), "change for 1 cent"
+    assert find_fewest_coins([1, 5, 10, 25, 100], 25) == Ok([25]), "single coin change"
+    assert find_fewest_coins([1, 5, 10, 25, 100], 15)
+        == Ok([5, 10]), "multiple coin change"
+    assert find_fewest_coins([1, 4, 15, 20, 50], 23)
+        == Ok([4, 4, 15]), "change with Lilliputian Coins"
+    assert find_fewest_coins([1, 5, 10, 21, 25], 63)
+        == Ok([21, 21, 21]), "change with Lower Elbonia Coins"
+    assert find_fewest_coins([1, 2, 5, 10, 20, 50, 100], 999)
+        == Ok(
+            [2, 2, 5, 20, 20, 50, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+        ), "large target values"
+    assert find_fewest_coins([2, 5, 10, 20, 50], 21)
+        == Ok([2, 2, 2, 5, 10]), "possible change without unit coins available"
+    assert find_fewest_coins([4, 5], 27)
+        == Ok([4, 4, 4, 5, 5, 5]), "another possible change without unit coins available"
+    assert find_fewest_coins([1, 10, 11], 20)
+        == Ok([10, 10]), "a greedy approach is not optimal"
+    assert find_fewest_coins([1, 5, 10, 21, 25], 0)
+        == Ok(List<Int>()), "no coins make 0 change"
+    assert find_fewest_coins([5, 10], 3)
+        == Err(
+            "can't make target with given coins",
+        ), "error testing for change smaller than the smallest of coins"
+    assert find_fewest_coins([5, 10], 94)
+        == Err(
+            "can't make target with given coins",
+        ), "error if no combination can add up to target"
+    assert find_fewest_coins([1, 2, 5], -5)
+        == Err("target can't be negative"), "cannot find negative change values"
+    print("change: 13 cases")
+}

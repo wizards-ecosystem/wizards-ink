@@ -1,0 +1,111 @@
+// run
+// Exercism `ocr-numbers`; `main` checks every case of its canonical data.
+let glyphs =
+    [
+        " _ | ||_|   ",
+        "     |  |   ",
+        " _  _||_    ",
+        " _  _| _|   ",
+        "   |_|  |   ",
+        " _ |_  _|   ",
+        " _ |_ |_|   ",
+        " _   |  |   ",
+        " _ |_||_|   ",
+        " _ |_| _|   ",
+    ]
+
+fn convert(rows: List<String>) -> Result<String, String> {
+    if rows.len() % 4 != 0 {
+        return Err("Number of input lines is not a multiple of four")
+    }
+    var lines: List<String> = []
+    for top in (0..rows.len() / 4).map(fn(n) { n * 4 }) {
+        let width = rows[top].len()
+        if width % 3 != 0 {
+            return Err("Number of input columns is not a multiple of three")
+        }
+        var digits = ""
+        for left in (0..width / 3).map(fn(n) { n * 3 }) {
+            let glyph = (top..top + 4)
+                .map(fn(r) { rows[r].slice(left..left + 3) })
+                .join("")
+            let digit = match glyphs.index_of(glyph) {
+                Some(n) => "{n}"
+                None => "?"
+            }
+            digits = "{digits}{digit}"
+        }
+        lines.push(digits)
+    }
+    Ok(lines.join(","))
+}
+
+fn main() uses io {
+    assert convert([" _ ", "| |", "|_|", "   "]) == Ok("0"), "Recognizes 0"
+    assert convert(["   ", "  |", "  |", "   "]) == Ok("1"), "Recognizes 1"
+    assert convert(["   ", "  _", "  |", "   "])
+        == Ok("?"), "Unreadable but correctly sized inputs return ?"
+    assert convert([" _ ", "| |", "   "])
+        == Err(
+            "Number of input lines is not a multiple of four",
+        ), "Input with a number of lines that is not a multiple of four raises an error"
+    assert convert(["    ", "   |", "   |", "    "])
+        == Err(
+            "Number of input columns is not a multiple of three",
+        ), "Input with a number of columns that is not a multiple of three raises an error"
+    assert convert(
+        [
+            "       _     _        _  _ ",
+            "  |  || |  || |  |  || || |",
+            "  |  ||_|  ||_|  |  ||_||_|",
+            "                           ",
+        ],
+    )
+        == Ok("110101100"), "Recognizes 110101100"
+    assert convert(
+        [
+            "       _     _           _ ",
+            "  |  || |  || |     || || |",
+            "  |  | _|  ||_|  |  ||_||_|",
+            "                           ",
+        ],
+    )
+        == Ok("11?10?1?0"), "Garbled numbers in a string are replaced with ?"
+    assert convert([" _ ", " _|", "|_ ", "   "]) == Ok("2"), "Recognizes 2"
+    assert convert([" _ ", " _|", " _|", "   "]) == Ok("3"), "Recognizes 3"
+    assert convert(["   ", "|_|", "  |", "   "]) == Ok("4"), "Recognizes 4"
+    assert convert([" _ ", "|_ ", " _|", "   "]) == Ok("5"), "Recognizes 5"
+    assert convert([" _ ", "|_ ", "|_|", "   "]) == Ok("6"), "Recognizes 6"
+    assert convert([" _ ", "  |", "  |", "   "]) == Ok("7"), "Recognizes 7"
+    assert convert([" _ ", "|_|", "|_|", "   "]) == Ok("8"), "Recognizes 8"
+    assert convert([" _ ", "|_|", " _|", "   "]) == Ok("9"), "Recognizes 9"
+    assert convert(
+        [
+            "    _  _     _  _  _  _  _  _ ",
+            "  | _| _||_||_ |_   ||_||_|| |",
+            "  ||_  _|  | _||_|  ||_| _||_|",
+            "                              ",
+        ],
+    )
+        == Ok("1234567890"), "Recognizes string of decimal numbers"
+    assert convert(
+        [
+            "    _  _ ",
+            "  | _| _|",
+            "  ||_  _|",
+            "         ",
+            "    _  _ ",
+            "|_||_ |_ ",
+            "  | _||_|",
+            "         ",
+            " _  _  _ ",
+            "  ||_||_|",
+            "  ||_| _|",
+            "         ",
+        ],
+    )
+        == Ok(
+            "123,456,789",
+        ), "Numbers separated by empty lines are recognized. Lines are joined by commas."
+    print("ocr-numbers: 17 cases")
+}

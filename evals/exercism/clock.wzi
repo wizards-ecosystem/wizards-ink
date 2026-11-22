@@ -1,0 +1,125 @@
+// run
+// Exercism `clock`; `main` checks every case of its canonical data.
+struct Clock {
+    minutes: Int
+}
+
+fn create(hour: Int, minute: Int) -> Clock {
+    let day = 24 * 60
+    Clock(minutes: ((hour * 60 + minute) % day + day) % day)
+}
+
+fn add(clock: Clock, minutes: Int) -> Clock {
+    create(0, clock.minutes + minutes)
+}
+
+fn subtract(clock: Clock, minutes: Int) -> Clock {
+    create(0, clock.minutes - minutes)
+}
+
+fn show(clock: Clock) -> String {
+    "{clock.minutes / 60:02}:{clock.minutes % 60:02}"
+}
+
+fn main() uses io {
+    assert show(create(8, 0))
+        == "08:00", "Create a new clock with an initial time / on the hour"
+    assert show(create(11, 9))
+        == "11:09", "Create a new clock with an initial time / past the hour"
+    assert show(create(24, 0))
+        == "00:00", "Create a new clock with an initial time / midnight is zero hours"
+    assert show(create(25, 0))
+        == "01:00", "Create a new clock with an initial time / hour rolls over"
+    assert show(create(100, 0))
+        == "04:00", "Create a new clock with an initial time / hour rolls over continuously"
+    assert show(create(1, 60))
+        == "02:00", "Create a new clock with an initial time / sixty minutes is next hour"
+    assert show(create(0, 160))
+        == "02:40", "Create a new clock with an initial time / minutes roll over"
+    assert show(create(0, 1723))
+        == "04:43", "Create a new clock with an initial time / minutes roll over continuously"
+    assert show(create(25, 160))
+        == "03:40", "Create a new clock with an initial time / hour and minutes roll over"
+    assert show(create(201, 3001))
+        == "11:01", "Create a new clock with an initial time / hour and minutes roll over continuously"
+    assert show(create(72, 8640))
+        == "00:00", "Create a new clock with an initial time / hour and minutes roll over to exactly midnight"
+    assert show(create(-1, 15))
+        == "23:15", "Create a new clock with an initial time / negative hour"
+    assert show(create(-25, 0))
+        == "23:00", "Create a new clock with an initial time / negative hour rolls over"
+    assert show(create(-91, 0))
+        == "05:00", "Create a new clock with an initial time / negative hour rolls over continuously"
+    assert show(create(1, -40))
+        == "00:20", "Create a new clock with an initial time / negative minutes"
+    assert show(create(1, -160))
+        == "22:20", "Create a new clock with an initial time / negative minutes roll over"
+    assert show(create(1, -4820))
+        == "16:40", "Create a new clock with an initial time / negative minutes roll over continuously"
+    assert show(create(2, -60))
+        == "01:00", "Create a new clock with an initial time / negative sixty minutes is previous hour"
+    assert show(create(-25, -160))
+        == "20:20", "Create a new clock with an initial time / negative hour and minutes both roll over"
+    assert show(create(-121, -5810))
+        == "22:10", "Create a new clock with an initial time / negative hour and minutes both roll over continuously"
+    assert show(add(create(10, 0), 3)) == "10:03", "Add minutes / add minutes"
+    assert show(add(create(6, 41), 0)) == "06:41", "Add minutes / add no minutes"
+    assert show(add(create(0, 45), 40)) == "01:25", "Add minutes / add to next hour"
+    assert show(add(create(10, 0), 61)) == "11:01", "Add minutes / add more than one hour"
+    assert show(add(create(0, 45), 160))
+        == "03:25", "Add minutes / add more than two hours with carry"
+    assert show(add(create(23, 59), 2)) == "00:01", "Add minutes / add across midnight"
+    assert show(add(create(5, 32), 1500))
+        == "06:32", "Add minutes / add more than one day (1500 min = 25 hrs)"
+    assert show(add(create(1, 1), 3500))
+        == "11:21", "Add minutes / add more than two days"
+    assert show(subtract(create(10, 3), 3))
+        == "10:00", "Subtract minutes / subtract minutes"
+    assert show(subtract(create(10, 3), 30))
+        == "09:33", "Subtract minutes / subtract to previous hour"
+    assert show(subtract(create(10, 3), 70))
+        == "08:53", "Subtract minutes / subtract more than an hour"
+    assert show(subtract(create(0, 3), 4))
+        == "23:59", "Subtract minutes / subtract across midnight"
+    assert show(subtract(create(0, 0), 160))
+        == "21:20", "Subtract minutes / subtract more than two hours"
+    assert show(subtract(create(6, 15), 160))
+        == "03:35", "Subtract minutes / subtract more than two hours with borrow"
+    assert show(subtract(create(5, 32), 1500))
+        == "04:32", "Subtract minutes / subtract more than one day (1500 min = 25 hrs)"
+    assert show(subtract(create(2, 20), 3000))
+        == "00:20", "Subtract minutes / subtract more than two days"
+    assert (create(15, 37) == create(15, 37))
+        == true, "Compare two clocks for equality / clocks with same time"
+    assert (create(15, 36) == create(15, 37))
+        == false, "Compare two clocks for equality / clocks a minute apart"
+    assert (create(14, 37) == create(15, 37))
+        == false, "Compare two clocks for equality / clocks an hour apart"
+    assert (create(10, 37) == create(34, 37))
+        == true, "Compare two clocks for equality / clocks with hour overflow"
+    assert (create(3, 11) == create(99, 11))
+        == true, "Compare two clocks for equality / clocks with hour overflow by several days"
+    assert (create(22, 40) == create(-2, 40))
+        == true, "Compare two clocks for equality / clocks with negative hour"
+    assert (create(17, 3) == create(-31, 3))
+        == true, "Compare two clocks for equality / clocks with negative hour that wraps"
+    assert (create(13, 49) == create(-83, 49))
+        == true, "Compare two clocks for equality / clocks with negative hour that wraps multiple times"
+    assert (create(0, 1) == create(0, 1441))
+        == true, "Compare two clocks for equality / clocks with minute overflow"
+    assert (create(2, 2) == create(2, 4322))
+        == true, "Compare two clocks for equality / clocks with minute overflow by several days"
+    assert (create(2, 40) == create(3, -20))
+        == true, "Compare two clocks for equality / clocks with negative minute"
+    assert (create(4, 10) == create(5, -1490))
+        == true, "Compare two clocks for equality / clocks with negative minute that wraps"
+    assert (create(6, 15) == create(6, -4305))
+        == true, "Compare two clocks for equality / clocks with negative minute that wraps multiple times"
+    assert (create(7, 32) == create(-12, -268))
+        == true, "Compare two clocks for equality / clocks with negative hours and minutes"
+    assert (create(18, 7) == create(-54, -11513))
+        == true, "Compare two clocks for equality / clocks with negative hours and minutes that wrap"
+    assert (create(24, 0) == create(0, 0))
+        == true, "Compare two clocks for equality / full clock and zeroed clock"
+    print("clock: 52 cases")
+}

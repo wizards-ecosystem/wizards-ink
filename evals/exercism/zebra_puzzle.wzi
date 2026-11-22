@@ -1,0 +1,112 @@
+// run
+// Exercism `zebra-puzzle`; `main` checks every case of its canonical data.
+struct Solution {
+    water: String
+    zebra: String
+}
+
+fn permutations(items: List<Int>) -> List<List<Int>> {
+    if items.len() <= 1 {
+        return [items]
+    }
+    var out: List<List<Int>> = []
+    for i in 0..items.len() {
+        var rest = items
+        let first = rest.remove(i)
+        for tail in permutations(rest) {
+            out.push([first].concat(tail))
+        }
+    }
+    out
+}
+
+fn beside(a: Int, b: Int) -> Bool {
+    abs(a - b) == 1
+}
+
+// Each list gives the house (0 to 4, left to right) of the five values in the order the names list them.
+fn solve() -> Solution {
+    let orders = permutations([0, 1, 2, 3, 4])
+    let people = ["Englishman", "Spaniard", "Ukrainian", "Norwegian", "Japanese"]
+    for color in orders {
+        let (red, green, ivory, yellow, blue) = (
+            color[0],
+            color[1],
+            color[2],
+            color[3],
+            color[4],
+        )
+        if green != ivory + 1 {
+            continue
+        }
+        for nation in orders {
+            let (english, spanish, ukrainian, norwegian, japanese) = (
+                nation[0],
+                nation[1],
+                nation[2],
+                nation[3],
+                nation[4],
+            )
+            if english != red || norwegian != 0 || !beside(norwegian, blue) {
+                continue
+            }
+            for drink in orders {
+                let (coffee, tea, milk, juice, water) = (
+                    drink[0],
+                    drink[1],
+                    drink[2],
+                    drink[3],
+                    drink[4],
+                )
+                if coffee != green || ukrainian != tea || milk != 2 {
+                    continue
+                }
+                for smoke in orders {
+                    let (old_gold, kools, chesterfield, lucky, parliament) = (
+                        smoke[0],
+                        smoke[1],
+                        smoke[2],
+                        smoke[3],
+                        smoke[4],
+                    )
+                    if kools != yellow || lucky != juice || japanese != parliament {
+                        continue
+                    }
+                    for pet in orders {
+                        let (dog, snails, fox, horse, zebra) = (
+                            pet[0],
+                            pet[1],
+                            pet[2],
+                            pet[3],
+                            pet[4],
+                        )
+                        if spanish != dog || old_gold != snails
+                            || !beside(chesterfield, fox)
+                            || !beside(kools, horse) {
+                            continue
+                        }
+                        return Solution(
+                            water: people[nation.index_of(water).unwrap()],
+                            zebra: people[nation.index_of(zebra).unwrap()],
+                        )
+                    }
+                }
+            }
+        }
+    }
+    panic("the puzzle has no solution")
+}
+
+fn drinks_water() -> String {
+    solve().water
+}
+
+fn owns_zebra() -> String {
+    solve().zebra
+}
+
+fn main() uses io {
+    assert drinks_water() == "Norwegian", "resident who drinks water"
+    assert owns_zebra() == "Japanese", "resident who owns zebra"
+    print("zebra-puzzle: 2 cases")
+}

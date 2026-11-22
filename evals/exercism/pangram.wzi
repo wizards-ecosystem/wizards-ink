@@ -1,0 +1,32 @@
+// run
+// Exercism `pangram`; `main` checks every case of its canonical data.
+fn is_pangram(sentence: String) -> Bool {
+    let letters = sentence
+        .to_lower()
+        .chars()
+        .filter(fn(c) { c.is_ascii_alpha() })
+        .to_set()
+    letters.len() == 26
+}
+
+fn main() uses io {
+    assert is_pangram("") == false, "empty sentence"
+    assert is_pangram("abcdefghijklmnopqrstuvwxyz") == true, "perfect lower case"
+    assert is_pangram("the quick brown fox jumps over the lazy dog")
+        == true, "only lower case"
+    assert is_pangram("a quick movement of the enemy will jeopardize five gunboats")
+        == false, "missing the letter 'x'"
+    assert is_pangram("five boxing wizards jump quickly at it")
+        == false, "missing the letter 'h'"
+    assert is_pangram("the_quick_brown_fox_jumps_over_the_lazy_dog")
+        == true, "with underscores"
+    assert is_pangram("the 1 quick brown fox jumps over the 2 lazy dogs")
+        == true, "with numbers"
+    assert is_pangram("7h3 qu1ck brown fox jumps ov3r 7h3 lazy dog")
+        == false, "missing letters replaced by numbers"
+    assert is_pangram("\"Five quacking Zephyrs jolt my wax bed.\"")
+        == true, "mixed case and punctuation"
+    assert is_pangram("abcdefghijklm ABCDEFGHIJKLM")
+        == false, "a-m and A-M are 26 different characters but not a pangram"
+    print("pangram: 10 cases")
+}

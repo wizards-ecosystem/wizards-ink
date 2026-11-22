@@ -1,0 +1,32 @@
+// run
+// Exercism `prime-factors`; `main` checks every case of its canonical data.
+fn factors(value: Int) -> List<Int> {
+    var n = value
+    var out: List<Int> = []
+    var divisor = 2
+    while n > 1 {
+        if n % divisor == 0 {
+            out.push(divisor)
+            n = n / divisor
+        } else {
+            divisor += 1
+        }
+    }
+    out
+}
+
+fn main() uses io {
+    assert factors(1) == List<Int>(), "no factors"
+    assert factors(2) == [2], "prime number"
+    assert factors(3) == [3], "another prime number"
+    assert factors(9) == [3, 3], "square of a prime"
+    assert factors(4) == [2, 2], "product of first prime"
+    assert factors(8) == [2, 2, 2], "cube of a prime"
+    assert factors(27) == [3, 3, 3], "product of second prime"
+    assert factors(625) == [5, 5, 5, 5], "product of third prime"
+    assert factors(6) == [2, 3], "product of first and second prime"
+    assert factors(12) == [2, 2, 3], "product of primes and non-primes"
+    assert factors(901255) == [5, 17, 23, 461], "product of primes"
+    assert factors(93819012551) == [11, 9539, 894119], "factors include a large prime"
+    print("prime-factors: 12 cases")
+}

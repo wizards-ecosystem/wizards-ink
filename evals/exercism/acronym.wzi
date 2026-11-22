@@ -1,0 +1,35 @@
+// run
+// Exercism `acronym`; `main` checks every case of its canonical data.
+fn abbreviate(phrase: String) -> String {
+    var letters: List<String> = []
+    var at_word_start = true
+    for c in phrase.chars() {
+        if c.is_ascii_alpha() {
+            if at_word_start {
+                letters.push(c.to_upper())
+            }
+            at_word_start = false
+        } else if c != "'" {
+            at_word_start = true
+        }
+    }
+    letters.join("")
+}
+
+fn main() uses io {
+    assert abbreviate("Portable Network Graphics") == "PNG", "basic"
+    assert abbreviate("Ruby on Rails") == "ROR", "lowercase words"
+    assert abbreviate("First In, First Out") == "FIFO", "punctuation"
+    assert abbreviate("GNU Image Manipulation Program") == "GIMP", "all caps word"
+    assert abbreviate("Complementary metal-oxide semiconductor")
+        == "CMOS", "punctuation without whitespace"
+    assert abbreviate(
+        "Rolling On The Floor Laughing So Hard That My Dogs Came Over And Licked Me",
+    )
+        == "ROTFLSHTMDCOALM", "very long abbreviation"
+    assert abbreviate("Something - I made up from thin air")
+        == "SIMUFTA", "consecutive delimiters"
+    assert abbreviate("Halley's Comet") == "HC", "apostrophes"
+    assert abbreviate("The Road _Not_ Taken") == "TRNT", "underscore emphasis"
+    print("acronym: 9 cases")
+}

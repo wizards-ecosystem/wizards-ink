@@ -1,0 +1,45 @@
+// run
+// Exercism `crypto-square`; `main` checks every case of its canonical data.
+fn ciphertext(plaintext: String) -> String {
+    let normalized = plaintext
+        .to_lower()
+        .chars()
+        .filter(fn(c) { c.is_ascii_alphanumeric() })
+    let length = normalized.len()
+    if length == 0 {
+        return ""
+    }
+    var columns = 0
+    while columns * columns < length {
+        columns += 1
+    }
+    let rows = if (columns - 1) * columns >= length { columns - 1 } else { columns }
+    var chunks: List<String> = []
+    for column in 0..columns {
+        var chunk = ""
+        for row in 0..rows {
+            let at = row * columns + column
+            let c = if at < length { normalized[at] } else { " " }
+            chunk = "{chunk}{c}"
+        }
+        chunks.push(chunk)
+    }
+    chunks.join(" ")
+}
+
+fn main() uses io {
+    assert ciphertext("") == "", "empty plaintext results in an empty ciphertext"
+    assert ciphertext("... --- ...") == "", "normalization results in empty plaintext"
+    assert ciphertext("A") == "a", "Lowercase"
+    assert ciphertext("  b ") == "b", "Remove spaces"
+    assert ciphertext("@1,%!") == "1", "Remove punctuation"
+    assert ciphertext("This is fun!")
+        == "tsf hiu isn", "9 character plaintext results in 3 chunks of 3 characters"
+    assert ciphertext("Chill out.")
+        == "clu hlt io ", "8 character plaintext results in 3 chunks, the last one with a trailing space"
+    assert ciphertext(
+        "If man was meant to stay on the ground, god would have given us roots.",
+    )
+        == "imtgdvs fearwer mayoogo anouuio ntnnlvt wttddes aohghn  sseoau ", "54 character plaintext results in 8 chunks, the last two with trailing spaces"
+    print("crypto-square: 8 cases")
+}

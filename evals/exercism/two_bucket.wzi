@@ -1,0 +1,94 @@
+// run
+// Exercism `two-bucket`; `main` checks every case of its canonical data.
+struct Outcome {
+    moves: Int
+    goal_bucket: String
+    other_bucket: Int
+}
+
+fn measure(
+    bucket_one: Int,
+    bucket_two: Int,
+    goal: Int,
+    start_bucket: String,
+) -> Result<Outcome, String> {
+    let (capacity, other_capacity) = if start_bucket == "one" {
+        (bucket_one, bucket_two)
+    } else {
+        (bucket_two, bucket_one)
+    }
+    let other_name = if start_bucket == "one" { "two" } else { "one" }
+    var seen = Set<(Int, Int)>()
+    var frontier = Deque<(Int, Int, Int)>()
+    frontier.push_back((capacity, 0, 1))
+    seen.add((0, other_capacity))
+    while let Some((a, b, moves)) = frontier.pop_front() {
+        if seen.contains((a, b)) {
+            continue
+        }
+        seen.add((a, b))
+        if a == goal {
+            return Ok(Outcome(moves, goal_bucket: start_bucket, other_bucket: b))
+        }
+        if b == goal {
+            return Ok(Outcome(moves, goal_bucket: other_name, other_bucket: a))
+        }
+        let pour_down = min(a, other_capacity - b)
+        let pour_up = min(b, capacity - a)
+        for next in [
+            (capacity, b),
+            (a, other_capacity),
+            (0, b),
+            (a, 0),
+            (a - pour_down, b + pour_down),
+            (a + pour_up, b - pour_up),
+        ] {
+            let (x, y) = next
+            frontier.push_back((x, y, moves + 1))
+        }
+    }
+    Err("impossible")
+}
+
+fn main() uses io {
+    assert measure(3, 5, 1, "one")
+        == Ok(
+            Outcome(moves: 4, goal_bucket: "one", other_bucket: 5),
+        ), "Measure using bucket one of size 3 and bucket two of size 5 - start with bucket one"
+    assert measure(3, 5, 1, "two")
+        == Ok(
+            Outcome(moves: 8, goal_bucket: "two", other_bucket: 3),
+        ), "Measure using bucket one of size 3 and bucket two of size 5 - start with bucket two"
+    assert measure(7, 11, 2, "one")
+        == Ok(
+            Outcome(moves: 14, goal_bucket: "one", other_bucket: 11),
+        ), "Measure using bucket one of size 7 and bucket two of size 11 - start with bucket one"
+    assert measure(7, 11, 2, "two")
+        == Ok(
+            Outcome(moves: 18, goal_bucket: "two", other_bucket: 7),
+        ), "Measure using bucket one of size 7 and bucket two of size 11 - start with bucket two"
+    assert measure(1, 3, 3, "two")
+        == Ok(
+            Outcome(moves: 1, goal_bucket: "two", other_bucket: 0),
+        ), "Measure one step using bucket one of size 1 and bucket two of size 3 - start with bucket two"
+    assert measure(2, 3, 3, "one")
+        == Ok(
+            Outcome(moves: 2, goal_bucket: "two", other_bucket: 2),
+        ), "Measure using bucket one of size 2 and bucket two of size 3 - start with bucket one and end with bucket two"
+    assert measure(5, 1, 2, "one")
+        == Ok(
+            Outcome(moves: 6, goal_bucket: "one", other_bucket: 1),
+        ), "Measure using bucket one much bigger than bucket two"
+    assert measure(3, 15, 9, "one")
+        == Ok(
+            Outcome(moves: 6, goal_bucket: "two", other_bucket: 0),
+        ), "Measure using bucket one much smaller than bucket two"
+    assert measure(6, 15, 5, "one") == Err("impossible"), "Not possible to reach the goal"
+    assert measure(6, 15, 9, "one")
+        == Ok(
+            Outcome(moves: 10, goal_bucket: "two", other_bucket: 0),
+        ), "With the same buckets but a different goal, then it is possible"
+    assert measure(5, 7, 8, "one")
+        == Err("impossible"), "Goal larger than both buckets is impossible"
+    print("two-bucket: 11 cases")
+}

@@ -1,0 +1,55 @@
+// run
+// Exercism `resistor-color-trio`; `main` checks every case of its canonical data.
+let bands =
+    [
+        "black",
+        "brown",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "violet",
+        "grey",
+        "white",
+    ]
+
+fn code(color: String) -> Int {
+    bands.index_of(color) ?? panic("{color} is not a resistor color")
+}
+
+fn label(colors: List<String>) -> String {
+    var ohms = code(colors[0]) * 10 + code(colors[1])
+    for _ in 0..code(colors[2]) {
+        ohms *= 10
+    }
+    for (scale, unit) in [
+        (1000000000, "gigaohms"),
+        (1000000, "megaohms"),
+        (1000, "kiloohms"),
+    ] {
+        if ohms >= scale && ohms % scale == 0 {
+            return "{ohms / scale} {unit}"
+        }
+    }
+    "{ohms} ohms"
+}
+
+fn main() uses io {
+    assert label(["orange", "orange", "black"])
+        == "33 ohms", "Orange and orange and black"
+    assert label(["blue", "grey", "brown"]) == "680 ohms", "Blue and grey and brown"
+    assert label(["red", "black", "red"]) == "2 kiloohms", "Red and black and red"
+    assert label(["green", "brown", "orange"])
+        == "51 kiloohms", "Green and brown and orange"
+    assert label(["yellow", "violet", "yellow"])
+        == "470 kiloohms", "Yellow and violet and yellow"
+    assert label(["blue", "violet", "blue"]) == "67 megaohms", "Blue and violet and blue"
+    assert label(["black", "black", "black"]) == "0 ohms", "Minimum possible value"
+    assert label(["white", "white", "white"]) == "99 gigaohms", "Maximum possible value"
+    assert label(["black", "grey", "black"])
+        == "8 ohms", "First two colors make an invalid octal number"
+    assert label(["blue", "green", "yellow", "orange"])
+        == "650 kiloohms", "Ignore extra colors"
+    print("resistor-color-trio: 10 cases")
+}

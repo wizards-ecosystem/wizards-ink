@@ -1,0 +1,104 @@
+// run
+// Exercism `diamond`; `main` checks every case of its canonical data.
+fn rows(letter: String) -> List<String> {
+    let size = letter.code_point() - 65
+    var top: List<String> = []
+    for i in 0..=size {
+        let c = (65 + i).character() ?? "?"
+        let outer = " ".repeat(size - i)
+        let row = if i == 0 {
+            "{outer}{c}{outer}"
+        } else {
+            "{outer}{c}{" ".repeat(2 * i - 1)}{c}{outer}"
+        }
+        top.push(row)
+    }
+    var all = top
+    for i in (0..size).reversed() {
+        all.push(top[i])
+    }
+    all
+}
+
+fn main() uses io {
+    assert rows("A") == ["A"], "Degenerate case with a single 'A' row"
+    assert rows("B")
+        == [
+            " A ",
+            "B B",
+            " A ",
+        ], "Degenerate case with no row containing 3 distinct groups of spaces"
+    assert rows("C")
+        == [
+            "  A  ",
+            " B B ",
+            "C   C",
+            " B B ",
+            "  A  ",
+        ], "Smallest non-degenerate case with odd diamond side length"
+    assert rows("D")
+        == [
+            "   A   ",
+            "  B B  ",
+            " C   C ",
+            "D     D",
+            " C   C ",
+            "  B B  ",
+            "   A   ",
+        ], "Smallest non-degenerate case with even diamond side length"
+    assert rows("Z")
+        == [
+            "                         A                         ",
+            "                        B B                        ",
+            "                       C   C                       ",
+            "                      D     D                      ",
+            "                     E       E                     ",
+            "                    F         F                    ",
+            "                   G           G                   ",
+            "                  H             H                  ",
+            "                 I               I                 ",
+            "                J                 J                ",
+            "               K                   K               ",
+            "              L                     L              ",
+            "             M                       M             ",
+            "            N                         N            ",
+            "           O                           O           ",
+            "          P                             P          ",
+            "         Q                               Q         ",
+            "        R                                 R        ",
+            "       S                                   S       ",
+            "      T                                     T      ",
+            "     U                                       U     ",
+            "    V                                         V    ",
+            "   W                                           W   ",
+            "  X                                             X  ",
+            " Y                                               Y ",
+            "Z                                                 Z",
+            " Y                                               Y ",
+            "  X                                             X  ",
+            "   W                                           W   ",
+            "    V                                         V    ",
+            "     U                                       U     ",
+            "      T                                     T      ",
+            "       S                                   S       ",
+            "        R                                 R        ",
+            "         Q                               Q         ",
+            "          P                             P          ",
+            "           O                           O           ",
+            "            N                         N            ",
+            "             M                       M             ",
+            "              L                     L              ",
+            "               K                   K               ",
+            "                J                 J                ",
+            "                 I               I                 ",
+            "                  H             H                  ",
+            "                   G           G                   ",
+            "                    F         F                    ",
+            "                     E       E                     ",
+            "                      D     D                      ",
+            "                       C   C                       ",
+            "                        B B                        ",
+            "                         A                         ",
+        ], "Largest possible diamond"
+    print("diamond: 5 cases")
+}

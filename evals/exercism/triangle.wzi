@@ -1,0 +1,72 @@
+// run
+// Exercism `triangle`; `main` checks every case of its canonical data.
+fn is_triangle(sides: List<Float>) -> Bool {
+    let sorted = sides.sorted()
+    sorted[0] > 0.0 && sorted[0] + sorted[1] >= sorted[2]
+}
+
+fn distinct(sides: List<Float>) -> Int {
+    var count = 1
+    if sides[1] != sides[0] {
+        count += 1
+    }
+    if sides[2] != sides[0] && sides[2] != sides[1] {
+        count += 1
+    }
+    count
+}
+
+fn is_equilateral(sides: List<Float>) -> Bool {
+    is_triangle(sides) && distinct(sides) == 1
+}
+
+fn is_isosceles(sides: List<Float>) -> Bool {
+    is_triangle(sides) && distinct(sides) <= 2
+}
+
+fn is_scalene(sides: List<Float>) -> Bool {
+    is_triangle(sides) && distinct(sides) == 3
+}
+
+fn main() uses io {
+    assert is_equilateral([2.0, 2.0, 2.0])
+        == true, "equilateral triangle / all sides are equal"
+    assert is_equilateral([2.0, 3.0, 2.0])
+        == false, "equilateral triangle / any side is unequal"
+    assert is_equilateral([5.0, 4.0, 6.0])
+        == false, "equilateral triangle / no sides are equal"
+    assert is_equilateral([0.0, 0.0, 0.0])
+        == false, "equilateral triangle / all zero sides is not a triangle"
+    assert is_equilateral([0.5, 0.5, 0.5])
+        == true, "equilateral triangle / sides may be floats"
+    assert is_isosceles([3.0, 4.0, 4.0])
+        == true, "isosceles triangle / last two sides are equal"
+    assert is_isosceles([4.0, 4.0, 3.0])
+        == true, "isosceles triangle / first two sides are equal"
+    assert is_isosceles([4.0, 3.0, 4.0])
+        == true, "isosceles triangle / first and last sides are equal"
+    assert is_isosceles([4.0, 4.0, 4.0])
+        == true, "isosceles triangle / equilateral triangles are also isosceles"
+    assert is_isosceles([2.0, 3.0, 4.0])
+        == false, "isosceles triangle / no sides are equal"
+    assert is_isosceles([1.0, 1.0, 3.0])
+        == false, "isosceles triangle / first triangle inequality violation"
+    assert is_isosceles([1.0, 3.0, 1.0])
+        == false, "isosceles triangle / second triangle inequality violation"
+    assert is_isosceles([3.0, 1.0, 1.0])
+        == false, "isosceles triangle / third triangle inequality violation"
+    assert is_isosceles([0.5, 0.4, 0.5])
+        == true, "isosceles triangle / sides may be floats"
+    assert is_scalene([5.0, 4.0, 6.0]) == true, "scalene triangle / no sides are equal"
+    assert is_scalene([4.0, 4.0, 4.0]) == false, "scalene triangle / all sides are equal"
+    assert is_scalene([4.0, 4.0, 3.0])
+        == false, "scalene triangle / first and second sides are equal"
+    assert is_scalene([3.0, 4.0, 3.0])
+        == false, "scalene triangle / first and third sides are equal"
+    assert is_scalene([4.0, 3.0, 3.0])
+        == false, "scalene triangle / second and third sides are equal"
+    assert is_scalene([7.0, 3.0, 2.0])
+        == false, "scalene triangle / may not violate triangle inequality"
+    assert is_scalene([0.5, 0.4, 0.6]) == true, "scalene triangle / sides may be floats"
+    print("triangle: 21 cases")
+}

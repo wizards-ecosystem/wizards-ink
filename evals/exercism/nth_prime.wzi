@@ -1,0 +1,37 @@
+// run
+// Exercism `nth-prime`; `main` checks every case of its canonical data.
+fn is_prime(primes: List<Int>, candidate: Int) -> Bool {
+    for p in primes {
+        if p * p > candidate {
+            return true
+        }
+        if candidate % p == 0 {
+            return false
+        }
+    }
+    true
+}
+
+fn prime(number: Int) -> Result<Int, String> {
+    if number < 1 {
+        return Err("there is no zeroth prime")
+    }
+    var primes: List<Int> = []
+    var candidate = 2
+    while primes.len() < number {
+        if is_prime(primes, candidate) {
+            primes.push(candidate)
+        }
+        candidate += 1
+    }
+    Ok(primes[number - 1])
+}
+
+fn main() uses io {
+    assert prime(1) == Ok(2), "first prime"
+    assert prime(2) == Ok(3), "second prime"
+    assert prime(6) == Ok(13), "sixth prime"
+    assert prime(10001) == Ok(104743), "big prime"
+    assert prime(0) == Err("there is no zeroth prime"), "there is no zeroth prime"
+    print("nth-prime: 5 cases")
+}

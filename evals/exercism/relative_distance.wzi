@@ -1,0 +1,240 @@
+// run
+// Exercism `relative-distance`; `main` checks every case of its canonical data.
+fn link(links: inout Map<String, List<String>>, a: String, b: String) {
+    var near = links[a] ?? []
+    near.push(b)
+    links[a] = near
+}
+
+fn degree_of_separation(
+    family_tree: Map<String, List<String>>,
+    person_a: String,
+    person_b: String,
+) -> Int? {
+    var links = Map<String, List<String>>()
+    for (parent, children) in family_tree {
+        for child in children {
+            link(&links, parent, child)
+            link(&links, child, parent)
+            for sibling in children {
+                if sibling != child {
+                    link(&links, child, sibling)
+                }
+            }
+        }
+    }
+    var distance = [person_a: 0]
+    var frontier = Deque<String>()
+    frontier.push_back(person_a)
+    while let Some(person) = frontier.pop_front() {
+        let steps = distance[person] ?? 0
+        if person == person_b {
+            return Some(steps)
+        }
+        for next in links[person] ?? [] {
+            if !distance.contains_key(next) {
+                distance[next] = steps + 1
+                frontier.push_back(next)
+            }
+        }
+    }
+    None
+}
+
+fn main() uses io {
+    assert degree_of_separation(
+        ["Vera": ["Tomoko"], "Tomoko": ["Aditi"]],
+        "Vera",
+        "Tomoko",
+    )
+        == Some(1), "Direct parent-child relation"
+    assert degree_of_separation(["Dalia": ["Olga", "Yassin"]], "Olga", "Yassin")
+        == Some(1), "Sibling relationship"
+    assert degree_of_separation(
+        ["Khadija": ["Mateo"], "Mateo": ["Rami"]],
+        "Khadija",
+        "Rami",
+    )
+        == Some(2), "Two degrees of separation, grandchild"
+    assert degree_of_separation(["Priya": ["Rami"], "Kaito": ["Elif"]], "Priya", "Kaito")
+        == None, "Unrelated individuals"
+    assert degree_of_separation(
+        [
+            "Aiko": ["Bao", "Carlos"],
+            "Bao": ["Dalia", "Elias"],
+            "Carlos": ["Fatima", "Gustavo"],
+            "Dalia": ["Hassan", "Isla"],
+            "Elias": ["Javier"],
+            "Fatima": ["Khadija", "Liam"],
+            "Gustavo": ["Mina"],
+            "Hassan": ["Noah", "Olga"],
+            "Isla": ["Pedro"],
+            "Javier": ["Quynh", "Ravi"],
+            "Khadija": ["Sofia"],
+            "Liam": ["Tariq", "Uma"],
+            "Mina": ["Viktor", "Wang"],
+            "Noah": ["Xiomara"],
+            "Olga": ["Yuki"],
+            "Pedro": ["Zane", "Aditi"],
+            "Quynh": ["Boris"],
+            "Ravi": ["Celine"],
+            "Sofia": ["Diego", "Elif"],
+            "Tariq": ["Farah"],
+            "Uma": ["Giorgio"],
+            "Viktor": ["Hana", "Ian"],
+            "Wang": ["Jing"],
+            "Xiomara": ["Kaito"],
+            "Yuki": ["Leila"],
+            "Zane": ["Mateo"],
+            "Aditi": ["Nia"],
+            "Boris": ["Oscar"],
+            "Celine": ["Priya"],
+            "Diego": ["Qi"],
+            "Elif": ["Rami"],
+            "Farah": ["Sven"],
+            "Giorgio": ["Tomoko"],
+            "Hana": ["Umar"],
+            "Ian": ["Vera"],
+            "Jing": ["Wyatt"],
+            "Kaito": ["Xia"],
+            "Leila": ["Yassin"],
+            "Mateo": ["Zara"],
+            "Nia": ["Antonio"],
+            "Oscar": ["Bianca"],
+            "Priya": ["Cai"],
+            "Qi": ["Dimitri"],
+            "Rami": ["Ewa"],
+            "Sven": ["Fabio"],
+            "Tomoko": ["Gabriela"],
+            "Umar": ["Helena"],
+            "Vera": ["Igor"],
+            "Wyatt": ["Jun"],
+            "Xia": ["Kim"],
+            "Yassin": ["Lucia"],
+            "Zara": ["Mohammed"],
+        ],
+        "Dimitri",
+        "Fabio",
+    )
+        == Some(9), "Complex graph, cousins"
+    assert degree_of_separation(
+        [
+            "Aiko": ["Bao", "Carlos"],
+            "Bao": ["Dalia", "Elias"],
+            "Carlos": ["Fatima", "Gustavo"],
+            "Dalia": ["Hassan", "Isla"],
+            "Elias": ["Javier"],
+            "Fatima": ["Khadija", "Liam"],
+            "Gustavo": ["Mina"],
+            "Hassan": ["Noah", "Olga"],
+            "Isla": ["Pedro"],
+            "Javier": ["Quynh", "Ravi"],
+            "Khadija": ["Sofia"],
+            "Liam": ["Tariq", "Uma"],
+            "Mina": ["Viktor", "Wang"],
+            "Noah": ["Xiomara"],
+            "Olga": ["Yuki"],
+            "Pedro": ["Zane", "Aditi"],
+            "Quynh": ["Boris"],
+            "Ravi": ["Celine"],
+            "Sofia": ["Diego", "Elif"],
+            "Tariq": ["Farah"],
+            "Uma": ["Giorgio"],
+            "Viktor": ["Hana", "Ian"],
+            "Wang": ["Jing"],
+            "Xiomara": ["Kaito"],
+            "Yuki": ["Leila"],
+            "Zane": ["Mateo"],
+            "Aditi": ["Nia"],
+            "Boris": ["Oscar"],
+            "Celine": ["Priya"],
+            "Diego": ["Qi"],
+            "Elif": ["Rami"],
+            "Farah": ["Sven"],
+            "Giorgio": ["Tomoko"],
+            "Hana": ["Umar"],
+            "Ian": ["Vera"],
+            "Jing": ["Wyatt"],
+            "Kaito": ["Xia"],
+            "Leila": ["Yassin"],
+            "Mateo": ["Zara"],
+            "Nia": ["Antonio"],
+            "Oscar": ["Bianca"],
+            "Priya": ["Cai"],
+            "Qi": ["Dimitri"],
+            "Rami": ["Ewa"],
+            "Sven": ["Fabio"],
+            "Tomoko": ["Gabriela"],
+            "Umar": ["Helena"],
+            "Vera": ["Igor"],
+            "Wyatt": ["Jun"],
+            "Xia": ["Kim"],
+            "Yassin": ["Lucia"],
+            "Zara": ["Mohammed"],
+        ],
+        "Lucia",
+        "Jun",
+    )
+        == Some(14), "Complex graph, no shortcut, far removed nephew"
+    assert degree_of_separation(
+        [
+            "Aiko": ["Bao", "Carlos"],
+            "Bao": ["Dalia"],
+            "Carlos": ["Fatima", "Gustavo"],
+            "Dalia": ["Hassan", "Isla"],
+            "Fatima": ["Khadija", "Liam"],
+            "Gustavo": ["Mina"],
+            "Hassan": ["Noah", "Olga"],
+            "Isla": ["Pedro"],
+            "Javier": ["Quynh", "Ravi"],
+            "Khadija": ["Sofia"],
+            "Liam": ["Tariq", "Uma"],
+            "Mina": ["Viktor", "Wang"],
+            "Noah": ["Xiomara"],
+            "Olga": ["Yuki"],
+            "Pedro": ["Zane", "Aditi"],
+            "Quynh": ["Boris"],
+            "Ravi": ["Celine"],
+            "Sofia": ["Diego", "Elif"],
+            "Tariq": ["Farah"],
+            "Uma": ["Giorgio"],
+            "Viktor": ["Hana", "Ian"],
+            "Wang": ["Jing"],
+            "Xiomara": ["Kaito"],
+            "Yuki": ["Leila"],
+            "Zane": ["Mateo"],
+            "Aditi": ["Nia"],
+            "Boris": ["Oscar"],
+            "Celine": ["Priya"],
+            "Diego": ["Qi"],
+            "Elif": ["Rami"],
+            "Farah": ["Sven"],
+            "Giorgio": ["Tomoko"],
+            "Hana": ["Umar"],
+            "Ian": ["Vera"],
+            "Jing": ["Wyatt"],
+            "Kaito": ["Xia"],
+            "Leila": ["Yassin"],
+            "Mateo": ["Zara"],
+            "Nia": ["Antonio"],
+            "Oscar": ["Bianca"],
+            "Priya": ["Cai"],
+            "Qi": ["Dimitri"],
+            "Rami": ["Ewa"],
+            "Sven": ["Fabio"],
+            "Tomoko": ["Gabriela"],
+            "Umar": ["Helena"],
+            "Vera": ["Igor"],
+            "Wyatt": ["Jun"],
+            "Xia": ["Kim"],
+            "Yassin": ["Lucia"],
+            "Zara": ["Mohammed"],
+        ],
+        "Wyatt",
+        "Xia",
+    )
+        == Some(
+            12,
+        ), "Complex graph, some shortcuts, cross-down and cross-up, cousins several times removed, with unrelated family tree"
+    print("relative-distance: 7 cases")
+}

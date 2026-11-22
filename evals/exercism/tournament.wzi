@@ -1,0 +1,181 @@
+// run
+// Exercism `tournament`; `main` checks every case of its canonical data.
+struct Record {
+    team: String
+    won: Int
+    drawn: Int
+    lost: Int
+}
+
+fn points(record: Record) -> Int {
+    3 * record.won + record.drawn
+}
+
+fn tally(rows: List<String>) -> List<String> {
+    var records = Map<String, Record>()
+    for row in rows {
+        let fields = row.split(";")
+        let (home, away, result) = (fields[0], fields[1], fields[2])
+        for team in [home, away] {
+            records.insert_if_absent(team, Record(team, won: 0, drawn: 0, lost: 0))
+        }
+        var first = records[home].unwrap()
+        var second = records[away].unwrap()
+        match result {
+            "win" => {
+                first.won += 1
+                second.lost += 1
+            }
+            "loss" => {
+                first.lost += 1
+                second.won += 1
+            }
+            _ => {
+                first.drawn += 1
+                second.drawn += 1
+            }
+        }
+        records[home] = first
+        records[away] = second
+    }
+    var table = records.values()
+    table.sort_by_key(fn(record) { (-record.points(), record.team) })
+    var out = ["Team                           | MP |  W |  D |  L |  P"]
+    for r in table {
+        let played = r.won + r.drawn + r.lost
+        out.push(
+            "{r.team:<31}| {played:2} | {r.won:2} | {r.drawn:2} | {r.lost:2} | {r.points():2}",
+        )
+    }
+    out
+}
+
+fn main() uses io {
+    assert tally(List<String>())
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+        ], "just the header if no input"
+    assert tally(["Allegoric Alaskans;Blithering Badgers;win"])
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  1 |  1 |  0 |  0 |  3",
+            "Blithering Badgers             |  1 |  0 |  0 |  1 |  0",
+        ], "a win is three points, a loss is zero points"
+    assert tally(["Blithering Badgers;Allegoric Alaskans;loss"])
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  1 |  1 |  0 |  0 |  3",
+            "Blithering Badgers             |  1 |  0 |  0 |  1 |  0",
+        ], "a win can also be expressed as a loss"
+    assert tally(["Blithering Badgers;Allegoric Alaskans;win"])
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Blithering Badgers             |  1 |  1 |  0 |  0 |  3",
+            "Allegoric Alaskans             |  1 |  0 |  0 |  1 |  0",
+        ], "a different team can win"
+    assert tally(["Allegoric Alaskans;Blithering Badgers;draw"])
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  1 |  0 |  1 |  0 |  1",
+            "Blithering Badgers             |  1 |  0 |  1 |  0 |  1",
+        ], "a draw is one point each"
+    assert tally(
+        [
+            "Allegoric Alaskans;Blithering Badgers;win",
+            "Allegoric Alaskans;Blithering Badgers;win",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  2 |  2 |  0 |  0 |  6",
+            "Blithering Badgers             |  2 |  0 |  0 |  2 |  0",
+        ], "There can be more than one match"
+    assert tally(
+        [
+            "Allegoric Alaskans;Blithering Badgers;loss",
+            "Allegoric Alaskans;Blithering Badgers;win",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  2 |  1 |  0 |  1 |  3",
+            "Blithering Badgers             |  2 |  1 |  0 |  1 |  3",
+        ], "There can be more than one winner"
+    assert tally(
+        [
+            "Allegoric Alaskans;Blithering Badgers;win",
+            "Blithering Badgers;Courageous Californians;win",
+            "Courageous Californians;Allegoric Alaskans;loss",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  2 |  2 |  0 |  0 |  6",
+            "Blithering Badgers             |  2 |  1 |  0 |  1 |  3",
+            "Courageous Californians        |  2 |  0 |  0 |  2 |  0",
+        ], "There can be more than two teams"
+    assert tally(
+        [
+            "Allegoric Alaskans;Blithering Badgers;win",
+            "Devastating Donkeys;Courageous Californians;draw",
+            "Devastating Donkeys;Allegoric Alaskans;win",
+            "Courageous Californians;Blithering Badgers;loss",
+            "Blithering Badgers;Devastating Donkeys;loss",
+            "Allegoric Alaskans;Courageous Californians;win",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Devastating Donkeys            |  3 |  2 |  1 |  0 |  7",
+            "Allegoric Alaskans             |  3 |  2 |  0 |  1 |  6",
+            "Blithering Badgers             |  3 |  1 |  0 |  2 |  3",
+            "Courageous Californians        |  3 |  0 |  1 |  2 |  1",
+        ], "typical input"
+    assert tally(
+        [
+            "Allegoric Alaskans;Blithering Badgers;loss",
+            "Devastating Donkeys;Allegoric Alaskans;loss",
+            "Courageous Californians;Blithering Badgers;draw",
+            "Allegoric Alaskans;Courageous Californians;win",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  3 |  2 |  0 |  1 |  6",
+            "Blithering Badgers             |  2 |  1 |  1 |  0 |  4",
+            "Courageous Californians        |  2 |  0 |  1 |  1 |  1",
+            "Devastating Donkeys            |  1 |  0 |  0 |  1 |  0",
+        ], "incomplete competition (not all pairs have played)"
+    assert tally(
+        [
+            "Courageous Californians;Devastating Donkeys;win",
+            "Allegoric Alaskans;Blithering Badgers;win",
+            "Devastating Donkeys;Allegoric Alaskans;loss",
+            "Courageous Californians;Blithering Badgers;win",
+            "Blithering Badgers;Devastating Donkeys;draw",
+            "Allegoric Alaskans;Courageous Californians;draw",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Allegoric Alaskans             |  3 |  2 |  1 |  0 |  7",
+            "Courageous Californians        |  3 |  2 |  1 |  0 |  7",
+            "Blithering Badgers             |  3 |  0 |  1 |  2 |  1",
+            "Devastating Donkeys            |  3 |  0 |  1 |  2 |  1",
+        ], "ties broken alphabetically"
+    assert tally(
+        [
+            "Devastating Donkeys;Blithering Badgers;win",
+            "Devastating Donkeys;Blithering Badgers;win",
+            "Devastating Donkeys;Blithering Badgers;win",
+            "Devastating Donkeys;Blithering Badgers;win",
+            "Blithering Badgers;Devastating Donkeys;win",
+        ],
+    )
+        == [
+            "Team                           | MP |  W |  D |  L |  P",
+            "Devastating Donkeys            |  5 |  4 |  0 |  1 | 12",
+            "Blithering Badgers             |  5 |  1 |  0 |  4 |  3",
+        ], "ensure points sorted numerically"
+    print("tournament: 12 cases")
+}

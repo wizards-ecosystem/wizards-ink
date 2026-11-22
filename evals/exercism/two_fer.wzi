@@ -1,0 +1,12 @@
+// run
+// Exercism `two-fer`; `main` checks every case of its canonical data.
+fn two_fer(name: String?) -> String {
+    "One for {name ?? "you"}, one for me."
+}
+
+fn main() uses io {
+    assert two_fer(None) == "One for you, one for me.", "no name given"
+    assert two_fer(Some("Alice")) == "One for Alice, one for me.", "a name given"
+    assert two_fer(Some("Bob")) == "One for Bob, one for me.", "another name given"
+    print("two-fer: 3 cases")
+}

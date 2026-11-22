@@ -1,0 +1,35 @@
+// run
+// Exercism `sum-of-multiples`; `main` checks every case of its canonical data.
+fn sum_of_multiples(factors: List<Int>, limit: Int) -> Int {
+    var total = 0
+    for n in 1..limit {
+        if factors.any(fn(factor) { factor != 0 && n % factor == 0 }) {
+            total += n
+        }
+    }
+    total
+}
+
+fn main() uses io {
+    assert sum_of_multiples([3, 5], 1) == 0, "no multiples within limit"
+    assert sum_of_multiples([3, 5], 4) == 3, "one factor has multiples within limit"
+    assert sum_of_multiples([3], 7) == 9, "more than one multiple within limit"
+    assert sum_of_multiples([3, 5], 10)
+        == 23, "more than one factor with multiples within limit"
+    assert sum_of_multiples([3, 5], 100) == 2318, "each multiple is only counted once"
+    assert sum_of_multiples([3, 5], 1000) == 233168, "a much larger limit"
+    assert sum_of_multiples([7, 13, 17], 20) == 51, "three factors"
+    assert sum_of_multiples([4, 6], 15) == 30, "factors not relatively prime"
+    assert sum_of_multiples([5, 6, 8], 150)
+        == 4419, "some pairs of factors relatively prime and some not"
+    assert sum_of_multiples([5, 25], 51) == 275, "one factor is a multiple of another"
+    assert sum_of_multiples([43, 47], 10000) == 2203160, "much larger factors"
+    assert sum_of_multiples([1], 100) == 4950, "all numbers are multiples of 1"
+    assert sum_of_multiples(List<Int>(), 10000) == 0, "no factors means an empty sum"
+    assert sum_of_multiples([0], 1) == 0, "the only multiple of 0 is 0"
+    assert sum_of_multiples([3, 0], 4)
+        == 3, "the factor 0 does not affect the sum of multiples of other factors"
+    assert sum_of_multiples([2, 3, 5, 7, 11], 10000)
+        == 39614537, "solutions using include-exclude must extend to cardinality greater than 3"
+    print("sum-of-multiples: 16 cases")
+}

@@ -1,0 +1,36 @@
+// run
+// Exercism `difference-of-squares`; `main` checks every case of its canonical data.
+fn square_of_sum(number: Int) -> Int {
+    let total = number * (number + 1) / 2
+    total * total
+}
+
+fn sum_of_squares(number: Int) -> Int {
+    number * (number + 1) * (2 * number + 1) / 6
+}
+
+fn difference_of_squares(number: Int) -> Int {
+    square_of_sum(number) - sum_of_squares(number)
+}
+
+fn main() uses io {
+    assert square_of_sum(1)
+        == 1, "Square the sum of the numbers up to the given number / square of sum 1"
+    assert square_of_sum(5)
+        == 225, "Square the sum of the numbers up to the given number / square of sum 5"
+    assert square_of_sum(100)
+        == 25502500, "Square the sum of the numbers up to the given number / square of sum 100"
+    assert sum_of_squares(1)
+        == 1, "Sum the squares of the numbers up to the given number / sum of squares 1"
+    assert sum_of_squares(5)
+        == 55, "Sum the squares of the numbers up to the given number / sum of squares 5"
+    assert sum_of_squares(100)
+        == 338350, "Sum the squares of the numbers up to the given number / sum of squares 100"
+    assert difference_of_squares(1)
+        == 0, "Subtract sum of squares from square of sums / difference of squares 1"
+    assert difference_of_squares(5)
+        == 170, "Subtract sum of squares from square of sums / difference of squares 5"
+    assert difference_of_squares(100)
+        == 25164150, "Subtract sum of squares from square of sums / difference of squares 100"
+    print("difference-of-squares: 9 cases")
+}
