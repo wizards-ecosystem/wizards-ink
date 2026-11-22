@@ -144,6 +144,44 @@ pub fn extend(data: inout Bytes, more: Bytes) {
     data[end..end] = more
 }
 
+pub fn truncate(data: inout Bytes, length: Int) {
+    if length < 0 {
+        panic("length {length} is negative")
+    }
+    let end = data.len()
+    if length < end {
+        data[length..end] = Bytes()
+    }
+}
+
+pub fn pop(data: inout Bytes) -> Uint8? {
+    let end = data.len()
+    if end == 0 {
+        return None
+    }
+    let last = data[end - 1]
+    data[end - 1..end] = Bytes()
+    Some(last)
+}
+
+pub fn trim_start(text: String) -> String {
+    let characters = text.chars()
+    var first = 0
+    while first < characters.len() && characters[first].trim() == "" {
+        first += 1
+    }
+    text.slice(first..characters.len())
+}
+
+pub fn trim_end(text: String) -> String {
+    let characters = text.chars()
+    var end = characters.len()
+    while end > 0 && characters[end - 1].trim() == "" {
+        end -= 1
+    }
+    text.slice(0..end)
+}
+
 pub fn to_list<T: Hash>(items: Set<T>) -> List<T> {
     var out = List<T>()
     for item in items {

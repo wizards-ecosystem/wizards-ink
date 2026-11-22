@@ -1,0 +1,9 @@
+// run
+import std.unicode
+
+fn main() uses io {
+    let latin = unicode.width("width")
+    let wide = unicode.width("蝙蝠")
+    let combined = unicode.width("e\u{301}")
+    print("{latin} {wide} {combined} {unicode.width("")}")
+}

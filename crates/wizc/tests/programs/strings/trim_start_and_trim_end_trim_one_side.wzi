@@ -1,0 +1,7 @@
+// run
+fn main() uses io {
+    let text = " \t padded \n"
+    print("[{text.trim_start()}]")
+    print("[{text.trim_end()}]")
+    print("[{"   ".trim_end()}]")
+}

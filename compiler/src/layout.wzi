@@ -2,7 +2,7 @@
 // Lindig's strict measure. A group prints flat when everything up to the next real break fits
 // in what is left of the line, and a hard break inside a group breaks it and every group around it.
 
-import width
+import std.unicode
 
 let indent_step: Int = 4
 
@@ -170,11 +170,11 @@ pub fn render(d: Docs, root: Int, limit: Int) -> String {
         match d.pieces[doc] {
             Text => {
                 append(&out, d.texts[doc])
-                out.column += width.of(d.texts[doc])
+                out.column += unicode.width(d.texts[doc])
             }
             Verbatim | Multiline => {
                 append(&out, d.texts[doc])
-                out.column = width.of(last_line(d.texts[doc]))
+                out.column = unicode.width(last_line(d.texts[doc]))
                 out.line_indent = 0
             }
             Line => {
@@ -260,10 +260,10 @@ fn fits(d: Docs, remaining: Int, indent: Int, doc: Int, rest: Frames) -> Bool {
         }
         match d.pieces[at] {
             Text => {
-                left -= width.of(d.texts[at])
+                left -= unicode.width(d.texts[at])
             }
             Verbatim | HardLine | Blank => return true
-            Multiline => return left >= width.of(first_line(d.texts[at]))
+            Multiline => return left >= unicode.width(first_line(d.texts[at]))
             Line => {
                 if !flat {
                     return true
@@ -307,8 +307,7 @@ fn trim_spaces(out: inout Output) {
 }
 
 fn drop_last(out: inout Output) {
-    let length = out.bytes.len()
-    out.bytes[length - 1..length] = Bytes()
+    let _ = out.bytes.pop()
 }
 
 fn indent_to(out: inout Output, indent: Int) {

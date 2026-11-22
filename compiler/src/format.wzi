@@ -357,16 +357,7 @@ fn gap(f: inout Formatter, target: Int) -> Gap {
 }
 
 fn comment_text(f: Formatter, index: Int) -> String {
-    let start = f.tokens.starts[index]
-    var end = f.tokens.starts[index + 1]
-    while end > start
-        && (Int(f.bytes[end - 1]) == 0x20 || Int(f.bytes[end - 1]) == 0x09) {
-        end -= 1
-    }
-    match f.bytes[start..end].decode_utf8() {
-        Ok(text) => text
-        Err(_) => ""
-    }
+    text_of(f, index).trim_end()
 }
 
 /// Comments mid-construct; the printed line decides on a space or a break.

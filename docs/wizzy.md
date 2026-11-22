@@ -356,7 +356,7 @@ function that calls it declares the module's effect.
 | `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
 | `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key | none |
 | `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
-| `std.crypto`, `std.date`, `std.num`, `std.bytes` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes | none |
+| `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](spec/prelude-inventory.md).
 

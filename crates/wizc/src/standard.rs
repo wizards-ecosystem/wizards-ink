@@ -36,10 +36,17 @@ pub(super) static DATE: StandardSource = StandardSource {
     text: include_str!("standard/date.wzi"),
 };
 
-pub(super) const MODULE_COUNT: usize = 4;
+pub(super) static UNICODE: StandardSource = StandardSource {
+    name: "std.unicode",
+    path: "<std.unicode>",
+    text: include_str!("standard/unicode.wzi"),
+};
+
+pub(super) const MODULE_COUNT: usize = 5;
 
 /// The standard modules written in Wizzy, in the order every per-module table follows.
-pub(super) static MODULES: [&StandardSource; MODULE_COUNT] = [&JSON, &CRYPTO, &HTTP, &DATE];
+pub(super) static MODULES: [&StandardSource; MODULE_COUNT] =
+    [&JSON, &CRYPTO, &HTTP, &DATE, &UNICODE];
 
 #[derive(Debug)]
 pub(super) struct StandardSource {

@@ -205,7 +205,7 @@ Tags are **not implemented**; `sql"..."` is a parse error.
 represented as a one-character `String`; there is no `Char` type. Core functions
 (dot-callable via UFCS, [chapter 5](05-functions.md)): `chars()` (→ `List<String>`),
 `byte_count()`, `slice(range)` by characters, `byte_slice(range)` by UTF-8 bytes,
-`lines()`, `split(sep)`, `trim()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
+`lines()`, `split(sep)`, `trim()`, `trim_start()`, `trim_end()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
 `replace(from, to)`, `to_upper()`, `to_lower()`, `code_point()`, `character()`,
 `repeat(n)`, `is_ascii_digit()`, `is_ascii_alpha()`, `is_ascii_alphanumeric()`,
 `is_ascii_space()`,

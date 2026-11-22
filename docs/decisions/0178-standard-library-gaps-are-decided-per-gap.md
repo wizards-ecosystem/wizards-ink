@@ -148,3 +148,20 @@ prelude function in Wizzy over it, named as `List`'s is: `extend(data: inout Byt
 assigns `more` to the empty range at `data`'s end. `data[a..b]` is the range to append, and it shares
 its source's storage, so nothing is copied but the appended bytes. No primitive, range parameter or
 second spelling is added.
+
+**Amended 2026-11-21.** Three more gaps the Wizzy compiler met, each with the smallest answer.
+- **Display width.** `std.unicode` is a standard module written in Wizzy with one function,
+  `width(text: String) -> Int`: the terminal columns of `text`, the sum of each code point's width
+  under UAX #11 (0, 1 or 2, and 3 for the few single code points the data makes that wide). Its table
+  is the one stage 0's `unicode-width` 0.2.3 crate holds (Unicode 18.0), sampled at every code point
+  and kept as 1,049 runs searched by halves, so the two agree on every code point. The crate's
+  string-level sequence rules (emoji ZWJ and presentation sequences, Arabic lam-alef and similar
+  ligatures, `"
+"`) are not taken: a width is the sum over code points. It is a module, not a
+  prelude function, so its table is loaded only by a program that imports it.
+- **One-sided trims.** `trim_start(String) -> String` and `trim_end(String) -> String` drop the
+  whitespace `trim` drops, from one end, as prelude functions in Wizzy.
+- **Shortening `Bytes`.** `truncate(data: inout Bytes, length: Int)` and
+  `pop(data: inout Bytes) -> Uint8?` are shaped like `List`'s, as prelude functions over slice
+  assignment; a negative length panics.
+

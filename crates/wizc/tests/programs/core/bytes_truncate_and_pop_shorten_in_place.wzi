@@ -1,0 +1,10 @@
+// run
+fn main() uses io {
+    var data = "abcdef".encode_utf8()
+    data.truncate(4)
+    let last = data.pop() ?? 0
+    data.truncate(9)
+    var empty = Bytes()
+    let nothing = empty.pop() == None
+    print("{data.len()} {last} {nothing}")
+}

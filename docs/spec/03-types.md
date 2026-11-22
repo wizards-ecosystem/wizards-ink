@@ -596,7 +596,8 @@ through the checked `decode_utf8`.
 - Construction: `Bytes()` is empty; `to_bytes(list)` holds the elements of a
   `List<Byte>` in order, so `[0x89, 0x50].to_bytes()` writes a byte vector as a list
   literal whose elements take the `Byte` domain from the parameter; `push(byte)` appends
-  one `Byte`; `extend(more)` appends the bytes of `more` in place, so
+  one `Byte`; `pop()` removes the last one and returns it (`None` when empty);
+  `truncate(length)` keeps the first `length`; `extend(more)` appends the bytes of `more` in place, so
   `out.extend(data[a..b])` copies a range onto the end; `a.concat(b)`
   returns the bytes of `a` followed by those of `b`; `text.encode_utf8()` is the UTF-8
   encoding of a `String`, so `text.encode_utf8().len() == text.byte_count()`.

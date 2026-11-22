@@ -492,6 +492,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | none | none |
 | `prelude` | `peek` | `fn peek<T: Ord>(Heap<T>) -> Option<T>` | primitive | none | none |
+| `prelude` | `pop` | `fn pop(inout Bytes) -> Option<Uint8>` | Wizzy | none | none |
 | `prelude` | `pop` | `fn pop<T: Ord>(inout Heap<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop` | `fn pop<resource T>(inout List<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop_back` | `fn pop_back<resource T>(inout Deque<T>) -> Option<T>` | primitive | none | none |
@@ -548,6 +549,9 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |
 | `prelude` | `to_upper` | `fn to_upper(String) -> String` | primitive | none | none |
 | `prelude` | `trim` | `fn trim(String) -> String` | primitive | none | none |
+| `prelude` | `trim_end` | `fn trim_end(String) -> String` | Wizzy | none | none |
+| `prelude` | `trim_start` | `fn trim_start(String) -> String` | Wizzy | none | none |
+| `prelude` | `truncate` | `fn truncate(inout Bytes, Int) -> ()` | Wizzy | none | none |
 | `prelude` | `truncate` | `fn truncate<resource T>(inout List<T>, Int) -> ()` | Wizzy | none | forwards cleanup T |
 | `prelude` | `union` | `fn union<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `unwrap` | `fn unwrap<resource T, resource U>(Result<T, U>) -> T` | primitive | none | forwards cleanup on panic U |
