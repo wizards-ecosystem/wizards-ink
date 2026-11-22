@@ -6,7 +6,7 @@
   of the Decision: its Interactions' "the self-hosted compiler ... is written against the
   fixed design" and its Acceptance's exit criterion "no user invents untyped integer ids to preserve
   the RC theorem", the second stated as an amendment, not a reading, by the note of 2026-11-16
-- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the exit criterion is amended, not read; the bootstrap hop is an extension)
+- Amended by: [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the exit criterion is amended, not read; the bootstrap hop is an extension), [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) (what else forces a hop)
 - Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (once the compiler
   adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last
   compiler written without it, and that compiler builds the next; the seed is never refrozen to add a
@@ -229,3 +229,5 @@ leaves the migration at M6 something to gain: the tag check that the revision fi
 
 - The bootstrap hop is a rule of the chain, not a cost of this route alone, and this record extends ADR-0127 with it. Item 6 reads: once the compiler adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last compiler written without the feature, and that compiler builds the next. The seed is never refrozen to add a feature. G-114's acceptance gains that every hop compiler between the seed and the compiler of record is retained and rebuildable from the seed.
 - Item 5's second bullet is an amendment of ADR-0131's exit criterion, and reads: the exit criterion "no user invents untyped integer ids to preserve the RC theorem" is not judged at M4. The M4 compiler's typed id structs are the DIY route ADR-0131's Program describes, with the untyped defect removed and, for removable stores, slot reuse removed; the criterion is judged at G-096, against programs that have `Arena` to choose. Item 5's first bullet gains: ADR-0131's reason for fixing the design at M3 is met in part: the M4 compiler is written against its laws, and its API is first used by the M6 migration of item 4.
+
+**Amended 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).** A hop is forced not only by a language feature the seed lacks: each hop records the substrate revision it links, and a change to the image format version or to the native helper ABI also forces one. The compiler of record before the change is retained with its substrate revision and builds the compiler after it. A language change after the freeze is likewise a hop: the previous compiler of record builds the next, and the chain from the seed grows by one recorded step.

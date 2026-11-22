@@ -957,7 +957,17 @@ correctness, simplicity, debuggability, and speed of semantic experimentation, i
 order. Self-hosting closes the compiler and the first-party tools at a reproducible fixed
 point: stage 0 builds A, A builds B, B builds C, and B and C are byte-identical after a
 written normalization list
-([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)). It is
+([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)). B and C
+are executables, compared on the Linux reference host with an empty list. Their equality shows
+that the compiler reproduces itself, not that the substrate they share is right, so G-113 is
+held on the machine-run checks
+[ADR-0225](../decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+lists. The seed is the stage-0 source, the pinned Rust toolchain and the vendored crates. Stage
+0 then takes no new language feature and keeps running: a scheduled replay rebuilds the compiler
+of record from the seed through every hop and compares bytes, and a scheduled differential runs
+stage 0 and the compiler of record over the corpus. A language feature, an image format version
+or a helper ABI change after the freeze adds a hop. The image codec, the verifier, the native
+lowering and the runtime leave the crate the seed freezes before it is frozen. Self-hosting is
 **gated on the declared Foundation Baseline** of
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md), not on a date and not on a
 version survived, and it lands at M4 in the [program map](../../ROADMAP.md#program-map).

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-16
+- Amended by: [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) (typed register verification is required before the Wizzy compiler is the compiler of record)
 - Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the seam between
   the closure and the substrate it lets stay Rust), [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)
   (what the portable image is not)
@@ -155,3 +156,5 @@ re-read.
   on the host then has no reason to stay separate, and G-109's record decides what `wzi build` emits.
 - B = C shows a difference the format causes rather than the compiler, such as an order the encoder
   does not fix.
+
+**Amended 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).** The first Revisit-if gains a second trigger that has fired: before the Wizzy compiler becomes the compiler of record (G-113), the WIR-M verifier checks everything the VM and the native lowering rely on about an image, register types included, because that compiler's images then have no independent type check. How far native code relies on register types has not been traced, and tracing it is part of meeting the requirement. The Self-hosting interaction's "B = C compares images byte for byte" stays a check of G-113; the fixed point itself is held on executables.

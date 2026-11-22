@@ -3,6 +3,7 @@
 - Status: accepted
 - Amended on 2026-11-15 by [ADR-0205](0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md): the rehearsal gate is the corpus runner's project-root run of `generated/selfhost`, not the deleted `selfhost.rs`; its `test` blocks run on the VM, and native agreement is checked for `main`
 - Extended by: [ADR-0207](0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md) and [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (once the compiler adopts a feature the frozen seed lacks, the bootstrap chain gains a hop: the seed builds the last compiler written without it, and that compiler builds the next; the seed is never refrozen to add a feature)
+- Amended on 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md): the fixed point is held on executables with an empty normalization list, and the checks held with it are G-113's gate; the seed is source, toolchain and vendored crates; stage 0 is frozen for features and keeps running in two scheduled jobs; diverse double compilation with stage 0 as the trusted compiler is part of G-114, and only diversity against rustc follows the preview
 - Date: 2026-09-04
 - Amends: [ADR-0001](0001-rust-stage0.md), [ADR-0062](0062-bootstrap-subset.md)
 
@@ -216,3 +217,10 @@ evidence for.
 - Diverse double compilation, when it lands, finds that the frozen seed and the independent
   implementation do not agree. The seed is then wrong or the compiler is, and the record
   that resolves it says which.
+
+**Amended 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).** Four changes.
+
+- The Decision's "byte-identical after a written normalization list that names each metadata field it strips and nothing else" reads: B and C are executables, compared on the Linux reference host with an empty normalization list; a non-empty list is a recorded exception naming each entry and why it cannot be removed. B and C equal shows that the compiler reproduces itself, not that the substrate is right or that a defect copied from stage 0 is absent; G-113 is held on the machine-run checks ADR-0225 lists.
+- The Decision's "the last required stage-0 source and toolchain are frozen and documented at the fixed point, or a smaller portable seed replaces them" reads: the seed is the stage-0 source, the pinned Rust toolchain with its archives' hashes and the vendored crate sources; no image seed replaces them.
+- The Rejected item "Maintaining two production compilers forever": "a frozen seed with a documented toolchain, not a maintained sibling" means that no new language feature lands in stage 0. Stage 0 keeps building and running: the seed replay rebuilds the compiler of record from the seed and compares bytes, and the two-frontend differential runs stage 0 and the compiler of record over the corpus, both on a schedule. A language change after the freeze is a new hop.
+- The Rejected item "Diverse double compilation as a public-preview blocker": the seed replay is diverse double compilation with stage 0 as the trusted compiler, and it is part of G-114. Only diversity against rustc itself, through mrustc or another Rust implementation, follows the preview.
