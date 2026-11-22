@@ -73,7 +73,7 @@ pub fn run_tests_launched(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::for_test(checked, index, allowance);
+        let launch = Launch::for_test(checked, units, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let prepared = audited(&mut driver, audit.as_deref_mut(), |driver| {
             Vm::new_with_profile(&program, checked, driver, profile).map(|mut vm| {
@@ -120,7 +120,7 @@ pub fn run_tests_observed_launched(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let launch = Launch::for_test(checked, index, allowance);
+        let launch = Launch::for_test(checked, units, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let (failure_detail, report) = audited(&mut driver, audit.as_deref_mut(), |driver| {
             let mut vm = Vm::new_with_profile(&program, checked, driver, profile)

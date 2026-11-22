@@ -139,15 +139,15 @@ fn internal(address: IpAddr) -> Option<&'static str> {
     }
 }
 
-/// The IPv4 address an IPv6 one carries: mapped, compatible, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`).
+/// The IPv4 address an IPv6 one carries: mapped, translated (`::ffff:0:0/96`), compatible, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`).
 fn embedded_v4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     let joined = |high: u16, low: u16| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low));
     match address.segments() {
-        [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            Some(joined(high, low))
-        }
+        [0, 0, 0, 0, 0, 0xffff, high, low]
+        | [0, 0, 0, 0, 0xffff, 0, high, low]
+        | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
+        | [0x2002, high, low, ..] => Some(joined(high, low)),
         [0, 0, 0, 0, 0, 0, high, low] if high != 0 || low > 1 => Some(joined(high, low)),
-        [0x2002, high, low, ..] => Some(joined(high, low)),
         _ => None,
     }
 }
@@ -183,6 +183,8 @@ fn internal_v6(address: Ipv6Addr) -> Option<&'static str> {
         "a link-local address"
     } else if first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfec0 {
         "a private address"
+    } else if address.segments()[..3] == [0x64, 0xff9b, 1] {
+        "a local-use NAT64 address, which may translate to any private one"
     } else if address.is_multicast() {
         "a multicast address"
     } else {

@@ -90,7 +90,9 @@ still occur without parking.
   ([ADR-0212](../../design/decisions/0212-a-restricted-launch-names-every-native-binding-it-runs/)).
   Native code holds the process's full authority, so `wzi capabilities` lists an opaque binding
   as `opaque-native (full-authority equivalent)`, and a launch that grants a binding warns
-  `unconfined-native` before `main`. A callable that reaches no foreign code reports the
+  `unconfined-native` before `main`. A library's initializers are native code, so a launch
+  loads only the libraries of the bindings it runs: one the program reaches and, when
+  restricted, a flag names. A callable that reaches no foreign code reports the
   evidence class `checked`.
 - Package authority: the lock records each dependency's declared and inferred authority,
   and an install or update shows what changed under an `allow`, `warn` or `deny` policy

@@ -123,18 +123,25 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
         )
     })?;
     let symbol = |name: &str| {
-        library
-            .symbol(name)
-            .map(<*const ()>::expose_provenance)
-            .map_err(|message| {
-                refuse(
-                    "native-symbol-missing",
-                    format!(
-                        "`{}` has no symbol `{name}` ({triple}): {message}",
-                        binding.library
-                    ),
-                )
-            })
+        let address = library.symbol(name).map_err(|message| {
+            refuse(
+                "native-symbol-missing",
+                format!(
+                    "`{}` has no symbol `{name}` ({triple}): {message}",
+                    binding.library
+                ),
+            )
+        })?;
+        if !library.owns(address) {
+            return Err(refuse(
+                "native-symbol-missing",
+                format!(
+                    "`{}` does not define `{name}` ({triple}): the symbol resolves outside the verified library, into one it links",
+                    binding.library
+                ),
+            ));
+        }
+        Ok(address.expose_provenance())
     };
     let functions = binding
         .functions

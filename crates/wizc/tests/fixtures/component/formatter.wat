@@ -70,4 +70,7 @@
     (call $log (i32.const 80) (i32.const 6)))
 
   (func (export "wizzy:plugin/sessions#explode")
-    unreachable))
+    unreachable)
+
+  (func (export "wizzy:plugin/sessions#spin")
+    (loop $forever (br $forever))))

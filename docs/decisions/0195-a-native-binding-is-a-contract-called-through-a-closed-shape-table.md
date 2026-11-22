@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-11-09
 - Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
-  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+  [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a library loads only for a binding the launch runs, and a symbol must be its own library's)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the contract fields get written
   clauses and a runtime), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (byte views
   are call-bounded), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-call
@@ -243,3 +244,5 @@ Two real libraries need a shape outside the table (aggregates by value or variad
 reopen the generated-stub or libffi route with Miri reachability argued afresh; G-109 lands an
 executable that C can link against, which replaces the callback reading of "C calling a Wizzy export";
 or a target ABI outside the three named appears, which needs its own premise.
+
+**Amended 2026-11-21.** A launch opens the library of a binding only when the entry reaches it and, when restricted, a `native:` grant names it, since a library's initializers are native code; a digest or symbol refusal comes before `main`, and a missing symbol is found only after its own library's initializers ran, so "a refusal before any native code runs" holds only for the bindings a launch does not run. A symbol must resolve inside the verified library itself, checked by object, or it is `native-symbol-missing` ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

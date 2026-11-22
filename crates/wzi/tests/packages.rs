@@ -118,3 +118,94 @@ fn the_program_identity_is_stable_on_a_rebuild_and_follows_a_source_change() {
     .expect("edit");
     assert_ne!(identity(&world.app, &[]), first, "a changed source file");
 }
+
+enum Edit {
+    Keep,
+    Append(String),
+    Replace(&'static str, &'static str),
+}
+
+/// A lock row the package files and the verified sources do not account for is refused by every load, and policy is judged on what the sources declare.
+#[test]
+fn every_load_holds_the_lock_to_the_package_files_and_judges_policy_on_the_sources() {
+    let digest = "ab".repeat(32);
+    let ghost = format!(
+        "\n[[trust]]\nstep = \"ghost\"\nplugin = \"nothing@0.0.0\"\nartifact = \"{digest}\"\ninputs = \"{digest}\"\ntools = []\noutputs = \"{digest}\"\n\n[[library]]\nstep = \"ghost\"\nlibrary = \"libtouch\"\ntriple = \"{}-{}\"\nsha256 = \"{digest}\"\npath = \"native/libtouch.so\"\n",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
+    let fact = (
+        "native = [\"opaque-native binding toucher libtouch\"]",
+        "native = []",
+    );
+    let policy = "\n[policy]\nmax_evidence = \"checked\"\n";
+    for (label, manifest, edit, refused) in [
+        ("faithful", "", Edit::Keep, None),
+        (
+            "ghost",
+            "",
+            Edit::Append(ghost),
+            Some(("lockfile-stale", "`ghost`")),
+        ),
+        (
+            "fact",
+            "",
+            Edit::Replace(fact.0, fact.1),
+            Some(("lockfile-stale", "`native`")),
+        ),
+        (
+            "policy",
+            policy,
+            Edit::Keep,
+            Some(("evidence-exceeds-policy", "opaque-native binding toucher")),
+        ),
+        (
+            "policy-on-a-tampered-fact",
+            policy,
+            Edit::Replace(fact.0, fact.1),
+            Some(("lockfile-stale", "`native`")),
+        ),
+    ] {
+        let parent = std::env::temp_dir().join(format!(
+            "wizzy-wzi-native-lock-{}-{label}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&parent);
+        copy_tree(&Path::new(FIXTURES).join("native"), &parent);
+        let app = parent.join("app");
+        let updated = wzi(&app, &["update"]);
+        assert!(updated.status.success(), "{label}: {}", text(&updated));
+        let mut manifest_text = std::fs::read_to_string(app.join("wzi.toml")).expect("manifest");
+        manifest_text.push_str(manifest);
+        std::fs::write(app.join("wzi.toml"), manifest_text).expect("manifest");
+        let lock = std::fs::read_to_string(app.join("wzi.lock")).expect("lock");
+        let lock = match edit {
+            Edit::Keep => lock,
+            Edit::Append(rows) => lock + &rows,
+            Edit::Replace(from, to) => {
+                assert!(lock.contains(from), "{label}: {lock}");
+                lock.replacen(from, to, 1)
+            }
+        };
+        std::fs::write(app.join("wzi.lock"), lock).expect("lock");
+        for command in [
+            &["check"][..],
+            &["audit"],
+            &["run", "--deny-all", "--allow", "io"],
+        ] {
+            let output = wzi(&app, command);
+            let shown = text(&output);
+            match refused {
+                None => assert!(output.status.success(), "{label} {command:?}: {shown}"),
+                Some((code, needle)) => {
+                    assert!(!output.status.success(), "{label} {command:?}: {shown}");
+                    assert!(
+                        shown.contains(code) && shown.contains(needle),
+                        "{label} {command:?}: {shown}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+}

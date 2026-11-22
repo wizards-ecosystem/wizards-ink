@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-16
+- Amended by: [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a restricted launch loads only the libraries of the bindings it names)
 - Amends: [ADR-0208](0208-two-corrections-close-the-claims-audit.md) decision 2 (which native
   reaches need a flag, what an unmatched flag does, and what the warning names), and
   [ADR-0187](0187-host-modes-are-launch-flags-and-an-audit-is-a-run-report.md) in what the
@@ -121,3 +122,5 @@ grant that names nothing keeps the one line a reviewer reads before `main` true.
 A hardware-isolated or verified native call appears that a restricted launch could confine, which
 would let some native reach be granted by effect (ADR-0208's condition); or a policy file (G-074)
 takes over native grants for a project, which would decide where an unmatched name is reported.
+
+**Amended 2026-11-21.** A restricted launch loads the library of no binding but those its `native:` grants name and the entry reaches, and an open launch only those the entry reaches; no launch loads the library of a binding nothing reaches ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

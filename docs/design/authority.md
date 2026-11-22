@@ -128,7 +128,11 @@ enforced. A restricted launch refuses a program that reaches a binding of either
 `--allow native:<module>.<binding>` names it, refuses a `native:` grant that names no binding the
 program reaches, and prints `warning[unconfined-native]`, naming the class, before `main` for each
 binding it grants ([ADR-0208](../decisions/0208-two-corrections-close-the-claims-audit.md),
-[ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)). A reach
+[ADR-0212](../decisions/0212-a-restricted-launch-names-every-native-binding-it-runs.md)). A library's
+initializers are native code too, so a launch loads the library of a binding only when the entry reaches
+it and, when restricted, a flag names it; a binding nothing reaches loads nothing in any mode, and a
+symbol binds only if its own verified library defines it
+([ADR-0223](../decisions/0223-eight-corrections-close-the-security-audit.md)). A reach
 counts wherever it is written: a constant or a default argument reaches every function it holds,
 so naming one carries that function's evidence and ambient uses into the reader. This is not an OS sandbox. A scoped grant
 (`--allow fs.read:./data`) bounds the narrowing the root allows; one for an effect that has

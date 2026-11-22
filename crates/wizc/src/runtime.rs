@@ -313,6 +313,10 @@ pub trait RuntimeDriver {
     fn loads_native(&self) -> bool {
         true
     }
+    /// Whether a host signal reaches the program, so a pending one may end a running component call; a simulated run's signals are scripted instead.
+    fn takes_host_signals(&self) -> bool {
+        false
+    }
     /// A binding call is about to run: the driver records it with the binding's evidence `class` and says who answers; an error is the call failing before it starts. `digest` names the arguments and is asked only by a driver that records it.
     fn native(
         &mut self,
@@ -641,6 +645,10 @@ impl RuntimeDriver for ProductionDriver<'_> {
         let elapsed = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
         trace!(self, format!("time.monotonic_ms=>{elapsed}"));
         elapsed
+    }
+
+    fn takes_host_signals(&self) -> bool {
+        true
     }
 
     fn signal(&mut self) -> Option<HostSignal> {

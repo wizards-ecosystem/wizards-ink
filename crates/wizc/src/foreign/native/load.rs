@@ -7,6 +7,9 @@ use std::path::Path;
 pub struct Library {
     handle: *mut c_void,
     _backing: File,
+    /// The names of the private copy this process alone created and loaded, the identity a symbol's image is held to.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    copy: [std::ffi::CString; 2],
 }
 
 // SAFETY: the handle is a process-global module reference that is never released, and the OS symbol lookup is thread-safe.
@@ -55,6 +58,51 @@ mod os {
             Ok(address.cast_const().cast())
         }
     }
+
+    /// Whether `address` lies in the object `handle` names, compared by its link map, not its path.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(super) fn owns(handle: *mut c_void, address: *const ()) -> bool {
+        // glibc's `RTLD_DL_LINKMAP`: `dladdr1` also reports the link map of the object holding the address.
+        const RTLD_DL_LINKMAP: libc::c_int = 2;
+        let mut own: *mut c_void = std::ptr::null_mut();
+        // SAFETY: host-loader: `handle` came from dlopen, and RTLD_DI_LINKMAP writes one pointer to `own`.
+        if unsafe { libc::dlinfo(handle, libc::RTLD_DI_LINKMAP, (&raw mut own).cast()) } != 0 {
+            return false;
+        }
+        // SAFETY: host-loader: an all-zero `Dl_info` is a valid value for dladdr1 to overwrite.
+        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+        let mut holder: *mut c_void = std::ptr::null_mut();
+        // SAFETY: host-loader: `info` and `holder` are live, and the address is only looked up, never read.
+        let found = unsafe {
+            libc::dladdr1(
+                address.cast(),
+                &raw mut info,
+                &raw mut holder,
+                RTLD_DL_LINKMAP,
+            )
+        };
+        found != 0 && !own.is_null() && holder == own
+    }
+
+    /// Whether `address` lies in the image loaded from the private copy: the loader names the image holding it by one of the copy's names.
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn owns(copy: &[CString; 2], address: *const ()) -> bool {
+        // SAFETY: host-loader: an all-zero `Dl_info` is a valid value for dladdr to overwrite.
+        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+        // SAFETY: host-loader: `info` is live, and the address is only looked up, never read.
+        if unsafe { libc::dladdr(address.cast(), &raw mut info) } == 0 || info.dli_fname.is_null() {
+            return false;
+        }
+        // SAFETY: host-loader: `dli_fname` is the NUL-terminated name the loader holds for a loaded image.
+        let holder = unsafe { CStr::from_ptr(info.dli_fname) };
+        copy.iter().any(|name| name.as_c_str() == holder)
+    }
+
+    /// A Linux target without glibc's `dladdr1` has no way to show which object holds a symbol, so none is shown to.
+    #[cfg(all(target_os = "linux", not(target_env = "gnu")))]
+    pub(super) fn owns(_handle: *mut c_void, _address: *const ()) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -66,8 +114,9 @@ mod os {
 
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
-        LoadLibraryExW,
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
 
     fn last_error() -> String {
@@ -99,6 +148,16 @@ mod os {
             None => Err(last_error()),
         }
     }
+
+    /// Whether `address` lies in the module `handle` names; a forwarded export resolves into another module.
+    pub(super) fn owns(handle: *mut c_void, address: *const ()) -> bool {
+        let mut holder = ptr::null_mut();
+        let flags =
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        // SAFETY: host-loader: with FROM_ADDRESS the name argument is the address to look up, and UNCHANGED_REFCOUNT takes no reference.
+        let found = unsafe { GetModuleHandleExW(flags, address.cast(), &raw mut holder) };
+        found != 0 && holder == handle
+    }
 }
 
 /// Loads `bytes`, the verified contents of the library `file` is open on at `path`.
@@ -118,15 +177,24 @@ pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, S
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
+        use std::os::unix::ffi::OsStrExt;
         let _ = (file, path);
         let (backing, copy) = private_copy(bytes)?;
-        let handle = os::open(&copy);
+        let named = |path: &Path| {
+            std::ffi::CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| "library path contains a NUL".to_string())
+        };
+        let names = std::fs::canonicalize(&copy)
+            .map_err(|error| format!("cannot resolve the verified library's copy: {error}"))
+            .and_then(|real| Ok([named(&copy)?, named(&real)?]));
+        let handle = names.and_then(|names| Ok((os::open(&copy)?, names)));
         let removed = std::fs::remove_file(&copy);
-        let handle = handle?;
+        let (handle, names) = handle?;
         removed.map_err(|error| format!("cannot remove the verified library's copy: {error}"))?;
         Ok(Library {
             handle,
             _backing: backing,
+            copy: names,
         })
     }
     #[cfg(windows)]
@@ -200,5 +268,14 @@ impl Library {
         let name =
             std::ffi::CString::new(name).map_err(|_| "symbol name contains a NUL".to_string())?;
         os::symbol(self.handle, &name)
+    }
+
+    /// Whether the library itself defines what lies at `address`, rather than a library it links.
+    pub fn owns(&self, address: *const ()) -> bool {
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let loaded = &self.copy;
+        #[cfg(not(all(unix, not(target_os = "linux"))))]
+        let loaded = self.handle;
+        os::owns(loaded, address)
     }
 }

@@ -11,7 +11,7 @@ use super::build::{self, Trusted, check_plugins};
 use super::diff::{Report, fact_digest, package_diff, standing};
 use super::digest::{is_digest, tree_digest};
 use super::graph::{Loaded, Member};
-use super::lock::{Acknowledgment, Lock, LockSource};
+use super::lock::{Acknowledgment, Lock, LockSource, Trust};
 use super::policy::Fact;
 use super::registry::{self, Keys, Registry};
 use super::resolution::{Online, Resolution, enforce_evidence, from_lock, resolve, stale};
@@ -477,6 +477,15 @@ fn write_atomic(project: &Project, path: &str, content: &[u8]) -> Result<(), Com
         .map_err(|error| store::cannot_write(path, &error))
 }
 
+/// The `[[trust]]` rows of `lock` for steps `root` declares: a writer drops the rest, as a load refuses them.
+fn declared_trust(root: &PackageFile, lock: &Lock) -> Vec<Trust> {
+    lock.trust
+        .iter()
+        .filter(|row| root.build.iter().any(|step| step.name == row.step))
+        .cloned()
+        .collect()
+}
+
 /// Resolves and locks `root`; `manifest` is the edited package file to write with the lock and the text it replaces.
 fn lock_project(
     request: &CompilerRequest,
@@ -504,14 +513,22 @@ fn lock_project(
     held.extend_from_slice(acknowledged);
     let mut lock = resolution.lock(TOOLCHAIN, &facts, held);
     if let Some((previous, _)) = &previous {
-        lock.trust = previous
-            .trust
-            .iter()
-            .filter(|row| root.build.iter().any(|step| step.name == row.step))
-            .cloned()
-            .collect();
+        lock.trust = declared_trust(root, previous);
     }
-    enforce_evidence(root.policy, &lock)?;
+    enforce_evidence(
+        root.policy,
+        resolution
+            .members
+            .iter()
+            .zip(&facts)
+            .map(|(member, facts)| {
+                (
+                    member.identity.name.as_str(),
+                    member.version,
+                    facts.native.as_slice(),
+                )
+            }),
+    )?;
     let before = previous.as_ref().map_or_else(
         || Lock::new(TOOLCHAIN, &root.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),
@@ -807,6 +824,7 @@ pub fn audit(request: &CompilerRequest, root: &Path) -> Result<Audited, Compiler
         || Lock::new(TOOLCHAIN, &file.name, Vec::new(), Vec::new()),
         |(lock, _)| lock.clone(),
     );
+    build::undeclared_trust(&file.build, &lock)?;
     let facts = assess(request, &project, &resolution)?;
     for (member, found) in resolution.members.iter().zip(&facts) {
         let row = lock
@@ -914,7 +932,7 @@ pub fn acknowledge(
     }
     let mut acknowledgments = lock.acknowledgments.clone();
     acknowledgments.push(row);
-    let trust = lock.trust.clone();
+    let trust = declared_trust(&file, &lock);
     let mut updated = Lock::new(&lock.toolchain, &lock.root, lock.packages, acknowledgments);
     updated.trust = trust;
     let emitted = updated.emit();
@@ -999,7 +1017,8 @@ pub fn launch_sources(
     opaque: &BTreeSet<String>,
 ) -> Result<Launched, CompilerError> {
     let project = Project::ambient(root)?;
-    let acknowledged = match read_root(request, &project)? {
+    let file = read_root(request, &project)?;
+    let acknowledged = match &file {
         Some(file) => file
             .audit
             .iter()
@@ -1021,20 +1040,27 @@ pub fn launch_sources(
             .collect::<Result<Vec<_>, _>>()?,
         None => Vec::new(),
     };
+    let sources = match &file {
+        Some(file) => locked_sources(request, &project, file)?,
+        None => None,
+    };
     Ok(Launched {
-        sources: locked_sources(request, &project)?,
+        sources,
         acknowledged,
     })
 }
 
 /// The libraries and component artifacts `wzi.lock` holds, with the project as the place their paths are read from; `None` when it holds neither.
+/// A lock is read only beside the package file that accounts for its rows.
 fn locked_sources(
     request: &CompilerRequest,
     project: &Project,
+    file: &PackageFile,
 ) -> Result<Option<Sources>, CompilerError> {
     let Some((lock, _)) = read_lock(request, project)? else {
         return Ok(None);
     };
+    build::undeclared_trust(&file.build, &lock)?;
     let libraries: Vec<LockedLibrary> = lock
         .trust
         .iter()

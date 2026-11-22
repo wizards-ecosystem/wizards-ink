@@ -7,7 +7,7 @@ use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
 
 use wizc::authority::Launch;
-use wizc::execution::{ExecutionProfile, FailureCause};
+use wizc::execution::{Budget, ExecutionProfile, FailureCause};
 use wizc::foreign::sources::{LockedComponent, Sources};
 use wizc::interp::RunOutcome;
 use wizc::project;
@@ -155,6 +155,7 @@ component formatter from "formatter.wasm" {
     fn open(width: Int32) -> Session
     fn finish(s: Session) -> Int32
     fn explode()
+    fn spin()
 }
 
 fn say(line: String) uses io {
@@ -208,31 +209,38 @@ fn main() uses io {
 }
 
 #[test]
-fn a_trap_ends_its_instance_as_a_component_trap() {
-    let ran = run(
-        &program(
-            r#"
-fn main() uses io {
+fn a_trap_ends_its_instance_as_a_component_trap_and_a_runaway_call_as_a_resource_limit() {
+    for (call, shown) in [
+        ("explode", "component trap"),
+        ("spin", "resource limit reached: component-fuel"),
+    ] {
+        let ran = run(
+            &program(&format!(
+                r#"
+fn main() uses io {{
     let plugin = formatter.instantiate(log: say)
     print(plugin.echo("before"))
-    plugin.explode()
+    plugin.{call}()
     print("unreachable")
-}
-"#,
-        ),
-        &formatter_files(),
-    );
-    assert_eq!(ran.lines(), ["before"]);
-    let FailureCause::ComponentTrap(fault) = ran.cause() else {
-        panic!("{:?}", ran.cause());
-    };
-    assert_eq!(fault.component, "formatter");
-    assert_eq!(fault.code, "unreachable-code-reached");
-    assert!(
-        ran.failure().contains("component trap"),
-        "{}",
-        ran.failure()
-    );
+}}
+"#
+            )),
+            &formatter_files(),
+        );
+        assert_eq!(ran.lines(), ["before"]);
+        match ran.cause() {
+            FailureCause::ComponentTrap(fault) if call == "explode" => {
+                assert_eq!(fault.component, "formatter");
+                assert_eq!(fault.code, "unreachable-code-reached");
+            }
+            FailureCause::ResourceLimit(limit) if call == "spin" => {
+                assert_eq!(limit.budget, Budget::ComponentFuel);
+                assert_eq!(limit.callee.name, "formatter");
+            }
+            other => panic!("{call}: {other:?}"),
+        }
+        assert!(ran.failure().contains(shown), "{}", ran.failure());
+    }
 }
 
 #[test]

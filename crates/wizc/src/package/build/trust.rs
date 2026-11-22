@@ -8,7 +8,7 @@ use super::super::activation::member_of;
 use super::super::digest::tree_digest;
 use super::super::lock::{Lock, Trust, TrustedLibrary};
 use super::super::operations::{TOOLCHAIN, sources_of};
-use super::super::resolution::{Member, Resolution};
+use super::super::resolution::{Member, Resolution, stale};
 use super::super::store::{self, Files, Project};
 use super::super::{LOCK_FILE, PACKAGE_FILE, refuse};
 use super::{BuildStep, Determinism, PLUGIN_ENTRY, PluginDecl, inputs, step};
@@ -224,13 +224,34 @@ fn facts(
     })
 }
 
-/// Refuses unless every step of the root has a `[[trust]]` row that still binds its plugin, inputs, tools and placed outputs.
+/// A `[[trust]]` row, and the `[[library]]` rows under it, for a step the root does not declare is refused: no reviewed plugin produced what it names.
+pub(in super::super) fn undeclared_trust(
+    steps: &[BuildStep],
+    lock: &Lock,
+) -> Result<(), CompilerError> {
+    match lock
+        .trust
+        .iter()
+        .find(|row| !steps.iter().any(|step| step.name == row.step))
+    {
+        Some(row) => Err(stale(format_args!(
+            "`[[trust]]` holds the step `{}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows",
+            row.step
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses unless every step of the root has a `[[trust]]` row that still binds its plugin, inputs, tools and placed outputs, and every row is a declared step's.
 pub(in super::super) fn verify_trust(
     request: &CompilerRequest,
     project: &Project,
     resolution: &Resolution,
     lock: Option<&Lock>,
 ) -> Result<(), CompilerError> {
+    if let Some(lock) = lock {
+        undeclared_trust(&resolution.root.build, lock)?;
+    }
     for step in &resolution.root.build {
         request.poll()?;
         let (_, member, decl) = plugin_of(resolution, step)?;

@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::activation::member_of;
-use super::assess::Facts;
+use super::assess::{Facts, declared_foreign};
 use super::build::PluginDecl;
 use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance};
 use super::policy::Policy;
@@ -514,57 +514,15 @@ pub(super) fn from_lock(
         )));
     }
     let mut members = Vec::with_capacity(lock.packages.len());
+    let mut declared = Vec::with_capacity(lock.packages.len());
     for row in &lock.packages {
         request.poll()?;
         request.work(1)?;
-        let (identity, fetched, path) = match &row.source {
-            LockSource::Path(relative) => {
-                let named = root_path(root, &row.name) == Some(relative.as_str());
-                let fetched = if named {
-                    Some(path_member(request, project, relative, &row.name)?)
-                } else {
-                    None
-                };
-                let Some(fetched) = fetched.filter(|fetched| {
-                    fetched.tree == row.tree && fetched.file.version == row.version
-                }) else {
-                    return Err(stale(format_args!(
-                        "the path dependency `{}` changed since it was locked",
-                        row.name
-                    )));
-                };
-                (
-                    Identity::of("", &row.name, row.version),
-                    fetched,
-                    Some(relative.clone()),
-                )
-            }
-            LockSource::Registry(registry) => {
-                let (_, files) = store::cached(request, project, &row.tree)?;
-                check_provenance(root, registry, row, &store::manifest_digest(&files))?;
-                let label = Project::cache_path(&row.tree);
-                let file = read_member(request, &files, &label, &row.name, Some(row.version))?;
-                (
-                    Identity::of(registry, &row.name, row.version),
-                    Fetched {
-                        file,
-                        tree: row.tree.clone(),
-                        files,
-                    },
-                    None,
-                )
-            }
-        };
-        members.push(Member {
-            identity,
-            version: row.version,
-            tree: fetched.tree,
-            path,
-            provenance: row.provenance.clone(),
-            yanked: row.yanked,
-            file: fetched.file,
-            files: fetched.files,
-        });
+        let member = locked_member(request, project, root, row)?;
+        let (native, components) = declared_foreign(request, &member)?;
+        check_recorded_facts(row, &member, &native, &components)?;
+        declared.push((row.name.clone(), row.version, native));
+        members.push(member);
     }
     members.sort_by(|left, right| left.identity.cmp(&right.identity));
     let mut start = Member::needs(root);
@@ -605,8 +563,99 @@ pub(super) fn from_lock(
     };
     check(request, &resolution)?;
     check_recorded_imports(&resolution, lock)?;
-    enforce_evidence(root.policy, lock)?;
+    enforce_evidence(
+        root.policy,
+        declared
+            .iter()
+            .map(|(name, version, native)| (name.as_str(), *version, native.as_slice())),
+    )?;
     Ok(resolution)
+}
+
+/// The member a lock row pins, read from the verified tree it names.
+fn locked_member(
+    request: &CompilerRequest,
+    project: &Project,
+    root: &PackageFile,
+    row: &LockedPackage,
+) -> Result<Member, CompilerError> {
+    let (identity, fetched, path) = match &row.source {
+        LockSource::Path(relative) => {
+            let named = root_path(root, &row.name) == Some(relative.as_str());
+            let fetched = if named {
+                Some(path_member(request, project, relative, &row.name)?)
+            } else {
+                None
+            };
+            let Some(fetched) = fetched
+                .filter(|fetched| fetched.tree == row.tree && fetched.file.version == row.version)
+            else {
+                return Err(stale(format_args!(
+                    "the path dependency `{}` changed since it was locked",
+                    row.name
+                )));
+            };
+            (
+                Identity::of("", &row.name, row.version),
+                fetched,
+                Some(relative.clone()),
+            )
+        }
+        LockSource::Registry(registry) => {
+            let (_, files) = store::cached(request, project, &row.tree)?;
+            check_provenance(root, registry, row, &store::manifest_digest(&files))?;
+            let label = Project::cache_path(&row.tree);
+            let file = read_member(request, &files, &label, &row.name, Some(row.version))?;
+            (
+                Identity::of(registry, &row.name, row.version),
+                Fetched {
+                    file,
+                    tree: row.tree.clone(),
+                    files,
+                },
+                None,
+            )
+        }
+    };
+    Ok(Member {
+        identity,
+        version: row.version,
+        tree: fetched.tree,
+        path,
+        provenance: row.provenance.clone(),
+        yanked: row.yanked,
+        file: fetched.file,
+        files: fetched.files,
+    })
+}
+
+/// The facts a lock row records that the package's own sources and package file determine are the package's own.
+fn check_recorded_facts(
+    row: &LockedPackage,
+    member: &Member,
+    native: &[String],
+    components: &[String],
+) -> Result<(), CompilerError> {
+    let plugins = member
+        .file
+        .plugin
+        .as_ref()
+        .map_or_else(Vec::new, PluginDecl::facts);
+    let differs = [
+        ("native", row.native != native),
+        (
+            "components",
+            row.components != member.components(components),
+        ),
+        ("plugins", row.plugins != plugins),
+    ];
+    if let Some((fact, _)) = differs.into_iter().find(|(_, differs)| *differs) {
+        return Err(stale(format_args!(
+            "the `{fact}` it records for {} {} is not what the package declares",
+            row.name, row.version
+        )));
+    }
+    Ok(())
 }
 
 /// A locked registry package carries the signatures of the key the root pins for its registry, and they still verify.
@@ -646,11 +695,14 @@ fn check_provenance(
     Ok(())
 }
 
-/// `max_evidence`: no locked package reaches a class above the root's bound.
-pub(super) fn enforce_evidence(policy: Policy, lock: &Lock) -> Result<(), CompilerError> {
+/// `max_evidence`: no package declares a class above the root's bound, judged on the native fact its sources give.
+pub(super) fn enforce_evidence<'fact>(
+    policy: Policy,
+    packages: impl IntoIterator<Item = (&'fact str, Version, &'fact [String])>,
+) -> Result<(), CompilerError> {
     let bound = policy.max_evidence();
-    for package in &lock.packages {
-        for fact in &package.native {
+    for (name, version, native) in packages {
+        for fact in native {
             let class = fact.split(' ').next().unwrap_or_default();
             let found = EvidenceClass::parse(class).unwrap_or(EvidenceClass::OpaqueNative);
             if found > bound {
@@ -659,9 +711,7 @@ pub(super) fn enforce_evidence(policy: Policy, lock: &Lock) -> Result<(), Compil
                     LOCK_FILE,
                     None,
                     format_args!(
-                        "{} {} declares `{fact}` and the root's `max_evidence` is `{}`",
-                        package.name,
-                        package.version,
+                        "{name} {version} declares `{fact}` and the root's `max_evidence` is `{}`",
                         bound.name()
                     ),
                 ));

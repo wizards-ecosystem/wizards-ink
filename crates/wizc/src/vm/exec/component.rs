@@ -5,8 +5,8 @@ use wasmtime::component::Val;
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::world::Builtin;
-use crate::execution::FailureCause;
-use crate::foreign::component::link::Driven;
+use crate::execution::{Budget, CallableIdentity, FailureCause, FailureSite, ResourceLimit};
+use crate::foreign::component::link::{Driven, GUEST_FUEL};
 use crate::foreign::component::resources::Resources;
 use crate::foreign::component::values::{Crossing, Enums, lift, lower};
 use crate::foreign::component::world::{Refusal, Slot};
@@ -112,6 +112,7 @@ impl Vm<'_> {
             .clone();
         let id = self.components.fresh_id();
         let enums = self.component_enums();
+        let interrupted = self.component_interrupt();
         self.observe_foreign(Kind::ForeignBegin {
             boundary: Boundary::Component,
         });
@@ -119,7 +120,7 @@ impl Vm<'_> {
             let mut serve = |index: usize, params: Vec<Val>| {
                 self.serve_import(declaration, &imports, id, enums, index, &params, site)
             };
-            instantiate(&engine, &prepared, &mut serve)
+            instantiate(&engine, &prepared, &mut serve, &interrupted)
         };
         self.observe_foreign(Kind::ForeignEnd {
             boundary: Boundary::Component,
@@ -204,6 +205,7 @@ impl Vm<'_> {
         };
         let mut live = self.component_live(declaration, instance, site)?;
         let imports = live.imports.clone();
+        let interrupted = self.component_interrupt();
         self.observe_foreign(Kind::ForeignBegin {
             boundary: Boundary::Component,
         });
@@ -211,7 +213,7 @@ impl Vm<'_> {
             let mut serve = |index: usize, params: Vec<Val>| {
                 self.serve_import(declaration, &imports, instance, enums, index, &params, site)
             };
-            live.invoke(slot, params, &mut serve)
+            live.invoke(slot, params, &mut serve, &interrupted)
         };
         self.observe_foreign(Kind::ForeignEnd {
             boundary: Boundary::Component,
@@ -267,6 +269,7 @@ impl Vm<'_> {
         let mut live = self.component_live(declaration, instance, site)?;
         let imports = live.imports.clone();
         let enums = self.component_enums();
+        let interrupted = self.component_interrupt();
         self.observe_foreign(Kind::ForeignBegin {
             boundary: Boundary::Component,
         });
@@ -274,7 +277,7 @@ impl Vm<'_> {
             let mut serve = |index: usize, params: Vec<Val>| {
                 self.serve_import(declaration, &imports, instance, enums, index, &params, site)
             };
-            live.release(resource, &mut serve)
+            live.release(resource, &mut serve, &interrupted)
         };
         self.observe_foreign(Kind::ForeignEnd {
             boundary: Boundary::Component,
@@ -338,6 +341,9 @@ impl Vm<'_> {
                 self.component_contract(site, &format!("import `{name}`: {message}"))
             })?;
         let value = self.enter_dirty(imports[index].clone(), args)?;
+        if self.task(self.current).cancelling && !self.cancellation_held() {
+            return Err(self.cancellation(site));
+        }
         if import.result == Wit::Unit {
             return Ok(Vec::new());
         }
@@ -346,6 +352,12 @@ impl Vm<'_> {
             .map_err(|message| {
                 self.component_contract(site, &format!("import `{name}`: {message}"))
             })
+    }
+
+    /// What ends a running guest call from outside: a pending host signal, on a driver that takes them; never under simulation, so a seeded run replays.
+    fn component_interrupt(&self) -> impl Fn() -> bool + use<> {
+        let watched = self.driver.takes_host_signals();
+        move || watched && crate::runtime::host::signals::pending()
     }
 
     fn component_enums(&self) -> Enums {
@@ -366,6 +378,36 @@ impl Vm<'_> {
         self.components.forget(instance);
         match driven {
             Driven::Done(_) => unreachable!("only an ended call comes here"),
+            Driven::Exhausted => {
+                self.audit_component(
+                    declaration,
+                    "trap",
+                    EventKind::Denied,
+                    Enforcer::ComponentIsolation,
+                );
+                let cause = ResourceLimit {
+                    budget: Budget::ComponentFuel,
+                    limit: GUEST_FUEL,
+                    attempted: GUEST_FUEL + 1,
+                    task: self.current_key(),
+                    site: FailureSite::Source {
+                        module: site.module,
+                        span: site.span,
+                    },
+                    callee: CallableIdentity {
+                        module: site.module,
+                        span: site.span,
+                        name: declaration.name.clone(),
+                    },
+                };
+                let mut panic = self.raise_boxed(site.module, site.span, cause.to_string());
+                panic.cause = FailureCause::ResourceLimit(cause);
+                panic
+            }
+            Driven::Interrupted => {
+                self.take_signal();
+                self.cancellation(site)
+            }
             Driven::Trapped { code, message } => self.component_failure(
                 Failure::trap(declaration, instance, code, message),
                 declaration,
@@ -459,5 +501,7 @@ fn driven_outcome<R>(driven: &Driven<R>) -> ForeignOutcome {
             FailureCause::ResourceLimit(_) => ForeignOutcome::ResourceLimit,
             _ => ForeignOutcome::Panic,
         },
+        Driven::Exhausted => ForeignOutcome::ResourceLimit,
+        Driven::Interrupted => ForeignOutcome::Panic,
     }
 }

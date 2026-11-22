@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-09
+- Amended by: [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (loading a lock recomputes the facts its sources determine and refuses rows nothing accounts for)
 - Extends: [ADR-0129](0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md)
 - Amends: [design/authority.md](../design/authority.md) layer 4 (the install sentence at lines 253 to 255)
 
@@ -146,3 +147,5 @@ presented as a verdict.
 Projects overwhelmingly set `deny` on inferred expansion, or acknowledgments are blanket-accepted by script;
 the first is evidence for a superseding record that changes the default, the second that acknowledgment needs
 a reviewer identity this record does not carry.
+
+**Amended 2026-11-21.** Loading a lock recomputes the `native`, `components` and `plugins` facts from the verified sources and package files and refuses a row that disagrees as `lockfile-stale`, and refuses a `[[trust]]` row, with its `[[library]]` rows, for a step the root does not declare ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

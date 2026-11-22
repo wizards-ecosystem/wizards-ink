@@ -235,7 +235,7 @@ an acknowledgment. Three more `[policy]` keys bound the whole graph:
 ```toml
 [policy]
 require_provenance = "signed"       # every registry package verified under a pinned key
-max_evidence = "component-enforced" # nothing in the lock reaches trusted or opaque native code
+max_evidence = "component-enforced" # no dependency's source declares trusted or opaque native code
 build_from_source = true            # registry packages hold Wizzy source and nothing prebuilt
 ```
 

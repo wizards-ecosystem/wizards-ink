@@ -1443,6 +1443,17 @@ fn prepare_allowance_text(
         answer.push_str(&reach.binding)?;
         answer.push_str("`")?;
     }
+    if withheld.unknown {
+        if !withheld.effects.is_empty()
+            || !withheld.ambient.is_empty()
+            || !withheld.native.is_empty()
+        {
+            answer.push_str("\n")?;
+        }
+        answer.push_str(
+            "error: this entry uses code whose effects are not fully known, so the session's grants cannot be shown to cover it",
+        )?;
+    }
     answer.finish()
 }
 

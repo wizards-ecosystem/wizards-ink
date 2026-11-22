@@ -723,6 +723,9 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn loads_native(&self) -> bool {
         self.inner.loads_native()
     }
+    fn takes_host_signals(&self) -> bool {
+        self.inner.takes_host_signals()
+    }
     fn native(
         &mut self,
         call: &str,

@@ -1205,7 +1205,12 @@ fn run_in_vm(
             .map_err(|error| error.to_string())?;
     vm.enable_coverage()?;
     vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
-    let launch = Launch::for_test(subject.checked, request.test, request.allowance);
+    let launch = Launch::for_test(
+        subject.checked,
+        subject.units,
+        request.test,
+        request.allowance,
+    );
     let failure = vm
         .call_test_launched(request.test, &launch)
         .err()

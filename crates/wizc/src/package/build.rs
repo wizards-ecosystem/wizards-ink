@@ -14,7 +14,7 @@ mod step;
 #[cfg(not(target_family = "wasm"))]
 mod trust;
 #[cfg(not(target_family = "wasm"))]
-pub(super) use trust::{Trusted, check_plugins, trust, verify_trust};
+pub(super) use trust::{Trusted, check_plugins, trust, undeclared_trust, verify_trust};
 
 pub(super) const PLUGIN_ENTRY: &str = "main";
 const MAX_LIST: usize = 64;

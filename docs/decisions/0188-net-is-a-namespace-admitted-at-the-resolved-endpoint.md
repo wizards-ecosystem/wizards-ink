@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-11-09
-- Amended by: [ADR-0203](0203-eight-corrections-close-the-m2-audit.md)
+- Amended by: [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (the IPv4-translated form and the local-use NAT64 prefix are classified)
 - Extends: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (its ordering: `std.secrets`
   before `net`), [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (`net.Host` is a
   narrowed capability value), [ADR-0185](0185-a-host-wait-is-a-completion-the-driver-reports.md) (every
@@ -169,3 +170,5 @@ dependency list honest.
 A program needs to connect to a private address by name, such as an internal service discovered by DNS,
 which would add an explicit grant form for it rather than weaken the default. Or TLS enters scope, which
 reopens `http.Endpoint`'s `https` and a transport crate under an ADR-0141 amendment.
+
+**Amended 2026-11-21.** An address in the IPv4-translated form `::ffff:0:a.b.c.d` is admitted by its IPv4 address's class, and the local-use NAT64 prefix `64:ff9b:1::/48` is internal as a whole ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

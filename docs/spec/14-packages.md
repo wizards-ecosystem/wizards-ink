@@ -182,7 +182,10 @@ A row holds the target the plugin ran on, the sha256 of the file and its project
 `artifact` is the plugin's tree digest, `inputs` the tree digest of the files the patterns name, `tools` the
 `name:sha256` of each declared tool as `PATH` resolves it, and `outputs` the tree digest of the output files. Every
 command that loads the project refuses with `error[missing-trust]` unless each step has a row that still matches its
-plugin, inputs, tools and the output files in the tree; there is no policy key and no flag that waives it. **A
+plugin, inputs, tools and the output files in the tree; there is no policy key and no flag that waives it. A
+`[[trust]]` row for a step the root's `wzi.toml` does not declare, and the `[[library]]` rows under it, are
+`error[lockfile-stale]` naming the step: no reviewed plugin produced what they name, and the lock writers drop
+them ([ADR-0223](../decisions/0223-eight-corrections-close-the-security-audit.md)). **A
 declared tool is an external child that inherits host authority:** the row pins its sha256 and nothing else
 confines it, and `wzi audit --trust` prints `warning[unconfined-tool]` for each tool a step ran. The lock's `plugins` fact for the plugin's package lists what the plugin declares, so the install diff
 shows a plugin that gains a tool.
@@ -275,8 +278,11 @@ Rows of `[[acknowledgment]]` follow the packages, ordered by package, version, f
 Every command that loads a project checks the lock against `wzi.toml` using only the locked
 artifacts: it reads the package file of each locked package, and refuses unless the root's requirements
 and every locked package's requirements are all met by the lock and every locked package is reachable
-from the root through them, and the lock names this package as its root. A mismatch is `error[lockfile-stale]`, naming the disagreement and the
-fix, `wzi update`. The check does not replay the resolution, so it reads no version the lock does not
+from the root through them, and the lock names this package as its root. It also recomputes, from each locked package's verified tree, the
+facts its sources and package file determine, `native`, `components` and `plugins`, and refuses a row that records
+others. A mismatch is `error[lockfile-stale]`, naming the disagreement and the
+fix, `wzi update`. The `declared` and `inferred` facts need the checker and are `wzi audit`'s to recompute. A lock
+with no `wzi.toml` beside it is read by nothing. The check does not replay the resolution, so it reads no version the lock does not
 pin, and it does not require a pin to equal the greatest requirement on it: a superseded version's
 requirement can raise a pin, and no superseded version is locked. A cached file that does not hash to its name is `artifact-mismatch`. A package with no dependencies
 needs no lock. A lock that exists must hold up. `wzi add`, `wzi update`, `wzi audit --acknowledge` and `wzi audit --trust` are
@@ -403,12 +409,14 @@ A release is identified by its tree digest and, when signed, attested by an Ed25
   A package that has an `owners.toml` takes signed releases only: `wzi publish` without `--key` is `unsigned-release`
   and writes nothing.
 
-The root `[policy]` keys bound a graph. Each is checked wherever a lock is made or loaded:
+The root `[policy]` keys bound a graph. Each is checked wherever a lock is made or loaded, against facts
+recomputed from the resolved, verified sources, never against the text of a lock row
+([ADR-0223](../decisions/0223-eight-corrections-close-the-security-audit.md)):
 
 | Key | Values | Refusal | What is read |
 | --- | --- | --- | --- |
 | `require_provenance` | `any` (default), `signed` | `provenance-required` | each registry package has provenance under a pinned key; a path dependency is the root's own tree and is exempt |
-| `max_evidence` | `checked`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence class that begins each entry of a lock row's `native` |
+| `max_evidence` | `checked`, `component-enforced`, `trusted-native`, `opaque-native` (default) | `evidence-exceeds-policy` | the evidence class of each `binding` and `component` a package's `src/` declares, read from the sources at every load |
 | `build_from_source` | `true`, `false` (default) | `prebuilt-artifact` | each registry package holds only `wzi.toml` and `.wzi` files under `src/` |
 
 `max_evidence` bounds a package that declares a `binding` or `component`, and `build_from_source` refuses a registry

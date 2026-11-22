@@ -9,7 +9,8 @@
   reported `component-enforced`), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md)
   lines 114-116 (components receive canonical values and linear handles, not "copied resources")
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
-  [ADR-0202](0202-four-records-follow-the-m2-audit.md)
+  [ADR-0202](0202-four-records-follow-the-m2-audit.md),
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a component call is metered by fuel and interruptible)
 
 ## Problem
 
@@ -191,3 +192,5 @@ cost blocks the merge tier; or Wizzy-as-component is taken up with the Wasm back
 G-082, which would amend this record's last sentence.
 
 **Amended 2026-11-10.** `instantiate` labels its imports with a colon (`log: fn(...)`), as every Wizzy label does. The generated instance type is `<Component>Instance`. A compiled component carries no world name, so the `world` string is checked through the artifact's imports, exports, signatures and exported-interface package prefix. No licence allow-list gates wasmtime's dependencies (ADR-0141's 2026-11-10 note).
+
+**Amended 2026-11-21.** Every component call starts with 2^30 units of wasmtime fuel and ends as a `component-fuel` resource limit when it burns them, and a pending host signal ends a running call through epoch interruption; "M2 sets no fuel or epoch budget" and "a looping guest holds its task" no longer hold ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

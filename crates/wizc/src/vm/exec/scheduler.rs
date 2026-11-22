@@ -348,7 +348,7 @@ impl Vm<'_> {
         self.cancel_task(root);
     }
 
-    fn take_signal(&mut self) -> bool {
+    pub(super) fn take_signal(&mut self) -> bool {
         let Some(signal) = self.driver.signal() else {
             return false;
         };

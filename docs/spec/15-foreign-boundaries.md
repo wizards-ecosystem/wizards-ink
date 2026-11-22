@@ -147,22 +147,33 @@ binding call returns.
 `<architecture>-<os>`, such as `x86_64-linux`. A library is named once per target and its path is
 relative to the project and may not leave it; either failing is `error[native-library-invalid]`.
 The shape table's premise holds on 64-bit x86-64 and AArch64, and a launch on any other target
-refuses every binding with `error[unsupported-boundary]`, reason `shape`. Before `main` runs the
-launcher opens each declared binding's file once and hashes the bytes through that handle
-(`error[native-digest-mismatch]` names the library, target and both digests), then loads what it
-hashed. On Linux it copies the hashed bytes into a sealed anonymous file (`memfd_create`, then
+refuses every binding with `error[unsupported-boundary]`, reason `shape`. A library's initializers
+are native code of its binding, so a launch loads the library of a binding only when the entry (for
+`wzi test`, the test block) reaches it and, under a restricted launch, a `native:` grant names it; the
+library of a binding nothing reaches is never loaded, and a call of a binding outside that set is a
+contract violation, never a load
+([ADR-0223](../decisions/0223-eight-corrections-close-the-security-audit.md)). Before `main` runs, after the
+authority check and on the launching thread, the launcher opens each such binding's file once and hashes
+the bytes through that handle (`error[native-digest-mismatch]` names the library, target and both
+digests), then loads what it hashed. On Linux it copies the hashed bytes into a sealed anonymous file (`memfd_create`, then
 sealed against writing, growing and shrinking) and calls `dlopen(RTLD_NOW | RTLD_LOCAL)` on
 `/proc/self/fd/<n>` for that copy, so the bytes mapped are the bytes whose digest was checked. On other
 Unix systems it loads `/dev/fd/<n>` for the descriptor it hashed, which pins the file but not its
 contents, so a process that can write the library in place can still change what is mapped. On Windows
 it calls `LoadLibraryExW` with the handle still held open without write or delete sharing, searching
 only the library's own directory and System32. The launcher then looks up every `symbol`, every
-resource's `cleanup` (`error[native-symbol-missing]`). A process holds one loaded library per verified
+resource's `cleanup` (`error[native-symbol-missing]`), and checks that each address lies in the verified
+library itself, compared by object: the link map on Linux; on macOS and the BSDs the image name the
+loader reports, which must be the private copy this process created for that load; the module on Windows,
+which also catches a forwarded export. A symbol that resolves into a library the verified one
+links is `error[native-symbol-missing]` saying it resolves outside the verified library, and a target with
+no such check refuses every symbol. A symbol is found only after its library loaded, so its library's
+initializers have run when a missing symbol is refused; the refusal still comes before `main`. A process holds one loaded library per verified
 digest: concurrent launches of one digest wait for its single load, a library is never unloaded, and
 the descriptor it was loaded from stays open for the life of the process, so its number never comes to
 name another file. A binding with no lock entry is `error[native-unlocked]`. The
 lock pins the named library only: a library it links against is resolved by the operating system's
-loader and is not hashed.
+loader and is not hashed, and no binding can name a symbol in it.
 
 **Simulation.** Under `SimulationDriver` no library is opened. Each call asks the driver, which
 records the driver request `native(binding.fn, args-digest)` (a resource's cleanup is
@@ -287,8 +298,14 @@ canonical ABI is admitted: an asynchronous option is `error[unsupported-boundary
 `async-canonical-abi`, and an import that is not a function is the reason `import-kind`.
 
 **Calls.** A component call is dirty: it is not a cancellation point, and a cancellation requested
-during it is delivered at the next checkpoint after it returns. Its running time is bounded only by
-the guest; M2 sets no fuel or epoch budget. Its memory is bounded by the boundary: an instance holds
+during it is delivered at the next checkpoint after it returns, or when an import the call made
+returns, unless cleanup shields the task. Every instantiation, export call and resource drop starts
+with 2^30 units of wasmtime fuel, about one per Wasm operator; a call that burns them ends as
+`FailureCause::ResourceLimit` with the budget `component-fuel`, and its instance ends as a trap ends one.
+Fuel counts guest work only, so a seeded or replayed run ends at the same operator. While a call runs,
+a pending host signal, on a driver that takes host signals, ends it at the guest's next epoch check and
+is delivered as any host signal is; a simulated run's scripted signals never end a guest call
+([ADR-0223](../decisions/0223-eight-corrections-close-the-security-audit.md)). Its memory is bounded by the boundary: an instance holds
 at most four linear memories of at most 1 GiB each, sixteen tables of at most 2^20 elements and
 sixty-four core instances, and a guest that grows past a limit traps and is contained as any trap
 is. A call may not re-enter the instance it is running in. The

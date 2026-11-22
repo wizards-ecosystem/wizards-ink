@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
+use crate::authority::Launch;
 use crate::check::world::Builtin;
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
 use crate::foreign::native::call::{
@@ -12,7 +13,6 @@ use crate::foreign::native::call::{
 use crate::foreign::native::callbacks::{new_owner, take_misuse, thunk, with_context};
 use crate::foreign::native::libraries::{Linked, Refusal, link};
 use crate::foreign::native::shapes::{Arg, Value as Word};
-use crate::foreign::sources::Sources;
 use crate::interp::Panic;
 use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
 use crate::interp::value::Value;
@@ -36,15 +36,19 @@ pub(crate) struct Natives {
 }
 
 impl Vm<'_> {
-    /// Opens the library of every binding the program declares, each checked against the lock first; a driver that never loads native code opens none. `affinity loader` binds to the thread that calls this.
-    pub fn link_bindings(&mut self, sources: Option<&Sources>) -> Result<(), Refusal> {
+    /// Opens the library of each binding the launch runs, each checked against the lock first, and no other: a library's initializers are native code ([ADR-0223]).
+    /// A driver that never loads native code opens none. `affinity loader` binds to the thread that calls this.
+    pub fn link_bindings(&mut self, launch: &Launch) -> Result<(), Refusal> {
         self.natives.owner = new_owner();
         self.natives.loader = Some(thread::current().id());
         if !self.driver.loads_native() {
             return Ok(());
         }
         for site in &self.program.bindings {
-            let linked = link(sources, &site.binding)?;
+            if !launch.opens(site.module.0, site.item) {
+                continue;
+            }
+            let linked = link(launch.components(), &site.binding)?;
             self.natives
                 .linked
                 .insert((site.module.0, site.item), linked);

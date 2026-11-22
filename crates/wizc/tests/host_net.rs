@@ -423,6 +423,48 @@ fn a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal
 }
 
 #[test]
+fn a_name_whose_address_embeds_an_internal_one_is_denied_and_a_public_translation_is_admitted() {
+    let names = [
+        ("translated", "::ffff:0:a00:1", "denied"),
+        ("local-nat64", "64:ff9b:1::808:808", "denied"),
+        ("public-nat64", "64:ff9b::808:808", "failed"),
+    ];
+    let mut world = SimulationWorld::default();
+    let mut named = String::new();
+    for (label, address, _) in names {
+        world
+            .network
+            .names
+            .push(wizc::runtime::network::ScriptedName {
+                name: format!("{label}.example"),
+                answers: vec![vec![address.to_string()]],
+                delay_ms: 0,
+            });
+        named += "    attempt(\"";
+        named += label;
+        named += "\", net.host(caps, \"";
+        named += label;
+        named += ".example\").unwrap(), 80)\n";
+    }
+    let source = LOCALHOST.replace("NAMED", &named).replace("PORT", "80");
+    let (modules, checked) = checked(&source);
+    let units = units(&modules);
+    let launch = launch(&checked, &modules, &[]);
+    let mut driver = world.driver(11, ExecutionProfile::default());
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+    assert_eq!(outcome.failure, None);
+    let stdout = driver.stdout_text();
+    for (label, _, verdict) in names {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.starts_with(&format!("{label}: {verdict}"))),
+            "{label} {verdict}: {stdout}"
+        );
+    }
+}
+
+#[test]
 fn a_scoped_grant_admits_the_literal_endpoint_and_refuses_every_other_port_and_name() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();

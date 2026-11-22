@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
+use std::time::Duration;
 
 use wasmtime::component::{Component, Linker, Val};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
@@ -18,6 +19,10 @@ const GUEST_MEMORIES: usize = 4;
 const GUEST_TABLES: usize = 16;
 const GUEST_TABLE_ELEMENTS: usize = 1 << 20;
 const GUEST_INSTANCES: usize = 64;
+/// The fuel one call into a guest may burn, about one unit per Wasm operator; running out ends the call as a resource limit.
+pub const GUEST_FUEL: u64 = 1 << 30;
+/// How often a waiting host looks for an interrupt that ends a running guest call.
+const INTERRUPT_POLL: Duration = Duration::from_millis(10);
 
 /// What a store carries: the way an import reaches the program that called into the guest, and the guest's limits.
 pub struct Link {
@@ -98,8 +103,11 @@ impl std::fmt::Debug for Prepared {
     }
 }
 
+/// Fuel makes every guest call's budget deterministic, and epoch interruption lets the host end a call from outside.
 pub fn engine() -> Result<Engine, String> {
-    Engine::new(&wasmtime::Config::new()).map_err(|error| error.to_string())
+    let mut config = wasmtime::Config::new();
+    config.consume_fuel(true).epoch_interruption(true);
+    Engine::new(&config).map_err(|error| error.to_string())
 }
 
 pub fn prepare(
@@ -159,16 +167,33 @@ pub type Serve<'serve> = dyn FnMut(usize, Vec<Val>) -> Result<Vec<Val>, Box<Pani
 #[derive(Debug)]
 pub enum Driven<R> {
     Done(R),
-    Trapped { code: String, message: String },
+    Trapped {
+        code: String,
+        message: String,
+    },
     Raised(Box<Panic>),
+    /// The call burned its [`GUEST_FUEL`].
+    Exhausted,
+    /// `interrupted` held while the call ran, and the host ended it.
+    Interrupted,
 }
 
 /// Runs `work` on the guest's own thread while this one answers its imports, so the callable behind an import runs on the program's machine and the guest runs on a stack of its own.
+/// The call gets a fresh [`GUEST_FUEL`], and ends at its next epoch check once `interrupted` holds.
 pub fn drive<R: Send>(
     store: &mut Store<Link>,
     serve: &mut Serve<'_>,
+    interrupted: &dyn Fn() -> bool,
     work: impl FnOnce(&mut Store<Link>) -> wasmtime::Result<R> + Send,
 ) -> Driven<R> {
+    if let Err(error) = store.set_fuel(GUEST_FUEL) {
+        return Driven::Trapped {
+            code: "host-error".to_string(),
+            message: error.to_string(),
+        };
+    }
+    store.set_epoch_deadline(1);
+    let engine = store.engine().clone();
     let (requests, incoming) = channel();
     let (answer, replies) = channel();
     store.data_mut().bridge = Some(Bridge {
@@ -186,7 +211,15 @@ pub fn drive<R: Send>(
                 result
             })
             .map_err(|error| error.to_string())?;
-        while let Ok(Message::Import(index, params)) = incoming.recv() {
+        loop {
+            if interrupted() {
+                engine.increment_epoch();
+            }
+            let (index, params) = match incoming.recv_timeout(INTERRUPT_POLL) {
+                Ok(Message::Import(index, params)) => (index, params),
+                Ok(Message::Done) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => continue,
+            };
             // A host panic is carried past the join, or the guest would wait on its reply for ever.
             let reply = match catch_unwind(AssertUnwindSafe(|| serve(index, params))) {
                 Ok(Ok(values)) => Reply::Values(values),
@@ -216,11 +249,13 @@ pub fn drive<R: Send>(
     }
     match finished {
         Ok(Ok(Ok(value))) => Driven::Done(value),
-        Ok(Ok(Err(error))) => Driven::Trapped {
-            code: error
-                .downcast_ref::<wasmtime::Trap>()
-                .map_or_else(|| "host-error".to_string(), |trap| trap_code(*trap)),
-            message: error.to_string(),
+        Ok(Ok(Err(error))) => match error.downcast_ref::<wasmtime::Trap>() {
+            Some(wasmtime::Trap::OutOfFuel) => Driven::Exhausted,
+            Some(wasmtime::Trap::Interrupt) => Driven::Interrupted,
+            trap => Driven::Trapped {
+                code: trap.map_or_else(|| "host-error".to_string(), |trap| trap_code(*trap)),
+                message: error.to_string(),
+            },
         },
         Ok(Err(_)) => Driven::Trapped {
             code: "host-error".to_string(),

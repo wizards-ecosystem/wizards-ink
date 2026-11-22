@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{
-    CallAdmission, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
+    Budget, CallAdmission, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
 };
 
 /// Distinguishes every task execution's call depth, so a permit retires only where it was admitted.
@@ -111,7 +111,8 @@ impl DepthRefusal {
         callee: CallableIdentity,
     ) -> ResourceLimit {
         ResourceLimit {
-            limit: self.limit,
+            budget: Budget::CallDepth,
+            limit: u64::from(self.limit),
             attempted: self.attempted,
             task,
             site,

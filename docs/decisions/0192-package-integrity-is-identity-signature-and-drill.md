@@ -8,7 +8,8 @@
   [ADR-0202](0202-four-records-follow-the-m2-audit.md),
   [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
   [ADR-0208](0208-two-corrections-close-the-claims-audit.md) (`max_evidence` takes `checked`, not `proved`),
-  [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the `hashlib` cross-check is retired; see the note of 2026-11-16)
+  [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md) (the `hashlib` cross-check is retired; see the note of 2026-11-16),
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (`max_evidence` reads the sources, not the lock)
 
 ## Problem
 
@@ -141,3 +142,5 @@ note), so this record's conditions on `cargo deny` passing are void.
 **Amended 2026-11-15.** `max_evidence` takes `checked` where this record writes `proved`, and a package file that writes `proved` is refused naming the new word ([ADR-0208](0208-two-corrections-close-the-claims-audit.md)).
 
 **Amended 2026-11-16 by [ADR-0213](0213-ten-corrections-close-the-m3-records-audit.md).** The cross-check the Acceptance names was `scripts/test_tree_digest.py`, not a `scripts/tests` directory, which never existed. It was retired on 2026-11-14 in the test cut and no evidence tag holds it, so nothing compares the tree digest with `hashlib` any longer. `fips_180_4_vectors` in `crates/wizc/src/sha256.rs` pins the SHA-256 FIPS vectors.
+
+**Amended 2026-11-21.** `max_evidence` and the other policy keys are checked against facts recomputed from the resolved, verified sources where a lock is made or loaded, not against the evidence class a lock row records; a row that disagrees makes the lock stale ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

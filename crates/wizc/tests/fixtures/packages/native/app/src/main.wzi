@@ -1,0 +1,5 @@
+import nat.touch
+
+fn main() uses io {
+    print(touch.name())
+}

@@ -205,8 +205,8 @@ receives it as a `Fault`, and the failing call never gets a value. The payload i
 
 ```text
 ResourceLimit {
-    budget: "guest-call-depth",
-    limit: u32,
+    budget: "guest-call-depth" | "component-fuel",
+    limit: u64,
     attempted: u64,
     task: logical task identity,
     site: source site or explicit unavailable host-entry site,
@@ -215,7 +215,9 @@ ResourceLimit {
 ```
 
 The host discriminant is `resource-limit`. The exact human first line is
-`resource limit reached: guest-call-depth (limit L, attempted A)`. Stack/spawn provenance
+`resource limit reached: <budget> (limit L, attempted A)`. A component call's fuel is the
+`component-fuel` budget ([chapter 15](15-foreign-boundaries.md#instantiating-a-component)), a constant of the
+toolchain whose callee is the component and whose site is the call. Stack/spawn provenance
 and typed suppressed causes retain their own kinds and sites. Host/JSON results expose
 the typed cause from that carrier; existing failure strings may remain projections, not
 the source clients parse to recover its type. Existing non-budget rendering stands.

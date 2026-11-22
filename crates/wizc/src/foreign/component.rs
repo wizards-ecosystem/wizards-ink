@@ -185,10 +185,11 @@ pub fn instantiate(
     engine: &Engine,
     prepared: &Arc<Prepared>,
     serve: &mut Serve<'_>,
+    interrupted: &dyn Fn() -> bool,
 ) -> Driven<Live> {
     let mut store = link::store(engine);
     let linked = Arc::clone(prepared);
-    let outcome = drive(&mut store, serve, move |store| {
+    let outcome = drive(&mut store, serve, interrupted, move |store| {
         linked.linker.instantiate(store, &linked.component)
     });
     match outcome {
@@ -200,6 +201,8 @@ pub fn instantiate(
         }),
         Driven::Trapped { code, message } => Driven::Trapped { code, message },
         Driven::Raised(carrier) => Driven::Raised(carrier),
+        Driven::Exhausted => Driven::Exhausted,
+        Driven::Interrupted => Driven::Interrupted,
     }
 }
 
@@ -209,10 +212,11 @@ impl Live {
         slot: Slot,
         params: Vec<Val>,
         serve: &mut Serve<'_>,
+        interrupted: &dyn Fn() -> bool,
     ) -> Driven<Vec<Val>> {
         let index = self.prepared.resolved.exports[&slot];
         let instance = self.instance;
-        drive(&mut self.store, serve, move |store| {
+        drive(&mut self.store, serve, interrupted, move |store| {
             let func = instance
                 .get_func(&mut *store, index)
                 .ok_or_else(|| wasmtime::Error::msg("the export is gone"))?;
@@ -222,8 +226,13 @@ impl Live {
         })
     }
 
-    pub fn release(&mut self, resource: ResourceAny, serve: &mut Serve<'_>) -> Driven<()> {
-        drive(&mut self.store, serve, move |store| {
+    pub fn release(
+        &mut self,
+        resource: ResourceAny,
+        serve: &mut Serve<'_>,
+        interrupted: &dyn Fn() -> bool,
+    ) -> Driven<()> {
+        drive(&mut self.store, serve, interrupted, move |store| {
             resource.resource_drop(store)
         })
     }

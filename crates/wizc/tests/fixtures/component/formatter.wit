@@ -8,6 +8,7 @@ interface sessions {
     open: func(width: s32) -> session;
     finish: func(s: session) -> s32;
     explode: func();
+    spin: func();
 }
 
 world formatter {

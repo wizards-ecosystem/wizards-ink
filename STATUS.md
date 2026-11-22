@@ -245,6 +245,19 @@ plugins, and `supervise`.
   total stack bounds ([repair evidence](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/compiler-stack-repair-2026-09-05.md)).
   The [merge tier](CONTRIBUTING.md#checks-run-in-tiers) also checks the measurement
   runner behind `stack-profile`, which plain Clippy does not build.
+- **Registry metadata has no freshness.** A package's `owners.toml` and `versions.toml` are signed
+  without a version or a snapshot and `yanked` is unsigned, so whoever can write a registry directory can
+  serve an older signed owners file (after a namespace transfer, letting the superseded key publish to
+  consumers that locked before the transfer), hide newer versions, or clear `yanked`. Gate 1's registry is
+  a local directory its user writes; a signed snapshot is a
+  [decision point](ROADMAP.md#decision-points) due before any public registry exists
+  ([ADR-0223](docs/decisions/0223-eight-corrections-close-the-security-audit.md)).
+- **Supervision bounds call depth and component fuel only.** A supervised child can exhaust process
+  memory, which aborts the process, or hold its parent open through a `close` that blocks; a
+  `supervise` contains panics, resource limits and component traps, not memory or time.
+- **An image carries no native evidence.** A WIR-M image holds a program's entry effects but none of
+  its native or ambient reaches, so no command reads an image from a file, and a launch from one opens no
+  library; G-109's record states how an image launch is authorized before that changes.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a

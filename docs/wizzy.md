@@ -365,7 +365,7 @@ Every signature, with its effect, is in the [prelude inventory](spec/prelude-inv
 | Command | What it does |
 | --- | --- |
 | `wzi new <name>` | Make a project directory with `wzi.toml`, `src/`, `tests/` and agent instructions |
-| `wzi run [file] [-- args]` | Run `main`. `--allow <effect>` (such as `fs.read`, `fs`, `fs.read:/tmp`, `net.connect:host:443`) and `--deny-all` grant less than the program declares, and the launch is refused before `main` if that is not enough; `--seed <n>` fixes `std.random` |
+| `wzi run [file] [-- args]` | Run `main`. `--allow <effect>` (such as `fs.read`, `fs`, `fs.read:/tmp`, `net.connect:host:443`) and `--deny-all` grant less than the program declares, and the launch is refused before `main` if that is not enough; a native binding `main` reaches runs under them only with `--allow native:<module>.<binding>`, and only such a binding's library is loaded; `--seed <n>` fixes `std.random` |
 | `wzi check [file]` | Parse, resolve and type-check; `--deny-warnings` fails on warnings, `--format json` gives data |
 | `wzi test [file]` | Run the test blocks; `--filter <text>`, `--json`, and `run`'s authority flags |
 | `wzi fmt [path]` | Rewrite into the canonical style; `--check` only reports |

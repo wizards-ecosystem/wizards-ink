@@ -292,7 +292,7 @@ impl<'program> Vm<'program> {
         if let Some(sources) = launch.components() {
             self.set_components(sources.clone());
         }
-        self.link_bindings(launch.components())
+        self.link_bindings(launch)
     }
 
     pub fn call_test_launched(&mut self, index: usize, launch: &Launch) -> Trap<()> {

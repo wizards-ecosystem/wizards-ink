@@ -67,7 +67,7 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
     value["suppressed"] = Value::Array(suppressed);
     match &failure.cause {
         FailureCause::ResourceLimit(limit) => {
-            value["budget"] = json!(crate::execution::ResourceLimit::BUDGET);
+            value["budget"] = json!(limit.budget.name());
             value["limit"] = json!(limit.limit);
             value["attempted"] = json!(limit.attempted);
             value["task"] = json!({

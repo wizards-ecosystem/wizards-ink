@@ -344,8 +344,10 @@ its grants name. A `net:<host>` grant with no port admits connecting to any port
 listening, because a listen grant names its port. A connection is admitted at the address it reaches, not the name it was asked for: the
 driver resolves the host, admits every candidate address before it connects to one, and admits the peer
 it reached. A host spelled as a name never reaches a loopback, link-local, private, unspecified,
-shared carrier-grade, multicast or reserved address; a host spelled as an address reaches that address
-and no other. The refusal is `Denied`, names the address, and happens on every resolution, so a name
+shared carrier-grade, multicast or reserved address; an IPv6 address that embeds an IPv4 one (mapped,
+translated `::ffff:0:a.b.c.d`, compatible, NAT64 `64:ff9b::/96` or 6to4) is judged by the IPv4
+address, and the local-use NAT64 prefix `64:ff9b:1::/48` is internal as a whole. A host spelled as an
+address reaches that address and no other. The refusal is `Denied`, names the address, and happens on every resolution, so a name
 that answers differently the second time is checked the second time
 ([ADR-0188](../decisions/0188-net-is-a-namespace-admitted-at-the-resolved-endpoint.md)).
 `revocable` covers `net.Host`, whose operations return a `Result`; a `net.Socket` or `net.Listener` obtained

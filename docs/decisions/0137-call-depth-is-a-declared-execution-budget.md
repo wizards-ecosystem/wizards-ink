@@ -3,6 +3,7 @@
 
 - Status: accepted
 - Date: 2026-09-05
+- Extended by: [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a component call's fuel is a second execution budget, `component-fuel`)
 - Authority: the owner accepted the complete [dated
   proposal](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/guest-depth-budget-2026-09-05.md), recorded separately from its
   original proposed status
@@ -344,3 +345,5 @@ and a superseding owner decision. A representation limit or an unmeasured perfor
 guess does not silently change the guest contract.
 
 **Amended 2026-11-09.** "No `supervise` implementation is part of this slice" described that slice and is not a limit on the construct. Under [ADR-0198](0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md), a child's resource limit reaches its owner under FD-03, where a supervisor may apply policy, and the FD-08 text that forbids catching, resuming a failed frame and automatic replay is unchanged: a supervisor does none of the three. At the root, the host may still choose another declared budget for a fresh run.
+
+**Amended 2026-11-21.** A component call's fuel is a second budget beside the call depth: its exhaustion is a `ResourceLimit` whose `budget` is `component-fuel`, a constant of the toolchain rather than a declared option ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).

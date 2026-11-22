@@ -131,15 +131,28 @@ pub enum FailureSite {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ResourceLimit {
-    pub limit: u32,
+    pub budget: Budget,
+    pub limit: u64,
     pub attempted: u64,
     pub task: TaskKey,
     pub site: FailureSite,
     pub callee: CallableIdentity,
 }
 
-impl ResourceLimit {
-    pub const BUDGET: &'static str = "guest-call-depth";
+/// The execution budgets a run is held to: the declared call depth, and the fuel one component call may burn ([ADR-0223]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Budget {
+    CallDepth,
+    ComponentFuel,
+}
+
+impl Budget {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CallDepth => "guest-call-depth",
+            Self::ComponentFuel => "component-fuel",
+        }
+    }
 }
 
 impl fmt::Display for ResourceLimit {
@@ -147,7 +160,7 @@ impl fmt::Display for ResourceLimit {
         write!(
             formatter,
             "resource limit reached: {} (limit {}, attempted {})",
-            Self::BUDGET,
+            self.budget.name(),
             self.limit,
             self.attempted
         )

@@ -439,7 +439,8 @@ pub fn run_tests_launched(
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
         let result =
             Interp::with_profile(checked, units, &mut driver, profile).map(|mut interp| {
-                interp.call_test_launched(index, &Launch::for_test(checked, index, allowance))
+                interp
+                    .call_test_launched(index, &Launch::for_test(checked, units, index, allowance))
             });
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);

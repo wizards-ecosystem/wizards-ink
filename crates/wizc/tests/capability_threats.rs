@@ -61,6 +61,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
+                    unknown: false,
                 }
             })
         );
@@ -222,6 +223,7 @@ fn cleanup_runs_once_on_success_and_panic() {
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
+                    unknown: false,
                 }
             })
         );

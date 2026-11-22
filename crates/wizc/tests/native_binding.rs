@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use wizc::authority::Launch;
+use wizc::authority::{Allowance, Launch};
 use wizc::execution::{ExecutionProfile, FailureCause};
 use wizc::foreign::native::libraries::host_triple;
 use wizc::foreign::sources::{LockedLibrary, Sources};
 use wizc::interp::RunOutcome;
 use wizc::project;
-use wizc::runtime::{ProductionDriver, SimulationDriver};
+use wizc::runtime::ProductionDriver;
 use wizc::vm;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/native");
@@ -129,52 +129,86 @@ impl Ran {
 }
 
 fn run(modules: &[Module], libraries: Vec<LockedLibrary>) -> Ran {
-    run_with(modules, libraries, ExecutionProfile::default(), false)
+    run_with(modules, libraries, None)
 }
 
-fn run_with(
-    modules: &[Module],
-    libraries: Vec<LockedLibrary>,
-    profile: ExecutionProfile,
-    simulated: bool,
-) -> Ran {
+fn checked_modules(modules: &[Module]) -> (Vec<project::ModuleData>, wizc::check::Checked) {
+    let modules = analyzed(modules);
+    for module in &modules {
+        assert!(
+            module.syntax_diagnostics().is_empty(),
+            "{:?}",
+            module.syntax_diagnostics()
+        );
+    }
+    let checked = project::check_modules(&modules, 0).unwrap();
+    for tables in checked.module_tables() {
+        assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
+    }
+    (modules, checked)
+}
+
+/// `main` on a production driver: unflagged, or with `--deny-all` and an `--allow` for each of `allow`.
+fn run_with(modules: &[Module], libraries: Vec<LockedLibrary>, allow: Option<&[&str]>) -> Ran {
+    let modules = modules.to_vec();
+    let sources = sources(libraries);
+    let allow: Option<Vec<String>> =
+        allow.map(|flags| flags.iter().map(ToString::to_string).collect());
+    std::thread::spawn(move || {
+        let (modules, checked) = checked_modules(&modules);
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let launch = match &allow {
+            None => Launch::unflagged(&checked),
+            Some(flags) => {
+                let allowance = Allowance::parse(checked.world(), flags, true).unwrap();
+                Launch::authorize(&checked, &modules, &allowance).unwrap()
+            }
+        }
+        .with_components(sources);
+        let mut printed = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
+        let outcome = vm::run_main_with_profile(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            ExecutionProfile::default(),
+        );
+        drop(driver);
+        Ran {
+            stdout: String::from_utf8(printed).unwrap(),
+            outcome,
+        }
+    })
+    .join()
+    .unwrap()
+}
+
+/// Every `test` block under `--deny-all`, as `wzi test` launches each one; the failures, by test name.
+fn test_denied(modules: &[Module], libraries: Vec<LockedLibrary>) -> Vec<(String, Option<String>)> {
     let modules = modules.to_vec();
     let sources = sources(libraries);
     std::thread::spawn(move || {
-        let modules = analyzed(&modules);
-        for module in &modules {
-            assert!(
-                module.syntax_diagnostics().is_empty(),
-                "{:?}",
-                module.syntax_diagnostics()
-            );
-        }
-        let checked = project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
-        }
+        let (modules, checked) = checked_modules(&modules);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let launch = Launch::unflagged(&checked).with_components(sources);
-        if simulated {
-            let mut driver = SimulationDriver::new(7);
-            let outcome =
-                vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
-            Ran {
-                stdout: driver.stdout_text(),
-                outcome,
-            }
-        } else {
-            let mut printed = Vec::new();
-            let mut stderr = Vec::new();
-            let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
-            let outcome =
-                vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
-            drop(driver);
-            Ran {
-                stdout: String::from_utf8(printed).unwrap(),
-                outcome,
-            }
-        }
+        let allowance = Allowance::parse(checked.world(), &[], true)
+            .unwrap()
+            .with_locked(Some(sources));
+        vm::run_tests_launched(
+            &checked,
+            &units,
+            7,
+            None,
+            ExecutionProfile::default(),
+            &allowance,
+            None,
+        )
+        .unwrap()
+        .tests
+        .into_iter()
+        .map(|test| (test.name, test.failure))
+        .collect()
     })
     .join()
     .unwrap()
@@ -582,4 +616,106 @@ fn libraries_loaded_at_once_from_many_threads_each_resolve_their_own_symbols() {
             program.join().unwrap();
         }
     });
+}
+
+const TOUCH: &str = "
+pub enum TouchError {
+    Other(Int)
+}
+
+pub fn from_code(code: Int64) -> TouchError {
+    Other(code)
+}
+
+binding toucher from \"libtouch\" {
+    abi c
+    trust opaque-native
+    affinity any
+    twin none
+    error TouchError
+
+    fn touch() -> Int
+        symbol \"wzk_touch\"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+pub fn wrapped() -> Int {
+    toucher.touch()
+}
+";
+
+const PID: &str = "
+pub enum PidError {
+    Other(Int)
+}
+
+pub fn from_code(code: Int64) -> PidError {
+    Other(code)
+}
+
+binding host from \"cbx\" {
+    abi c
+    trust opaque-native
+    affinity any
+    twin none
+    error PidError
+
+    fn pid() -> Int32
+        symbol \"getpid\"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn main() uses io {
+    print(\"pid {host.pid()}\")
+}
+";
+
+/// A library's initializers are native code: only a binding the launch runs, and a restricted launch grants, loads its library,
+/// and a binding takes only symbols its verified library defines itself.
+#[test]
+fn a_library_loads_only_for_a_binding_the_launch_runs_and_binds_only_its_own_symbols() {
+    let marker = scratch().join("touched");
+    let touch = build(
+        "touch",
+        &c_files(&Path::new(FIXTURES).join("touch")),
+        &[format!("-DTOUCH_PATH=\"{}\"", marker.display())],
+    );
+    let lock = || vec![locked("libtouch", &touch)];
+    let idle = [(
+        "main",
+        format!(
+            "{TOUCH}\nfn main() uses io {{\n    print(\"idle\")\n}}\n\ntest \"plain\" {{\n    assert 1 == 1\n}}\n"
+        ),
+    )];
+    for allow in [None, Some(&["io"][..])] {
+        let ran = run_with(&idle, lock(), allow);
+        ok(&ran);
+        assert_eq!(ran.lines(), ["idle"]);
+    }
+    assert_eq!(test_denied(&idle, lock()), [("plain".to_string(), None)]);
+    assert!(
+        !marker.exists(),
+        "the library of a binding nothing runs was loaded"
+    );
+    let reached = [(
+        "main",
+        format!("{TOUCH}\nfn main() uses io {{\n    print(\"{{wrapped()}}\")\n}}\n"),
+    )];
+    let ran = run_with(&reached, lock(), Some(&["io", "native:main.toucher"]));
+    ok(&ran);
+    assert_eq!(ran.lines(), ["7"]);
+    assert!(marker.exists(), "the granted binding's library was loaded");
+
+    let ran = run(&[("main", PID.to_string())], cb_lock());
+    assert!(
+        ran.failure()
+            .contains("error[native-symbol-missing]: `cbx` does not define `getpid`"),
+        "{}",
+        ran.failure()
+    );
+    assert_eq!(ran.stdout, "", "main never ran");
 }
