@@ -136,6 +136,12 @@ allocation runners that link the library. The tree walker interprets the typed A
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
+The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
+which shares no table, value or primitive with the engines
+([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
+An elaborator in the corpus runner's support code turns the checked program into its terms,
+and the corpus requires the VM's output from every program inside the oracle's coverage.
+
 **A supported semantic surface never depends on the backend**: the spec plus decided
 designs define one meaning, and each backend must implement it or refuse the unsupported
 program explicitly. The shared non-concurrent corpus and semantics probes run in-process

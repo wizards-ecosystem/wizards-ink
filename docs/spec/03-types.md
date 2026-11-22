@@ -203,6 +203,28 @@ control: a parsed file, a network message, a user's expression. Arithmetic on nu
 program computed itself stays plain, because an overflow there is a bug and
 [chapter 7](07-errors.md) says a bug panics.
 
+## What a panic says
+
+A primitive that panics says why in one line, naming the domain by its type name (`Int`,
+`Int8` ... `Uint128`) and the value where there is one:
+
+| Panic | Message |
+| --- | --- |
+| `+`, `-`, `*` or `/` overflows | ``Int overflow in `+` `` (the type, then the operator as written) |
+| unary `-` overflows | `Int8 overflow in negation` |
+| `abs` overflows | ``Int overflow in `abs` `` |
+| a zero divisor of `/`, or of `wrapping_div` and `saturating_div` | `division by zero` |
+| a zero divisor of `%` | `modulo by zero` |
+| a shift count outside the width | `shift count 64 is outside 0..63` |
+| a conversion the target cannot hold | `Uint16 value 300 does not fit in Uint8` |
+| `xs[i]` or `xs[i] = v` outside the list | `index 5 is out of bounds (length 3)` |
+| `xs.swap(i, j)` outside the list | `swap(0, 4) is out of bounds (length 3)` |
+| `unwrap` on `None` | `unwrap on None` |
+| `unwrap` on `Err(e)` | `unwrap on Err(...)`, with `e` shown as it shows inside a value, so a string is quoted |
+| `split` with an empty separator | `split separator must not be empty` |
+| `repeat` with a negative count | `repeat count -1 is negative` |
+| `exit(n)` outside `0..=255` | `invalid exit code 256` |
+
 ## No null
 
 No reference is implicitly nullable. Absence is `T?` (the canonical spelling of

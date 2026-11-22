@@ -1,0 +1,321 @@
+use std::cmp::Ordering;
+use std::fmt::Write as _;
+use std::rc::Rc;
+
+use crate::term::Program;
+
+/// `[G-VALUE]` for the sequential fragment, with the internal hole marker `move` writes.
+#[derive(Clone, Debug)]
+pub enum Value {
+    Int(i64),
+    Fixed(Width, i128),
+    Bool(bool),
+    Str(Rc<str>),
+    /// `()` is the empty tuple.
+    Tuple(Rc<Vec<Self>>),
+    Datum(Rc<Datum>),
+    List(Rc<Vec<Self>>),
+    Closure(Rc<Closure>),
+    Fn(u32),
+    Hole,
+}
+
+/// `ctor(d, c, v*)`. A resource's value carries the ghost tag law 3 counts it by.
+#[derive(Clone, Debug)]
+pub struct Datum {
+    pub data: u32,
+    pub ctor: u32,
+    pub fields: Vec<Value>,
+    pub tag: Option<Tag>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Tag(pub u64);
+
+#[derive(Clone, Debug)]
+pub struct Closure {
+    pub code: u32,
+    pub captures: Vec<Captured>,
+}
+
+/// A captured value, or a machine location shared with the frame that made the closure.
+#[derive(Clone, Debug)]
+pub enum Captured {
+    Value(Value),
+    Cell(Loc),
+}
+
+/// A machine location: a frame slot in the task's store, or a cell an escaping closure owns.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Loc {
+    Store(usize),
+    Cell(usize),
+}
+
+/// Every fixed-width integer domain but `Int` and `Uint128`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Width {
+    I8,
+    I16,
+    I32,
+    I128,
+    U8,
+    U16,
+    U32,
+    U64,
+}
+
+impl Width {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::I8 => "Int8",
+            Self::I16 => "Int16",
+            Self::I32 => "Int32",
+            Self::I128 => "Int128",
+            Self::U8 => "Uint8",
+            Self::U16 => "Uint16",
+            Self::U32 => "Uint32",
+            Self::U64 => "Uint64",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 => 32,
+            Self::U64 => 64,
+            Self::I128 => 128,
+        }
+    }
+
+    pub fn signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I128)
+    }
+
+    pub fn min(self) -> i128 {
+        if self.signed() {
+            if self == Self::I128 {
+                i128::MIN
+            } else {
+                -(1i128 << (self.bits() - 1))
+            }
+        } else {
+            0
+        }
+    }
+
+    pub fn max(self) -> i128 {
+        match self {
+            Self::I128 => i128::MAX,
+            width if width.signed() => (1i128 << (width.bits() - 1)) - 1,
+            width => (1i128 << width.bits()) - 1,
+        }
+    }
+}
+
+impl Value {
+    pub fn unit() -> Self {
+        Self::Tuple(Rc::new(Vec::new()))
+    }
+
+    pub fn str(text: &str) -> Self {
+        Self::Str(Rc::from(text))
+    }
+
+    pub fn datum(data: u32, ctor: u32, fields: Vec<Self>) -> Self {
+        Self::Datum(Rc::new(Datum {
+            data,
+            ctor,
+            fields,
+            tag: None,
+        }))
+    }
+
+    /// An integer of either representation, with its domain's name for messages.
+    pub fn integer(&self) -> Option<(Option<Width>, i128)> {
+        match self {
+            Self::Int(value) => Some((None, i128::from(*value))),
+            Self::Fixed(width, value) => Some((Some(*width), *value)),
+            _ => None,
+        }
+    }
+
+    pub fn of_integer(width: Option<Width>, value: i128) -> Self {
+        match width {
+            None => Self::Int(value as i64),
+            Some(width) => Self::Fixed(width, value),
+        }
+    }
+
+    pub fn is_hole(&self) -> bool {
+        matches!(self, Self::Hole)
+    }
+}
+
+pub fn domain_name(width: Option<Width>) -> &'static str {
+    width.map_or("Int", Width::name)
+}
+
+/// `[S-CLEANUP-PLAN]`: the resource leaves of an owned value, in the order its plan closes them.
+pub fn leaves(value: Value, plan: &mut Vec<Value>) {
+    match value {
+        Value::Datum(datum) if datum.tag.is_some() => plan.push(Value::Datum(datum)),
+        Value::Datum(datum) => {
+            let datum = Rc::unwrap_or_clone(datum);
+            for field in datum.fields.into_iter().rev() {
+                leaves(field, plan);
+            }
+        }
+        Value::Tuple(items) | Value::List(items) => {
+            for item in Rc::unwrap_or_clone(items).into_iter().rev() {
+                leaves(item, plan);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the value holds a resource leaf, so abandoning it is a plan rather than nothing.
+pub fn owns_leaf(value: &Value) -> bool {
+    match value {
+        Value::Datum(datum) => datum.tag.is_some() || datum.fields.iter().any(owns_leaf),
+        Value::Tuple(items) | Value::List(items) => items.iter().any(owns_leaf),
+        _ => false,
+    }
+}
+
+/// The tags a value holds, for the owner monitor.
+pub fn tags(value: &Value, found: &mut Vec<Tag>) {
+    match value {
+        Value::Datum(datum) => {
+            found.extend(datum.tag);
+            for field in &datum.fields {
+                tags(field, found);
+            }
+        }
+        Value::Tuple(items) | Value::List(items) => {
+            for item in items.iter() {
+                tags(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Structural equality, left to right over the declaration.
+pub fn equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Int(a), Value::Int(b)) => a == b,
+        (Value::Fixed(_, a), Value::Fixed(_, b)) => a == b,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Str(a), Value::Str(b)) => a == b,
+        (Value::Tuple(a), Value::Tuple(b)) | (Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
+        }
+        (Value::Datum(a), Value::Datum(b)) => {
+            a.data == b.data
+                && a.ctor == b.ctor
+                && a.fields
+                    .iter()
+                    .zip(b.fields.iter())
+                    .all(|(a, b)| equal(a, b))
+        }
+        _ => false,
+    }
+}
+
+/// Structural order: constructors in declaration order, sequences lexicographically, and `Desc` reversed.
+pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
+    match (left, right) {
+        (Value::Int(a), Value::Int(b)) => a.cmp(b),
+        (Value::Fixed(_, a), Value::Fixed(_, b)) => a.cmp(b),
+        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Tuple(a), Value::Tuple(b)) | (Value::List(a), Value::List(b)) => {
+            sequence(program, a, b)
+        }
+        (Value::Datum(a), Value::Datum(b)) => {
+            let order = a
+                .ctor
+                .cmp(&b.ctor)
+                .then_with(|| sequence(program, &a.fields, &b.fields));
+            if a.data == program.desc {
+                order.reverse()
+            } else {
+                order
+            }
+        }
+        _ => Ordering::Equal,
+    }
+}
+
+fn sequence(program: &Program, left: &[Value], right: &[Value]) -> Ordering {
+    for (a, b) in left.iter().zip(right) {
+        let order = compare(program, a, b);
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+/// `Show` at the top of a hole: a string is its own text.
+pub fn display(program: &Program, value: &Value) -> String {
+    if let Value::Str(text) = value {
+        return text.to_string();
+    }
+    let mut text = String::new();
+    debug(program, value, &mut text);
+    text
+}
+
+/// `Show` inside a value: a string is quoted.
+pub fn debug(program: &Program, value: &Value, text: &mut String) {
+    match value {
+        Value::Int(value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Fixed(_, value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Bool(value) => write!(text, "{value}").expect("a String accepts every write"),
+        Value::Str(value) => write!(text, "{value:?}").expect("a String accepts every write"),
+        Value::Tuple(items) => delimited(program, "(", ")", items, &[], text),
+        Value::List(items) => delimited(program, "[", "]", items, &[], text),
+        Value::Datum(datum) => {
+            let data = &program.data[datum.data as usize];
+            let ctor = &data.ctors[datum.ctor as usize];
+            if datum.fields.is_empty() && !data.structure {
+                text.push_str(&ctor.name);
+                return;
+            }
+            let open = format!("{}(", ctor.name);
+            delimited(program, &open, ")", &datum.fields, &ctor.labels, text);
+        }
+        Value::Closure(_) => text.push_str("fn(..)"),
+        Value::Fn(code) => {
+            text.push_str("fn ");
+            text.push_str(&program.code[*code as usize].name);
+        }
+        Value::Hole => text.push_str("<moved>"),
+    }
+}
+
+fn delimited(
+    program: &Program,
+    open: &str,
+    close: &str,
+    items: &[Value],
+    labels: &[Rc<str>],
+    text: &mut String,
+) {
+    text.push_str(open);
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            text.push_str(", ");
+        }
+        if let Some(label) = labels.get(index) {
+            text.push_str(label);
+            text.push_str(": ");
+        }
+        debug(program, item, text);
+    }
+    text.push_str(close);
+}

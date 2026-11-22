@@ -1,0 +1,727 @@
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+use crate::rule::Rule;
+use crate::term::{Align, BinOp, Family, Format, IntOp, Prim, Program, Radix, UnOp};
+use crate::value::{Value, Width, compare, display, domain_name, equal};
+
+/// What a primitive step reaches outside the store: the program it shows values by and the driver.
+pub(crate) struct Host<'run> {
+    pub(crate) program: &'run Program,
+    pub(crate) args: &'run [String],
+    pub(crate) stdout: &'run mut Vec<u8>,
+    pub(crate) stderr: &'run mut String,
+}
+
+/// A primitive's outcome. `inout` holds the new value of each `inout` parameter in order; `rest` holds
+/// the argument remainders the call still owns, in parameter order, which its cleanup closes.
+pub(crate) enum Outcome {
+    Done {
+        value: Value,
+        inout: Vec<Value>,
+        rest: Vec<Value>,
+    },
+    Failed {
+        fail: Fail,
+        rest: Vec<Value>,
+    },
+}
+
+pub(crate) enum Fail {
+    Panic(String),
+    Exit(u8),
+}
+
+pub(crate) fn rule(prim: Prim) -> Rule {
+    match prim {
+        Prim::Print | Prim::Eprint | Prim::Write | Prim::Exit | Prim::Args => Rule::PHost,
+        _ => Rule::PPure,
+    }
+}
+
+fn done(value: Value) -> Outcome {
+    Outcome::Done {
+        value,
+        inout: Vec::new(),
+        rest: Vec::new(),
+    }
+}
+
+fn panic(message: String) -> Outcome {
+    Outcome::Failed {
+        fail: Fail::Panic(message),
+        rest: Vec::new(),
+    }
+}
+
+fn some(program: &Program, value: Value) -> Value {
+    Value::datum(program.option, 0, vec![value])
+}
+
+fn option(program: &Program, value: Option<Value>) -> Value {
+    match value {
+        Some(value) => some(program, value),
+        None => Value::datum(program.option, 1, Vec::new()),
+    }
+}
+
+fn text(value: &Value) -> &str {
+    match value {
+        Value::Str(text) => text,
+        _ => "",
+    }
+}
+
+fn int(value: &Value) -> i64 {
+    match value {
+        Value::Int(value) => *value,
+        _ => 0,
+    }
+}
+
+fn list(value: Value) -> Vec<Value> {
+    match value {
+        Value::List(items) => Rc::unwrap_or_clone(items),
+        _ => Vec::new(),
+    }
+}
+
+fn items(value: &Value) -> &[Value] {
+    match value {
+        Value::List(items) => items,
+        _ => &[],
+    }
+}
+
+/// The constructor index and payload of an `Option` or `Result` value.
+fn variant(value: Value) -> (u32, Option<Value>) {
+    match value {
+        Value::Datum(datum) => {
+            let datum = Rc::unwrap_or_clone(datum);
+            (datum.ctor, datum.fields.into_iter().next())
+        }
+        _ => (u32::MAX, None),
+    }
+}
+
+/// `[P-PURE]` and `[P-HOST]`: one primitive step on argument values in parameter order.
+#[expect(clippy::too_many_lines, reason = "one arm per primitive")]
+pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcome {
+    let program = host.program;
+    let mut args = args.into_iter();
+    let mut next = || args.next().unwrap_or(Value::Hole);
+    match prim {
+        Prim::Print => {
+            host.stdout.extend_from_slice(text(&next()).as_bytes());
+            host.stdout.push(b'\n');
+            done(Value::unit())
+        }
+        Prim::Write => {
+            host.stdout.extend_from_slice(text(&next()).as_bytes());
+            done(Value::unit())
+        }
+        Prim::Eprint => {
+            host.stderr.push_str(text(&next()));
+            done(Value::unit())
+        }
+        Prim::Panic => panic(text(&next()).to_string()),
+        Prim::Exit => {
+            let code = int(&next());
+            match u8::try_from(code) {
+                Ok(code) => Outcome::Failed {
+                    fail: Fail::Exit(code),
+                    rest: Vec::new(),
+                },
+                Err(_) => panic(format!("invalid exit code {code}")),
+            }
+        }
+        Prim::Args => done(Value::List(Rc::new(
+            host.args.iter().map(|arg| Value::str(arg)).collect(),
+        ))),
+        Prim::Show(format) => done(Value::str(&show(program, &next(), format))),
+        Prim::Concat => {
+            let mut joined = String::new();
+            for part in args {
+                joined.push_str(text(&part));
+            }
+            done(Value::str(&joined))
+        }
+        Prim::Integer(family, op) => {
+            let left = next();
+            let right = next();
+            family_op(program, family, op, &left, &right)
+        }
+        Prim::Convert(target, checked) => {
+            let Some((width, value)) = next().integer() else {
+                return panic("a conversion of no integer".to_string());
+            };
+            if fits(target, value) {
+                let converted = Value::of_integer(target, value);
+                done(if checked {
+                    some(program, converted)
+                } else {
+                    converted
+                })
+            } else if checked {
+                done(option(program, None))
+            } else {
+                panic(format!(
+                    "{} value {value} does not fit in {}",
+                    domain_name(width),
+                    domain_name(target)
+                ))
+            }
+        }
+        Prim::Abs => {
+            let Some((width, value)) = next().integer() else {
+                return panic("an absolute value of no integer".to_string());
+            };
+            match value.checked_abs().filter(|value| fits(width, *value)) {
+                Some(value) => done(Value::of_integer(width, value)),
+                None => panic(format!("{} overflow in `abs`", domain_name(width))),
+            }
+        }
+        Prim::Min | Prim::Max => {
+            let (left, right) = (next(), next());
+            let order = compare(program, &left, &right);
+            let first = match order {
+                Ordering::Greater => prim == Prim::Max,
+                Ordering::Less => prim == Prim::Min,
+                Ordering::Equal => true,
+            };
+            done(if first { left } else { right })
+        }
+        Prim::CountOnes => {
+            let Some((width, value)) = next().integer() else {
+                return panic("a count of no integer".to_string());
+            };
+            done(Value::Int(i64::from(pattern(width, value).count_ones())))
+        }
+        Prim::ListNew => done(Value::List(Rc::new(Vec::new()))),
+        Prim::ListPush => {
+            let mut items = list(next());
+            items.push(next());
+            Outcome::Done {
+                value: Value::unit(),
+                inout: vec![Value::List(Rc::new(items))],
+                rest: Vec::new(),
+            }
+        }
+        Prim::ListPop => {
+            let mut items = list(next());
+            let popped = items.pop();
+            Outcome::Done {
+                value: option(program, popped),
+                inout: vec![Value::List(Rc::new(items))],
+                rest: Vec::new(),
+            }
+        }
+        Prim::ListLen => done(Value::Int(items(&next()).len() as i64)),
+        Prim::ListContains => {
+            let (xs, wanted) = (next(), next());
+            done(Value::Bool(
+                items(&xs).iter().any(|item| equal(item, &wanted)),
+            ))
+        }
+        Prim::ListSwap => {
+            let xs = next();
+            let (first, second) = (int(&next()), int(&next()));
+            let len = items(&xs).len();
+            let valid = |at: i64| usize::try_from(at).ok().filter(|at| *at < len);
+            match (valid(first), valid(second)) {
+                (Some(left), Some(right)) => {
+                    let mut items = list(xs);
+                    items.swap(left, right);
+                    Outcome::Done {
+                        value: Value::unit(),
+                        inout: vec![Value::List(Rc::new(items))],
+                        rest: Vec::new(),
+                    }
+                }
+                _ => Outcome::Failed {
+                    fail: Fail::Panic(format!(
+                        "swap({first}, {second}) is out of bounds (length {len})"
+                    )),
+                    rest: vec![xs],
+                },
+            }
+        }
+        Prim::ListSort => {
+            let mut items = list(next());
+            items.sort_by(|left, right| compare(program, left, right));
+            Outcome::Done {
+                value: Value::unit(),
+                inout: vec![Value::List(Rc::new(items))],
+                rest: Vec::new(),
+            }
+        }
+        Prim::ListSorted => {
+            let mut items = list(next());
+            items.sort_by(|left, right| compare(program, left, right));
+            done(Value::List(Rc::new(items)))
+        }
+        Prim::ListGet => {
+            let (xs, at) = (next(), int(&next()));
+            let found = usize::try_from(at)
+                .ok()
+                .and_then(|at| items(&xs).get(at).cloned());
+            done(option(program, found))
+        }
+        Prim::ListJoin => {
+            let (xs, separator) = (next(), next());
+            let parts: Vec<&str> = items(&xs).iter().map(text).collect();
+            done(Value::str(&parts.join(text(&separator))))
+        }
+        Prim::ListConcat => {
+            let mut left = list(next());
+            left.extend(list(next()));
+            done(Value::List(Rc::new(left)))
+        }
+        Prim::ListIndexOf => {
+            let (xs, wanted) = (next(), next());
+            let found = items(&xs).iter().position(|item| equal(item, &wanted));
+            done(option(program, found.map(|at| Value::Int(at as i64))))
+        }
+        Prim::ListMin | Prim::ListMax => {
+            let xs = next();
+            let wanted = if prim == Prim::ListMin {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+            let found = items(&xs)
+                .iter()
+                .fold(None::<&Value>, |best, item| match best {
+                    Some(best) if compare(program, item, best) != wanted => Some(best),
+                    _ => Some(item),
+                });
+            done(option(program, found.cloned()))
+        }
+        Prim::ListInsertionPoint => {
+            let (xs, wanted) = (next(), next());
+            let items = items(&xs);
+            let (mut low, mut high) = (0, items.len());
+            while low < high {
+                let middle = low + (high - low) / 2;
+                if compare(program, &items[middle], &wanted) == Ordering::Less {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            done(Value::Int(low as i64))
+        }
+        Prim::StrLen => done(Value::Int(text(&next()).chars().count() as i64)),
+        Prim::StrByteCount => done(Value::Int(text(&next()).len() as i64)),
+        Prim::StrChars => done(Value::List(Rc::new(
+            text(&next())
+                .chars()
+                .map(|character| Value::str(character.encode_utf8(&mut [0; 4])))
+                .collect(),
+        ))),
+        Prim::StrLines => done(Value::List(Rc::new(
+            text(&next()).lines().map(Value::str).collect(),
+        ))),
+        Prim::StrSplit => {
+            let (whole, separator) = (next(), next());
+            if text(&separator).is_empty() {
+                return panic("split separator must not be empty".to_string());
+            }
+            done(Value::List(Rc::new(
+                text(&whole)
+                    .split(text(&separator))
+                    .map(Value::str)
+                    .collect(),
+            )))
+        }
+        Prim::StrTrim => done(Value::str(text(&next()).trim())),
+        Prim::StrContains | Prim::StrStartsWith | Prim::StrEndsWith => {
+            let (whole, part) = (next(), next());
+            let (whole, part) = (text(&whole), text(&part));
+            done(Value::Bool(match prim {
+                Prim::StrContains => whole.contains(part),
+                Prim::StrStartsWith => whole.starts_with(part),
+                _ => whole.ends_with(part),
+            }))
+        }
+        Prim::StrReplace => {
+            let (whole, from, to) = (next(), next(), next());
+            done(Value::str(&text(&whole).replace(text(&from), text(&to))))
+        }
+        Prim::StrToUpper => done(Value::str(&text(&next()).to_uppercase())),
+        Prim::StrToLower => done(Value::str(&text(&next()).to_lowercase())),
+        Prim::StrRepeat => {
+            let (whole, count) = (next(), int(&next()));
+            let Ok(times) = usize::try_from(count) else {
+                return panic(format!("repeat count {count} is negative"));
+            };
+            match text(&whole).len().checked_mul(times) {
+                Some(length) if isize::try_from(length).is_ok() => {
+                    done(Value::str(&text(&whole).repeat(times)))
+                }
+                _ => panic("repeat result is too large".to_string()),
+            }
+        }
+        Prim::StrIsAsciiDigit
+        | Prim::StrIsAsciiAlpha
+        | Prim::StrIsAsciiAlphanumeric
+        | Prim::StrIsAsciiSpace => {
+            let whole = next();
+            let holds = |character: char| match prim {
+                Prim::StrIsAsciiDigit => character.is_ascii_digit(),
+                Prim::StrIsAsciiAlpha => character.is_ascii_alphabetic(),
+                Prim::StrIsAsciiAlphanumeric => character.is_ascii_alphanumeric(),
+                _ => matches!(character, ' ' | '\t' | '\n' | '\r'),
+            };
+            let whole = text(&whole);
+            done(Value::Bool(!whole.is_empty() && whole.chars().all(holds)))
+        }
+        Prim::IntCharacter => {
+            let found = u32::try_from(int(&next()))
+                .ok()
+                .and_then(char::from_u32)
+                .map(|character| Value::str(character.encode_utf8(&mut [0; 4])));
+            done(option(program, found))
+        }
+        Prim::OptUnwrap => match variant(next()) {
+            (0, Some(payload)) => done(payload),
+            _ => panic("unwrap on None".to_string()),
+        },
+        Prim::ResUnwrap => {
+            let whole = next();
+            if let Value::Datum(datum) = &whole
+                && datum.ctor == 1
+            {
+                let mut shown = String::new();
+                crate::value::debug(program, &datum.fields[0], &mut shown);
+                return Outcome::Failed {
+                    fail: Fail::Panic(format!("unwrap on Err({shown})")),
+                    rest: vec![whole],
+                };
+            }
+            match variant(whole) {
+                (_, Some(payload)) => done(payload),
+                (_, None) => panic("unwrap of a malformed result".to_string()),
+            }
+        }
+        Prim::OptUnwrapOr | Prim::ResUnwrapOr => {
+            let (whole, fallback) = (next(), next());
+            let keep = matches!(&whole, Value::Datum(datum) if datum.ctor == 0);
+            if keep {
+                let (_, payload) = variant(whole);
+                Outcome::Done {
+                    value: payload.unwrap_or(Value::Hole),
+                    inout: Vec::new(),
+                    rest: vec![fallback],
+                }
+            } else {
+                Outcome::Done {
+                    value: fallback,
+                    inout: Vec::new(),
+                    rest: vec![whole],
+                }
+            }
+        }
+        Prim::OptIsSome | Prim::ResIsOk => done(Value::Bool(
+            matches!(&next(), Value::Datum(datum) if datum.ctor == 0),
+        )),
+        Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
+            matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
+        )),
+    }
+}
+
+fn fits(width: Option<Width>, value: i128) -> bool {
+    match width {
+        None => i64::try_from(value).is_ok(),
+        Some(width) => width.min() <= value && value <= width.max(),
+    }
+}
+
+fn bits(width: Option<Width>) -> u32 {
+    width.map_or(64, Width::bits)
+}
+
+fn signed(width: Option<Width>) -> bool {
+    width.is_none_or(Width::signed)
+}
+
+fn lowest(width: Option<Width>) -> i128 {
+    width.map_or(i128::from(i64::MIN), Width::min)
+}
+
+fn highest(width: Option<Width>) -> i128 {
+    width.map_or(i128::from(i64::MAX), Width::max)
+}
+
+/// The two's-complement pattern of a value in its width.
+fn pattern(width: Option<Width>, value: i128) -> u128 {
+    let bits = bits(width);
+    let raw = value as u128;
+    if bits == 128 {
+        raw
+    } else {
+        raw & ((1u128 << bits) - 1)
+    }
+}
+
+/// The value whose pattern is the low bits of `raw`.
+fn from_pattern(width: Option<Width>, raw: u128) -> i128 {
+    let bits = bits(width);
+    if bits == 128 {
+        return raw as i128;
+    }
+    let masked = raw & ((1u128 << bits) - 1);
+    if signed(width) && (masked >> (bits - 1)) & 1 == 1 {
+        masked as i128 - (1i128 << bits)
+    } else {
+        masked as i128
+    }
+}
+
+fn exact(op: IntOp, left: i128, right: i128) -> Option<i128> {
+    match op {
+        IntOp::Add => left.checked_add(right),
+        IntOp::Sub => left.checked_sub(right),
+        IntOp::Mul => left.checked_mul(right),
+        IntOp::Div => left.checked_div(right),
+        IntOp::Rem => left.checked_rem(right).or(Some(0)),
+        IntOp::Neg => left.checked_neg(),
+        IntOp::Abs => left.checked_abs(),
+        IntOp::Shl | IntOp::Shr | IntOp::Pow => None,
+    }
+}
+
+fn wrapped(width: Option<Width>, op: IntOp, left: i128, right: i128) -> i128 {
+    let (a, b) = (left as u128, right as u128);
+    let raw = match op {
+        IntOp::Add => a.wrapping_add(b),
+        IntOp::Sub => a.wrapping_sub(b),
+        IntOp::Mul => a.wrapping_mul(b),
+        IntOp::Neg => 0u128.wrapping_sub(a),
+        IntOp::Abs if left < 0 => 0u128.wrapping_sub(a),
+        IntOp::Div => match left.checked_div(right) {
+            Some(quotient) => quotient as u128,
+            None => a,
+        },
+        _ => a,
+    };
+    from_pattern(width, raw)
+}
+
+fn saturated(width: Option<Width>, op: IntOp, left: i128, right: i128) -> i128 {
+    let (low, high) = (lowest(width), highest(width));
+    if let Some(value) = exact(op, left, right) {
+        return value.clamp(low, high);
+    }
+    let up = match op {
+        IntOp::Add => left > 0,
+        IntOp::Sub => right < 0,
+        IntOp::Mul => (left < 0) == (right < 0),
+        _ => true,
+    };
+    if up { high } else { low }
+}
+
+fn power(width: Option<Width>, base: i128, exponent: i128) -> Option<i128> {
+    let mut product: i128 = 1;
+    for _ in 0..exponent {
+        product = product
+            .checked_mul(base)
+            .filter(|value| fits(width, *value))?;
+    }
+    Some(product)
+}
+
+fn shifted(width: Option<Width>, op: IntOp, value: i128, count: i64) -> Option<i128> {
+    let count = u32::try_from(count)
+        .ok()
+        .filter(|count| *count < bits(width))?;
+    Some(match op {
+        IntOp::Shl => from_pattern(width, pattern(width, value) << count),
+        _ if signed(width) => value >> count,
+        _ => (pattern(width, value) >> count) as i128,
+    })
+}
+
+/// A `checked_`, `wrapping_` or `saturating_` operation at its argument's domain.
+fn family_op(program: &Program, family: Family, op: IntOp, left: &Value, right: &Value) -> Outcome {
+    let Some((width, a)) = left.integer() else {
+        return panic("an integer operation on no integer".to_string());
+    };
+    let b = right.integer().map_or(0, |(_, value)| value);
+    let zero = matches!(op, IntOp::Div | IntOp::Rem) && b == 0;
+    let answer = match op {
+        IntOp::Shl | IntOp::Shr => shifted(width, op, a, int(right)),
+        IntOp::Pow => match family {
+            Family::Checked => power(width, a, b),
+            Family::Wrapping => {
+                let mut product = 1;
+                for _ in 0..b {
+                    product = wrapped(width, IntOp::Mul, product, a);
+                }
+                Some(product)
+            }
+            Family::Saturating => Some(power(width, a, b).unwrap_or(if a < 0 && b % 2 == 1 {
+                lowest(width)
+            } else {
+                highest(width)
+            })),
+        },
+        _ if zero => None,
+        _ => match family {
+            Family::Checked => exact(op, a, b).filter(|value| fits(width, *value)),
+            Family::Wrapping => Some(wrapped(width, op, a, b)),
+            Family::Saturating => Some(saturated(width, op, a, b)),
+        },
+    };
+    match (family, answer) {
+        (Family::Checked, answer) => done(option(
+            program,
+            answer.map(|value| Value::of_integer(width, value)),
+        )),
+        (_, Some(value)) => done(Value::of_integer(width, value)),
+        (_, None) => panic("division by zero".to_string()),
+    }
+}
+
+/// `-`, `!` and `~`.
+pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
+    match (op, value) {
+        (UnOp::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
+        (UnOp::Neg, value) => {
+            let (width, value) = value.integer().ok_or("a negation of no integer")?;
+            value
+                .checked_neg()
+                .filter(|value| fits(width, *value))
+                .map(|value| Value::of_integer(width, value))
+                .ok_or_else(|| format!("{} overflow in negation", domain_name(width)))
+        }
+        (UnOp::BitNot, value) => {
+            let (width, value) = value.integer().ok_or("a complement of no integer")?;
+            Ok(Value::of_integer(
+                width,
+                if signed(width) {
+                    !value
+                } else {
+                    highest(width) - value
+                },
+            ))
+        }
+        (UnOp::Not, _) => Err("a negation of no Bool".to_string()),
+    }
+}
+
+/// The ordinary binary operators: trapping arithmetic, bits, structural equality and order.
+pub(crate) fn binary(
+    program: &Program,
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+) -> Result<Value, String> {
+    let order = || compare(program, left, right);
+    Ok(match op {
+        BinOp::Eq => Value::Bool(equal(left, right)),
+        BinOp::Ne => Value::Bool(!equal(left, right)),
+        BinOp::Lt => Value::Bool(order().is_lt()),
+        BinOp::Le => Value::Bool(order().is_le()),
+        BinOp::Gt => Value::Bool(order().is_gt()),
+        BinOp::Ge => Value::Bool(order().is_ge()),
+        _ => {
+            let (width, a) = left.integer().ok_or("arithmetic on no integer")?;
+            let b = right.integer().map_or(0, |(_, value)| value);
+            let overflow = || format!("{} overflow in `{}`", domain_name(width), op.spelling());
+            let value = match op {
+                BinOp::Add => exact(IntOp::Add, a, b),
+                BinOp::Sub => exact(IntOp::Sub, a, b),
+                BinOp::Mul => exact(IntOp::Mul, a, b),
+                BinOp::Div if b == 0 => return Err("division by zero".to_string()),
+                BinOp::Div => exact(IntOp::Div, a, b),
+                BinOp::Rem if b == 0 => return Err("modulo by zero".to_string()),
+                BinOp::Rem => exact(IntOp::Rem, a, b),
+                BinOp::BitAnd => Some(a & b),
+                BinOp::BitOr => Some(a | b),
+                BinOp::BitXor => Some(a ^ b),
+                _ => {
+                    let count = int(right);
+                    let shift = if op == BinOp::Shl {
+                        IntOp::Shl
+                    } else {
+                        IntOp::Shr
+                    };
+                    let shown = shifted(width, shift, a, count).ok_or_else(|| {
+                        format!("shift count {count} is outside 0..{}", bits(width) - 1)
+                    })?;
+                    return Ok(Value::of_integer(width, shown));
+                }
+            };
+            Value::of_integer(
+                width,
+                value
+                    .filter(|value| fits(width, *value))
+                    .ok_or_else(overflow)?,
+            )
+        }
+    })
+}
+
+/// A hole's text under its format spec: numbers right-aligned by default, everything else left.
+fn show(program: &Program, value: &Value, format: Format) -> String {
+    let (core, negative, numeric) = match value.integer() {
+        Some((_, number)) => {
+            let magnitude = number.unsigned_abs();
+            let digits = match format.radix {
+                Some(Radix::HexLower) => format!("{magnitude:x}"),
+                Some(Radix::HexUpper) => format!("{magnitude:X}"),
+                Some(Radix::Binary) => format!("{magnitude:b}"),
+                None => magnitude.to_string(),
+            };
+            (digits, number < 0, true)
+        }
+        None => (display(program, value), false, false),
+    };
+    let core = if format.comma && numeric {
+        grouped(&core)
+    } else {
+        core
+    };
+    let sign = if negative {
+        "-"
+    } else if format.plus && numeric {
+        "+"
+    } else {
+        ""
+    };
+    let width = format.width.unwrap_or(0) as usize;
+    let length = sign.chars().count() + core.chars().count();
+    if format.zero && numeric && width > length {
+        return format!("{sign}{}{core}", "0".repeat(width - length));
+    }
+    let text = format!("{sign}{core}");
+    if width <= length {
+        return text;
+    }
+    let pad = width - length;
+    let align = format
+        .align
+        .unwrap_or(if numeric { Align::Right } else { Align::Left });
+    match align {
+        Align::Left => format!("{text}{}", " ".repeat(pad)),
+        Align::Right => format!("{}{text}", " ".repeat(pad)),
+        Align::Center => {
+            let left = pad / 2;
+            format!("{}{text}{}", " ".repeat(left), " ".repeat(pad - left))
+        }
+    }
+}
+
+fn grouped(digits: &str) -> String {
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}

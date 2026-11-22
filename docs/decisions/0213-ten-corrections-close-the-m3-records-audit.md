@@ -21,6 +21,7 @@
   [Gate 1](../launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)
 - Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the bootstrap hop
   ADR-0207 states)
+- Amended by: [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) in item 1
 
 ## Problem
 
@@ -259,3 +260,5 @@ readable as it was accepted, which is what ADR-0174 decision 6 was for.
 A decision this record leaves to review regresses unnoticed between two milestones and a user meets
 it, which is evidence that the decision needs a test again; or a Core reference returns, which lets
 G-023's box read as G-023 was held.
+
+**Amended 2026-11-21 by [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md).** A small-step Core reference compares the corpus again: `crates/wizcore` runs Core's rules and the corpus runner requires the VM's output from every program inside its coverage. Item 1's reading widens by the fragment the oracle covers, the sequential and cleanup rules (23 of the 265 corpus `run` programs on this date); native regions stay checked by the VM-versus-native differential and the engine-settings sweep, and the reading widens further as the oracle's coverage does.

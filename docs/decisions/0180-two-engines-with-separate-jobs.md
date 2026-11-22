@@ -8,6 +8,8 @@
   [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md) in what `wzi build` will emit
 - Extends: [ADR-0012](0012-generics-in-v01.md) (the executable is monomorphized as
   that record decided)
+- Amended by: [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) in when
+  decision 5's tree walker goes
 
 ## Problem
 
@@ -182,3 +184,5 @@ say how `mojo run` compiles, and this record does not claim that it uses a JIT.
 A real program needs specialization only a running process can do, or an ahead-of-time build cannot
 preserve a meaning the VM has. Either would reopen the rejected JIT, and that record would have to
 answer the warm-up and standalone costs above with its own measurements on a named machine.
+
+**Amended 2026-11-21 by [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md).** The independent Core reference of decision 5 is `crates/wizcore`. The tree walker is deleted when that oracle covers the primitive relation, interfaces and full failure rendering, its third stage, because the walker shares the VM's value layer and the checker's cleanup tables and so checks nothing the VM could get wrong alone; it stays a test-only reference until then.

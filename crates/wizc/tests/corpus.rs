@@ -26,11 +26,13 @@
 //! alike with frame reuse off and as unoptimized native code, and a sample of the concurrent programs must hold
 //! under PCT schedules: no host panic, nothing left open or live that the FIFO run does not leave, and an exact replay.
 //!
-//! Core (`docs/formal/core.md`) is held two ways. An exhaustive match names, for every variant of every AST enum,
-//! the rules that give it meaning, and each rule it names must be written in a passing program. `CORE_RULES` lists
-//! every rule id, and each must be claimed by a passing program, a static `S-` rule in any mode and every other
-//! only by a `run` program or project, unless `RUST_TESTED` names the Rust test that reaches it instead. That a
-//! claiming program shows its rule's behaviour is reviewed, not tested.
+//! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
+//! the rules that give it meaning, and each rule it names must be written in a passing program. Every id of
+//! `wizcore::Rule` must be claimed by a passing program, a static `S-` rule in any mode and every other only by a
+//! `run` program or project, unless `RUST_TESTED` names the Rust test that reaches it instead. And the reference
+//! oracle (`crates/wizcore`) runs every program that claims a rule and a third of the rest from the rules alone:
+//! a program inside its coverage must agree with the VM, each dynamic rule it claims that the oracle implements
+//! must have fired, and each rule the oracle implements must fire somewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -57,6 +59,23 @@ use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
 use wizc::vm::{self, NativeTier, Program, image};
+use wizcore::{IMPLEMENTED, Rule};
+
+#[path = "corpus/frontend.rs"]
+mod frontend;
+#[path = "corpus/images.rs"]
+mod images;
+#[path = "corpus/oracle.rs"]
+mod oracle;
+#[path = "corpus/rules.rs"]
+mod rules;
+#[path = "corpus/schedules.rs"]
+mod schedules;
+#[path = "corpus/settings.rs"]
+mod settings;
+
+use oracle::{WORKER_STACK, oracle_check, oracle_sampled, oracle_summary};
+use rules::{RUST_TESTED, match_named, rules_written};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -91,304 +110,14 @@ struct Case {
 
 type Found = (usize, &'static str, &'static str);
 
-type Outcome = (Vec<String>, BTreeSet<&'static str>);
-
-const CORE_RULES: &[&str] = &[
-    "G-PROGRAM",
-    "G-TYPE",
-    "G-SUMMARY",
-    "G-EVIDENCE",
-    "G-PLACE",
-    "G-VALUE",
-    "G-PATTERN",
-    "G-TERM",
-    "G-SIGNAL",
-    "G-MACHINE",
-    "S-TRAITS",
-    "S-JUDGMENT",
-    "S-VALUE",
-    "S-BIND",
-    "S-CLOSE",
-    "S-CONTROL",
-    "S-CLOSURE",
-    "S-CALL",
-    "S-PRIMITIVE",
-    "S-SPAWN",
-    "S-SCOPE",
-    "S-SUPERVISE",
-    "S-MARK",
-    "S-CONFORM",
-    "S-ENTAIL",
-    "S-DERIVE",
-    "S-BINDING",
-    "S-COMPONENT",
-    "S-USES",
-    "S-AMBIENT",
-    "S-FREE",
-    "S-READS",
-    "S-OVERLAP",
-    "S-CLEANUP-PLAN",
-    "P-PURE",
-    "P-BYTES",
-    "P-DRIVER",
-    "P-HOST",
-    "P-NATIVE",
-    "P-CAP",
-    "P-COMPONENT",
-    "P-NET",
-    "P-PROCESS",
-    "P-SECRET",
-    "E-ROOT",
-    "E-PROGRAM",
-    "E-REQUIRE",
-    "E-DERIVE",
-    "E-TYPE",
-    "E-PATTERN",
-    "E-PLACE",
-    "E-EXPR",
-    "E-STMT",
-    "E-SUGAR",
-    "R-CONTEXT",
-    "R-LOCAL",
-    "R-MAP",
-    "R-CONTROL",
-    "R-CALL",
-    "R-CONST",
-    "R-CLEAN",
-    "R-UNWIND",
-    "R-DROP",
-    "R-SCHEDULE",
-    "R-SPAWN",
-    "R-JOIN",
-    "R-SCOPE",
-    "R-CHILD-FAIL",
-    "R-CANCEL",
-    "R-DEADLOCK",
-    "R-SUPERVISE",
-    "R-DOMAIN-FAIL",
-    "R-RESTART",
-    "R-DIRTY",
-    "R-CHANNEL",
-    "R-SEND",
-    "R-RECEIVE",
-    "R-CLOSE-CHANNEL",
-    "R-TERMINATE",
-    "R-MAIN",
-];
-
-// A native library's callbacks run only in production, which no corpus program reaches.
-const RUST_TESTED: &[(&str, &str)] = &[
-    ("G-EVIDENCE", "crates/wizc/tests/native_binding.rs"),
-    ("R-DIRTY", "crates/wizc/tests/native_binding.rs"),
-];
-
-macro_rules! core_rules {
-    ($rules:ident, $named:ident, $ty:ty, { $($pattern:pat => [$($rule:literal),+]),+ $(,)? }) => {
-        fn $rules(value: &$ty) -> &'static [&'static str] {
-            match value {
-                $($pattern => &[$($rule),+]),+
-            }
-        }
-
-        const $named: &[&str] = &[$($($rule),+),+];
-    };
-}
-
-core_rules!(item_rules, ITEM_RULES, Item, {
-    Item::Import(..) => ["E-PROGRAM"],
-    Item::Struct(..) | Item::Enum(..) => ["E-PROGRAM", "S-TRAITS"],
-    Item::Fn(..) => ["E-PROGRAM", "S-USES", "R-CALL"],
-    Item::Const(..) => ["E-PROGRAM", "R-CONST"],
-    Item::Test(..) => ["E-PROGRAM", "E-ROOT"],
-    Item::Effect(..) => ["E-PROGRAM", "G-SUMMARY"],
-    Item::Interface(..) => ["E-PROGRAM", "S-CONFORM"],
-    Item::Conform(..) => ["S-CONFORM", "S-ENTAIL", "E-REQUIRE"],
-    Item::Foreign(ForeignDef { kind: Binding, .. }) => ["S-BINDING", "P-NATIVE"],
-    Item::Foreign(ForeignDef { kind: Component, .. }) => ["S-COMPONENT", "P-COMPONENT"],
-});
-
-core_rules!(member_rules, MEMBER_RULES, MemberKind, {
-    MemberKind::Fn => ["G-EVIDENCE"],
-    MemberKind::Import => ["S-COMPONENT", "P-COMPONENT"],
-    MemberKind::Resource => ["S-COMPONENT"],
-});
-
-core_rules!(expr_rules, EXPR_RULES, ExprKind, {
-    ExprKind::Missing(..) | ExprKind::Hole => ["E-EXPR", "S-MARK"],
-    ExprKind::Break | ExprKind::Continue | ExprKind::Return(..) => ["E-EXPR", "R-CONTROL"],
-    ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(..) => ["E-EXPR", "S-VALUE"],
-    ExprKind::Str(..) => ["E-EXPR", "E-SUGAR", "P-PURE"],
-    ExprKind::Name(..) | ExprKind::Field { .. } => ["E-EXPR", "E-PLACE"],
-    ExprKind::MethodCall { .. } => ["E-EXPR", "E-SUGAR", "S-CALL", "R-CALL"],
-    ExprKind::Call { .. } => ["E-EXPR", "S-CALL", "R-CALL"],
-    ExprKind::Index { .. } => ["E-EXPR", "E-PLACE", "P-PURE"],
-    ExprKind::Range { .. } | ExprKind::Chain { .. } => ["E-EXPR"],
-    ExprKind::Unary { .. } | ExprKind::Binary { .. } => ["E-EXPR"],
-    ExprKind::If { .. } => ["E-EXPR", "S-CONTROL", "R-CONTROL"],
-    ExprKind::Match { .. } => ["E-EXPR"],
-    ExprKind::Block(..) => ["E-EXPR", "R-CLEAN"],
-    ExprKind::Closure { .. } => ["E-EXPR", "S-CLOSURE"],
-    ExprKind::Try(..) => ["E-EXPR", "S-ENTAIL"],
-    ExprKind::Spawn(..) => ["E-EXPR", "S-SPAWN", "R-SPAWN"],
-    ExprKind::Scope { .. } => ["E-EXPR", "S-SCOPE", "R-SCOPE"],
-    ExprKind::Supervise { .. } => ["E-EXPR", "S-SUPERVISE", "R-SUPERVISE"],
-    ExprKind::List(..) | ExprKind::Tuple(..) => ["E-EXPR", "E-SUGAR"],
-    ExprKind::MapLit(..) => ["E-EXPR", "R-MAP"],
-});
-
-core_rules!(str_part_rules, STR_PART_RULES, StrPart, {
-    StrPart::Text(..) => ["S-VALUE"],
-    StrPart::Hole { format: None, .. } => ["P-PURE", "S-TRAITS"],
-    StrPart::Hole { format: Some(..), .. } => ["E-SUGAR", "P-PURE"],
-});
-
-core_rules!(align_rules, ALIGN_RULES, Align, {
-    Align::Left | Align::Right | Align::Center => ["E-SUGAR", "P-PURE"],
-});
-
-core_rules!(fmt_kind_rules, FMT_KIND_RULES, FmtKind, {
-    FmtKind::HexLower
-    | FmtKind::HexUpper
-    | FmtKind::Binary
-    | FmtKind::Scientific
-    | FmtKind::Percent => ["E-SUGAR", "P-PURE"],
-});
-
-core_rules!(match_source_rules, MATCH_SOURCE_RULES, MatchSource, {
-    MatchSource::Match | MatchSource::IfLet { .. } => ["G-PATTERN", "S-CONTROL", "R-CONTROL"],
-    MatchSource::WhileLet => ["E-STMT", "G-PATTERN", "R-CONTROL"],
-});
-
-core_rules!(unop_rules, UNOP_RULES, UnOp, {
-    UnOp::Neg | UnOp::Not | UnOp::BitNot => ["E-EXPR", "P-PURE"],
-});
-
-core_rules!(binop_rules, BINOP_RULES, BinOp, {
-    BinOp::Add
-    | BinOp::Sub
-    | BinOp::Mul
-    | BinOp::Div
-    | BinOp::Rem
-    | BinOp::BitAnd
-    | BinOp::BitOr
-    | BinOp::BitXor
-    | BinOp::Shl
-    | BinOp::Shr
-    | BinOp::Eq
-    | BinOp::Ne
-    | BinOp::Lt
-    | BinOp::Le
-    | BinOp::Gt
-    | BinOp::Ge => ["E-EXPR", "P-PURE"],
-    BinOp::And | BinOp::Or => ["E-EXPR", "S-CONTROL", "R-CONTROL"],
-    BinOp::OrElse => ["E-EXPR", "G-PATTERN", "S-CONTROL", "R-CONTROL"],
-});
-
-core_rules!(stmt_rules, STMT_RULES, StmtKind, {
-    StmtKind::RejectedFunction(..) => ["E-STMT", "S-MARK"],
-    StmtKind::Let { .. } | StmtKind::Assign { .. } => ["E-STMT", "S-BIND"],
-    StmtKind::Expr(..) | StmtKind::Assert { .. } => ["E-STMT"],
-    StmtKind::Loop(LoopKind::Iter { .. }) => ["E-STMT", "S-CONTROL", "R-CONTROL"],
-    StmtKind::Loop(LoopKind::While { .. } | LoopKind::Infinite { .. }) => ["E-STMT", "R-CONTROL"],
-});
-
-core_rules!(pat_rules, PAT_RULES, PatKind, {
-    PatKind::Missing(..) => ["E-PATTERN", "S-MARK"],
-    PatKind::Wildcard(..)
-    | PatKind::Path { .. }
-    | PatKind::Tuple(..)
-    | PatKind::LitInt(..)
-    | PatKind::LitBool(..)
-    | PatKind::LitStr(..)
-    | PatKind::Range { .. }
-    | PatKind::Or(..) => ["E-PATTERN", "G-PATTERN"],
-});
-
-core_rules!(type_rules, TYPE_RULES, TypeRefKind, {
-    TypeRefKind::Missing => ["E-TYPE", "S-MARK"],
-    TypeRefKind::Path { .. }
-    | TypeRefKind::Tuple(..)
-    | TypeRefKind::Optional(..) => ["E-TYPE", "G-TYPE"],
-    TypeRefKind::Fn { .. } => ["E-TYPE", "G-TYPE", "S-CLOSURE"],
-});
-
-fn rules_written(module: &ast::Module) -> BTreeSet<&'static str> {
-    let written = |span| !module.is_derived_span(span) && !module.is_wrapped_span(span);
-    let mut rules = BTreeSet::new();
-    for item in module.written_items() {
-        rules.extend(item_rules(item));
-        if let Item::Foreign(foreign) = item {
-            for member in &foreign.members {
-                rules.extend(member_rules(&member.kind));
-                for method in &member.methods {
-                    rules.extend(member_rules(&method.kind));
-                }
-            }
-        }
-    }
-    for expr in module.exprs.iter().filter(|expr| written(expr.span)) {
-        rules.extend(expr_rules(&expr.kind));
-        match &expr.kind {
-            ExprKind::Block(block) => {
-                for statement in &block.statements {
-                    rules.extend(stmt_rules(&statement.kind));
-                    if let StmtKind::Assign { op: Some(op), .. } = &statement.kind {
-                        rules.extend(binop_rules(op));
-                    }
-                }
-            }
-            ExprKind::Str(parts) => {
-                for part in parts {
-                    rules.extend(str_part_rules(part));
-                    if let StrPart::Hole {
-                        format: Some(spec), ..
-                    } = part
-                    {
-                        rules.extend(spec.align.iter().flat_map(align_rules));
-                        rules.extend(spec.kind.iter().flat_map(fmt_kind_rules));
-                    }
-                }
-            }
-            ExprKind::Unary { op, .. } => rules.extend(unop_rules(op)),
-            ExprKind::Binary { op, .. } => rules.extend(binop_rules(op)),
-            ExprKind::Chain { ops, .. } => rules.extend(ops.iter().flat_map(binop_rules)),
-            ExprKind::Match { source, .. } => rules.extend(match_source_rules(source)),
-            _ => {}
-        }
-    }
-    for pat in module.pats.iter().filter(|pat| written(pat.span)) {
-        rules.extend(pat_rules(&pat.kind));
-    }
-    for ty in module.types.iter().filter(|ty| written(ty.span)) {
-        rules.extend(type_rules(&ty.kind));
-    }
-    rules
-}
-
-fn match_named() -> Vec<&'static str> {
-    [
-        ITEM_RULES,
-        MEMBER_RULES,
-        EXPR_RULES,
-        STR_PART_RULES,
-        ALIGN_RULES,
-        FMT_KIND_RULES,
-        MATCH_SOURCE_RULES,
-        UNOP_RULES,
-        BINOP_RULES,
-        STMT_RULES,
-        PAT_RULES,
-        TYPE_RULES,
-    ]
-    .concat()
-}
+type Outcome = (Vec<String>, BTreeSet<Rule>);
 
 struct Analysis {
     lossless: bool,
     modules: Vec<ModuleData>,
     checked: Option<Checked>,
     found: Vec<Found>,
-    rules: BTreeSet<&'static str>,
+    rules: BTreeSet<Rule>,
 }
 
 struct Built {
@@ -1026,7 +755,7 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
         .rules
         .iter()
         .copied()
-        .filter(|rule| case.mode == Mode::Run || rule.starts_with("S-"))
+        .filter(|rule| case.mode == Mode::Run || rule.is_static())
         .collect();
     if case.mode == Mode::CheckFail {
         let expected = annotated(&case.source);
@@ -1087,6 +816,9 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     }
     let vm = observe(built, case, Engine::Vm);
     failures.extend(compare(case, &vm, bless));
+    if oracle_sampled(case) {
+        failures.extend(oracle_check(case, built, &vm, false));
+    }
     match NativeProgram::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
@@ -1100,6 +832,19 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
     failures
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create the second checkout");
+    for entry in std::fs::read_dir(from).expect("read the project") {
+        let entry = entry.expect("directory entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).expect("copy a project file");
+        }
+    }
 }
 
 fn canonical_failure(source: &str, level: Level) -> Option<String> {
@@ -1486,8 +1231,8 @@ fn check_project_migration(case: &Case, root: &Path, to: Level, bless: bool) -> 
     (failures, rules)
 }
 
-fn counts(rule: &str, mode: Mode) -> bool {
-    rule.starts_with("S-") || mode == Mode::Run
+fn counts(rule: Rule, mode: Mode) -> bool {
+    rule.is_static() || mode == Mode::Run
 }
 
 #[test]
@@ -1502,6 +1247,7 @@ fn every_program_behaves_as_recorded() {
     std::thread::scope(|scope| {
         for _ in 0..workers {
             std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
                 .spawn_scoped(scope, || {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
@@ -1516,18 +1262,28 @@ fn every_program_behaves_as_recorded() {
                                         BTreeSet::new(),
                                     )
                                 });
-                        for rule in &case.claims {
-                            if !CORE_RULES.contains(&rule.as_str()) {
-                                found.push(format!("claims `{rule}`, which is no Core rule"));
-                            } else if !counts(rule, case.mode) {
-                                found.push(format!(
+                        let claims: Vec<_> = case
+                            .claims
+                            .iter()
+                            .map(|rule| (rule, Rule::named(rule)))
+                            .collect();
+                        for (rule, named) in &claims {
+                            match named {
+                                None => {
+                                    found.push(format!("claims `{rule}`, which is no Core rule"));
+                                }
+                                Some(named) if !counts(*named, case.mode) => found.push(format!(
                                     "claims `{rule}`, which only a `run` program can exercise"
-                                ));
+                                )),
+                                Some(_) => {}
                             }
                         }
                         if found.is_empty() {
                             exercised.lock().unwrap().extend(written);
-                            claimed.lock().unwrap().extend(case.claims.iter().cloned());
+                            claimed
+                                .lock()
+                                .unwrap()
+                                .extend(claims.iter().filter_map(|(_, named)| *named));
                         } else {
                             failures.lock().unwrap().push(format!(
                                 "{}:\n  {}",
@@ -1553,18 +1309,11 @@ fn every_program_behaves_as_recorded() {
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
     let named = match_named();
-    let unlisted: BTreeSet<_> = named
-        .iter()
-        .chain(RUST_TESTED.iter().map(|(rule, _)| rule))
-        .filter(|rule| !CORE_RULES.contains(*rule))
-        .collect();
-    if !unlisted.is_empty() {
-        failures.push(format!("`CORE_RULES` does not list {unlisted:?}"));
-    }
     let exercised = exercised.into_inner().unwrap();
     let unexercised: BTreeSet<_> = named
         .into_iter()
         .filter(|rule| !exercised.contains(rule))
+        .map(Rule::id)
         .collect();
     if !unexercised.is_empty() {
         failures.push(format!(
@@ -1572,17 +1321,19 @@ fn every_program_behaves_as_recorded() {
         ));
     }
     let claimed = claimed.into_inner().unwrap();
-    let unclaimed: BTreeSet<_> = CORE_RULES
+    let unclaimed: BTreeSet<_> = Rule::ALL
         .iter()
         .filter(|rule| {
-            !claimed.contains(**rule) && !RUST_TESTED.iter().any(|(tested, _)| tested == *rule)
+            !claimed.contains(*rule) && !RUST_TESTED.iter().any(|(tested, _)| tested == *rule)
         })
+        .map(|rule| rule.id())
         .collect();
     if !unclaimed.is_empty() {
         failures.push(format!(
             "no passing corpus program claims the Core rules {unclaimed:?}"
         ));
     }
+    failures.extend(oracle_summary());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1605,80 +1356,6 @@ fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
         found: Vec::new(),
         rules: BTreeSet::new(),
     })
-}
-
-/// The image of one run program, or of a project loaded from `root`.
-fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
-    image::encode(&built_of(case, root)?.program).map_err(|error| error.to_string())
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("create the second checkout");
-    for entry in std::fs::read_dir(from).expect("read the project") {
-        let entry = entry.expect("directory entry");
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), &target).expect("copy a project file");
-        }
-    }
-}
-
-/// Two compilations of a program, the second of a project from another checkout, give one image.
-fn one_image(case: &Case) -> Option<String> {
-    // A project that is refused before it loads holds its refusal in the run test and has no image.
-    if case
-        .project
-        .as_deref()
-        .is_some_and(|root| project::load_project(root).is_err())
-    {
-        return None;
-    }
-    let first = image_of(case, case.project.as_deref());
-    let second = match &case.project {
-        Some(root) => {
-            let checkout = std::env::temp_dir()
-                .join(format!("wizzy-checkout-{}", std::process::id()))
-                .join(case.label.replace('/', "-"));
-            let _ = std::fs::remove_dir_all(&checkout);
-            copy_tree(root, &checkout);
-            let image = image_of(case, Some(&checkout));
-            let _ = std::fs::remove_dir_all(&checkout);
-            image
-        }
-        None => image_of(case, None),
-    };
-    match (first, second) {
-        (Ok(first), Ok(second)) if first == second => None,
-        (Ok(_), Ok(_)) => Some(format!(
-            "{}: two compilations give different images",
-            case.label
-        )),
-        (Err(error), _) | (_, Err(error)) => Some(format!("{}: {error}", case.label)),
-    }
-}
-
-fn images_are_deterministic(sample: usize) {
-    let failures: Vec<String> = cases()
-        .iter()
-        .filter(|case| case.mode == Mode::Run)
-        .enumerate()
-        .filter(|(index, case)| index % sample == 0 || case.project.is_some())
-        .filter_map(|(_, case)| one_image(case))
-        .collect();
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn a_sample_of_programs_compiles_to_one_image() {
-    images_are_deterministic(32);
-}
-
-#[test]
-#[ignore = "every program, run by the nightly soak"]
-fn every_program_compiles_to_one_image() {
-    images_are_deterministic(1);
 }
 
 /// Every `sample`th run program and project, and `check` of each across the worker threads.
@@ -1715,364 +1392,6 @@ fn on_workers(
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
     failures
-}
-
-/// `main` gives what it gives on the VM with no frame reuse, on native code without it, and on unoptimized native
-/// code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
-/// PLDI 2011) and wasmtime's differential fuzzing compares configurations.
-fn settings_agree(case: &Case) -> Vec<String> {
-    let built = match built_of(case, case.project.as_deref()) {
-        Ok(built) => built,
-        Err(error) => return vec![error],
-    };
-    if built.checked.main_entry().is_none() {
-        return Vec::new();
-    }
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let mut unpooled = match vm::compile(&built.checked, &units) {
-        Ok(program) => program,
-        Err(error) => return vec![format!("does not compile: {error}")],
-    };
-    drop(units);
-    unpooled.without_frame_reuse();
-    let vm = observe(&built, case, Engine::Vm);
-    let mut runs = vec![(
-        "the VM without frame reuse",
-        Ok(observe(&built, case, Engine::Compiled(&unpooled))),
-    )];
-    for (setting, program, native) in [
-        (
-            "unoptimized native code",
-            &built.program,
-            NativeProgram::compile_unoptimized(&built.program),
-        ),
-        (
-            "native code without frame reuse",
-            &unpooled,
-            NativeProgram::compile(&unpooled),
-        ),
-    ] {
-        runs.push((
-            setting,
-            native.map(|native| observe(&built, case, Engine::Native(program, &native))),
-        ));
-    }
-    runs.into_iter()
-        .filter_map(|(setting, run)| match run {
-            Ok(observed) if observed == vm => None,
-            Ok(observed) => Some(format!(
-                "{setting} diverged\n  vm: {vm:?}\n  {setting}: {observed:?}"
-            )),
-            Err(error) => Some(format!("{setting}: native lowering failed: {error}")),
-        })
-        .collect()
-}
-
-#[test]
-fn a_sample_of_programs_behaves_alike_under_every_engine_setting() {
-    let failures = on_workers(&cases(), 16, settings_agree);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-#[ignore = "every program, run by the nightly soak"]
-fn every_program_behaves_alike_under_every_engine_setting() {
-    let failures = on_workers(&cases(), 1, settings_agree);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-const PCT_DEPTH: u32 = 3;
-
-/// What a run leaves that no schedule may change: open simulated files, unfinished host operations, and heap nodes
-/// still live.
-#[derive(PartialEq, Eq, Debug)]
-struct Residue {
-    files: usize,
-    operations: usize,
-    live: i64,
-}
-
-fn scheduled(
-    built: &Built,
-    case: &Case,
-    driver: SimulationDriver,
-) -> (Observed, Residue, SimulationDriver) {
-    let mut driver = host(case, driver);
-    wizc::memory::reset_runtime_counters();
-    let before = wizc::memory::runtime_counters().live;
-    let observed = run_on(built, Engine::Compiled(&built.program), &mut driver);
-    let live = wizc::memory::runtime_counters().live as i64 - before as i64;
-    wizc::memory::stop_runtime_counters();
-    let residue = Residue {
-        files: driver.open_files(),
-        operations: driver.outstanding_operations(),
-        live,
-    };
-    (observed, residue, driver)
-}
-
-fn spawns(case: &Case) -> bool {
-    let sources = match &case.project {
-        Some(root) => wzi_files(&root.join("src"), true)
-            .iter()
-            .map(|path| read(path))
-            .collect(),
-        None => vec![case.source.clone()],
-    };
-    sources
-        .iter()
-        .any(|source| source.contains("spawn") || source.contains("supervise"))
-}
-
-/// A concurrent program under `seeds` PCT schedules (Burckhardt et al., ASPLOS 2010) on the simulated host: no
-/// schedule panics the host, leaves a residue the FIFO run does not, or fails to replay from its recording. The
-/// language promises no output under another schedule, so a program whose output varies is listed in `varied`.
-fn schedules_hold(
-    case: &Case,
-    seeds: u64,
-    explored: &AtomicUsize,
-    varied: &Mutex<Vec<String>>,
-) -> Vec<String> {
-    if !spawns(case) {
-        return Vec::new();
-    }
-    let built = match built_of(case, case.project.as_deref()) {
-        Ok(built) => built,
-        Err(error) => return vec![error],
-    };
-    if built.checked.main_entry().is_none() {
-        return Vec::new();
-    }
-    let (fifo, residue, driver) = scheduled(&built, case, scheduled_by(ScheduleStrategy::Fifo));
-    let decisions = driver.decisions();
-    if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
-        return Vec::new();
-    }
-    explored.fetch_add(1, Ordering::Relaxed);
-    let steps = decisions.len().saturating_sub(1) as u64;
-    let mut failures = Vec::new();
-    let mut differing = Vec::new();
-    for seed in 0..seeds {
-        let strategy = ScheduleStrategy::Pct {
-            seed,
-            depth: PCT_DEPTH,
-            steps,
-        };
-        let (observed, left, driver) = scheduled(&built, case, scheduled_by(strategy));
-        let decisions = driver.decisions();
-        let schedule = format!(
-            "PCT seed {seed}, {} decisions, first {:?}",
-            decisions.len(),
-            &decisions[..decisions.len().min(64)]
-        );
-        if observed.stderr.ends_with("host panic\n") && !fifo.stderr.ends_with("host panic\n") {
-            failures.push(format!("{schedule}: the host panicked"));
-        }
-        if left != residue {
-            failures.push(format!(
-                "{schedule}: left {left:?} where FIFO left {residue:?}"
-            ));
-        }
-        let (replayed, _, replay) =
-            scheduled(&built, case, SimulationDriver::replay(driver.recording()));
-        if let Some(divergence) = replay.divergence() {
-            failures.push(format!("{schedule}: its replay diverged: {divergence}"));
-        } else if replayed != observed {
-            failures.push(format!(
-                "{schedule}: its replay gave {replayed:?}, not {observed:?}"
-            ));
-        }
-        if observed != fifo {
-            differing.push((seed, observed));
-        }
-    }
-    if let Some((seed, observed)) = differing.first() {
-        varied.lock().unwrap().push(format!(
-            "{}: {} of {seeds} schedules differ from FIFO; PCT seed {seed} gives exit {}, stdout {:?}, stderr {:?}",
-            case.label,
-            differing.len(),
-            observed.exit,
-            excerpt(&observed.stdout),
-            observed.stderr
-        ));
-    }
-    failures
-}
-
-fn schedules_explored(sample: usize, seeds: u64) {
-    let explored = AtomicUsize::new(0);
-    let varied = Mutex::new(Vec::new());
-    let failures = on_workers(&cases(), sample, |case| {
-        schedules_hold(case, seeds, &explored, &varied)
-    });
-    let mut varied = varied.into_inner().unwrap();
-    varied.sort();
-    eprintln!(
-        "schedules: {} concurrent programs under {seeds} PCT schedules each; output varies in {}\n{}",
-        explored.load(Ordering::Relaxed),
-        varied.len(),
-        varied.join("\n")
-    );
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn a_sample_of_concurrent_programs_holds_under_pct_schedules() {
-    schedules_explored(2, 4);
-}
-
-#[test]
-#[ignore = "every concurrent program, run by the nightly soak"]
-fn every_concurrent_program_holds_under_pct_schedules() {
-    schedules_explored(1, 256);
-}
-
-/// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the
-/// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
-fn frontend_inputs() -> Vec<(String, String)> {
-    let mut inputs = BTreeMap::new();
-    // Both front ends read the current level, so a program pinned to another level is not an input.
-    let current = format!("tests/programs/levels/{}/", Level::CURRENT);
-    for case in cases().into_iter().filter(|case| {
-        !case.label.contains("tests/programs/levels/") || case.label.contains(&current)
-    }) {
-        match &case.project {
-            Some(root) => {
-                for dir in ["src", "tests"] {
-                    let dir = root.join(dir);
-                    if dir.is_dir() {
-                        for path in wzi_files(&dir, true) {
-                            inputs.insert(label_of(&path), read(&path));
-                        }
-                    }
-                }
-            }
-            None => {
-                inputs.insert(case.label.clone(), case.source.clone());
-            }
-        }
-    }
-    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    inputs.insert(
-        label_of(&standard.join("prelude.wzi")),
-        read(&standard.join("prelude.wzi")),
-    );
-    for path in wzi_files(&standard.join("standard"), false) {
-        inputs.insert(label_of(&path), read(&path));
-    }
-    for target in ["lexer", "parser"] {
-        let dir = repo().join("fuzz/corpus").join(target);
-        let mut seeds: Vec<_> = std::fs::read_dir(&dir)
-            .expect("the fuzz seeds")
-            .map(|entry| entry.expect("a seed").path())
-            .collect();
-        seeds.sort();
-        for path in seeds {
-            let bytes = std::fs::read(&path).expect("a seed's bytes");
-            let source = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]).into_owned();
-            inputs.insert(label_of(&path), source);
-        }
-    }
-    inputs.into_iter().collect()
-}
-
-/// The Wizzy frontend in `compiler/`, compiled once for every input.
-fn frontend() -> &'static Program {
-    static FRONTEND: OnceLock<Program> = OnceLock::new();
-    FRONTEND.get_or_init(|| {
-        let (modules, entry) =
-            project::load_project(&repo().join("compiler")).expect("the compiler project loads");
-        let checked = project::check_modules(&modules, entry).expect("the compiler checks");
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        vm::compile(&checked, &units).expect("the compiler compiles")
-    })
-}
-
-/// What the Wizzy frontend writes for `source`, or why it did not finish.
-fn frontend_dump(source: &str) -> Result<String, String> {
-    let program = frontend();
-    let profile = ExecutionProfile::default();
-    let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
-    driver.strategy = ScheduleStrategy::Fifo;
-    driver.stdin = source.bytes().collect();
-    let outcome = vm::run_compiled_main(
-        program,
-        &Launch::unflagged_for(program),
-        &mut driver,
-        profile,
-    );
-    match outcome.failure.or(outcome.entry_error) {
-        Some(failure) => Err(failure),
-        None => Ok(driver.stdout_text()),
-    }
-}
-
-/// Every `sample`th input's tokens, syntax tree, syntax diagnostics and canonical format from the Wizzy
-/// frontend are stage 0's, byte for byte; the Wizzy frontend itself fails an input whose tree does not
-/// give back its source or whose canonical text formats differently, and the Wizzy compiler's own sources
-/// are canonical, so the Wizzy formatter leaves them as they are.
-fn frontend_agrees(sample: usize) {
-    let inputs = frontend_inputs();
-    let started = std::time::Instant::now();
-    let mut tokens = 0;
-    let mut nodes = 0;
-    let mut compared = 0;
-    let mut failures = Vec::new();
-    for (label, source) in inputs.iter().step_by(sample) {
-        let lexed = syntax::lex(source).expect("stage 0 lexes");
-        let parsed = syntax::parse(source).expect("stage 0 parses");
-        let mut expected = syntax::dump::lexed(&lexed);
-        expected.push_str(&syntax::dump::parsed(
-            &parsed.tree,
-            &syntax::diagnostics(&lexed, &parsed),
-        ));
-        let canonical = wizc::fmt::format(source).ok();
-        expected.push_str(&syntax::dump::formatted(canonical.as_deref()));
-        if label.starts_with("compiler/") && canonical.as_deref() != Some(source.as_str()) {
-            failures.push(format!(
-                "{label}: the Wizzy compiler's source is not canonical"
-            ));
-        }
-        tokens += lexed.tokens.len();
-        nodes += parsed.tree.nodes.len();
-        compared += 1;
-        match frontend_dump(source) {
-            Ok(actual) if actual == expected => {}
-            Ok(actual) => {
-                let line = expected
-                    .lines()
-                    .zip(actual.lines())
-                    .position(|(want, got)| want != got)
-                    .unwrap_or_else(|| expected.lines().count().min(actual.lines().count()));
-                failures.push(format!(
-                    "{label}: line {}\n  stage 0: {:?}\n  wizzy:   {:?}",
-                    line + 1,
-                    expected.lines().nth(line),
-                    actual.lines().nth(line)
-                ));
-            }
-            Err(failure) => failures.push(format!("{label}: {failure}")),
-        }
-    }
-    let elapsed = started.elapsed();
-    eprintln!(
-        "frontend: {compared} of {} inputs, {tokens} tokens, {nodes} nodes, {:.1} s, {:.1} us a token",
-        inputs.len(),
-        elapsed.as_secs_f64(),
-        elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
-    );
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn a_sample_of_inputs_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
-    frontend_agrees(64);
-}
-
-#[test]
-#[ignore = "every input, run by the nightly soak"]
-fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
-    frontend_agrees(1);
 }
 
 #[test]

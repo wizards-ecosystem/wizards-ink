@@ -137,6 +137,7 @@ benchmark runners; a standalone native executable is planned and not built
 | `crates/wizc` | The compiler library: parser, checker, bytecode VM, native tier, package and foreign-boundary code, and the queries every frontend uses |
 | `crates/wzi` | The `wzi` command: CLI, language server, MCP server and `serve` |
 | `crates/wizrt`, `crates/wizrun` | The `no_std` runtime for portable bytecode and its detached runner |
+| `crates/wizcore` | Wizzy Core as a machine that runs: the reference oracle the corpus checks the engines against |
 | `docs/spec` | The language specification |
 | `docs/decisions` | One record per design decision; the records are law |
 | `docs/design` | Decided architecture |

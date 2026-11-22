@@ -1,0 +1,344 @@
+use std::rc::Rc;
+
+use crate::value::{Value, Width};
+
+pub type T = Rc<Term>;
+
+/// `[G-PROGRAM]`, for the sequential fragment: data, function and closure bodies, constants and the entry.
+#[derive(Debug)]
+pub struct Program {
+    pub data: Vec<Data>,
+    pub code: Vec<Code>,
+    pub consts: Vec<Constant>,
+    /// Each source site, already rendered as `path:line:column`.
+    pub sites: Vec<Rc<str>>,
+    pub entry: u32,
+    pub result: u32,
+    pub option: u32,
+    pub range: u32,
+    pub desc: u32,
+}
+
+#[derive(Debug)]
+pub struct Data {
+    pub name: Rc<str>,
+    pub ctors: Vec<Ctor>,
+    /// A struct shows its name and parentheses even with no fields; a variant shows its name alone.
+    pub structure: bool,
+    pub resource: bool,
+    /// `Close[d]` of a resource datatype.
+    pub close: Option<u32>,
+}
+
+#[derive(Debug)]
+pub struct Ctor {
+    pub name: Rc<str>,
+    /// The labels a value shows, empty for a positional variant.
+    pub labels: Vec<Rc<str>>,
+}
+
+/// A declared function or a closure: its parameters land in `params[i].slot` at entry.
+#[derive(Debug)]
+pub struct Code {
+    pub name: Rc<str>,
+    pub params: Vec<Param>,
+    pub slots: u32,
+    pub body: T,
+    /// The site its frame's own cleanup is shown at.
+    pub site: Site,
+    /// `[S-CLOSE]`: the retiring argument's slot when this is `Close[d]`.
+    pub retiring: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Param {
+    pub slot: u32,
+    pub mode: Mode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Value,
+    Read,
+    Inout,
+}
+
+#[derive(Debug)]
+pub struct Constant {
+    pub init: T,
+    pub slots: u32,
+    /// Every constant the initializer depends on, in `K` order.
+    pub deps: Vec<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Site(pub u32);
+
+/// `[G-TERM]`.
+#[derive(Debug)]
+pub enum Term {
+    Value(Value),
+    Read(Rc<Place>),
+    Move(Rc<Place>),
+    Tuple(Vec<T>),
+    List(Vec<T>),
+    /// Children in written order, each with the field it fills.
+    Ctor(u32, u32, Vec<(u32, T)>),
+    Unary(UnOp, T, Site),
+    Binary(BinOp, T, T, Site),
+    Field(T, u32),
+    Index(T, T, Site),
+    Range(T, T, bool),
+    If(T, T, T),
+    Match(T, Vec<Arm>),
+    Block(Vec<Stmt>, T, Site),
+    Closure(u32, Vec<Capture>),
+    Call(Callee, Vec<Arg>, Site),
+    Primitive(Prim, Vec<Arg>, Site),
+    Return(T),
+    Break,
+    Continue,
+    Loop(Loop, T),
+    Const(u32),
+}
+
+#[derive(Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<T>,
+    pub body: T,
+    pub site: Site,
+}
+
+#[derive(Debug)]
+pub enum Stmt {
+    Bind(Pat, T, Site),
+    Assign(Rc<Place>, Option<(BinOp, Site)>, T),
+    Evaluate(T, Site),
+}
+
+#[derive(Debug)]
+pub enum Loop {
+    Iterate(Pat, T),
+    Pretest(T),
+    Infinite,
+}
+
+/// `[G-PATTERN]`, with a constructor's sub-patterns in declaration order.
+#[derive(Clone, Debug)]
+pub enum Pat {
+    Wild,
+    Bind(u32),
+    Literal(Value),
+    Tuple(Vec<Self>),
+    Ctor(u32, u32, Vec<Self>),
+    IntRange(i128, i128, bool),
+    Or(Vec<Self>),
+}
+
+/// `[G-PLACE]`: a root and a path whose index expressions are evaluated before the place forms.
+#[derive(Debug)]
+pub struct Place {
+    pub root: Root,
+    pub path: Vec<Proj>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Root {
+    Local(u32),
+    Capture(u32),
+}
+
+#[derive(Debug)]
+pub enum Proj {
+    Field(u32),
+    Index(T, Site),
+}
+
+#[derive(Debug)]
+pub enum Callee {
+    Fn(u32),
+    Value(T),
+}
+
+/// An argument in written order, with the parameter it fills.
+#[derive(Debug)]
+pub struct Arg {
+    pub param: u32,
+    pub kind: ArgKind,
+}
+
+#[derive(Debug)]
+pub enum ArgKind {
+    Value(T),
+    Loan(Rc<Place>),
+    OwnedRead(T),
+    /// The place, and whether its type is `Copy`, so the call copies it in rather than taking it.
+    Inout(Rc<Place>, bool),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capture {
+    pub from: Root,
+    /// Shared with the creating frame: a nonescaping closure's cell, or an escaping closure's own.
+    pub cell: bool,
+    pub escaping: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnOp {
+    Neg,
+    Not,
+    BitNot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl BinOp {
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+        }
+    }
+}
+
+/// The primitives of `[P-PURE]` and `[P-HOST]` this machine defines.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Prim {
+    Print,
+    Eprint,
+    Write,
+    Panic,
+    Exit,
+    Args,
+    /// Interpolation: one value shown, then the pieces joined.
+    Show(Format),
+    Concat,
+    Integer(Family, IntOp),
+    /// `T(x)` and `x.checked_t()`: the target domain, `None` for `Int`.
+    Convert(Option<Width>, bool),
+    Abs,
+    Min,
+    Max,
+    CountOnes,
+    ListNew,
+    ListPush,
+    ListPop,
+    ListLen,
+    ListContains,
+    ListSwap,
+    ListSort,
+    ListSorted,
+    ListGet,
+    ListJoin,
+    ListConcat,
+    ListIndexOf,
+    ListMin,
+    ListMax,
+    ListInsertionPoint,
+    StrLen,
+    StrByteCount,
+    StrChars,
+    StrLines,
+    StrSplit,
+    StrTrim,
+    StrContains,
+    StrStartsWith,
+    StrEndsWith,
+    StrReplace,
+    StrToUpper,
+    StrToLower,
+    StrRepeat,
+    StrIsAsciiDigit,
+    StrIsAsciiAlpha,
+    StrIsAsciiAlphanumeric,
+    StrIsAsciiSpace,
+    IntCharacter,
+    OptUnwrap,
+    OptUnwrapOr,
+    OptIsSome,
+    OptIsNone,
+    ResUnwrap,
+    ResUnwrapOr,
+    ResIsOk,
+    ResIsErr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Family {
+    Checked,
+    Wrapping,
+    Saturating,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IntOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
+    Abs,
+    Shl,
+    Shr,
+    Pow,
+}
+
+/// A hole's format spec, `[align][sign][0][width][,][.precision][kind]`.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Format {
+    pub align: Option<Align>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: Option<u32>,
+    pub comma: bool,
+    pub radix: Option<Radix>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Align {
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Radix {
+    HexLower,
+    HexUpper,
+    Binary,
+}

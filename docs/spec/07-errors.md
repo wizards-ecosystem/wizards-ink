@@ -379,3 +379,34 @@ evaluated exactly once, left then right, which is what comparing them did anyway
 each is rendered the way interpolation renders it, so a value looks the same wherever it
 is shown. A condition that is not a comparison has no two sides to name and panics with
 `assertion failed`; a written message replaces all of this and is used as given.
+
+## How a failure is shown
+
+A failure that ends the program is written to standard error after whatever the program wrote
+there, in this shape:
+
+```text
+panic: inside the window
+  --> main.wzi:20:5
+  in fail_after at main.wzi:32:5
+  in main at main.wzi:23:1
+suppressed panic: close of bad fails
+  --> main.wzi:12:9
+```
+
+- The first line is `panic: ` and the message, or, for the call-depth budget, the
+  `resource limit reached: ...` line above.
+- `  --> ` gives the site that failed as `path:line:column`, the column counted in characters
+  from 1, and the path as the program's own, relative to its project.
+- Then one `  in NAME at SITE` line per active call, innermost first: `NAME` is the function,
+  `fn(..)` for a closure, and `close` for a cleanup the compiler called; `SITE` is where that
+  call was made, the block whose cleanup called a `close`, or, for `main`, the declaration. A
+  stack deeper than seventeen calls shows its eight innermost and eight outermost lines with
+  `  ... N more frames ...` between.
+- Each cause suppressed on the primary follows, in the order it was suppressed, each
+  followed by the causes suppressed on it: `suppressed panic: MESSAGE` or `suppressed
+  resource limit reached: ...`, then its own `  --> ` line.
+- A blank line ends the report. A program that ends with `exit(n)` shows nothing unless a
+  failure was suppressed on the exit, when each suppressed cause shows as above and a
+  suppressed exit as `suppressed exit(n)` with its site. `main` returning `Err(e)` writes `e`
+  as `{e}` would show it, then a newline.

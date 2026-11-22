@@ -322,8 +322,9 @@ identity and makes allocation choices exact.
 
 ### 2.1 Structural predicates
 
-`[S-TRAITS]` `Show`, `Eq`, `Ord`, `Hash`, `Data`, `Transfer`, and `Copy` are least fixed
-points over the following equations:
+`[S-TRAITS]` `Show`, `Eq`, `Ord`, `Hash`, `Data`, `Transfer`, and `Copy` are greatest fixed
+points over the following equations, so a type that refers to itself has a trait unless some
+part of it refuses the trait:
 
 - `Int`, every `Fixed(k)`, `Bool`, and `String` have all seven; `Float` has all but
   `Hash`; `Raw(w)` has only `Show`, `Data`, `Transfer`, and `Copy`;
@@ -356,7 +357,8 @@ the hidden representation normally.
 
 `Linear(tau)` holds for a resource datatype, for `Task(tau')` when `tau'` is linear, and
 recursively for every tuple, datatype, list, deque, map value, option, or result that can
-contain a linear value. A map key and a set element cannot be linear because both require
+contain a linear value; it is the least fixed point, so a type that refers to itself is linear
+only when some part of it reaches a linear one. A map key and a set element cannot be linear because both require
 `Hash`, which implies `Copy`. Because `Task` and `Channel` payloads require `Transfer`, identity-owned
 storage cannot contain functions, task/channel handles, or linear values that lack
 `Transfer`; a `Copy` payload crosses by copy, a `Data` value or a `Secret` and whatever holds
@@ -1417,10 +1419,14 @@ value reaching a channel, the queue's plan follows it in this sequence.
 `[R-SCHEDULE]` If no task is current, the machine sends the ordered runnable ids and
 `event` to `D.choose`. The reply must name a listed id; it becomes current, is removed
 from `ready`, and `event` increments. Production FIFO chooses index zero. Seeded/replay
-simulation follows `[P-DRIVER]`. A task whose fuel reaches zero is appended to `ready`,
-refuelled, and descheduled. Loop back-edges decrement fuel and check level-triggered
-cancellation. Function entries obey `[R-CALL]`'s atomic ownership/admission boundary. Fuel
-is renewable scheduling state, not the immutable depth allowance; resumption never
+simulation follows `[P-DRIVER]`. A slice is 4,000 units of fuel: a task starts with one, and
+a task whose fuel reaches zero is appended to `ready`, refuelled to a full slice, and
+descheduled at its next step, except inside a constant's root frame (`[R-CONST]`) or an
+`[R-DIRTY]` entry, which no scheduling decision interrupts. Each loop back-edge consumes one
+unit and checks level-triggered cancellation, and each admitted function entry consumes one,
+an exempt implicit close included; a refused entry consumes none. Function entries obey
+`[R-CALL]`'s atomic ownership/admission boundary. Fuel is renewable scheduling state, not
+the immutable depth allowance; resumption keeps a task's remaining fuel and never
 re-admits an already-live semantic call.
 
 `[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked `Copy` captures,

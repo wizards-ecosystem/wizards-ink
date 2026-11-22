@@ -1,0 +1,15 @@
+//! Wizzy Core (`docs/formal/core.md`) as an abstract machine that runs: one named rule per step,
+//! with the ghost tags of `docs/formal/arguments.md` law 3 watched as it goes. It shares nothing
+//! with the compiler; an elaborator outside this crate turns a checked program into its terms.
+
+#![forbid(unsafe_code)]
+
+pub mod machine;
+mod prim;
+mod render;
+pub mod rule;
+pub mod term;
+pub mod value;
+
+pub use machine::{Budget, Input, Monitor, Run, SLICE, Stop, Stuck, run};
+pub use rule::{IMPLEMENTED, Rule};

@@ -33,6 +33,7 @@ ed25519-compact.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+wizcore = { path = "../wizcore" }
 wat.workspace = true
 wit-component.workspace = true
 wit-parser.workspace = true

@@ -93,7 +93,12 @@ to its current ADR or reaffirmation, which is the evidence for the first box.
   tree on 2026-11-14, and at the candidate the checks are the narrower set [ADR-0213](../decisions/0213-ten-corrections-close-the-m3-records-audit.md) names: the
   WIR-M verifier on every compiled program, the corpus on both engines, the generated differential
   and metamorphic samples, and the `backend_differential` fuzz target. The Gate 1 record lists
-  this reading for the owner.
+  this reading for the owner. A small-step Core reference is back since 2026-11-21: the oracle in
+  `crates/wizcore` runs Core's rules and the corpus requires the VM's output from every program
+  inside its coverage. That checks the sequential and cleanup rules independently, 23 of 265
+  `run` programs today; native regions stay checked by the VM-versus-native differential and the
+  engine-settings sweep, and this reading widens as the oracle's coverage does
+  ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).
 
 ### Authority packages and interop
 
