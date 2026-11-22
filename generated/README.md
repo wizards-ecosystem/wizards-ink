@@ -74,15 +74,14 @@ graduates individually, rewritten to the corpus's standard, with a human reason 
 
 ## The self-hosting rehearsal
 
-[`selfhost/`](selfhost/) is a compiler for a small language, written in Wizzy: lexer,
-parser, resolver and type checker, evaluator, and structured diagnostics, over ten
-source modules. It tests whether Wizzy can express a program shaped like a compiler; it does
-not compile Wizzy or establish self-hosting. [STATUS.md](../STATUS.md) owns current
+`selfhost/` was a compiler for a small language, written in Wizzy: lexer, parser, resolver and
+type checker, evaluator, and structured diagnostics, over ten source modules. It tested whether
+Wizzy could express a program shaped like a compiler. It was deleted on 2026-11-21, once the
+production compiler in [`compiler/`](../compiler) parsed Wizzy as stage 0 does
+([ADR-0220](../docs/decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md));
+its source is in the history before that commit. [STATUS.md](../STATUS.md) owns current
 limitations; [compiler architecture](../docs/design/compiler-architecture.md#stage-0-and-self-hosting)
 and [ROADMAP.md](../ROADMAP.md#program-map) own the bootstrap contract and acceptance.
-
-Like the catalogue, it is evidence rather than acceptance corpus, so it stays here and
-nothing in it is promoted into [`examples/`](../examples/) wholesale.
 
 ### Rehearsal evidence
 
@@ -115,12 +114,6 @@ It counted four post-freeze surface changes: raw strings, type imports, leading-
 continuation and intent-specific loops (ADRs 0091, 0093, 0096 and 0117). These facts explain
 the historical rationale in those later decisions; they create no current waiting period,
 fixed guest-depth limit or bootstrap declaration.
-
-The current source is [`selfhost/`](selfhost/). The corpus runner, `crates/wizc/tests/corpus.rs`,
-treats it as a project: every module must check with warnings denied and be in canonical
-format, every `test` block in its sources must run and pass on the VM, and `main` must print
-[`selfhost/main.stdout`](selfhost/main.stdout) on the VM and the native tier alike
-([ADR-0205](../docs/decisions/0205-the-corpus-runner-holds-the-rehearsal-and-the-fixes.md)).
 
 ## The graded problem catalogue
 

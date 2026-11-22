@@ -1,0 +1,184 @@
+// What the lexer cuts a source into: every byte belongs to exactly one token.
+
+pub enum TokenKind {
+    Whitespace
+    Newline
+    Comment
+    DocComment
+    Ident
+    IntLiteral
+    FloatLiteral
+    Fn
+    Let
+    Var
+    Struct
+    Enum
+    Match
+    If
+    Else
+    For
+    While
+    Loop
+    In
+    Break
+    Continue
+    Return
+    Try
+    Import
+    As
+    Pub
+    Inout
+    True
+    False
+    Test
+    Assert
+    Uses
+    Effect
+    Spawn
+    Scope
+    Supervise
+    Resource
+    Opaque
+    Interface
+    Conform
+    Reserved
+    StringOpen
+    StringText
+    HoleOpen
+    HoleClose
+    HoleRejected
+    FormatSpec
+    StringClose
+    StringRejected
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Eq
+    EqEq
+    BangEq
+    Lt
+    LtEq
+    LtLt
+    Gt
+    GtEq
+    Bang
+    AmpAmp
+    PipePipe
+    Pipe
+    Caret
+    Tilde
+    PlusEq
+    MinusEq
+    StarEq
+    SlashEq
+    PercentEq
+    QuestionQuestion
+    QuestionDot
+    Question
+    Hole
+    Arrow
+    FatArrow
+    Dot
+    DotDot
+    DotDotEq
+    Comma
+    Colon
+    Amp
+    Lparen
+    Rparen
+    Lbracket
+    Rbracket
+    Lbrace
+    Rbrace
+    Error
+    Eof
+}
+
+/// The tokens of a source, as two columns. Tokens partition the source, so a token ends where the
+/// next one starts: `starts` has one entry more than `kinds`, the source's length.
+pub struct Tokens {
+    kinds: List<TokenKind>
+    starts: List<Int>
+}
+
+pub struct TokenId {
+    index: Int
+}
+
+pub fn kind(tokens: Tokens, token: TokenId) -> TokenKind {
+    tokens.kinds[token.index]
+}
+
+pub fn start(tokens: Tokens, token: TokenId) -> Int {
+    tokens.starts[token.index]
+}
+
+pub fn end(tokens: Tokens, token: TokenId) -> Int {
+    tokens.starts[token.index + 1]
+}
+
+/// The keywords by their bytes; a reserved word lexes as one kind and is refused where it is parsed.
+pub fn keywords() -> Map<Bytes, TokenKind> {
+    var found = Map<Bytes, TokenKind>()
+    let words = [
+        ("fn", Fn),
+        ("let", Let),
+        ("var", Var),
+        ("struct", Struct),
+        ("enum", Enum),
+        ("match", Match),
+        ("if", If),
+        ("else", Else),
+        ("for", For),
+        ("while", While),
+        ("loop", Loop),
+        ("in", In),
+        ("break", Break),
+        ("continue", Continue),
+        ("return", Return),
+        ("try", Try),
+        ("import", Import),
+        ("as", As),
+        ("pub", Pub),
+        ("inout", Inout),
+        ("true", True),
+        ("false", False),
+        ("test", Test),
+        ("assert", Assert),
+        ("uses", Uses),
+        ("effect", Effect),
+        ("spawn", Spawn),
+        ("scope", Scope),
+        ("supervise", Supervise),
+        ("resource", Resource),
+        ("opaque", Opaque),
+        ("interface", Interface),
+        ("conform", Conform),
+    ]
+    for (word, kind) in words {
+        found[word.encode_utf8()] = kind
+    }
+    let reserved = [
+        "trait",
+        "impl",
+        "actor",
+        "shared",
+        "unsafe",
+        "extern",
+        "where",
+        "defer",
+        "do",
+        "query",
+        "requires",
+        "ensures",
+        "spec",
+        "fip",
+        "component",
+    ]
+    for word in reserved {
+        found[word.encode_utf8()] = Reserved
+    }
+    found
+}

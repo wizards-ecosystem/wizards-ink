@@ -1,0 +1,238 @@
+// The syntax tree: one lossless table in postorder, where a node follows its descendants.
+
+import token.TokenKind
+import token.Tokens
+
+pub enum NodeKind {
+    Module
+    ErrorTree
+    ImportItem
+    ImportBinding
+    StructItem
+    EnumItem
+    FnItem
+    ConstItem
+    TestItem
+    EffectItem
+    InterfaceItem
+    RequirementItem
+    ConformItem
+    ConformTarget
+    ForeignItem
+    ForeignMember
+    ForeignClause
+    MemberClause
+    ClauseWord
+    GenericParamList
+    GenericParam
+    FieldDef
+    VariantDef
+    ParamList
+    Param
+    UsesClause
+    EffectPath
+    Block
+    LetStmt
+    AssignStmt
+    ForStmt
+    WhileStmt
+    LoopStmt
+    BreakStmt
+    ContinueStmt
+    ReturnStmt
+    AssertStmt
+    ExprStmt
+    RejectedFunction
+    NameExpr
+    LiteralExpr
+    HoleExpr
+    StringExpr
+    StringHole
+    RejectedStringExpr
+    RejectedStringHole
+    ParenExpr
+    TupleExpr
+    ListExpr
+    MapExpr
+    MapEntry
+    UnaryExpr
+    BinaryExpr
+    RefExpr
+    CallExpr
+    ArgList
+    Arg
+    FieldExpr
+    IndexExpr
+    RangeExpr
+    IfExpr
+    LetCondition
+    MatchExpr
+    MatchArm
+    MatchGuard
+    ClosureExpr
+    TryExpr
+    SpawnExpr
+    ScopeExpr
+    SuperviseExpr
+    PathPat
+    PatArgList
+    PatArg
+    RestPat
+    TuplePat
+    LiteralPat
+    RangePat
+    OrPat
+    PathType
+    TypeArgList
+    TupleType
+    FnType
+    OptionalType
+}
+
+/// Nodes as columns. A node holds the raw tokens from `first_token` up to `token_end` that no
+/// child holds, and `size` counts the node and its descendants, which come just before it.
+pub struct Tree {
+    kinds: List<NodeKind>
+    first_token: List<Int>
+    token_end: List<Int>
+    size: List<Int>
+}
+
+pub struct NodeId {
+    index: Int
+}
+
+pub fn root(tree: Tree) -> NodeId {
+    NodeId(index: tree.kinds.len() - 1)
+}
+
+pub fn kind(tree: Tree, node: NodeId) -> NodeKind {
+    tree.kinds[node.index]
+}
+
+/// The children of `node` in order: each child's subtree ends just before the next one's.
+pub fn children(tree: Tree, node: NodeId) -> List<NodeId> {
+    var found = List<NodeId>()
+    var at = node.index - 1
+    let stop = node.index - tree.size[node.index]
+    while at > stop {
+        found.push(NodeId(index: at))
+        at -= tree.size[at]
+    }
+    found.reversed()
+}
+
+/// Whether a token carries no meaning for the grammar; a line break does, and so does an unreadable token.
+pub fn is_trivia(kind: TokenKind) -> Bool {
+    match kind {
+        Whitespace | Comment | DocComment => true
+        _ => false
+    }
+}
+
+/// Where each node lies in the source, indexed by node.
+pub struct Spans {
+    starts: List<Int>
+    ends: List<Int>
+}
+
+/// Every node's span, in one pass in tree order, so a node's children are measured before it.
+/// A span runs from the first significant token or non-empty child to the last, trivia and the
+/// end excluded; a node with neither is empty where its first child starts, or at 0 if it has none.
+pub fn spans(tree: Tree, tokens: Tokens) -> Spans {
+    var found = Spans(starts: [], ends: [])
+    for index in 0..tree.kinds.len() {
+        let (start, end) = measure(tree, tokens, found, index)
+        found.starts.push(start)
+        found.ends.push(end)
+    }
+    found
+}
+
+/// One node's span, from its own tokens and its children's spans, walking back from its end.
+fn measure(tree: Tree, tokens: Tokens, spans: Spans, index: Int) -> (Int, Int) {
+    var extent = Extent(found: false, low: 0, high: 0, first: -1)
+    var next = tree.token_end[index]
+    var child = index - 1
+    let stop = index - tree.size[index]
+    while child > stop {
+        own_tokens(tokens, tree.token_end[child], next, &extent)
+        let start = spans.starts[child]
+        let end = spans.ends[child]
+        extent.first = start
+        if start < end {
+            take(&extent, start, end)
+        }
+        next = tree.first_token[child]
+        child -= tree.size[child]
+    }
+    own_tokens(tokens, tree.first_token[index], next, &extent)
+    if extent.found {
+        (extent.low, extent.high)
+    } else if extent.first >= 0 {
+        (extent.first, extent.first)
+    } else {
+        (0, 0)
+    }
+}
+
+/// What a node's span gathers: the bytes it covers so far, and where its earliest child starts.
+struct Extent {
+    found: Bool
+    low: Int
+    high: Int
+    first: Int
+}
+
+fn own_tokens(tokens: Tokens, from: Int, to: Int, extent: inout Extent) {
+    if from < to {
+        extent.first = tokens.starts[from]
+    }
+    for token in from..to {
+        let kind = tokens.kinds[token]
+        if !is_trivia(kind) && kind != Eof {
+            take(&extent, tokens.starts[token], tokens.starts[token + 1])
+        }
+    }
+}
+
+fn take(extent: inout Extent, start: Int, end: Int) {
+    if !extent.found || start < extent.low {
+        extent.low = start
+    }
+    if !extent.found || end > extent.high {
+        extent.high = end
+    }
+    extent.found = true
+}
+
+/// The source written back out from the tree's tokens in tree order; a lossless tree gives the input.
+pub fn text(tree: Tree, tokens: Tokens, source: Bytes) -> Bytes {
+    var out = Bytes()
+    write(tree, tokens, source, root(tree), &out)
+    out
+}
+
+fn write(tree: Tree, tokens: Tokens, source: Bytes, node: NodeId, out: inout Bytes) {
+    var next = tree.first_token[node.index]
+    for child in children(tree, node) {
+        copy(tokens, source, next, tree.first_token[child.index], &out)
+        write(tree, tokens, source, child, &out)
+        next = tree.token_end[child.index]
+    }
+    copy(tokens, source, next, tree.token_end[node.index], &out)
+}
+
+fn copy(tokens: Tokens, source: Bytes, first: Int, end: Int, out: inout Bytes) {
+    for at in tokens.starts[first]..tokens.starts[end] {
+        out.push(source[at])
+    }
+}
+
+/// Forgets every node from `count` on, as a parse that tried a reading and gave it up does.
+pub fn shorten(tree: inout Tree, count: Int) {
+    tree.kinds.truncate(count)
+    tree.first_token.truncate(count)
+    tree.token_end.truncate(count)
+    tree.size.truncate(count)
+}

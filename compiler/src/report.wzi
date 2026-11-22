@@ -1,0 +1,45 @@
+// A complaint about the source: where, why, and the edits that would answer it.
+
+/// Replace the bytes `start` up to `end` with `replacement`.
+pub struct Edit {
+    start: Int
+    end: Int
+    replacement: String
+}
+
+/// A suggested fix; a machine fix is certain, so a tool may apply it unasked.
+pub struct FixIt {
+    message: String
+    machine: Bool
+    edits: List<Edit>
+}
+
+pub struct Diagnostic {
+    code: String
+    start: Int
+    end: Int
+    message: String
+    fixits: List<FixIt>
+    /// The brace of the interpolation hole it was made in: it stands only if the parser keeps that hole.
+    hole: Int?
+}
+
+pub fn error(code: String, start: Int, end: Int, message: String) -> Diagnostic {
+    Diagnostic(code, start, end, message, fixits: [], hole: None)
+}
+
+pub fn with_fix(diagnostic: Diagnostic, fix: FixIt) -> Diagnostic {
+    var fixed = diagnostic
+    fixed.fixits.push(fix)
+    fixed
+}
+
+/// A certain fix that writes `replacement` over the bytes `start` up to `end`.
+pub fn replace(message: String, start: Int, end: Int, replacement: String) -> FixIt {
+    FixIt(message, machine: true, edits: [Edit(start, end, replacement)])
+}
+
+/// A fix that may be wrong, as edits or as advice with none.
+pub fn suggest(message: String, edits: List<Edit>) -> FixIt {
+    FixIt(message, machine: false, edits)
+}

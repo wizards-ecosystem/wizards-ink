@@ -122,6 +122,22 @@ pub fn run_main_on(
     launch_main(program, launch, driver, profile, native)
 }
 
+/// `fn main()` of a program already compiled, which a caller runs on many inputs without compiling it again.
+pub fn run_compiled_main(
+    program: &Program,
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+) -> crate::interp::RunOutcome {
+    if program.main.is_none() {
+        driver.finish();
+        return crate::interp::RunOutcome::failed(
+            "error: the program has no `fn main()`".to_string(),
+        );
+    }
+    launch_main(program, launch, driver, profile, None)
+}
+
 fn launch_main(
     program: &Program,
     launch: &crate::authority::Launch,

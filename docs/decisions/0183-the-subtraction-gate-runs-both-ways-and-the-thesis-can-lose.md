@@ -26,7 +26,7 @@ and it cannot be wrong.
 
 The corpus itself: the programs under [examples/](../../examples/),
 [evals/leetcode/problems/](../../evals/leetcode/problems/) and
-[generated/selfhost/](../../generated/selfhost/). Counting what they use is what showed the three
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost). Counting what they use is what showed the three
 constructs above, and the same count stays available at every sitting.
 
 ## Decision

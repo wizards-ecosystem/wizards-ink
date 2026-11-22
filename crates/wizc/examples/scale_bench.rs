@@ -20,7 +20,6 @@ enum Shape {
     Regular,
     Irregular,
     Holes,
-    Selfhost,
 }
 
 impl Shape {
@@ -29,8 +28,7 @@ impl Shape {
             "regular" => Ok(Self::Regular),
             "irregular" => Ok(Self::Irregular),
             "holes" => Ok(Self::Holes),
-            "selfhost" => Ok(Self::Selfhost),
-            _ => Err("shape must be regular, irregular, holes or selfhost".into()),
+            _ => Err("shape must be regular, irregular or holes".into()),
         }
     }
 
@@ -39,7 +37,6 @@ impl Shape {
             Self::Regular => "regular",
             Self::Irregular => "irregular",
             Self::Holes => "holes",
-            Self::Selfhost => "selfhost",
         }
     }
 }
@@ -49,7 +46,6 @@ struct Options {
     shape: Shape,
     repeats: usize,
     clients: usize,
-    repository: PathBuf,
     input_checkpoint: bool,
 }
 
@@ -81,37 +77,20 @@ struct Probes {
 }
 
 impl Probes {
-    fn of(shape: Shape) -> Self {
-        if shape == Shape::Selfhost {
-            Self {
-                edited_file: "/src/samples.wzi",
-                edited_text: "\"arithmetic and recursion\"",
-                implementation_text: "\"arithmetic and recursive calls\"",
-                sample_text: |index| format!("\"arithmetic sample {index}\""),
-                type_anchor: "Sample(name:",
-                fit_anchor: "Sample(name:",
-                fit_skip: "Sample(name: ",
-                fit_expected: "String",
-                rename_target: "all",
-                rename_anchor: "pub fn all(",
-                pairing_file: "/src/pipeline.wzi",
-                pairing_needle: "Ok(answer) => lines.push(".to_string(),
-            }
-        } else {
-            Self {
-                edited_file: "/src/lib0.wzi",
-                edited_text: "let y = x + 0\n",
-                implementation_text: "let y = x + 1\n",
-                sample_text: |index| format!("let y = x + {}\n", index + 2),
-                type_anchor: "y * 2",
-                fit_anchor: "step0(make0(x).id)",
-                fit_skip: "step0(",
-                fit_expected: "Int",
-                rename_target: "step0",
-                rename_anchor: "pub fn step0(",
-                pairing_file: "/src/lib0.wzi",
-                pairing_needle: format!("    step{}(", GROUPS_PER_MODULE - 1),
-            }
+    fn generated() -> Self {
+        Self {
+            edited_file: "/src/lib0.wzi",
+            edited_text: "let y = x + 0\n",
+            implementation_text: "let y = x + 1\n",
+            sample_text: |index| format!("let y = x + {}\n", index + 2),
+            type_anchor: "y * 2",
+            fit_anchor: "step0(make0(x).id)",
+            fit_skip: "step0(",
+            fit_expected: "Int",
+            rename_target: "step0",
+            rename_anchor: "pub fn step0(",
+            pairing_file: "/src/lib0.wzi",
+            pairing_needle: format!("    step{}(", GROUPS_PER_MODULE - 1),
         }
     }
 }
@@ -175,7 +154,6 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
     let mut shape = "regular".to_string();
     let mut repeats = 8;
     let mut clients = 4;
-    let mut repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut input_checkpoint = false;
     let mut args = arguments.into_iter().peekable();
     let mut seen = std::collections::HashSet::new();
@@ -190,12 +168,7 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
     while let Some(name) = args.next() {
         if !matches!(
             name.as_str(),
-            "--lines"
-                | "--shape"
-                | "--repeats"
-                | "--clients"
-                | "--repository"
-                | "--input-checkpoint"
+            "--lines" | "--shape" | "--repeats" | "--clients" | "--input-checkpoint"
         ) {
             return Err(format!("unknown option {name}"));
         }
@@ -214,7 +187,6 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
             "--shape" => shape = value,
             "--repeats" => repeats = value.parse().map_err(|_| "invalid repeat count")?,
             "--clients" => clients = value.parse().map_err(|_| "invalid client count")?,
-            "--repository" => repository = PathBuf::from(value),
             _ => unreachable!("a checked option name"),
         }
     }
@@ -222,18 +194,11 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
         return Err("lines must be positive; repeats 1..1000; clients 1..64".into());
     }
     let shape = Shape::parse(&shape)?;
-    if shape == Shape::Selfhost && !repository.join("generated/selfhost/src/main.wzi").is_file() {
-        return Err("repository has no self-hosting rehearsal".into());
-    }
-    if !repository.join("Cargo.toml").is_file() {
-        return Err("repository is not a compiler workspace".into());
-    }
     Ok(Options {
         lines,
         shape,
         repeats,
         clients,
-        repository,
         input_checkpoint,
     })
 }
@@ -447,7 +412,7 @@ fn diagnostics(session: &Session) -> Result<Value, CompilerError> {
 }
 
 fn measure_session(report: &mut Value, session: &mut Session, options: &Options) {
-    let probes = Probes::of(options.shape);
+    let probes = Probes::generated();
     let file = file_ending(session, probes.edited_file).unwrap();
     let source = published_source(session, &file);
     let changed = source.replacen(probes.edited_text, probes.implementation_text, 1);
@@ -479,29 +444,23 @@ fn measure_session(report: &mut Value, session: &mut Session, options: &Options)
         options.repeats,
     );
     measure_candidates(report, session, &file, &source);
-    if options.shape != Shape::Selfhost {
-        measure_structural_edits(report, session, &file, &source);
-    }
+    measure_structural_edits(report, session, &file, &source);
     report["semantic_query_counts_total"] = semantic_counts(session.semantic_query_counts());
     report["query_counts_total"] = json!(format!("{:?}", session.query_counts()));
     report["retained_owners"] = json!(format!("{:?}", session.retained()));
 }
 
 fn write_sources(options: &Options, root: &Path) -> std::io::Result<()> {
-    if options.shape == Shape::Selfhost {
-        copy_tree(&options.repository.join("generated/selfhost"), root)?;
-    } else {
-        let sources = root.join("src");
-        std::fs::create_dir_all(&sources)?;
-        let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
-        for module in 0..modules {
-            std::fs::write(
-                sources.join(format!("lib{module}.wzi")),
-                generated_module(options.shape, module),
-            )?;
-        }
-        std::fs::write(sources.join("main.wzi"), entry(modules))?;
+    let sources = root.join("src");
+    std::fs::create_dir_all(&sources)?;
+    let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
+    for module in 0..modules {
+        std::fs::write(
+            sources.join(format!("lib{module}.wzi")),
+            generated_module(options.shape, module),
+        )?;
     }
+    std::fs::write(sources.join("main.wzi"), entry(modules))?;
     Ok(())
 }
 
@@ -874,19 +833,6 @@ fn measure_structural_edits(report: &mut Value, session: &mut Session, file: &st
         .join("\n")
         + "\n";
     report["import_graph"] = edit_sample(session, &main, &changed);
-}
-
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for item in std::fs::read_dir(from)? {
-        let item = item?;
-        if item.file_type()?.is_dir() {
-            copy_tree(&item.path(), &to.join(item.file_name()))?;
-        } else {
-            std::fs::copy(item.path(), to.join(item.file_name()))?;
-        }
-    }
-    Ok(())
 }
 
 fn library(index: usize) -> String {

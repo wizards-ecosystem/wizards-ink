@@ -1,0 +1,827 @@
+// The parser's state and the moves every rule shares. A rule reads significant tokens and
+// appends each node as it closes, after its children, so the tree is built in postorder with no
+// second pass: a node that wraps earlier ones, such as an operator around its left operand,
+// closes over a mark taken before them.
+
+import parse_items
+import parse_types
+import report
+import report.Diagnostic
+import token.TokenKind
+import token.Tokens
+import tree
+import tree.NodeKind
+import tree.Tree
+
+/// How deeply constructs and operator chains nest before the parser refuses to read on.
+pub let max_nesting: Int = 256
+
+pub struct Parsed {
+    tree: Tree
+    diagnostics: List<Diagnostic>
+    /// The braces of holes read as code and found not to be an expression, in source order: the
+    /// lexer's complaints inside them, and inside the holes it nests in them, are retracted.
+    unparsed_holes: List<Int>
+    /// Where a `::` was refused with the fix its position makes certain, in source order: the
+    /// lexer's uncertain refusal of it is retracted.
+    reread_colons: List<Int>
+}
+
+pub struct Parser {
+    bytes: Bytes
+    tokens: Tokens
+    /// The kinds of the significant tokens, everything but trivia and the end, and their raw indexes.
+    kinds: List<TokenKind>
+    raw: List<Int>
+    position: Int
+    /// The raw token after the last one taken: where the next node starts.
+    next_raw: Int
+    tree: Tree
+    diagnostics: List<Diagnostic>
+    unparsed_holes: List<Int>
+    reread_colons: List<Int>
+    /// A `::` that may be a label's colon rather than a path's dot, so it is not refused as one.
+    uncertain_colons: Int?
+    /// Whether a line break ends what is being read; inside brackets it does not.
+    newlines: Bool
+    depth: Int
+    /// Every refusal at the nesting limit, so an enclosing construct sees a child's.
+    depth_refusals: Int
+    reported_too_deep: Bool
+}
+
+/// Where a node starts: the first node and the first raw token it will hold.
+pub struct Mark {
+    node: Int
+    token: Int
+}
+
+pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
+    var kinds = List<TokenKind>()
+    var raw = List<Int>()
+    for index in 0..tokens.kinds.len() {
+        let kind = tokens.kinds[index]
+        if !tree.is_trivia(kind) && kind != Eof {
+            kinds.push(kind)
+            raw.push(index)
+        }
+    }
+    var p = Parser(
+        bytes,
+        tokens,
+        kinds,
+        raw,
+        position: 0,
+        next_raw: 0,
+        tree: Tree(kinds: [], first_token: [], token_end: [], size: []),
+        diagnostics: [],
+        unparsed_holes: [],
+        reread_colons: [],
+        uncertain_colons: None,
+        newlines: true,
+        depth: 0,
+        depth_refusals: 0,
+        reported_too_deep: false,
+    )
+    parse_items.module(&p)
+    Parsed(
+        tree: p.tree,
+        diagnostics: p.diagnostics,
+        unparsed_holes: p.unparsed_holes.sorted(),
+        reread_colons: p.reread_colons.sorted(),
+    )
+}
+
+// Reading tokens.
+
+pub fn nth(p: Parser, ahead: Int) -> TokenKind {
+    let index = p.position + ahead
+    if index < p.kinds.len() { p.kinds[index] } else { Eof }
+}
+
+pub fn at(p: Parser, kind: TokenKind) -> Bool {
+    nth(p, 0) == kind
+}
+
+pub fn at_eof(p: Parser) -> Bool {
+    p.position >= p.kinds.len()
+}
+
+/// The bytes of the significant token `ahead` of the current one; past the last, the empty end.
+pub fn span_at(p: Parser, ahead: Int) -> (Int, Int) {
+    let index = p.position + ahead
+    if index >= p.kinds.len() {
+        return (p.bytes.len(), p.bytes.len())
+    }
+    let raw = p.raw[index]
+    (p.tokens.starts[raw], p.tokens.starts[raw + 1])
+}
+
+pub fn current_span(p: Parser) -> (Int, Int) {
+    span_at(p, 0)
+}
+
+pub fn previous_token_end(p: Parser) -> Int {
+    if p.position == 0 { 0 } else { p.tokens.starts[p.raw[p.position - 1] + 1] }
+}
+
+pub fn text(p: Parser, start: Int, end: Int) -> String {
+    match p.bytes[start..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+pub fn text_at(p: Parser, ahead: Int) -> String {
+    let (start, end) = span_at(p, ahead)
+    text(p, start, end)
+}
+
+/// Whether the token `ahead` is spelled `word`, decided by length before any byte is compared.
+pub fn spelled(p: Parser, ahead: Int, word: String) -> Bool {
+    let (start, end) = span_at(p, ahead)
+    end - start == word.byte_count() && p.bytes[start..end] == word.encode_utf8()
+}
+
+fn is_gap(kind: TokenKind) -> Bool {
+    match kind {
+        Whitespace | Newline | Comment | DocComment | Eof => true
+        _ => false
+    }
+}
+
+/// Whether the current token starts flush against the raw token before it.
+pub fn flush_left(p: Parser) -> Bool {
+    if at_eof(p) || p.raw[p.position] == 0 {
+        return false
+    }
+    !is_gap(p.tokens.kinds[p.raw[p.position] - 1])
+}
+
+/// Whether the raw token after the significant one `ahead` is more than a gap.
+pub fn flush_right_at(p: Parser, ahead: Int) -> Bool {
+    let index = p.position + ahead
+    index < p.kinds.len() && !is_gap(p.tokens.kinds[p.raw[index] + 1])
+}
+
+pub fn flush_right(p: Parser) -> Bool {
+    flush_right_at(p, 0)
+}
+
+pub fn peek_past_newlines(p: Parser) -> TokenKind {
+    var ahead = 0
+    while nth(p, ahead) == Newline {
+        ahead += 1
+    }
+    nth(p, ahead)
+}
+
+pub fn at_past_newlines(p: Parser, kind: TokenKind) -> Bool {
+    peek_past_newlines(p) == kind
+}
+
+pub fn at_rejected(p: Parser) -> Bool {
+    match nth(p, 0) {
+        HoleRejected | StringRejected => true
+        _ => false
+    }
+}
+
+/// A rejection the lexer made at the end of the source closes every owner still open, so a skip stops there.
+pub fn at_final_rejection(p: Parser) -> Bool {
+    let (start, _) = current_span(p)
+    at_rejected(p) && start >= p.bytes.len()
+}
+
+// A `HoleClose` reached here closes the hole the block is read in, which no statement crosses.
+pub fn at_block_end(p: Parser) -> Bool {
+    match nth(p, 0) {
+        Rbrace | HoleClose | HoleRejected | StringRejected => true
+        _ => at_eof(p)
+    }
+}
+
+pub fn at_statement_end(p: Parser) -> Bool {
+    match nth(p, 0) {
+        Newline | HoleClose | HoleRejected | StringRejected | Rbrace => true
+        _ => at_eof(p)
+    }
+}
+
+// Taking tokens and closing nodes.
+
+pub fn advance(p: inout Parser) {
+    p.next_raw = p.raw[p.position] + 1
+    p.position += 1
+}
+
+pub fn eat(p: inout Parser, kind: TokenKind) -> Bool {
+    if !at(p, kind) {
+        return false
+    }
+    advance(&p)
+    true
+}
+
+/// Takes the token if it is there.
+pub fn optional(p: inout Parser, kind: TokenKind) {
+    if at(p, kind) {
+        advance(&p)
+    }
+}
+
+pub fn expect(p: inout Parser, kind: TokenKind) {
+    if eat(&p, kind) {
+        return
+    }
+    // A keyword where a name goes is the name the author meant: name the word and take it, so recovery keeps the construct.
+    if kind == Ident && is_word(nth(p, 0)) {
+        let diagnostic = name_keyword_diagnostic(p)
+        p.diagnostics.push(diagnostic)
+        return advance(&p)
+    }
+    // Past the nesting limit every expectation is about recovery, and reporting it would amplify one breach.
+    if !p.reported_too_deep {
+        error_here(&p, "expected", "expected {token_name(kind)}")
+    }
+}
+
+pub fn skip_newlines(p: inout Parser) {
+    while at(p, Newline) {
+        advance(&p)
+    }
+}
+
+pub fn skip_separators(p: inout Parser) {
+    while at(p, Newline) || at(p, Comma) {
+        advance(&p)
+    }
+}
+
+pub fn mark(p: Parser) -> Mark {
+    Mark(node: p.tree.kinds.len(), token: p.next_raw)
+}
+
+/// Appends a node holding everything taken since `from`.
+pub fn close(p: inout Parser, from: Mark, kind: NodeKind) {
+    p.tree.kinds.push(kind)
+    p.tree.first_token.push(from.token)
+    p.tree.token_end.push(p.next_raw)
+    p.tree.size.push(p.tree.kinds.len() - from.node)
+}
+
+/// Closes the delimited node `from` started, after its closer, and gives back the line-break rule.
+pub fn end_delimited(
+    p: inout Parser,
+    from: Mark,
+    newlines: Bool,
+    closer: TokenKind,
+    kind: NodeKind,
+) {
+    expect(&p, closer)
+    p.newlines = newlines
+    close(&p, from, kind)
+}
+
+/// Sets whether a line break ends what is read, giving back the rule it replaces.
+pub fn set_newlines(p: inout Parser, significant: Bool) -> Bool {
+    let saved = p.newlines
+    p.newlines = significant
+    saved
+}
+
+/// Enters one level of nesting, or refuses the construct whole once the limit is reached.
+pub fn enter(p: inout Parser, angles: Bool) -> Bool {
+    if p.depth < max_nesting {
+        p.depth += 1
+        return true
+    }
+    too_deep(&p)
+    let start = mark(p)
+    skip_balanced(&p, angles)
+    close(&p, start, ErrorTree)
+    false
+}
+
+/// Whether `<` starts the type arguments of a call: the type parser reads them on trial, and
+/// everything it changed is put back, except a `::` it refused, which stays refused.
+pub fn type_application_ahead(p: inout Parser) -> Bool {
+    if !at(p, Lt) {
+        return false
+    }
+    let position = p.position
+    let next_raw = p.next_raw
+    let nodes = p.tree.kinds.len()
+    let diagnostics = p.diagnostics.len()
+    let newlines = p.newlines
+    let depth = p.depth
+    let refusals = p.depth_refusals
+    let reported = p.reported_too_deep
+    parse_types.type_arguments(&p)
+    let valid =
+        p.diagnostics.len() == diagnostics && p.depth_refusals == refusals
+            && at(p, Lparen)
+    p.position = position
+    p.next_raw = next_raw
+    tree.shorten(&p.tree, nodes)
+    p.diagnostics.truncate(diagnostics)
+    p.newlines = newlines
+    p.depth = depth
+    p.depth_refusals = refusals
+    p.reported_too_deep = reported
+    valid
+}
+
+// Complaints.
+
+pub fn error_at(p: inout Parser, code: String, start: Int, end: Int, message: String) {
+    p.diagnostics.push(report.error(code, start, end, message))
+}
+
+/// A complaint about the current token, unless the lexer already refused it.
+pub fn error_here(p: inout Parser, code: String, message: String) {
+    if at(p, Error) {
+        return
+    }
+    let (start, end) = current_span(p)
+    error_at(&p, code, start, end, message)
+}
+
+/// Refuses the current token as an error node; a string goes whole, so its insides are never read as code.
+pub fn advance_with_error(p: inout Parser, code: String, message: String) {
+    error_here(&p, code, message)
+    let start = mark(p)
+    if at(p, StringOpen) {
+        pass_string(&p)
+    } else if !at_eof(p) && !is_closer(nth(p, 0)) {
+        advance(&p)
+    }
+    close(&p, start, ErrorTree)
+}
+
+/// Passes a string whole, through its own close or rejection.
+pub fn pass_string(p: inout Parser) {
+    var open = 0
+    while !at_eof(p) {
+        match nth(p, 0) {
+            StringOpen | HoleOpen => {
+                open += 1
+            }
+            StringClose | StringRejected | HoleClose | HoleRejected => {
+                if open > 0 {
+                    open -= 1
+                }
+            }
+            _ => {}
+        }
+        advance(&p)
+        if open == 0 {
+            return
+        }
+    }
+}
+
+pub fn too_deep(p: inout Parser) {
+    p.depth_refusals += 1
+    if p.reported_too_deep {
+        return
+    }
+    p.reported_too_deep = true
+    let (start, end) = current_span(p)
+    let diagnostic = report.error(
+        "nesting-limit",
+        start,
+        end,
+        "this nests deeper than Wizzy reads",
+    )
+    let advice = report.suggest("give the inner part a name and use the name here", [])
+    p.diagnostics.push(report.with_fix(diagnostic, advice))
+}
+
+pub fn reserved_error(p: inout Parser) {
+    let diagnostic = reserved_diagnostic(p)
+    p.diagnostics.push(diagnostic)
+    let start = mark(p)
+    advance(&p)
+    close(&p, start, ErrorTree)
+}
+
+pub fn name_keyword_diagnostic(p: Parser) -> Diagnostic {
+    let kind = nth(p, 0)
+    if kind == Reserved {
+        return reserved_diagnostic(p)
+    }
+    let word = text_at(p, 0)
+    let (start, end) = current_span(p)
+    let message = if kind == Interface || kind == Conform {
+        "`{word}` is a keyword and cannot be used as a name: it declares interfaces and their conformances"
+    } else {
+        "`{word}` is a keyword and cannot be used as a name"
+    }
+    report.error("keyword-name", start, end, message)
+}
+
+pub fn reserved_diagnostic(p: Parser) -> Diagnostic {
+    match nth(p, 0) {
+        Opaque | Interface | Conform => return name_keyword_diagnostic(p)
+        _ => {}
+    }
+    let word = text_at(p, 0)
+    let (start, end) = current_span(p)
+    if let Some((code, message)) = refused_word(word) {
+        return report.error(code, start, end, message)
+    }
+    let message = match decided_word(word) {
+        Some(purpose) => "`{word}` is reserved: {purpose}"
+        None => "`{word}` is reserved for a future version of Wizzy"
+    }
+    report.error("reserved-word", start, end, message)
+}
+
+/// A reserved word for a construct Wizzy answers another way, with that refusal's code and message.
+fn refused_word(word: String) -> (String, String)? {
+    match word {
+        "do" =>
+            Some(
+                (
+                    "no-do-while",
+                    "Wizzy has no `do while` loop: use `loop` with an internal `break`",
+                ),
+            )
+        "where" =>
+            Some(
+                (
+                    "no-where-clause",
+                    "Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`",
+                ),
+            )
+        "defer" =>
+            Some(
+                (
+                    "no-defer",
+                    "Wizzy has no `defer`: a resource binding is closed automatically when its scope exits",
+                ),
+            )
+        "trait" =>
+            Some(
+                (
+                    "no-user-traits",
+                    "Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly",
+                ),
+            )
+        "impl" =>
+            Some(
+                (
+                    "no-user-traits",
+                    "Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions",
+                ),
+            )
+        "unsafe" =>
+            Some(
+                (
+                    "no-unsafe",
+                    "Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128, ADR-0195)",
+                ),
+            )
+        _ => None
+    }
+}
+
+/// What a reserved word is held for, where a decision already names its use.
+fn decided_word(word: String) -> String? {
+    let verification = "contracts and ghost code are the verification dial, ADR-0036"
+    match word {
+        "query" =>
+            Some("`query fn` is memoization the compiler guarantees, decided in ADR-0035")
+        "requires" | "ensures" | "spec" => Some(verification)
+        "fip" => Some("`fip` is the inferred allocation badge, ADR-0032")
+        "component" =>
+            Some(
+                "a `component` is the isolated foreign boundary, declared as `component name from \"artifact.wasm\" {{ ... }}` at the head of an item (ADR-0026, ADR-0128, ADR-0196)",
+            )
+        "shared" =>
+            Some(
+                "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135",
+            )
+        "actor" => Some("actors are the ordinary shared-service model, ADR-0135")
+        "extern" =>
+            Some(
+                "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128, ADR-0195); a linked symbol is neither",
+            )
+        _ => None
+    }
+}
+
+// Recovery.
+
+/// Takes one construct up to the caller's closer, stopping only where nothing opens: `List<Int>`
+/// and `f(x)` start with a name.
+pub fn skip_balanced(p: inout Parser, angles: Bool) {
+    var open = 0
+    var holes = 0
+    while !at_eof(p) {
+        let kind = nth(p, 0)
+        // Inside a hole nested in what is skipped, only its own close counts.
+        if holes > 0 {
+            if at_final_rejection(p) {
+                return
+            }
+            match kind {
+                HoleOpen => {
+                    holes += 1
+                }
+                HoleClose | HoleRejected => {
+                    holes -= 1
+                }
+                _ => {}
+            }
+            advance(&p)
+            continue
+        }
+        match kind {
+            HoleRejected | StringRejected | HoleClose => return
+            HoleOpen => {
+                holes += 1
+            }
+            _ => {}
+        }
+        if opens(kind, angles) {
+            open += 1
+        } else if closes(kind, angles) {
+            if open == 0 {
+                return
+            }
+            open -= 1
+        }
+        advance(&p)
+        if open == 0 && !opens(nth(p, 0), angles) {
+            return
+        }
+    }
+}
+
+fn opens(kind: TokenKind, angles: Bool) -> Bool {
+    match kind {
+        Lparen | Lbracket | Lbrace => true
+        Lt => angles
+        _ => false
+    }
+}
+
+fn closes(kind: TokenKind, angles: Bool) -> Bool {
+    match kind {
+        Rparen | Rbracket | Rbrace => true
+        Gt => angles
+        _ => false
+    }
+}
+
+/// Skips the rest of a statement, passing any hole inside it whole.
+pub fn sync_statement(p: inout Parser) {
+    if at_statement_end(p) {
+        return
+    }
+    let start = mark(p)
+    var holes = 0
+    while holes > 0 || !at_statement_end(p) {
+        if at_eof(p) || at_final_rejection(p) {
+            break
+        }
+        match nth(p, 0) {
+            HoleOpen => {
+                holes += 1
+            }
+            HoleClose | HoleRejected => {
+                if holes > 0 {
+                    holes -= 1
+                }
+            }
+            _ => {}
+        }
+        advance(&p)
+    }
+    close(&p, start, ErrorTree)
+}
+
+pub fn sync_to_newline(p: inout Parser) {
+    if at(p, Newline) || at_eof(p) {
+        return
+    }
+    let start = mark(p)
+    while !at(p, Newline) && !at_eof(p) {
+        advance(&p)
+    }
+    close(&p, start, ErrorTree)
+}
+
+pub fn at_member_end(p: Parser) -> Bool {
+    at(p, Newline) || at(p, Rbrace) || at_eof(p)
+}
+
+/// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
+pub fn sync_to_member(p: inout Parser) {
+    if at_member_end(p) {
+        return
+    }
+    let start = mark(p)
+    while !at_member_end(p) {
+        match nth(p, 0) {
+            Lparen | Lbracket | Lbrace => skip_balanced(&p, false)
+            _ => advance(&p)
+        }
+    }
+    close(&p, start, ErrorTree)
+}
+
+pub fn end_member(p: inout Parser, missing: String) {
+    if !at_member_end(p) {
+        error_here(&p, "expected", missing)
+        sync_to_member(&p)
+    }
+}
+
+// Paths and the `::` other languages write for them.
+
+pub fn path_rest(p: inout Parser) {
+    while at(p, Dot) {
+        if nth(p, 1) == Ident {
+            path_colons(&p)
+        }
+        advance(&p)
+        expect(&p, Ident)
+    }
+}
+
+pub fn colons_at(p: Parser, ahead: Int) -> Bool {
+    nth(p, ahead) == Dot && spelled(p, ahead, "::")
+}
+
+/// `::` flush after a name means `.`, unless the name starts an argument or a list element, where it may be a label.
+pub fn path_colons(p: inout Parser) {
+    let after_name = p.position > 0 && p.kinds[p.position - 1] == Ident
+    if !colons_at(p, 0) || !after_name || !flush_left(p) || !flush_right(p)
+        || p.uncertain_colons == Some(p.position) {
+        return
+    }
+    refuse_colons(
+        &p,
+        "Wizzy paths are written with `.`: `std.io`, not `std::io`",
+        "write `.`",
+        ".",
+    )
+}
+
+/// `name::Type` where a binding names its type: the name is the whole pattern. A capitalized name
+/// starts a variant's path instead.
+pub fn annotated_name(p: inout Parser) -> Bool {
+    if !at(p, Ident) || !colons_at(p, 1) {
+        return false
+    }
+    let (start, _) = current_span(p)
+    let first = Int(p.bytes[start])
+    if first >= 0x41 && first <= 0x5a {
+        return false
+    }
+    let name = mark(p)
+    advance(&p)
+    close(&p, name, PathPat)
+    true
+}
+
+/// The `:` before a binding's type, which `::` here can only mean.
+pub fn annotation_colon(p: inout Parser) -> Bool {
+    if eat(&p, Colon) {
+        return true
+    }
+    if !colons_at(p, 0) {
+        return false
+    }
+    refuse_colons(
+        &p,
+        "a binding's type follows one `:`, as in `count: Int`",
+        "write `:`",
+        ":",
+    )
+    advance(&p)
+    true
+}
+
+pub fn expect_annotation_colon(p: inout Parser) {
+    if !annotation_colon(&p) {
+        expect(&p, Colon)
+    }
+}
+
+pub fn note_uncertain_colons(p: inout Parser) {
+    if at(p, Ident) && colons_at(p, 1) {
+        p.uncertain_colons = Some(p.position + 1)
+    }
+}
+
+fn refuse_colons(p: inout Parser, message: String, fix: String, replacement: String) {
+    let (start, end) = current_span(p)
+    let diagnostic = report.error("no-path-colons", start, end, message)
+    p
+        .diagnostics
+        .push(report.with_fix(diagnostic, report.replace(fix, start, end, replacement)))
+    p.reread_colons.push(start)
+}
+
+// Token classes.
+
+/// A name or any keyword, reserved words included.
+pub fn is_word(kind: TokenKind) -> Bool {
+    match kind {
+        Ident | Fn | Let | Var | Struct | Enum | Match | If | Else | For | While | Loop | In | Break | Continue | Return | Try | Import | As | Pub | Inout | True | False | Test | Assert | Uses | Effect | Spawn | Scope | Supervise | Resource | Opaque | Interface | Conform | Reserved =>
+            true
+        _ => false
+    }
+}
+
+pub fn is_closer(kind: TokenKind) -> Bool {
+    match kind {
+        Rparen | Rbracket | Rbrace | Comma | Newline | FatArrow | Colon | HoleClose | HoleRejected | StringClose | StringRejected =>
+            true
+        _ => false
+    }
+}
+
+/// How tightly an infix operator holds its left operand, or 0 for a token that is none.
+pub fn binding_power(kind: TokenKind) -> Int {
+    match kind {
+        DotDot | DotDotEq | QuestionQuestion => 1
+        PipePipe => 3
+        AmpAmp => 5
+        EqEq | BangEq | Lt | LtEq | Gt | GtEq => 7
+        Pipe => 9
+        Caret => 11
+        Amp => 13
+        LtLt => 15
+        Plus | Minus => 17
+        Star | Slash | Percent => 19
+        _ => 0
+    }
+}
+
+/// The power the right operand is read at: one more, so operators group to the left, except a
+/// range, whose bounds are whole expressions.
+pub fn right_power(kind: TokenKind) -> Int {
+    match kind {
+        DotDot | DotDotEq => 0
+        _ => binding_power(kind) + 1
+    }
+}
+
+/// Whether a line starting with this token continues the one before it; `..` can begin a rest
+/// pattern, and a `-` flush against what follows is a negation.
+pub fn continues_before(kind: TokenKind, flush_right: Bool) -> Bool {
+    match kind {
+        Minus => !flush_right
+        Dot | QuestionDot => true
+        DotDot | DotDotEq => false
+        _ => binding_power(kind) > 0
+    }
+}
+
+fn token_name(kind: TokenKind) -> String {
+    match kind {
+        Ident => "an identifier"
+        IntLiteral => "an integer"
+        Newline => "a newline"
+        Eq => "`=`"
+        Colon => "`:`"
+        Comma => "`,`"
+        Arrow => "`->`"
+        FatArrow => "`=>`"
+        Lparen => "`(`"
+        Rparen => "`)`"
+        Lbracket => "`[`"
+        Rbracket => "`]`"
+        Lbrace => "`{{`"
+        Rbrace => "`}}`"
+        Lt => "`<`"
+        Gt => "`>`"
+        In => "`in`"
+        If => "`if`"
+        Fn => "`fn`"
+        For => "`for`"
+        While => "`while`"
+        Loop => "`loop`"
+        Let => "`let`"
+        Import => "`import`"
+        As => "`as`"
+        Struct => "`struct`"
+        Resource => "`resource`"
+        Opaque => "`opaque`"
+        Interface => "`interface`"
+        Conform => "`conform`"
+        Enum => "`enum`"
+        Match => "`match`"
+        Test => "`test`"
+        Uses => "`uses`"
+        StringOpen => "a string"
+        StringClose => "the end of the string"
+        HoleClose => "`}}` closing the interpolation hole"
+        _ => "a token"
+    }
+}

@@ -128,7 +128,9 @@ itself.
 - [x] The backend-shaped system holds under failure injection: held as G-110's M2 stage at
   `6af4707` ([declaration](../declarations/m2.md)), and re-held at the candidate only by the Gate 1
   record.
-- [ ] The self-hosting rehearsal compiles and runs at the Foundation Baseline's language level.
+- [ ] The compiler crucible holds: the lexer and parser of the Wizzy-written compiler in
+  [`compiler/`](../../compiler/) match stage 0 on every corpus input, and the corpus runner checks,
+  formats and tests it.
 - [ ] Fresh agents complete install and use tasks without maintainer rescue
   ([ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
   On the laptop, in a clean home directory, an agent session given only the candidate's

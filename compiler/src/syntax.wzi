@@ -1,0 +1,38 @@
+// The syntax layer's complaints about a source: the lexer's that the parse leaves standing, then
+// the parser's, in source order.
+
+import lexer.Lexed
+import parser.Parsed
+import report.Diagnostic
+
+pub fn diagnostics(lexed: Lexed, parsed: Parsed) -> List<Diagnostic> {
+    let unparsed = parsed.unparsed_holes.to_set()
+    let reread = parsed.reread_colons.to_set()
+    var parents = Map<Int, Int?>()
+    for hole in lexed.holes {
+        parents[hole.brace] = hole.parent
+    }
+    var found = List<Diagnostic>()
+    for diagnostic in lexed.diagnostics {
+        let colons =
+            diagnostic.code == "no-path-colons" && reread.contains(diagnostic.start)
+        if !colons && !in_unparsed_hole(diagnostic.hole, parents, unparsed) {
+            found.push(diagnostic)
+        }
+    }
+    found.extend(parsed.diagnostics)
+    found.sort_by_key(fn(diagnostic) { (diagnostic.start, diagnostic.end) })
+    found
+}
+
+/// Whether the hole a complaint was made in, or any hole the lexer nests it in, went unparsed.
+fn in_unparsed_hole(hole: Int?, parents: Map<Int, Int?>, unparsed: Set<Int>) -> Bool {
+    var brace = hole
+    while let Some(at) = brace {
+        if unparsed.contains(at) {
+            return true
+        }
+        brace = parents[at] ?? None
+    }
+    false
+}

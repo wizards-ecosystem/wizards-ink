@@ -75,7 +75,7 @@ where `houses` is seated before the builtin `len` call in `rob_interval(houses, 
 The four other sites with a live owner fail the facet test: three in
 [`narrowed_ambient.wzi`](../../examples/v0.3/narrowed_ambient.wzi) and one in
 [`zstd_binding.wzi`](../../benchmarks/runtime/zstd_binding.wzi). The self-hosting rehearsal
-[`generated/selfhost`](../../generated/selfhost/wzi.toml) has none: all 269 of its seated helper
+[`generated/selfhost`](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/wzi.toml) has none: all 269 of its seated helper
 arguments are already lent or moved.
 
 E-6 found 40 qualifying sites in 37 programs, almost all the prelude's `map` and `filter` called with

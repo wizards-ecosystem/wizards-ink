@@ -50,7 +50,7 @@ proof (what the fixed point compares and what a reader is asked to trust at the 
 
 ## Program
 
-[generated/selfhost/](../../generated/selfhost/) is a compiler for a small language written
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) is a compiler for a small language written
 in Wizzy: 2,298 lines of source in nine modules, lexer through evaluator, plus a 78-line
 test module, 47 tests, passing on both backends. It is the largest Wizzy program in the
 repository. `crates/wizc/tests/selfhost.rs` keeps it

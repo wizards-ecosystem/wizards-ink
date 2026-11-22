@@ -20,7 +20,7 @@ compiles and runs, and the six D17 changes are migration-tested.
 
 ## Program
 
-[generated/selfhost/](../../generated/selfhost/), a ten-module compiler for a small language with
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost), a ten-module compiler for a small language with
 49 `test` blocks, and the fix programs in
 [crates/wizc/tests/programs/fixits/](../../crates/wizc/tests/programs/fixits/), each an old form
 such as `import std.random as random` beside the source `wzi fix` makes of it.

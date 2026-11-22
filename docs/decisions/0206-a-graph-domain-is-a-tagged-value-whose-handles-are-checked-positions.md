@@ -50,7 +50,7 @@ let the acceptance line stand.
 ## Program
 
 The compiler is the program ADR-0131 names. The rehearsal in
-[generated/selfhost/src/checker.wzi](../../generated/selfhost/src/checker.wzi) keeps its symbols in
+[generated/selfhost/src/checker.wzi](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/checker.wzi) keeps its symbols in
 `signatures: Map<String, Signature>` and `scopes: List<Map<String, Ty>>`; stage 0 keeps its symbol
 graph in vectors indexed by integer ids
 ([crates/wizc/src/check/world.rs](../../crates/wizc/src/check/world.rs)) and its incremental records

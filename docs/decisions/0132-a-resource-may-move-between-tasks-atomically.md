@@ -176,7 +176,7 @@ change is an edit and not a search:
   follows the native default. Neither boundary can be used to smuggle an identity
   across a task, because a native or component handle is not `Data`.
 - Self-hosting: none. The compiler pipeline holds no resource across a task boundary,
-  and the [self-hosting rehearsal](../../generated/selfhost/) uses no channels of
+  and the [self-hosting rehearsal](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) uses no channels of
   resources. M1 precedes the Foundation Baseline, so the self-hosted compiler of
   [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) builds on this law.
 

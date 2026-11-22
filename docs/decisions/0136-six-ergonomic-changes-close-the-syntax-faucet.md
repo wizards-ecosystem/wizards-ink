@@ -91,7 +91,7 @@ form needs its one layout stated, or the freeze covers a form with no canonical 
 - [sliding_window_maximum.json](../../generated/problems/sliding_window_maximum.json): the
   five-line pop-while loop, `loop { let oldest = candidates.front() ?? break ... let _ =
   candidates.pop_front() }`, twice in one function.
-- [generated/selfhost/](../../generated/selfhost/): three `import ast as ast` clauses beside
+- [generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost): three `import ast as ast` clauses beside
   twenty deliberate renames, measured in the
   [module-ergonomics record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/module-ergonomics-at-scale-2026-09-02.md).
 - The channel drain [ADR-0061](0061-loops-and-matching-stand.md) itself records, five lines

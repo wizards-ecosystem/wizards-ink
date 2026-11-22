@@ -1,0 +1,267 @@
+// Types and patterns: the two grammars that name shapes rather than compute values.
+
+import parse_exprs
+import parse_items
+import parser
+import parser.Parser
+import token.TokenKind
+import tree.NodeKind
+
+/// A type, then any `?` that makes it optional.
+pub fn type_ref(p: inout Parser) {
+    let depth = p.depth
+    if !p.enter(true) {
+        return
+    }
+    let start = p.mark()
+    type_atom(&p)
+    while p.eat(Question) {
+        p.close(start, OptionalType)
+    }
+    if p.at(QuestionQuestion) {
+        p.error_here(
+            "optional-type-nesting",
+            "`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`",
+        )
+        p.advance()
+    }
+    p.depth = depth
+}
+
+fn type_atom(p: inout Parser) {
+    match p.nth(0) {
+        Fn | Lparen => {
+            let start = p.mark()
+            let function = p.eat(Fn)
+            p.expect(Lparen)
+            let saved = p.set_newlines(false)
+            type_list(&p, Rparen)
+            p.expect(Rparen)
+            p.newlines = saved
+            if !function {
+                return p.close(start, TupleType)
+            }
+            if p.eat(Arrow) {
+                type_ref(&p)
+            }
+            if p.at(Uses) {
+                uses_row(&p)
+            }
+            p.close(start, FnType)
+        }
+        Ident => {
+            let start = p.mark()
+            p.advance()
+            p.path_rest()
+            if p.at(Lt) {
+                type_arguments(&p)
+            }
+            p.close(start, PathType)
+        }
+        Reserved | Opaque | Interface | Conform => p.reserved_error()
+        Star | Amp => pointer_type(&p)
+        _ => p.advance_with_error("expected-type", "expected a type")
+    }
+}
+
+/// Types separated by commas, up to `closer`, which is left for the caller.
+fn type_list(p: inout Parser, closer: TokenKind) {
+    loop {
+        p.skip_newlines()
+        if p.at(closer) || p.at_eof() {
+            return
+        }
+        type_ref(&p)
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            return
+        }
+    }
+}
+
+pub fn type_arguments(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Lt)
+    let saved = p.set_newlines(false)
+    type_list(&p, Gt)
+    p.end_delimited(start, saved, Gt, TypeArgList)
+}
+
+/// The effect row of a function type: several effects are parenthesised, because a bare comma
+/// reads as the next parameter.
+fn uses_row(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Uses)
+    if p.eat(Lparen) {
+        let saved = p.set_newlines(false)
+        loop {
+            p.skip_newlines()
+            if p.at(Rparen) || p.at_eof() {
+                break
+            }
+            parse_items.effect_path(&p)
+            p.skip_newlines()
+            if !p.eat(Comma) {
+                break
+            }
+        }
+        p.expect(Rparen)
+        p.newlines = saved
+    } else {
+        parse_items.effect_path(&p)
+    }
+    p.close(start, UsesClause)
+}
+
+fn pointer_type(p: inout Parser) {
+    let start = p.mark()
+    if p.at(Star) {
+        p.error_here(
+            "no-pointers",
+            "Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)",
+        )
+    } else {
+        p.error_here(
+            "no-pointers",
+            "Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself",
+        )
+    }
+    p.advance()
+    while pointer_part(p) {
+        p.advance()
+    }
+    type_ref(&p)
+    p.close(start, ErrorTree)
+}
+
+/// `*`, `&`, or a `const` or `mut` written before the pointee.
+fn pointer_part(p: Parser) -> Bool {
+    match p.nth(0) {
+        Star | Amp => true
+        Ident => {
+            (p.spelled(0, "const") || p.spelled(0, "mut"))
+                && match p.nth(1) {
+                    Ident | Lparen | Fn | Star | Amp => true
+                    _ => false
+                }
+        }
+        _ => false
+    }
+}
+
+// Patterns.
+
+/// A pattern, or several joined by `|`.
+pub fn pattern(p: inout Parser) {
+    let depth = p.depth
+    if !p.enter(false) {
+        return
+    }
+    let start = p.mark()
+    pattern_atom(&p)
+    if p.at(Pipe) {
+        while p.eat(Pipe) {
+            p.skip_newlines()
+            pattern_atom(&p)
+        }
+        p.close(start, OrPat)
+    }
+    p.depth = depth
+}
+
+fn pattern_atom(p: inout Parser) {
+    let width = signed_int_width(p, 0)
+    if width > 0 {
+        let start = p.mark()
+        let ranged = match p.nth(width) {
+            DotDot | DotDotEq => true
+            _ => false
+        }
+        signed_int(&p)
+        if ranged {
+            p.advance()
+            signed_int(&p)
+        }
+        return p.close(start, if ranged { RangePat } else { LiteralPat })
+    }
+    match p.nth(0) {
+        True | False => {
+            let start = p.mark()
+            p.advance()
+            p.close(start, LiteralPat)
+        }
+        StringOpen => {
+            let start = p.mark()
+            parse_exprs.string(&p)
+            p.close(start, LiteralPat)
+        }
+        Lparen => pattern_list(&p, false)
+        Ident => {
+            let start = p.mark()
+            p.advance()
+            p.path_rest()
+            if p.at(Lparen) {
+                pattern_list(&p, true)
+            }
+            p.close(start, PathPat)
+        }
+        word => {
+            if parser.is_word(word) {
+                let diagnostic = p.name_keyword_diagnostic()
+                p.diagnostics.push(diagnostic)
+                let start = p.mark()
+                p.advance()
+                p.close(start, PathPat)
+            } else {
+                p.advance_with_error("expected-pattern", "expected a pattern")
+            }
+        }
+    }
+}
+
+/// How many tokens the signed integer `ahead` takes, or zero; a pattern has nothing to subtract
+/// from, so `-` is its sign.
+fn signed_int_width(p: Parser, ahead: Int) -> Int {
+    if p.nth(ahead) == IntLiteral {
+        1
+    } else if p.nth(ahead) == Minus && p.nth(ahead + 1) == IntLiteral {
+        2
+    } else {
+        0
+    }
+}
+
+fn signed_int(p: inout Parser) {
+    p.optional(Minus)
+    p.expect(IntLiteral)
+}
+
+/// `(a, b)` as a tuple, or after a path the payload of a variant, whose fields may be labeled.
+fn pattern_list(p: inout Parser, arguments: Bool) {
+    let start = p.mark()
+    p.advance()
+    let saved = p.set_newlines(false)
+    loop {
+        p.skip_newlines()
+        if p.at(Rparen) || p.at_eof() {
+            break
+        }
+        if arguments && p.at(DotDot) {
+            let rest = p.mark()
+            p.advance()
+            p.close(rest, RestPat)
+        } else if arguments {
+            let argument = p.mark()
+            parse_exprs.argument_label(&p)
+            pattern(&p)
+            p.close(argument, PatArg)
+        } else {
+            pattern(&p)
+        }
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            break
+        }
+    }
+    p.end_delimited(start, saved, Rparen, if arguments { PatArgList } else { TuplePat })
+}

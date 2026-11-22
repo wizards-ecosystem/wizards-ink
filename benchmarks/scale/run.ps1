@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateNotNullOrEmpty()][ValidateScript({ $_ -gt 0 })][int[]]$Lines = @(10000, 100000, 1000000),
-    [ValidateNotNullOrEmpty()][ValidateSet("regular", "irregular", "holes", "selfhost")][string[]]$Shapes = @("regular", "irregular", "holes", "selfhost"),
+    [ValidateNotNullOrEmpty()][ValidateSet("regular", "irregular", "holes")][string[]]$Shapes = @("regular", "irregular", "holes"),
     [ValidateRange(1, 1000)][int]$Repeats = 8,
     [ValidateRange(1, 64)][int]$Clients = 4,
     [ValidateRange(1, 3600)][int]$TimeoutSeconds = 300,
@@ -25,7 +25,7 @@ function Invoke-Native([scriptblock]$Command) {
 }
 function Input-Hashes {
     $result = [ordered]@{}
-    $paths = @(rg --files crates generated/selfhost -g "*.rs" -g "*.toml" -g "*.wzi") + @("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "benchmarks/scale/run.ps1")
+    $paths = @(rg --files crates -g "*.rs" -g "*.toml" -g "*.wzi") + @("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "benchmarks/scale/run.ps1")
     foreach ($path in ($paths | Sort-Object -Unique)) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { $result[$path.Replace('\', '/')] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
@@ -365,9 +365,8 @@ try {
     if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { $binary = Join-Path $TargetDir "release/examples/scale_bench" }
     $binaryHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant(); $runs = @()
     foreach ($shape in $Shapes) {
-        $sizes = if ($shape -eq "selfhost") { @($Lines[0]) } else { $Lines }
-        foreach ($size in $sizes) {
-            $label = "$shape-$size"; $arguments = @("--lines", "$size", "--shape", $shape, "--repeats", "$Repeats", "--clients", "$Clients", "--repository", $root, "--input-checkpoint")
+        foreach ($size in $Lines) {
+            $label = "$shape-$size"; $arguments = @("--lines", "$size", "--shape", $shape, "--repeats", "$Repeats", "--clients", "$Clients", "--input-checkpoint")
             $outPath = Join-Path $recordDir "$label.stdout.json"; $errPath = Join-Path $recordDir "$label.stderr.txt"
             $binding = [ordered]@{status="refused";acknowledged=$false;snapshot_worker_sha256=(Get-FileHash -LiteralPath $snapshotPath -Algorithm SHA256).Hash.ToLowerInvariant()}
             $exitCode = $null; $cleanupErrors = @()

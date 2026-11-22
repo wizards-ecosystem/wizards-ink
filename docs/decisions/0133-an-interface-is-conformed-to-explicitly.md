@@ -50,7 +50,7 @@ that arrives is explicit conformance, and
 
 ## Program
 
-[generated/selfhost/](../../generated/selfhost/) is the largest accepted program in the
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) is the largest accepted program in the
 tree. Its `checker.wzi` and `evaluator.wzi` dispatch over the same `Expr` and `Stmt` enums,
 which is the shape a trait-bearing language would write as a visitor.
 [The module-ergonomics record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/module-ergonomics-at-scale-2026-09-02.md) read

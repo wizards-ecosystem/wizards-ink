@@ -39,7 +39,7 @@ backend before any dependent row started. The catalogue records
 [validate_bst](../../generated/problems/validate_bst.json) and
 [sliding_window_maximum](../../generated/problems/sliding_window_maximum.json) carried
 claim checks written to turn red when D17 landed, each waiting on a row that waited on
-G-046; the rehearsal under [generated/selfhost](../../generated/selfhost/) carried three
+G-046; the rehearsal under [generated/selfhost](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) carried three
 `import ast as ast` clauses for the same reason. All of them are reconciled now.
 
 ## Decision

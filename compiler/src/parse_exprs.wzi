@@ -1,0 +1,736 @@
+// Expressions: an operand, then a chain of suffixes and operators climbing by binding power, and
+// the literals that bracket expressions: parentheses, collections, arguments and strings.
+
+import parse_stmts
+import parse_types
+import parser
+import parser.Mark
+import parser.Parser
+import report
+import report.Edit
+import token.TokenKind
+import tree.NodeKind
+
+let prefix_power: Int = 21
+
+let postfix_power: Int = 23
+
+/// An expression whose operators hold their left operand at least as tightly as `floor`.
+pub fn expression(p: inout Parser, floor: Int) {
+    let depth = p.depth
+    if p.enter(false) {
+        let left = p.mark()
+        operand(&p)
+        chain(&p, left, floor)
+        p.depth = depth
+    }
+}
+
+fn operand(p: inout Parser) {
+    match p.nth(0) {
+        Ident => {
+            if p.spelled(0, "not") && starts_word_operand(p.nth(1)) {
+                not_word(&p)
+            } else {
+                leaf(&p, NameExpr)
+            }
+        }
+        Amp => {
+            if raw_pointer_ahead(p) {
+                let start = p.mark()
+                p.error_here(
+                    "no-pointers",
+                    "Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`",
+                )
+                p.advance()
+                p.advance()
+                p.advance()
+                unary_operand(&p, start)
+            } else {
+                p.advance_with_error("expected-expression", "expected an expression")
+            }
+        }
+        Star => {
+            let start = p.mark()
+            p.error_here(
+                "no-pointers",
+                "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`",
+            )
+            p.advance()
+            unary_operand(&p, start)
+        }
+        Loop | While | For => {
+            let start = p.mark()
+            p.error_here(
+                "no-loop-values",
+                "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop",
+            )
+            parse_stmts.statement(&p)
+            p.close(start, ErrorTree)
+        }
+        Hole => leaf(&p, HoleExpr)
+        IntLiteral | FloatLiteral | True | False => leaf(&p, LiteralExpr)
+        Question =>
+            p.advance_with_error(
+                "bare-question",
+                "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+            )
+        StringOpen => string(&p)
+        Lparen => parenthesized(&p)
+        Lbracket => collection(&p)
+        Lbrace => parse_stmts.block(&p)
+        If => parse_stmts.if_expression(&p)
+        Match => parse_stmts.match_expression(&p)
+        Fn => parse_stmts.closure(&p)
+        Try | Spawn => try_or_spawn(&p)
+        Scope => {
+            let start = p.mark()
+            p.advance()
+            parse_stmts.block(&p)
+            p.close(start, ScopeExpr)
+        }
+        Supervise => {
+            let start = p.mark()
+            p.advance()
+            if !p.at(Lbrace) {
+                expression(&p, 0)
+            }
+            parse_stmts.block(&p)
+            p.close(start, SuperviseExpr)
+        }
+        Minus | Bang | Tilde => prefix_operator(&p)
+        Reserved | Opaque | Interface | Conform => reserved_operand(&p)
+        Return | Break | Continue => parse_stmts.jump(&p)
+        _ => p.advance_with_error("expected-expression", "expected an expression")
+    }
+}
+
+fn leaf(p: inout Parser, kind: NodeKind) {
+    let start = p.mark()
+    p.advance()
+    p.close(start, kind)
+}
+
+fn unary_operand(p: inout Parser, start: Mark) {
+    expression(&p, prefix_power)
+    p.close(start, UnaryExpr)
+}
+
+/// `not x`, read as `!x` and refused with the fix that writes it so.
+fn not_word(p: inout Parser) {
+    let start = p.mark()
+    let (word_start, word_end) = p.current_span()
+    p.advance()
+    let (operand_start, _) = p.current_span()
+    word_operator(&p, word_start, word_end, "!", word_start, operand_start)
+    unary_operand(&p, start)
+}
+
+fn raw_pointer_ahead(p: Parser) -> Bool {
+    p.nth(1) == Ident && p.spelled(1, "raw") && p.nth(2) == Ident
+        && (p.spelled(2, "const") || p.spelled(2, "mut"))
+}
+
+fn try_or_spawn(p: inout Parser) {
+    let kind = if p.at(Try) { TryExpr } else { SpawnExpr }
+    let start = p.mark()
+    p.advance()
+    if p.at(Newline) || p.at_eof() {
+        if kind == TryExpr {
+            p.error_here("try-newline", "`try` needs its operand on the same line")
+        } else {
+            p.error_here("spawn-newline", "`spawn` needs its expression on the same line")
+        }
+    } else {
+        expression(&p, if kind == TryExpr { prefix_power } else { 0 })
+    }
+    p.close(start, kind)
+}
+
+fn prefix_operator(p: inout Parser) {
+    let start = p.mark()
+    if !p.flush_right() {
+        p.error_here(
+            "prefix-spacing",
+            "prefix `{p.text_at(0)}` must be flush against its operand",
+        )
+    }
+    p.advance()
+    unary_operand(&p, start)
+}
+
+fn reserved_operand(p: inout Parser) {
+    let guarded = p.spelled(0, "defer") || p.spelled(0, "unsafe")
+    let looped = p.spelled(0, "do")
+    let diagnostic = p.reserved_diagnostic()
+    p.diagnostics.push(diagnostic)
+    let start = p.mark()
+    p.advance()
+    if guarded && !p.at(Newline) && !p.at(Rbrace) && !p.at_eof() {
+        expression(&p, prefix_power)
+        p.close(start, ErrorTree)
+    } else {
+        p.close(start, if looped { ErrorTree } else { NameExpr })
+    }
+}
+
+/// `and`, `or` or `not`, which are names everywhere else, refused only where they read as the operator.
+fn word_operator(
+    p: inout Parser,
+    start: Int,
+    end: Int,
+    canonical: String,
+    edit_start: Int,
+    edit_end: Int,
+) {
+    let word = p.text(start, end)
+    let diagnostic = report.error(
+        "no-word-operators",
+        start,
+        end,
+        "Wizzy writes `{word}` as `{canonical}`: the boolean operators are `&&`, `||` and `!`",
+    )
+    let fix = "write `{canonical}`"
+    // `not a == b` groups as `(not a) == b` here, unlike Python, so only the infix words are rewritten unattended.
+    let fixed = if canonical == "!" {
+        report.suggest(
+            fix,
+            [Edit(start: edit_start, end: edit_end, replacement: canonical)],
+        )
+    } else {
+        report.replace(fix, edit_start, edit_end, canonical)
+    }
+    p.diagnostics.push(report.with_fix(diagnostic, fixed))
+}
+
+fn starts_word_operand(kind: TokenKind) -> Bool {
+    match kind {
+        Ident | IntLiteral | FloatLiteral | True | False | StringOpen | Hole | Bang | Try =>
+            true
+        _ => false
+    }
+}
+
+// The chain after an operand. Every link wraps the operand and the links before it, so each
+// closes over the same mark, `left`.
+
+struct Chain {
+    left: Mark
+    floor: Int
+    depth: Int
+    /// Set once the chain nests too deep: it reads on, wrapping nothing, and closes as one error.
+    refused: Bool
+    /// The comparison the left operand ends in, so `a < b > c` is caught.
+    comparison: TokenKind?
+}
+
+fn chain(p: inout Parser, left: Mark, floor: Int) {
+    var links = Chain(left, floor, depth: p.depth, refused: false, comparison: None)
+    while link(&p, &links) {}
+    if links.refused {
+        p.close(left, ErrorTree)
+    }
+}
+
+/// Reads one suffix or operator onto the chain, or gives false where the chain ends.
+fn link(p: inout Parser, c: inout Chain) -> Bool {
+    if !c.refused && p.depth >= parser.max_nesting {
+        p.too_deep()
+        c.refused = true
+        p.depth = c.depth
+    }
+    if !p.newlines {
+        p.skip_newlines()
+    } else if p.at(Newline) {
+        if !continues_past_newlines(p) {
+            return false
+        }
+        p.skip_newlines()
+    }
+    let token = p.nth(0)
+    let kind = match token {
+        Dot | QuestionDot => {
+            deepen(&p, c)
+            if p.nth(1) == Ident {
+                p.path_colons()
+            }
+            p.advance()
+            p.skip_newlines()
+            if p.at(Var) || p.at(Spawn) {
+                p.advance()
+            } else {
+                p.expect(Ident)
+            }
+            FieldExpr
+        }
+        Lparen => {
+            deepen(&p, c)
+            arguments(&p)
+            CallExpr
+        }
+        Lt => {
+            if !p.type_application_ahead() {
+                return operator(&p, &c, token)
+            }
+            deepen(&p, c)
+            parse_types.type_arguments(&p)
+            arguments(&p)
+            CallExpr
+        }
+        Lbracket => {
+            deepen(&p, c)
+            p.advance()
+            let saved = p.set_newlines(false)
+            p.skip_newlines()
+            expression(&p, 0)
+            p.skip_newlines()
+            p.expect(Rbracket)
+            p.newlines = saved
+            IndexExpr
+        }
+        Question => {
+            p.error_here(
+                "bare-question",
+                "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
+            )
+            p.advance()
+            if !p.at_eof() && !parser.is_closer(p.nth(0)) {
+                expression(&p, 0)
+            }
+            ErrorTree
+        }
+        _ => return operator(&p, &c, token)
+    }
+    wrap(&p, &c, kind)
+    true
+}
+
+fn deepen(p: inout Parser, c: Chain) {
+    if !c.refused {
+        p.depth += 1
+    }
+}
+
+fn wrap(p: inout Parser, c: inout Chain, kind: NodeKind) {
+    if !c.refused {
+        p.close(c.left, kind)
+    }
+    c.comparison = None
+}
+
+/// Whether the chain goes on past line breaks: the next line starts with an operator that
+/// cannot start a statement.
+fn continues_past_newlines(p: Parser) -> Bool {
+    var ahead = 0
+    while p.nth(ahead) == Newline {
+        ahead += 1
+    }
+    let kind = p.nth(ahead)
+    if kind == Ident && (p.spelled(ahead, "and") || p.spelled(ahead, "or"))
+        && starts_word_operand(p.nth(ahead + 1)) {
+        return true
+    }
+    parser.continues_before(kind, p.flush_right_at(ahead))
+}
+
+fn operator(p: inout Parser, c: inout Chain, token: TokenKind) -> Bool {
+    if (token == Amp || token == Pipe) && p.nth(1) == Eq && p.flush_right() {
+        return bit_assignment(&p, &c, token)
+    }
+    if token == Gt && p.nth(1) == Gt && p.flush_right() {
+        return shift_right(&p, &c)
+    }
+    var read_as = token
+    if token == Ident {
+        if p.spelled(0, "and") {
+            read_as = AmpAmp
+        } else if p.spelled(0, "or") {
+            read_as = PipePipe
+        }
+    }
+    let power = parser.binding_power(read_as)
+    if power == 0 || power < c.floor {
+        return false
+    }
+    if token == Ident {
+        let (start, end) = p.current_span()
+        let canonical = if read_as == AmpAmp { "&&" } else { "||" }
+        word_operator(&p, start, end, canonical, start, end)
+    }
+    check_operator(&p, c, token)
+    deepen(&p, c)
+    p.advance()
+    p.skip_newlines()
+    expression(&p, parser.right_power(read_as))
+    wrap(
+        &p,
+        &c,
+        if token == DotDot || token == DotDotEq { RangeExpr } else { BinaryExpr },
+    )
+    if is_comparison(token) {
+        c.comparison = Some(token)
+    }
+    true
+}
+
+fn check_operator(p: inout Parser, c: Chain, token: TokenKind) {
+    if is_comparison(token) {
+        if let Some(previous) = c.comparison {
+            if direction(previous) == 0 || direction(previous) != direction(token) {
+                p.error_here(
+                    "comparison-chain",
+                    "comparisons chain in one direction only, `a < b <= c` or `a > b >= c`: join any other pair with `&&`",
+                )
+            }
+        }
+    }
+    if token == Minus && !p.flush_left() && p.flush_right() {
+        p.error_here(
+            "ambiguous-minus",
+            "`-` flush against its right operand only reads as negation: write `a - b` for subtraction, or start a new line",
+        )
+    }
+}
+
+/// `a &= b` or `a |= b`, which Wizzy refuses, read as the operator so the right side is still checked.
+fn bit_assignment(p: inout Parser, c: inout Chain, token: TokenKind) -> Bool {
+    if c.floor > 0 {
+        return false
+    }
+    deepen(&p, c)
+    let (start, _) = p.current_span()
+    p.advance()
+    let (_, end) = p.current_span()
+    p.advance()
+    let operator = if token == Amp { "&" } else { "|" }
+    p.error_at(
+        "no-bit-assignment",
+        start,
+        end,
+        "Wizzy has no compound bit assignment `{operator}=`: for a mutable name, write `name = name {operator} value`",
+    )
+    p.skip_newlines()
+    expression(&p, 0)
+    wrap(&p, &c, BinaryExpr)
+    true
+}
+
+/// `>>`, written as two flush `>` so that `List<List<Int>>` closes two type lists.
+fn shift_right(p: inout Parser, c: inout Chain) -> Bool {
+    let power = parser.binding_power(LtLt)
+    if power < c.floor {
+        return false
+    }
+    deepen(&p, c)
+    p.advance()
+    p.advance()
+    p.skip_newlines()
+    expression(&p, power + 1)
+    wrap(&p, &c, BinaryExpr)
+    true
+}
+
+fn is_comparison(kind: TokenKind) -> Bool {
+    match kind {
+        EqEq | BangEq | Lt | LtEq | Gt | GtEq => true
+        _ => false
+    }
+}
+
+/// Which way an ordering operator points, or 0 for the comparisons that never chain.
+fn direction(kind: TokenKind) -> Int {
+    match kind {
+        Lt | LtEq => 1
+        Gt | GtEq => -1
+        _ => 0
+    }
+}
+
+// Bracketed literals.
+
+fn parenthesized(p: inout Parser) {
+    let start = p.mark()
+    p.advance()
+    let saved = p.set_newlines(false)
+    p.skip_newlines()
+    if p.at(Rparen) {
+        return p.end_delimited(start, saved, Rparen, TupleExpr)
+    }
+    expression(&p, 0)
+    var tuple = false
+    loop {
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            break
+        }
+        tuple = true
+        p.skip_newlines()
+        if p.at(Rparen) {
+            break
+        }
+        expression(&p, 0)
+    }
+    p.end_delimited(start, saved, Rparen, if tuple { TupleExpr } else { ParenExpr })
+}
+
+/// `[a, b]` or `[k: v]`, told apart by what follows the first element.
+fn collection(p: inout Parser) {
+    let start = p.mark()
+    p.advance()
+    let saved = p.set_newlines(false)
+    p.skip_newlines()
+    if p.at(Colon) {
+        p.error_here(
+            "map-entry-needs-a-key",
+            "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
+        )
+        skip_keyless_map(&p)
+        return p.end_delimited(start, saved, Rbracket, ErrorTree)
+    }
+    if p.at(Rbracket) {
+        return p.end_delimited(start, saved, Rbracket, ListExpr)
+    }
+    p.note_uncertain_colons()
+    let first = p.mark()
+    expression(&p, 0)
+    p.skip_newlines()
+    if !p.at(Colon) {
+        while next_element(&p) {
+            expression(&p, 0)
+        }
+        return p.end_delimited(start, saved, Rbracket, ListExpr)
+    }
+    p.advance()
+    map_value(&p, first)
+    while next_element(&p) {
+        let entry = p.mark()
+        expression(&p, 0)
+        p.expect(Colon)
+        map_value(&p, entry)
+    }
+    p.end_delimited(start, saved, Rbracket, MapExpr)
+}
+
+/// Takes the comma before another element, and gives whether one follows it.
+fn next_element(p: inout Parser) -> Bool {
+    p.skip_newlines()
+    if !p.eat(Comma) {
+        return false
+    }
+    p.skip_newlines()
+    !p.at(Rbracket)
+}
+
+/// The value after an entry's `:`, which closes the entry `entry` started.
+fn map_value(p: inout Parser, entry: Mark) {
+    p.skip_newlines()
+    expression(&p, 0)
+    p.close(entry, MapEntry)
+}
+
+/// Skips a map refused for its missing key, up to its own `]`.
+fn skip_keyless_map(p: inout Parser) {
+    var depth = 1
+    var braces = 0
+    var holes = 0
+    while !p.at_eof() {
+        let kind = p.nth(0)
+        // Inside a hole nested in what is skipped, only its own close counts.
+        if holes > 0 {
+            if p.at_final_rejection() {
+                return
+            }
+            match kind {
+                HoleOpen => {
+                    holes += 1
+                }
+                HoleClose | HoleRejected => {
+                    holes -= 1
+                }
+                _ => {}
+            }
+            p.advance()
+            continue
+        }
+        match kind {
+            // The close of the hole this map is read in belongs to that hole.
+            HoleRejected | StringRejected | HoleClose => return
+            HoleOpen => {
+                holes += 1
+            }
+            Lbracket | Lparen => {
+                depth += 1
+            }
+            Lbrace => {
+                braces += 1
+            }
+            Rbracket | Rparen => {
+                if depth == 1 {
+                    return
+                }
+                depth -= 1
+            }
+            Rbrace => {
+                if braces == 0 {
+                    return
+                }
+                braces -= 1
+            }
+            _ => {}
+        }
+        p.advance()
+    }
+}
+
+/// A call's arguments: positional, labeled, `&place` for an inout parameter, or `..base`.
+pub fn arguments(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Lparen)
+    let saved = p.set_newlines(false)
+    loop {
+        p.skip_newlines()
+        if p.at(Rparen) || p.at_eof() {
+            break
+        }
+        let argument = p.mark()
+        if p.eat(DotDot) {
+            expression(&p, 0)
+        } else {
+            argument_label(&p)
+            if p.at(Amp) && !raw_pointer_ahead(p) {
+                let reference = p.mark()
+                if !p.flush_right() {
+                    p.error_here(
+                        "amp-spacing",
+                        "`&` must be flush against the argument it mutates",
+                    )
+                }
+                p.advance()
+                expression(&p, postfix_power)
+                p.close(reference, RefExpr)
+            } else {
+                expression(&p, 0)
+            }
+        }
+        p.close(argument, Arg)
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            break
+        }
+    }
+    p.end_delimited(start, saved, Rparen, ArgList)
+}
+
+/// `label:` before an argument or a field pattern; a reserved word there is still a label.
+pub fn argument_label(p: inout Parser) {
+    p.note_uncertain_colons()
+    let reserved = match p.nth(0) {
+        Reserved | Opaque | Interface | Conform => true
+        _ => false
+    }
+    if (p.at(Ident) || reserved) && p.nth(1) == Colon {
+        if reserved {
+            let diagnostic = p.reserved_diagnostic()
+            p.diagnostics.push(diagnostic)
+        }
+        p.advance()
+        p.advance()
+        p.skip_newlines()
+    }
+}
+
+// Strings.
+
+/// A string, its text and its holes; a hole that does not read as an expression rejects the string.
+pub fn string(p: inout Parser) {
+    let start = p.mark()
+    p.expect(StringOpen)
+    var rejected = false
+    loop {
+        match p.nth(0) {
+            StringText => p.advance()
+            HoleOpen => {
+                if hole(&p) {
+                    rejected = true
+                }
+            }
+            StringClose => {
+                p.advance()
+                return p.close(
+                    start,
+                    if rejected { RejectedStringExpr } else { StringExpr },
+                )
+            }
+            StringRejected => {
+                p.advance()
+                return p.close(start, RejectedStringExpr)
+            }
+            _ => return p.close(start, RejectedStringExpr)
+        }
+    }
+}
+
+/// One interpolation hole, read as an expression; gives whether the hole was rejected.
+fn hole(p: inout Parser) -> Bool {
+    let start = p.mark()
+    let (brace, brace_end) = p.current_span()
+    p.advance()
+    let saved = p.set_newlines(false)
+    p.skip_newlines()
+    let kept = p.diagnostics.len()
+    let reading = p.mark()
+    expression(&p, 0)
+    let formatted = p.eat(FormatSpec)
+    let rejected = !p.at(HoleClose)
+    if rejected && !(formatted && p.at(HoleRejected)) {
+        // The reading goes with the hole, so nothing of it is checked; the skip passes tokens alone.
+        p.close(reading, ErrorTree)
+        unparsed_hole(&p, brace, brace_end, kept)
+    }
+    if rejected && p.at(HoleRejected) {
+        p.advance()
+    } else {
+        p.expect(HoleClose)
+    }
+    p.newlines = saved
+    p.close(start, if rejected { RejectedStringHole } else { StringHole })
+    rejected
+}
+
+/// Refuses a hole whose reading was not an expression, in place of whatever the reading complained of.
+fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, kept: Int) {
+    p.diagnostics.truncate(kept)
+    var depth = 0
+    while !p.at_eof() {
+        match p.nth(0) {
+            HoleOpen => {
+                depth += 1
+            }
+            HoleClose | HoleRejected => {
+                if depth == 0 {
+                    break
+                }
+                depth -= 1
+            }
+            _ => {}
+        }
+        p.advance()
+    }
+    var edits = [Edit(start: brace, end: brace_end, replacement: "{{{{")]
+    if p.at(HoleClose) {
+        let (start, end) = p.current_span()
+        edits.push(Edit(start, end, replacement: "}}}}"))
+    }
+    let diagnostic = report.error(
+        "unparsed-hole",
+        brace,
+        brace_end,
+        "this `{{` opens an interpolation hole, and what follows is not an expression",
+    )
+    let advice = report.suggest("write `{{{{` and `}}}}` for literal braces", edits)
+    p.diagnostics.push(report.with_fix(diagnostic, advice))
+    // Only a hole the reading closed is known to be unparsed; the lexer knows which holes it encloses.
+    if p.at(HoleClose) || p.at(HoleRejected) {
+        p.unparsed_holes.push(brace)
+    }
+}

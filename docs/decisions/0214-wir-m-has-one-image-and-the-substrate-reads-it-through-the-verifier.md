@@ -25,7 +25,7 @@ what makes its bytes trustworthy enough to run and stable enough for the fixed p
 ## Program
 
 Every program the corpus runner (`crates/wizc/tests/corpus.rs`) executes, from
-`examples/v0.1/hello.wzi` to the [rehearsal compiler](../../generated/selfhost), reaches the VM through
+`examples/v0.1/hello.wzi` to the [rehearsal compiler](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost), reaches the VM through
 its image, because compiling a program is lowering it, encoding it and decoding it through the
 verifier; there is no other handoff from the compiler to the VM. Every recorded stdout, stderr (panic
 text and stack included), exit code and cleanup order is therefore an image run's. A sample of the run

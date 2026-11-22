@@ -41,14 +41,13 @@ public `Session` API. Four shapes keep their outcomes separate:
 | `regular` | The historical generator: an entry imports every library; each library holds seventy groups of a struct, constructor and two functions, with calls to the preceding group. Requested sizes round up to whole libraries. |
 | `irregular` | The regular declarations plus uneven, wide imports of earlier libraries and mutually recursive function pairs. Module imports remain acyclic; recursion belongs to definitions inside the admitted module graph. |
 | `holes` | The regular declarations plus one typed `???` function per library. These are checked and queried; guest code never executes. |
-| `selfhost` | An unchanged copy of the real `generated/selfhost` rehearsal. Its source determines its size; requested generated line counts do not resize it. |
 
 The record includes actual source lines, bytes and file count. A direct example run removes
 its scratch project when it exits; under `--input-checkpoint` the project stays for the
 coordinator to hash. The generated edit changes the
 first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
 change with an unchanged signature. The historical runner inserted `+ 0` at the same
-site. The rehearsal changes one string literal in `samples.all` instead.
+site.
 The exported-type edit changes the first record's `label` field from `String` to
 `Bool` and updates its constructor argument, keeping the program well typed so every
 semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error.
@@ -62,7 +61,7 @@ Each run reports the following operations and their outcomes:
 | `function_edit_ns` | a one-token edit inside one function body, then the diagnostics |
 | `type_at_ns` | the hover query at one expression |
 | `fits_ns` | the completion query at one argument position |
-| `prefix_pairing` | `expectedType` and `prefixTypability` sampled alternately, each `--repeats` times with a fresh request, at the same between-token argument position in the last function of `lib0` (the rehearsal uses `pipeline.transcript`); raw latencies, nearest-rank distributions, the last answers, and the ratio of the two p50s |
+| `prefix_pairing` | `expectedType` and `prefixTypability` sampled alternately, each `--repeats` times with a fresh request, at the same between-token argument position in the last function of `lib0`; raw latencies, nearest-rank distributions, the last answers, and the ratio of the two p50s |
 | `format_ns` | formatting one library module |
 | `rename_ns` | a project-wide rename of one function |
 | `cancellation` | opening the project again on a thread and withdrawing the request 25 ms in: whether the cancellation was signalled, how the open ended, and the time from the signal to its answer |
@@ -133,16 +132,16 @@ type and candidates; the known rename target must return actual edits.
 ./benchmarks/scale/run.ps1
 ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
 pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-record.json
-./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes,selfhost -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
+./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
 ```
 
 The runner builds release with three jobs by default, runs each requested generated
-size for each shape, and runs the fixed rehearsal once. `-TargetDir`, `-Jobs`,
+size for each shape. `-TargetDir`, `-Jobs`,
 `-TimeoutSeconds`, `-Repeats` and `-Clients` are validated and consumed; unsupported
 options are rejected. The Rust example also accepts a historical positional line count
-or `--lines`, plus `--shape`, `--repeats`, `--clients`, `--repository` and the flag
+or `--lines`, plus `--shape`, `--repeats`, `--clients` and the flag
 `--input-checkpoint`. Repeats must be
-1 to 1000 and clients 1 to 64. `--repository` supplies the real rehearsal's source root.
+1 to 1000 and clients 1 to 64.
 
 Every record retains the command, release binary hash, compiler-input hashes before and
 after, commit, dirty state, declared profile, accounting version, toolchain, host and

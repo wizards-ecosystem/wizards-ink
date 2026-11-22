@@ -19,7 +19,7 @@ The meters exist to protect the host, and they cost the host most of its time.
 
 ## Program
 
-[`generated/selfhost`](../../generated/selfhost), the self-hosting rehearsal, and the generated
+[`generated/selfhost`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost), the self-hosting rehearsal, and the generated
 `regular` project of [benchmarks/scale](../../benchmarks/scale/README.md). Both are checked under
 `CompilerLimits::V1`, and nearly every unit their check charges took the locks above.
 

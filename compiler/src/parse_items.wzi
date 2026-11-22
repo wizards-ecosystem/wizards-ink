@@ -1,0 +1,721 @@
+// The module and its items: imports, types, functions, constants, tests, effects, interfaces,
+// conformances and foreign declarations.
+
+import parse_exprs
+import parse_stmts
+import parse_types
+import parser
+import parser.Parser
+import report
+import report.Edit
+import token.TokenKind
+import tree.NodeKind
+
+enum Boundary {
+    Binding
+    Component
+}
+
+/// The whole source: items one per line, and the root takes whatever trivia is left at the end.
+pub fn module(p: inout Parser) {
+    let start = p.mark()
+    loop {
+        p.skip_newlines()
+        if p.at_eof() {
+            break
+        }
+        let before = p.position
+        item(&p)
+        if !p.at(Newline) && !p.at_eof() {
+            if !p.at_rejected() {
+                p.error_here("expected", "expected a newline after this item")
+            }
+            p.sync_to_newline()
+        }
+        if p.position == before {
+            p.advance_with_error("expected-item", "expected an item")
+            if p.position == before {
+                p.advance()
+            }
+        }
+    }
+    p.next_raw = p.tokens.kinds.len()
+    p.close(start, Module)
+}
+
+fn item(p: inout Parser) {
+    let after_pub = if p.at(Pub) { 1 } else { 0 }
+    let sealed = p.nth(after_pub) == Opaque
+    let kind = p.nth(after_pub + if sealed { 1 } else { 0 })
+    if sealed && kind != Struct && kind != Resource && kind != Enum {
+        p.error_here(
+            "opaque-item",
+            "`opaque` seals a `struct`, `enum`, or `resource` representation",
+        )
+        return p.sync_to_newline()
+    }
+    if after_pub == 1 && (kind == Import || kind == Test) {
+        p.error_here(
+            "expected-item",
+            "`pub` marks a declaration; an `import` or a `test` takes none",
+        )
+        let visibility = p.mark()
+        p.advance()
+        p.close(visibility, ErrorTree)
+    }
+    // Looked for from where `pub` was, even once a refused `pub` has been taken.
+    if let Some(boundary) = foreign_head(p, after_pub) {
+        return foreign_item(&p, boundary)
+    }
+    match kind {
+        Import => import_item(&p)
+        Struct | Resource => struct_item(&p)
+        Enum => enum_item(&p)
+        Fn => function(&p, false)
+        Let => const_item(&p)
+        Test => test_item(&p)
+        Effect => {
+            let start = p.mark()
+            p.optional(Pub)
+            p.expect(Effect)
+            effect_path(&p)
+            p.close(start, EffectItem)
+        }
+        Interface => interface_item(&p)
+        Conform => conform_item(&p)
+        // A reserved word here names a whole construct Wizzy does not have, so the whole construct is refused.
+        Reserved => {
+            let start = p.mark()
+            if after_pub == 1 {
+                p.advance()
+            }
+            let diagnostic = p.reserved_diagnostic()
+            p.diagnostics.push(diagnostic)
+            p.advance()
+            while !p.at(Newline) && !p.at(Lbrace) && !p.at_eof() {
+                p.advance()
+            }
+            if p.at(Lbrace) {
+                p.skip_balanced(false)
+            }
+            p.close(start, ErrorTree)
+        }
+        // The string this marker closes was already refused where it opened.
+        HoleRejected | StringRejected => p.sync_to_newline()
+        _ => {
+            p.error_here(
+                "expected-item",
+                "expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`",
+            )
+            p.sync_to_newline()
+        }
+    }
+}
+
+fn import_item(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Import)
+    p.expect(Ident)
+    while p.at(Dot) {
+        p.path_colons()
+        if p.nth(1) == Star || p.nth(1) == Lbrace {
+            import_list(&p)
+            break
+        }
+        p.advance()
+        p.expect(Ident)
+    }
+    if p.at(As) {
+        let binding = p.mark()
+        p.advance()
+        p.expect(Ident)
+        p.close(binding, ImportBinding)
+    }
+    p.close(start, ImportItem)
+}
+
+/// `.*` or `.{a, b}` after an import path; removing the list leaves the import of the path.
+fn import_list(p: inout Parser) {
+    let start = p.mark()
+    let (from, _) = p.current_span()
+    p.advance()
+    let glob = p.at(Star)
+    if glob {
+        p.advance()
+    } else {
+        p.skip_balanced(false)
+    }
+    let end = p.previous_token_end()
+    let message = if glob {
+        "Wizzy has no glob imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+    } else {
+        "Wizzy has no selective imports: import the module and qualify what it declares, `import std.fs` and then `fs.read_text(path)`"
+    }
+    let diagnostic = report.error("no-glob-imports", from, end, message)
+    let fix = report.suggest(
+        "import the module",
+        [Edit(start: from, end, replacement: "")],
+    )
+    p.diagnostics.push(report.with_fix(diagnostic, fix))
+    p.close(start, ErrorTree)
+}
+
+fn struct_item(p: inout Parser) {
+    let start = p.mark()
+    p.optional(Pub)
+    p.optional(Opaque)
+    if !p.eat(Resource) {
+        p.expect(Struct)
+    }
+    p.expect(Ident)
+    optional_generic_params(&p)
+    p.expect(Lbrace)
+    loop {
+        p.skip_separators()
+        if p.at(Rbrace) || p.at_eof() {
+            break
+        }
+        field_def(&p)
+        end_field(&p, "expected a newline or `,` between fields")
+    }
+    p.expect(Rbrace)
+    p.close(start, StructItem)
+}
+
+fn enum_item(p: inout Parser) {
+    let start = p.mark()
+    p.optional(Pub)
+    p.optional(Opaque)
+    p.expect(Enum)
+    p.expect(Ident)
+    optional_generic_params(&p)
+    p.expect(Lbrace)
+    loop {
+        p.skip_separators()
+        if p.at(Rbrace) || p.at_eof() {
+            break
+        }
+        let variant = p.mark()
+        p.expect(Ident)
+        if p.at(Lparen) {
+            variant_fields(&p)
+        }
+        p.close(variant, VariantDef)
+        end_field(&p, "expected a newline or `,` between variants")
+    }
+    p.expect(Rbrace)
+    p.close(start, EnumItem)
+}
+
+fn field_def(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Ident)
+    p.expect_annotation_colon()
+    parse_types.type_ref(&p)
+    // `as "key"` after a field's type: the name a format writes it under.
+    if p.eat(As) {
+        if p.at(StringOpen) {
+            parse_exprs.string(&p)
+        } else {
+            p.error_here(
+                "expected",
+                "expected the field's external name as a string after `as`",
+            )
+        }
+    }
+    p.close(start, FieldDef)
+}
+
+fn end_field(p: inout Parser, missing: String) {
+    if !p.at(Newline) && !p.at(Comma) && !p.at(Rbrace) {
+        p.error_here("expected", missing)
+        p.sync_to_newline()
+    }
+}
+
+/// A variant's payload: types, or fields with names.
+fn variant_fields(p: inout Parser) {
+    p.advance()
+    let saved = p.set_newlines(false)
+    loop {
+        p.skip_newlines()
+        if p.at(Rparen) || p.at_eof() {
+            break
+        }
+        if p.at(Ident) && (p.nth(1) == Colon || p.colons_at(1)) {
+            field_def(&p)
+        } else {
+            parse_types.type_ref(&p)
+        }
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            break
+        }
+    }
+    p.expect(Rparen)
+    p.newlines = saved
+}
+
+fn const_item(p: inout Parser) {
+    let start = p.mark()
+    p.optional(Pub)
+    p.expect(Let)
+    p.expect(Ident)
+    if p.annotation_colon() {
+        parse_types.type_ref(&p)
+    }
+    p.expect(Eq)
+    p.skip_newlines()
+    parse_exprs.expression(&p, 0)
+    p.close(start, ConstItem)
+}
+
+fn test_item(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Test)
+    if p.at(StringOpen) {
+        parse_exprs.string(&p)
+    } else {
+        p.error_here("expected", "expected a test name string")
+    }
+    if p.at(Lparen) {
+        parameters(&p)
+    }
+    if p.at_past_newlines(Lbrace) {
+        p.skip_newlines()
+    }
+    parse_stmts.block(&p)
+    p.close(start, TestItem)
+}
+
+/// `interface Name<Params> { fn requirement(...) -> T uses ... }`.
+fn interface_item(p: inout Parser) {
+    let start = p.mark()
+    p.optional(Pub)
+    p.expect(Interface)
+    p.expect(Ident)
+    optional_generic_params(&p)
+    p.expect(Lbrace)
+    loop {
+        p.skip_newlines()
+        if p.at(Rbrace) || p.at_eof() {
+            break
+        }
+        if p.at(Fn) {
+            requirement_item(&p)
+        } else {
+            p.error_here(
+                "expected-requirement",
+                "an interface holds function signatures: `fn name(value: Self) -> Type`",
+            )
+            p.sync_to_member()
+        }
+        p.end_member("expected a newline after this requirement")
+    }
+    p.expect(Rbrace)
+    p.close(start, InterfaceItem)
+}
+
+/// A signature with no body: what every conformance supplies.
+fn requirement_item(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Fn)
+    p.expect(Ident)
+    optional_generic_params(&p)
+    parameters(&p)
+    if p.at_past_newlines(Arrow) {
+        p.skip_newlines()
+        p.advance()
+        parse_types.type_ref(&p)
+    }
+    if p.at_past_newlines(Uses) {
+        p.skip_newlines()
+        uses_clause(&p)
+    }
+    if p.at(Lbrace) {
+        p.error_here(
+            "requirement-body",
+            "a requirement is a signature: each `conform` block supplies its body",
+        )
+        let body = p.mark()
+        parse_stmts.block(&p)
+        p.close(body, ErrorTree)
+    }
+    p.close(start, RequirementItem)
+}
+
+/// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
+fn conform_item(p: inout Parser) {
+    let start = p.mark()
+    if p.at(Pub) {
+        p.error_here(
+            "pub-conformance",
+            "a conformance has no visibility: it holds wherever its type and interface can be named",
+        )
+        p.advance()
+    }
+    p.expect(Conform)
+    let target = p.mark()
+    p.expect(Ident)
+    p.path_rest()
+    optional_generic_params(&p)
+    p.close(target, ConformTarget)
+    if p.at(Ident) && p.spelled(0, "to") {
+        p.advance()
+    } else {
+        p.error_here(
+            "expected",
+            "expected `to` and the interface: `conform Point to Describe`",
+        )
+    }
+    parse_types.type_ref(&p)
+    p.expect(Lbrace)
+    loop {
+        p.skip_newlines()
+        if p.at(Rbrace) || p.at_eof() {
+            break
+        }
+        if p.at(Fn) || (p.at(Pub) && p.nth(1) == Fn) {
+            function(&p, false)
+        } else {
+            p.error_here(
+                "expected-implementation",
+                "a `conform` block holds the functions that implement its interface's requirements",
+            )
+            p.sync_to_member()
+        }
+        p.end_member("expected a newline after this function")
+    }
+    p.expect(Rbrace)
+    p.close(start, ConformItem)
+}
+
+// Functions.
+
+/// A named function; inside a body, where only closures belong, it is read whole and refused.
+pub fn function(p: inout Parser, rejected: Bool) {
+    let start = p.mark()
+    p.optional(Pub)
+    let (keyword, _) = p.current_span()
+    p.expect(Fn)
+    if rejected {
+        let (_, name_end) = p.current_span()
+        p.expect(Ident)
+        p.error_at(
+            "local-named-function",
+            keyword,
+            name_end,
+            "named functions are declared at module scope; a local function value uses `let name = fn(...) {{ ... }}`",
+        )
+    } else if !operator_name(&p) {
+        p.expect(Ident)
+    }
+    optional_generic_params(&p)
+    parameters(&p)
+    if p.at_past_newlines(Arrow) {
+        p.skip_newlines()
+        p.advance()
+        parse_types.type_ref(&p)
+    }
+    if p.at_past_newlines(Uses) {
+        p.skip_newlines()
+        uses_clause(&p)
+    }
+    if p.at_past_newlines(Lbrace) {
+        p.skip_newlines()
+    }
+    parse_stmts.block(&p)
+    p.close(start, if rejected { RejectedFunction } else { FnItem })
+}
+
+pub fn parameters(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Lparen)
+    let saved = p.set_newlines(false)
+    loop {
+        p.skip_newlines()
+        if p.at(Rparen) || p.at_eof() {
+            break
+        }
+        let parameter = p.mark()
+        if !p.annotated_name() {
+            parse_types.pattern(&p)
+        }
+        p.expect_annotation_colon()
+        if !p.eat(Inout) && at_read_mode(p) {
+            p.advance()
+        }
+        parse_types.type_ref(&p)
+        if p.eat(Eq) {
+            p.skip_newlines()
+            parse_exprs.expression(&p, 0)
+        }
+        p.close(parameter, Param)
+        p.skip_newlines()
+        if !p.eat(Comma) {
+            break
+        }
+    }
+    p.end_delimited(start, saved, Rparen, ParamList)
+}
+
+fn at_read_mode(p: Parser) -> Bool {
+    p.at(Ident) && p.spelled(0, "read")
+        && match p.nth(1) {
+            Ident | Fn | Lparen => true
+            _ => false
+        }
+}
+
+fn optional_generic_params(p: inout Parser) {
+    if !p.at(Lt) {
+        return
+    }
+    let start = p.mark()
+    p.expect(Lt)
+    // The formatter breaks a long parameter list across lines, and its output has to read back.
+    let saved = p.set_newlines(false)
+    loop {
+        p.skip_newlines()
+        let parameter = p.mark()
+        p.optional(Resource)
+        p.expect(Ident)
+        if p.annotation_colon() {
+            bound(&p)
+            while p.eat(Plus) {
+                bound(&p)
+            }
+        }
+        p.close(parameter, GenericParam)
+        if !p.eat(Comma) {
+            break
+        }
+        p.skip_newlines()
+        if p.at(Gt) {
+            break
+        }
+    }
+    p.skip_newlines()
+    p.end_delimited(start, saved, Gt, GenericParamList)
+}
+
+/// A bound, written as a type; a missing one is reported without taking the `>` or `+` after it.
+fn bound(p: inout Parser) {
+    if p.at(Gt) || p.at(Plus) {
+        p.error_here("expected-type", "expected a type")
+    } else {
+        parse_types.type_ref(&p)
+    }
+}
+
+/// `fn +(...)` or `fn operator==(...)`, read without a name so the body is still checked.
+fn operator_name(p: inout Parser) -> Bool {
+    let first = if p.at(Ident) && p.spelled(0, "operator") { 1 } else { 0 }
+    var end = first
+    while is_operator_token(p.nth(end)) {
+        end += 1
+    }
+    if end == first || p.nth(end) != Lparen {
+        return false
+    }
+    let start = p.mark()
+    let (from, _) = p.current_span()
+    for _ in 0..end {
+        p.advance()
+    }
+    p.error_at(
+        "no-operator-overloading",
+        from,
+        p.previous_token_end(),
+        "Wizzy has no operator overloading: operators are built in and never run user code, so name the function, `fn plus(a: Vector, b: Vector)`, and call it as `a.plus(b)`",
+    )
+    p.close(start, ErrorTree)
+    true
+}
+
+fn is_operator_token(kind: TokenKind) -> Bool {
+    match kind {
+        Bang | Tilde | Lbracket | Rbracket | PlusEq | MinusEq | StarEq | SlashEq | PercentEq =>
+            true
+        _ => parser.binding_power(kind) > 0
+    }
+}
+
+pub fn uses_clause(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Uses)
+    effect_path(&p)
+    while p.eat(Comma) {
+        p.skip_newlines()
+        effect_path(&p)
+    }
+    p.close(start, UsesClause)
+}
+
+pub fn effect_path(p: inout Parser) {
+    let start = p.mark()
+    p.expect(Ident)
+    p.path_rest()
+    p.close(start, EffectPath)
+}
+
+// Foreign declarations.
+
+/// `binding name from "..."` or `component name from "..."`, the only places either word is spent.
+fn foreign_head(p: Parser, after_pub: Int) -> Boundary? {
+    let boundary = if p.nth(after_pub) == Ident && p.spelled(after_pub, "binding") {
+        Binding
+    } else if p.nth(after_pub) == Reserved && p.spelled(after_pub, "component") {
+        Component
+    } else {
+        return None
+    }
+    let named = p.nth(after_pub + 1) == Ident
+    let from = p.nth(after_pub + 2) == Ident && p.spelled(after_pub + 2, "from")
+    if named && from { Some(boundary) } else { None }
+}
+
+fn foreign_item(p: inout Parser, boundary: Boundary) {
+    let start = p.mark()
+    p.optional(Pub)
+    p.advance()
+    p.expect(Ident)
+    p.advance()
+    if p.at(StringOpen) {
+        parse_exprs.string(&p)
+    } else {
+        p.error_here(
+            "expected",
+            "expected the library or artifact as a string after `from`",
+        )
+    }
+    p.expect(Lbrace)
+    loop {
+        p.skip_newlines()
+        if p.at(Rbrace) || p.at_eof() {
+            break
+        }
+        let kind = p.nth(0)
+        if boundary == Binding && kind == Fn {
+            foreign_member(&p)
+            while at_function_clause(p) {
+                p.skip_newlines()
+                if p.at(Uses) {
+                    uses_clause(&p)
+                } else {
+                    foreign_clause(&p, MemberClause)
+                }
+            }
+        } else if boundary == Component
+            && (kind == Fn || kind == Import || kind == Resource) {
+            foreign_member(&p)
+        } else if kind == Uses {
+            uses_clause(&p)
+        } else if kind == Ident || kind == Resource {
+            foreign_clause(&p, ForeignClause)
+        } else {
+            p.error_here(
+                "expected-foreign-clause",
+                "a foreign declaration holds clauses, one per line, and its functions",
+            )
+            p.sync_to_member()
+        }
+        p.end_member("expected a newline after this clause")
+    }
+    p.expect(Rbrace)
+    p.close(start, ForeignItem)
+}
+
+/// A function, import or resource a foreign declaration lists.
+fn foreign_member(p: inout Parser) {
+    let start = p.mark()
+    let introducer = p.nth(0)
+    p.advance()
+    p.expect(Ident)
+    if introducer == Resource {
+        p.expect(Lbrace)
+        loop {
+            p.skip_newlines()
+            if p.at(Rbrace) || p.at_eof() {
+                break
+            }
+            if p.at(Fn) {
+                foreign_member(&p)
+            } else {
+                p.error_here(
+                    "expected-foreign-clause",
+                    "a component resource holds function signatures: `fn name(...)`",
+                )
+                p.sync_to_member()
+            }
+            p.end_member("expected a newline after this function")
+        }
+        p.expect(Rbrace)
+    } else {
+        parameters(&p)
+        if p.eat(Arrow) {
+            parse_types.type_ref(&p)
+        }
+        if p.at(Uses) {
+            uses_clause(&p)
+        }
+    }
+    p.close(start, ForeignMember)
+}
+
+/// Whether the next line holds one of the clauses a binding function takes one each of.
+fn at_function_clause(p: Parser) -> Bool {
+    var ahead = 0
+    while p.nth(ahead) == Newline {
+        ahead += 1
+    }
+    match p.nth(ahead) {
+        Uses => true
+        Ident => {
+            p.spelled(ahead, "symbol") || p.spelled(ahead, "returns")
+                || p.spelled(ahead, "callbacks")
+                || p.spelled(ahead, "reentrancy")
+        }
+        _ => false
+    }
+}
+
+/// One clause line: a closed word, then its words and strings.
+fn foreign_clause(p: inout Parser, kind: NodeKind) {
+    let start = p.mark()
+    p.advance()
+    while !p.at_member_end() {
+        if p.at(StringOpen) {
+            parse_exprs.string(&p)
+        } else if is_word_part(p.nth(0)) {
+            clause_word(&p)
+        } else {
+            p.error_here(
+                "expected-foreign-clause",
+                "a clause is a word, then words, numbers and strings",
+            )
+            p.sync_to_member()
+        }
+    }
+    p.close(start, kind)
+}
+
+/// `size-or-error`, `a.b` and `-1` are single words: their parts touch.
+fn clause_word(p: inout Parser) {
+    let start = p.mark()
+    loop {
+        let touching = p.flush_right()
+        p.advance()
+        if !touching || !is_word_part(p.nth(0)) {
+            break
+        }
+    }
+    p.close(start, ClauseWord)
+}
+
+fn is_word_part(kind: TokenKind) -> Bool {
+    match kind {
+        IntLiteral | Minus | Dot => true
+        _ => parser.is_word(kind)
+    }
+}

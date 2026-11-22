@@ -29,9 +29,9 @@ temporary API is invented, and no M6 work moves silently.
 
 Three programs show what the compiler holds.
 
-- The rehearsal, [generated/selfhost/src/](../../generated/selfhost/src/), 2,395 lines, has no
+- The rehearsal, [generated/selfhost/src/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost/src), 2,395 lines, has no
   identities at all: recursive enums for syntax, `signatures: Map<String, Signature>` and a scope
-  stack `List<Map<String, Ty>>` in [checker.wzi](../../generated/selfhost/src/checker.wzi).
+  stack `List<Map<String, Ty>>` in [checker.wzi](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/checker.wzi).
 - Stage 0's checker `World` ([crates/wizc/src/check/world.rs](../../crates/wizc/src/check/world.rs))
   is a set of vectors indexed by typed `u32` ids that derive `Eq` and `Hash`, and some `Ord`
   ([types.rs](../../crates/wizc/src/check/types.rs)), and keys maps by them. Its tables only grow

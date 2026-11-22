@@ -15,9 +15,9 @@ the existing claims on `with` and the cost of a second compiler-defined call mec
 
 ## Program
 
-The [compiler rehearsal](../../generated/selfhost/src/ast.wzi) is the acceptance program.
+The [compiler rehearsal](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/ast.wzi) is the acceptance program.
 This AST transformation is the form the rehearsal's
-[folding pass](../../generated/selfhost/src/fold.wzi) now runs:
+[folding pass](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/fold.wzi) now runs:
 
 ```wzi no-parse
 let transformed = FnDecl(..decl, body: new_body)

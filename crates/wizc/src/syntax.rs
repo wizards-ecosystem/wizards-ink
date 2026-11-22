@@ -1,4 +1,5 @@
 mod diagnostics;
+pub mod dump;
 #[cfg(debug_assertions)]
 pub(super) mod invariants;
 pub mod kind;

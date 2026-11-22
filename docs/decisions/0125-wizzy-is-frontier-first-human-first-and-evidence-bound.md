@@ -61,7 +61,7 @@ is a result rather than something to normalize away. Nothing in that directory i
 how the source reads. It is about whether inferred ownership, copy-on-write, and last-use
 analysis deliver speed a programmer did not have to spell.
 
-[generated/selfhost/](../../generated/selfhost/) is a 2,298-line rehearsal of a compiler
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) is a 2,298-line rehearsal of a compiler
 front end written in Wizzy, with 47 tests, running on both backends. It exists to find
 out whether the language can carry its own compiler, which is a question about power,
 modules at scale, and error handling, and only incidentally about readability.

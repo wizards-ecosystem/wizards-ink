@@ -17,7 +17,7 @@ plan of 2026-10-10 explicitly separates their delivery stages.
 
 ## Program
 
-The [compiler rehearsal](../../generated/selfhost/src/ast.wzi) needs binary values, AST
+The [compiler rehearsal](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/ast.wzi) needs binary values, AST
 updates and checked error propagation before it can become a production compiler.
 The [algorithm corpus](../../generated/problems/README.md) exercises the same value
 semantics without a package manager. SQLite and zstd in the

@@ -1,0 +1,1314 @@
+// The lexer: source bytes to tokens, losslessly, with every refusal it can make before parsing.
+// It dispatches on a byte: Wizzy's grammar is ASCII, so a character is decoded only where a byte at or
+// above 0x80 can matter, in strings, comments and the refusal of stray characters.
+
+import report
+import report.Diagnostic
+import report.Edit
+import token
+import token.TokenKind
+import token.Tokens
+import utf8
+
+/// What lexing gives: the tokens, the diagnostics, and each hole's brace with the brace of the hole
+/// it sits in.
+pub struct Lexed {
+    tokens: Tokens
+    diagnostics: List<Diagnostic>
+    holes: List<HoleSite>
+}
+
+pub struct HoleSite {
+    brace: Int
+    parent: Int?
+}
+
+/// An open string, fixed from its opening quote to its close.
+struct Text {
+    multiline: Bool
+    raw: Bool
+    // Opened by `\"` inside a hole, a mistake already refused; only such a string closes on `\"`.
+    from_escape: Bool
+    opener_valid: Bool
+    content_start: Int
+    // Where this string's entries begin in `Lexer.line_starts`.
+    lines_from: Int
+}
+
+// What is open, innermost last. A frame never changes while it is open: what changes inside it lives
+// in the lexer's own fields, and a hole keeps the values it suspended.
+enum Frame {
+    InText(Text)
+    InHole(brace: Int, outer_depth: Int, outer_hole: Int?)
+}
+
+enum HiddenIn {
+    PlainText
+    RawText
+    CommentText
+    Code
+}
+
+struct Lexer {
+    bytes: Bytes
+    at: Int
+    kinds: List<TokenKind>
+    starts: List<Int>
+    diagnostics: List<Diagnostic>
+    holes: List<HoleSite>
+    stack: List<Frame>
+    // Brackets open in the innermost hole: at zero a `}` closes it and a `:` starts a format spec.
+    depth: Int
+    // The brace of the innermost open hole.
+    hole: Int?
+    // The line starts of every open multiline string, innermost last.
+    line_starts: List<Int>
+    // The loop labels refused so far: after `break` a bare name is a label only if one was declared.
+    labels: Set<Bytes>
+    keywords: Map<Bytes, TokenKind>
+}
+
+pub fn lex(text: String) -> Lexed {
+    var lx = Lexer(
+        bytes: text.encode_utf8(),
+        at: 0,
+        kinds: [],
+        starts: [],
+        diagnostics: [],
+        holes: [],
+        stack: [],
+        depth: 0,
+        hole: None,
+        line_starts: [],
+        labels: Set<Bytes>(),
+        keywords: token.keywords(),
+    )
+    if utf8.code_at(lx.bytes, 0) == 0xfeff {
+        lx.at = 3
+        emit(&lx, Whitespace, 0)
+    }
+    while lx.at < lx.bytes.len() {
+        match lx.stack.last() {
+            Some(InText(text)) => string_piece(&lx, text)
+            _ => normal_token(&lx)
+        }
+    }
+    match lx.stack.last() {
+        Some(InText(_)) => unterminated_string(&lx, true)
+        Some(_) => reject_owners(&lx, true)
+        None => {}
+    }
+    emit(&lx, Eof, lx.at)
+    lx.starts.push(lx.at)
+    Lexed(
+        tokens: Tokens(kinds: lx.kinds, starts: lx.starts),
+        diagnostics: lx.diagnostics,
+        holes: lx.holes,
+    )
+}
+
+// Reading bytes: a reader takes the bytes and an offset, never the whole lexer.
+
+fn byte(bytes: Bytes, at: Int) -> Int {
+    utf8.byte_at(bytes, at)
+}
+
+/// The bytes of the character that starts at `at`, judged from its first byte.
+fn step(bytes: Bytes, at: Int) -> Int {
+    let lead = byte(bytes, at)
+    if lead < 0x80 { 1 } else if lead < 0xe0 { 2 } else if lead < 0xf0 { 3 } else { 4 }
+}
+
+fn bump(lx: inout Lexer) {
+    lx.at += step(lx.bytes, lx.at)
+}
+
+/// The text of `start` up to `end`, which fall on character boundaries.
+fn text_of(bytes: Bytes, start: Int, end: Int) -> String {
+    match bytes[start..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+fn is_letter(code: Int) -> Bool {
+    (code >= 0x61 && code <= 0x7a) || (code >= 0x41 && code <= 0x5a)
+}
+
+fn is_digit(code: Int) -> Bool {
+    code >= 0x30 && code <= 0x39
+}
+
+fn is_name_part(code: Int) -> Bool {
+    is_letter(code) || is_digit(code) || code == 0x5f
+}
+
+fn is_blank(code: Int) -> Bool {
+    code == 0x20 || code == 0x09
+}
+
+fn is_line_end(code: Int) -> Bool {
+    code == 0x0a || code == 0x0d
+}
+
+fn is_hex_digit(code: Int) -> Bool {
+    is_digit(code) || (code >= 0x61 && code <= 0x66) || (code >= 0x41 && code <= 0x46)
+}
+
+/// Where the line holding `from` ends, before its line break.
+fn line_end(bytes: Bytes, from: Int) -> Int {
+    var at = from
+    while at < bytes.len() && !is_line_end(byte(bytes, at)) {
+        at += 1
+    }
+    at
+}
+
+fn line_start(bytes: Bytes, from: Int) -> Int {
+    var at = from
+    while at > 0 && !is_line_end(byte(bytes, at - 1)) {
+        at -= 1
+    }
+    at
+}
+
+/// The end of the blanks that start at `from`.
+fn skip_blanks(bytes: Bytes, from: Int) -> Int {
+    var at = from
+    while is_blank(byte(bytes, at)) {
+        at += 1
+    }
+    at
+}
+
+fn name_end(bytes: Bytes, from: Int) -> Int {
+    var at = from
+    while is_name_part(byte(bytes, at)) {
+        at += 1
+    }
+    at
+}
+
+/// The rest of the line after `from`, trimmed of whitespace at both ends.
+fn rest_of_line(bytes: Bytes, from: Int) -> String {
+    text_of(bytes, from, line_end(bytes, from)).trim()
+}
+
+// Emitting.
+
+fn emit(lx: inout Lexer, kind: TokenKind, start: Int) {
+    lx.kinds.push(kind)
+    lx.starts.push(start)
+}
+
+fn complain(lx: inout Lexer, diagnostic: Diagnostic) {
+    var made = diagnostic
+    made.hole = lx.hole
+    lx.diagnostics.push(made)
+}
+
+fn error(lx: inout Lexer, code: String, start: Int, end: Int, message: String) {
+    complain(&lx, report.error(code, start, end, message))
+}
+
+/// A refusal whose certain fix deletes what it underlines.
+fn refuse_extra(
+    lx: inout Lexer,
+    code: String,
+    start: Int,
+    end: Int,
+    message: String,
+    fix: String,
+) {
+    let diagnostic = report.error(code, start, end, message)
+    complain(&lx, report.with_fix(diagnostic, report.replace(fix, start, end, "")))
+}
+
+/// A refused spelling and its suggested replacement.
+fn refuse_spelling(
+    lx: inout Lexer,
+    code: String,
+    start: Int,
+    message: String,
+    fix: String,
+    written: String,
+) {
+    let diagnostic = report.error(code, start, lx.at, message)
+    complain(
+        &lx,
+        report.with_fix(
+            diagnostic,
+            report.suggest(fix, [Edit(start, end: lx.at, replacement: written)]),
+        ),
+    )
+}
+
+// Frames.
+
+fn hole_is_top(lx: Lexer) -> Bool {
+    match lx.stack.last() {
+        Some(InHole(..)) => true
+        _ => false
+    }
+}
+
+fn open_frame(lx: inout Lexer, frame: Frame) {
+    lx.stack.push(frame)
+}
+
+/// Closes the innermost frame, giving a hole's enclosing values back and dropping a string's lines.
+fn close_frame(lx: inout Lexer) {
+    match lx.stack.pop() {
+        Some(InHole(brace: _, outer_depth, outer_hole)) => {
+            lx.depth = outer_depth
+            lx.hole = outer_hole
+        }
+        Some(InText(text)) => {
+            lx.line_starts.truncate(text.lines_from)
+        }
+        None => {}
+    }
+}
+
+fn open_hole(lx: inout Lexer) {
+    let brace = lx.at
+    lx.at += 1
+    emit(&lx, HoleOpen, brace)
+    lx.holes.push(HoleSite(brace, parent: lx.hole))
+    open_frame(&lx, InHole(brace, outer_depth: lx.depth, outer_hole: lx.hole))
+    lx.depth = 0
+    lx.hole = Some(brace)
+}
+
+fn text_frame(
+    from_escape: Bool,
+    multiline: Bool,
+    raw: Bool,
+    valid: Bool,
+    start: Int,
+    lines_from: Int,
+) -> Frame {
+    InText(
+        Text(
+            multiline,
+            raw,
+            from_escape,
+            opener_valid: valid,
+            content_start: start,
+            lines_from,
+        ),
+    )
+}
+
+// Strings.
+
+fn unterminated_string(lx: inout Lexer, at_eof: Bool) {
+    error(&lx, "unterminated-string", lx.at, lx.at, "string literal is never closed")
+    reject_owners(&lx, at_eof)
+}
+
+/// Closes what is left open, holes and strings, but a multiline string survives a line break.
+fn reject_owners(lx: inout Lexer, at_eof: Bool) {
+    loop {
+        match lx.stack.last() {
+            None => return
+            Some(InText(text)) => {
+                if text.multiline && !at_eof {
+                    return
+                }
+                emit(&lx, StringRejected, lx.at)
+            }
+            Some(_) => emit(&lx, HoleRejected, lx.at)
+        }
+        close_frame(&lx)
+    }
+}
+
+fn flush_text(lx: inout Lexer, start: Int) {
+    if lx.at > start {
+        emit(&lx, StringText, start)
+    }
+}
+
+/// One run of a string's text, up to whatever ends the run: its close, a hole, a line break or the end.
+fn string_piece(lx: inout Lexer, text: Text) {
+    let start = lx.at
+    loop {
+        let lead = byte(lx.bytes, lx.at)
+        let next = byte(lx.bytes, lx.at + 1)
+        if lead < 0 {
+            flush_text(&lx, start)
+            return unterminated_string(&lx, true)
+        }
+        match lead {
+            0x0a | 0x0d => {
+                if !text.multiline {
+                    flush_text(&lx, start)
+                    return unterminated_string(&lx, false)
+                }
+                lx.at += if lead == 0x0d && next == 0x0a { 2 } else { 1 }
+                lx.line_starts.push(lx.at)
+            }
+            0x22 => {
+                if !text.multiline {
+                    flush_text(&lx, start)
+                    emit(&lx, StringClose, lx.at)
+                    lx.at += 1
+                    return close_frame(&lx)
+                }
+                if next == 0x22 && byte(lx.bytes, lx.at + 2) == 0x22 {
+                    flush_text(&lx, start)
+                    return close_multiline(&lx, text)
+                }
+                lx.at += 1
+            }
+            0x7b | 0x7d => {
+                if text.raw {
+                    lx.at += 1
+                } else if next == lead {
+                    lx.at += 2
+                } else if lead == 0x7b {
+                    flush_text(&lx, start)
+                    return open_hole(&lx)
+                } else {
+                    stray_brace(&lx)
+                }
+            }
+            0x5c => {
+                if next == 0x22 && text.from_escape {
+                    // Reading the second escaped quote as text would leave the rest of the file inside a string.
+                    flush_text(&lx, start)
+                    let quote = lx.at
+                    escaped_quote(&lx, quote)
+                    lx.at += 2
+                    emit(&lx, StringClose, quote)
+                    return close_frame(&lx)
+                } else if text.raw {
+                    lx.at += 1
+                } else {
+                    escape(&lx)
+                }
+            }
+            _ => {
+                if lead < 0x80 {
+                    lx.at += 1
+                } else {
+                    let at = lx.at
+                    bump(&lx)
+                    hidden_character(
+                        &lx,
+                        at,
+                        utf8.code_at(lx.bytes, at),
+                        if text.raw { RawText } else { PlainText },
+                    )
+                }
+            }
+        }
+    }
+}
+
+fn open_string(lx: inout Lexer, start: Int, raw: Bool) {
+    let multiline = byte(lx.bytes, lx.at) == 0x22 && byte(lx.bytes, lx.at + 1) == 0x22
+    if multiline {
+        lx.at += 2
+    }
+    emit(&lx, StringOpen, start)
+    var content = lx.at
+    var valid = true
+    if multiline {
+        let ending = line_ending_len(lx.bytes, lx.at)
+        if ending > 0 {
+            content = lx.at + ending
+        } else {
+            valid = false
+            let message =
+                "a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"
+            error(&lx, "multiline-string-opener", start, lx.at, message)
+        }
+    }
+    let frame = text_frame(false, multiline, raw, valid, content, lx.line_starts.len())
+    if multiline {
+        lx.line_starts.push(content)
+    }
+    open_frame(&lx, frame)
+}
+
+fn line_ending_len(bytes: Bytes, at: Int) -> Int {
+    let first = byte(bytes, at)
+    if first == 0x0d && byte(bytes, at + 1) == 0x0a {
+        2
+    } else if is_line_end(first) {
+        1
+    } else {
+        0
+    }
+}
+
+fn close_multiline(lx: inout Lexer, text: Text) {
+    let quote = lx.at
+    lx.at += 3
+    emit(&lx, StringClose, quote)
+    var starts = List<Int>()
+    for index in text.lines_from..lx.line_starts.len() {
+        starts.push(lx.line_starts[index])
+    }
+    close_frame(&lx)
+    if text.opener_valid {
+        check_indentation(&lx, starts, quote)
+    }
+}
+
+/// Every nonblank line of a triple-quoted string begins with its closer's indentation.
+fn check_indentation(lx: inout Lexer, line_starts: List<Int>, close: Int) {
+    let bytes = lx.bytes
+    let close_line = line_start(bytes, close)
+    let indent = close - close_line
+    if skip_blanks(bytes, close_line) - close_line < indent {
+        let message =
+            "the closing `\"\"\"` starts its line: put only indentation before it"
+        return error(&lx, "multiline-string-closer", close, close + 3, message)
+    }
+    let starts = line_starts.sorted()
+    var previous = -1
+    for start in starts {
+        if start == previous || start >= close_line {
+            previous = start
+            continue
+        }
+        previous = start
+        let end = if line_end(bytes, start) < close_line {
+            line_end(bytes, start)
+        } else {
+            close_line
+        }
+        let leading = skip_blanks(bytes, start) - start
+        let indented =
+            end - start >= indent
+                && bytes[start..start + indent] == bytes[close_line..close]
+        if leading >= end - start || indented {
+            continue
+        }
+        let message =
+            "every nonblank line in a triple-quoted string must begin with the closing delimiter's indentation"
+        error(
+            &lx,
+            "multiline-string-indent",
+            start,
+            start + (if leading > 1 { leading } else { 1 }),
+            message,
+        )
+    }
+}
+
+fn stray_brace(lx: inout Lexer) {
+    let brace = lx.at
+    lx.at += 1
+    error(
+        &lx,
+        "stray-brace",
+        brace,
+        lx.at,
+        "lone `}}` in a string: write `}}}}` for a literal brace",
+    )
+}
+
+fn escaped_quote(lx: inout Lexer, start: Int) {
+    let message = "a `{{}}` hole holds code, and a string in code needs no escape"
+    refuse_extra(
+        &lx,
+        "escaped-quote-in-hole",
+        start,
+        start + 1,
+        message,
+        "remove the `\\`",
+    )
+}
+
+fn escape(lx: inout Lexer) {
+    let start = lx.at
+    lx.at += 1
+    let escaped = byte(lx.bytes, lx.at)
+    if escaped < 0 {
+        return error(&lx, "invalid-escape", start, lx.at, "string ends inside an escape")
+    }
+    let at = lx.at
+    bump(&lx)
+    if escaped == 0x75 && byte(lx.bytes, lx.at) == 0x7b {
+        return unicode_escape(&lx, start)
+    }
+    match escaped {
+        0x6e | 0x74 | 0x72 | 0x30 | 0x5c | 0x22 => {}
+        _ => {
+            let shown = text_of(lx.bytes, at, lx.at)
+            error(
+                &lx,
+                "invalid-escape",
+                start,
+                lx.at,
+                "`\\{shown}` is not a string escape",
+            )
+        }
+    }
+}
+
+fn hex_value(code: Int) -> Int {
+    if is_digit(code) {
+        code - 0x30
+    } else if code >= 0x61 {
+        code - 0x61 + 10
+    } else {
+        code - 0x41 + 10
+    }
+}
+
+fn unicode_escape(lx: inout Lexer, start: Int) {
+    lx.at += 1
+    let from = lx.at
+    var value = 0
+    while is_hex_digit(byte(lx.bytes, lx.at)) {
+        // Past six digits the escape is refused, so the value stops growing before it could overflow.
+        if lx.at - from < 7 {
+            value = value * 16 + hex_value(byte(lx.bytes, lx.at))
+        }
+        lx.at += 1
+    }
+    let count = lx.at - from
+    let closed = byte(lx.bytes, lx.at) == 0x7d
+    if closed {
+        lx.at += 1
+    } else {
+        // The brace belongs to this escape however it ends, or `"\u{41x}"` also reports a stray `}`.
+        var next = byte(lx.bytes, lx.at)
+        while next >= 0 && next != 0x7d && next != 0x22 && !is_line_end(next) {
+            bump(&lx)
+            next = byte(lx.bytes, lx.at)
+        }
+        if next == 0x7d {
+            lx.at += 1
+        }
+    }
+    if !closed || count == 0 || count > 6 {
+        return error(
+            &lx,
+            "invalid-escape",
+            start,
+            lx.at,
+            "`\\u` escape must be \\u{{1 to 6 hex digits}}",
+        )
+    }
+    if value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff) {
+        let digits = text_of(lx.bytes, from, from + count).to_upper()
+        let message =
+            "U+{digits} is not a character: the largest is U+10FFFF, and U+D800 to U+DFFF are halves of a surrogate pair"
+        error(&lx, "invalid-escape", start, lx.at, message)
+    }
+}
+
+/// What a hidden character is and does; zero-width joiners stay out, since emoji and Persian need them.
+fn hidden(code: Int) -> (String, String)? {
+    let nothing = "renders as nothing"
+    if (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) {
+        Some(("a bidirectional control character", "reorders the text around it"))
+    } else if code == 0xad {
+        Some(("a soft hyphen", nothing))
+    } else if code == 0x200b {
+        Some(("a zero-width space", nothing))
+    } else if code == 0x2060 {
+        Some(("a word joiner", nothing))
+    } else if code == 0xfeff {
+        Some(("a byte-order mark away from the start of the file", nothing))
+    } else if code >= 0x2061 && code <= 0x2064 {
+        Some(("an invisible operator", nothing))
+    } else if code == 0x2028 {
+        // Viewers break the line here; the lexer never saw a newline.
+        Some(("a line separator", "renders as a line break"))
+    } else if code == 0x2029 {
+        Some(("a paragraph separator", "renders as a line break"))
+    } else if code == 0x115f || code == 0x1160 || code == 0x3164 || code == 0xffa0 {
+        Some(("a Hangul filler", nothing))
+    } else {
+        None
+    }
+}
+
+/// Refused wherever it sits; the fix depends on where.
+fn hidden_character(lx: inout Lexer, start: Int, code: Int, place: HiddenIn) {
+    if let Some((what, does)) = hidden(code) {
+        let end = lx.at
+        let escaped = "\\u{{{code:X}}}"
+        let message =
+            "U+{code:04X} is {what}, which {does}: the source reads differently from how it lexes"
+        let plain = report.error("hidden-character", start, end, message)
+        let diagnostic = match place {
+            PlainText =>
+                report.with_fix(
+                    plain,
+                    report.replace("write it as `{escaped}`", start, end, escaped),
+                )
+            RawText => {
+                let advice =
+                    "a raw string has no escapes: write `{escaped}` in a plain string"
+                report.with_fix(plain, report.suggest(advice, []))
+            }
+            CommentText => {
+                let removal = Edit(start, end, replacement: "")
+                report.with_fix(
+                    plain,
+                    report.suggest("remove it, or name it in words", [removal]),
+                )
+            }
+            Code => plain
+        }
+        complain(&lx, diagnostic)
+    }
+}
+
+// Code.
+
+fn normal_token(lx: inout Lexer) {
+    let start = lx.at
+    let lead = byte(lx.bytes, start)
+    let next = byte(lx.bytes, start + 1)
+    match lead {
+        0x61..=0x7a | 0x41..=0x5a | 0x5f => word(&lx, start)
+        0x30..=0x39 => number(&lx, start)
+        0x20 | 0x09 => {
+            lx.at = skip_blanks(lx.bytes, start)
+            emit(&lx, Whitespace, start)
+        }
+        0x0a => {
+            lx.at += 1
+            emit(&lx, Newline, start)
+        }
+        0x0d => {
+            // A lone CR ends a line too: statements are newline-terminated.
+            lx.at += if next == 0x0a { 2 } else { 1 }
+            emit(&lx, Newline, start)
+        }
+        0x22 => {
+            lx.at += 1
+            open_string(&lx, start, false)
+        }
+        0x80..=0xff => {
+            bump(&lx)
+            unusual(&lx, start, utf8.code_at(lx.bytes, start))
+        }
+        _ => {
+            lx.at += 1
+            punctuation(&lx, start, lead, next)
+        }
+    }
+}
+
+/// An ASCII byte that is not a word, a number, a blank, a line break or a quote; the cursor is past it.
+fn punctuation(lx: inout Lexer, start: Int, code: Int, next: Int) {
+    match code {
+        0x2f => {
+            if next == 0x2f {
+                comment(&lx, start)
+            } else if next == 0x2a {
+                block_comment(&lx, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Slash, SlashEq)
+            }
+        }
+        0x7b => open_bracket(&lx, Lbrace, start)
+        0x7d => close_brace(&lx, start)
+        0x28 => open_bracket(&lx, Lparen, start)
+        0x5b => open_bracket(&lx, Lbracket, start)
+        0x29 => close_bracket(&lx, Rparen, start)
+        0x5d => close_bracket(&lx, Rbracket, start)
+        0x3a => colon(&lx, start, next)
+        0x2b => {
+            if next == 0x2b {
+                lx.at += 1
+                refuse_spelling(
+                    &lx,
+                    "no-increment",
+                    start,
+                    "Wizzy has no ++ operator",
+                    "write `+= 1`",
+                    " += 1",
+                )
+                emit(&lx, Error, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Plus, PlusEq)
+            }
+        }
+        0x2d => {
+            if next == 0x2d {
+                lx.at += 1
+                refuse_spelling(
+                    &lx,
+                    "no-decrement",
+                    start,
+                    "Wizzy has no -- operator",
+                    "write `-= 1`",
+                    " -= 1",
+                )
+                emit(&lx, Error, start)
+            } else if next == 0x3e {
+                lx.at += 1
+                emit(&lx, Arrow, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Minus, MinusEq)
+            }
+        }
+        0x2a => {
+            if next == 0x2f {
+                lx.at += 1
+                error(
+                    &lx,
+                    "no-block-comments",
+                    start,
+                    lx.at,
+                    "Wizzy has no block comments: remove this `*/`; comments use `//`",
+                )
+                emit(&lx, Error, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Star, StarEq)
+            }
+        }
+        0x25 => one_or_two(&lx, start, next, 0x3d, Percent, PercentEq)
+        0x3d => {
+            if next == 0x3e {
+                lx.at += 1
+                emit(&lx, FatArrow, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Eq, EqEq)
+            }
+        }
+        0x21 => one_or_two(&lx, start, next, 0x3d, Bang, BangEq)
+        0x3c => {
+            if next == 0x3c {
+                lx.at += 1
+                emit(&lx, LtLt, start)
+            } else {
+                one_or_two(&lx, start, next, 0x3d, Lt, LtEq)
+            }
+        }
+        0x3e => one_or_two(&lx, start, next, 0x3d, Gt, GtEq)
+        0x26 => one_or_two(&lx, start, next, 0x26, Amp, AmpAmp)
+        0x7c => one_or_two(&lx, start, next, 0x7c, Pipe, PipePipe)
+        0x3f => question(&lx, start, next)
+        0x2e => dot(&lx, start, next)
+        0x2c => emit(&lx, Comma, start)
+        0x3b => semicolon(&lx, start)
+        0x5e => emit(&lx, Caret, start)
+        0x7e => emit(&lx, Tilde, start)
+        _ => unusual(&lx, start, code)
+    }
+}
+
+/// A character with no place in code: refused once, as one token.
+fn unusual(lx: inout Lexer, start: Int, code: Int) {
+    let next = byte(lx.bytes, lx.at)
+    if code == 0x5c && next == 0x22 && hole_is_top(lx) {
+        // Skipping the `\` lets the string it guards lex normally, so one mistake draws one error.
+        return escaped_string_open(&lx, start)
+    }
+    if code == 0x27 && quoted_label(&lx, start) {
+        return
+    }
+    if (code == 0x40 || code == 0x23) && attribute(&lx, start, code) {
+        return
+    }
+    match code {
+        0x40 | 0x23 | 0x24 | 0x27 | 0x60 | 0x5c => closed_punctuation(&lx, start, code)
+        _ => {
+            if hidden(code) != None {
+                hidden_character(&lx, start, code, Code)
+                emit(&lx, Error, start)
+            } else {
+                invalid_character(&lx, start, code)
+            }
+        }
+    }
+}
+
+fn one_or_two(
+    lx: inout Lexer,
+    start: Int,
+    next: Int,
+    second: Int,
+    one: TokenKind,
+    two: TokenKind,
+) {
+    if next == second {
+        lx.at += 1
+        emit(&lx, two, start)
+    } else {
+        emit(&lx, one, start)
+    }
+}
+
+fn open_bracket(lx: inout Lexer, kind: TokenKind, start: Int) {
+    if hole_is_top(lx) {
+        lx.depth += 1
+    }
+    emit(&lx, kind, start)
+}
+
+fn close_brace(lx: inout Lexer, start: Int) {
+    if hole_is_top(lx) && lx.depth == 0 {
+        close_frame(&lx)
+        emit(&lx, HoleClose, start)
+    } else {
+        if hole_is_top(lx) {
+            lx.depth -= 1
+        }
+        emit(&lx, Rbrace, start)
+    }
+}
+
+fn close_bracket(lx: inout Lexer, kind: TokenKind, start: Int) {
+    if hole_is_top(lx) && lx.depth > 0 {
+        lx.depth -= 1
+    }
+    emit(&lx, kind, start)
+}
+
+fn colon(lx: inout Lexer, start: Int, next: Int) {
+    if hole_is_top(lx) && lx.depth == 0 {
+        format_spec(&lx, start)
+    } else if next == 0x3a {
+        lx.at += 1
+        let message = "Wizzy paths are written with `.`: `std.io`, not `std::io`"
+        refuse_spelling(&lx, "no-path-colons", start, message, "write `.`", ".")
+        emit(&lx, Dot, start)
+    } else {
+        emit(&lx, Colon, start)
+    }
+}
+
+fn format_spec(lx: inout Lexer, start: Int) {
+    var next = byte(lx.bytes, lx.at)
+    while next >= 0 && next != 0x7d && next != 0x22 && !is_line_end(next) {
+        bump(&lx)
+        next = byte(lx.bytes, lx.at)
+    }
+    let closed = next == 0x7d
+    if !closed {
+        error(
+            &lx,
+            "unterminated-format-spec",
+            start,
+            lx.at,
+            "format spec is never closed by `}}`",
+        )
+    }
+    emit(&lx, FormatSpec, start)
+    if !closed {
+        emit(&lx, HoleRejected, lx.at)
+        close_frame(&lx)
+    }
+}
+
+fn question(lx: inout Lexer, start: Int, next: Int) {
+    if next == 0x3f && byte(lx.bytes, lx.at + 1) == 0x3f {
+        // `???` wins over `??`.
+        lx.at += 2
+        emit(&lx, Hole, start)
+    } else if next == 0x3f {
+        lx.at += 1
+        emit(&lx, QuestionQuestion, start)
+    } else if next == 0x2e {
+        lx.at += 1
+        emit(&lx, QuestionDot, start)
+    } else {
+        emit(&lx, Question, start)
+    }
+}
+
+fn dot(lx: inout Lexer, start: Int, next: Int) {
+    if next != 0x2e {
+        return emit(&lx, Dot, start)
+    }
+    lx.at += 1
+    if byte(lx.bytes, lx.at) == 0x3d {
+        lx.at += 1
+        emit(&lx, DotDotEq, start)
+    } else {
+        emit(&lx, DotDot, start)
+    }
+}
+
+fn semicolon(lx: inout Lexer, start: Int) {
+    let after = rest_of_line(lx.bytes, lx.at)
+    // Removed before more code on its line, it would join two statements.
+    if after == "" || after.starts_with("//") || after.starts_with("}}") {
+        refuse_extra(
+            &lx,
+            "no-semicolons",
+            start,
+            lx.at,
+            "Wizzy has no semicolons",
+            "remove it: statements end at newlines",
+        )
+    } else {
+        let diagnostic = report.error(
+            "no-semicolons",
+            start,
+            lx.at,
+            "Wizzy has no semicolons",
+        )
+        let advice = report.suggest("remove it, and start what follows on a new line", [])
+        complain(&lx, report.with_fix(diagnostic, advice))
+    }
+    emit(&lx, Error, start)
+}
+
+fn escaped_string_open(lx: inout Lexer, start: Int) {
+    escaped_quote(&lx, start)
+    lx.at += 1
+    emit(&lx, StringOpen, start)
+    let frame = text_frame(true, false, false, true, lx.at, lx.line_starts.len())
+    open_frame(&lx, frame)
+}
+
+// Comments.
+
+fn comment(lx: inout Lexer, start: Int) {
+    lx.at += 1
+    let doc = byte(lx.bytes, lx.at) == 0x2f && byte(lx.bytes, lx.at + 1) != 0x2f
+    var lead = byte(lx.bytes, lx.at)
+    while lead >= 0 && !is_line_end(lead) {
+        if lead < 0x80 {
+            lx.at += 1
+        } else {
+            let at = lx.at
+            bump(&lx)
+            hidden_character(&lx, at, utf8.code_at(lx.bytes, at), CommentText)
+        }
+        lead = byte(lx.bytes, lx.at)
+    }
+    emit(&lx, if doc { DocComment } else { Comment }, start)
+}
+
+/// `/* ... */`, taken as a comment: it is trivia, so one mistake stays one diagnostic.
+fn block_comment(lx: inout Lexer, start: Int) {
+    lx.at += 1
+    var closed = false
+    while !closed && lx.at < lx.bytes.len() {
+        let lead = byte(lx.bytes, lx.at)
+        bump(&lx)
+        if lead == 0x2a && byte(lx.bytes, lx.at) == 0x2f {
+            lx.at += 1
+            closed = true
+        }
+    }
+    let message = if closed {
+        "Wizzy has no block comments: a comment is `//` to the end of the line"
+    } else {
+        "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
+    }
+    var diagnostic = report.error("no-block-comments", start, lx.at, message)
+    let after = rest_of_line(lx.bytes, lx.at)
+    // `//` runs to the end of the line, so it can stand for the comment only where no code follows.
+    if closed && line_end(lx.bytes, start) >= lx.at
+        && (after == "" || after.starts_with("//")) {
+        let inner = text_of(lx.bytes, start + 2, lx.at - 2).trim()
+        diagnostic = report.with_fix(
+            diagnostic,
+            report.replace("write `//`", start, lx.at, "// {inner}"),
+        )
+    }
+    complain(&lx, diagnostic)
+    emit(&lx, Comment, start)
+}
+
+// Words and numbers.
+
+fn word(lx: inout Lexer, start: Int) {
+    lx.at = name_end(lx.bytes, start)
+    // `raw` is an ordinary name except touching a quote, so the prefix needs no keyword.
+    if lx.at - start == 3 && byte(lx.bytes, start) == 0x72
+        && byte(lx.bytes, start + 1) == 0x61
+        && byte(lx.bytes, start + 2) == 0x77 {
+        let quote = skip_blanks(lx.bytes, lx.at)
+        if byte(lx.bytes, quote) == 0x22 {
+            if quote > lx.at {
+                let message = "a raw string's `raw` touches its opening quote"
+                refuse_extra(
+                    &lx,
+                    "raw-prefix-touches-quote",
+                    lx.at,
+                    quote,
+                    message,
+                    "remove the space",
+                )
+            }
+            lx.at = quote + 1
+            return open_string(&lx, start, true)
+        }
+    }
+    match lx.keywords[lx.bytes[start..lx.at]] {
+        Some(kind) => emit(&lx, kind, start)
+        None => {
+            if !loop_label(&lx, start, lx.at, false) {
+                emit(&lx, Ident, start)
+            }
+        }
+    }
+}
+
+// A dot joins the number only before a digit: `1..10` and `1.doubled()` lex as Int, then `..` or `.`.
+fn number(lx: inout Lexer, start: Int) {
+    let prefix = byte(lx.bytes, start + 1)
+    if byte(lx.bytes, start) == 0x30 && (prefix == 0x78 || prefix == 0x62) {
+        return radix_number(&lx, start, prefix)
+    }
+    lx.at = digits_end(lx.bytes, start)
+    var float = byte(lx.bytes, lx.at) == 0x2e && is_digit(byte(lx.bytes, lx.at + 1))
+    if float {
+        lx.at = digits_end(lx.bytes, lx.at + 1)
+    }
+    if at_exponent(lx.bytes, lx.at) {
+        lx.at += 1
+        let sign = byte(lx.bytes, lx.at)
+        if sign == 0x2b || sign == 0x2d {
+            lx.at += 1
+        }
+        lx.at = digits_end(lx.bytes, lx.at)
+        float = true
+    }
+    emit(&lx, if float { FloatLiteral } else { IntLiteral }, start)
+}
+
+fn digits_end(bytes: Bytes, from: Int) -> Int {
+    var at = from
+    while is_digit(byte(bytes, at)) || byte(bytes, at) == 0x5f {
+        at += 1
+    }
+    at
+}
+
+/// Whether an `e` here starts an exponent: only when digits follow, optionally through one sign.
+fn at_exponent(bytes: Bytes, at: Int) -> Bool {
+    let code = byte(bytes, at)
+    if code != 0x65 && code != 0x45 {
+        return false
+    }
+    let next = byte(bytes, at + 1)
+    is_digit(next) || ((next == 0x2b || next == 0x2d) && is_digit(byte(bytes, at + 2)))
+}
+
+/// `0x` and `0b` integers: every letter and digit after the prefix belongs to the literal.
+fn radix_number(lx: inout Lexer, start: Int, prefix: Int) {
+    lx.at = start + 2
+    let hexadecimal = prefix == 0x78
+    let what = if hexadecimal { "hexadecimal" } else { "binary" }
+    var count = 0
+    while is_name_part(byte(lx.bytes, lx.at)) {
+        let at = lx.at
+        let code = byte(lx.bytes, at)
+        lx.at += 1
+        if code == 0x5f {
+            continue
+        }
+        if (hexadecimal && is_hex_digit(code))
+            || (!hexadecimal && (code == 0x30 || code == 0x31)) {
+            count += 1
+        } else {
+            error(
+                &lx,
+                "malformed-int-literal",
+                at,
+                lx.at,
+                "`{text_of(lx.bytes, at, lx.at)}` is not a {what} digit",
+            )
+        }
+    }
+    if count == 0 {
+        let shown = text_of(lx.bytes, start + 1, start + 2)
+        error(
+            &lx,
+            "malformed-int-literal",
+            start,
+            lx.at,
+            "`0{shown}` needs at least one {what} digit after it",
+        )
+    }
+    emit(&lx, IntLiteral, start)
+}
+
+// Spellings from other languages.
+
+/// A loop label, taken as trivia; a bare name after `break` is one only once that label was refused.
+fn loop_label(lx: inout Lexer, start: Int, name_end: Int, quoted: Bool) -> Bool {
+    let jump = last_jump(lx.kinds)
+    let name = lx.bytes[if quoted { start + 1 } else { start }..name_end]
+    let refers = match jump {
+        Some(Break) => quoted || lx.labels.contains(name)
+        Some(_) => true
+        None => false
+    }
+    var colon = name_end
+    var declares = false
+    if !refers {
+        colon = skip_blanks(lx.bytes, name_end)
+        declares =
+            byte(lx.bytes, colon) == 0x3a && byte(lx.bytes, colon + 1) != 0x3a
+                && loop_keyword_at(lx, colon + 1)
+    }
+    if !refers && !declares {
+        return false
+    }
+    lx.at = if declares { colon + 1 } else { name_end }
+    let message = match jump {
+        Some(kind) if refers => {
+            let what = if kind == Break { "break" } else { "continue" }
+            "`{what}` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
+        }
+        _ =>
+            "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
+    }
+    error(&lx, "no-loop-labels", start, lx.at, message)
+    lx.labels.add(name)
+    emit(&lx, Comment, start)
+    true
+}
+
+/// `break` or `continue`, when it is the last token that is not a blank or a comment.
+fn last_jump(kinds: List<TokenKind>) -> TokenKind? {
+    var index = kinds.len() - 1
+    while index >= 0 {
+        let kind = kinds[index]
+        if kind != Whitespace && kind != Comment {
+            return if kind == Break || kind == Continue { Some(kind) } else { None }
+        }
+        index -= 1
+    }
+    None
+}
+
+/// Whether `for`, `while` or `loop` starts at `at`, after any blanks.
+fn loop_keyword_at(lx: Lexer, at: Int) -> Bool {
+    let from = skip_blanks(lx.bytes, at)
+    match lx.keywords[lx.bytes[from..name_end(lx.bytes, from)]] {
+        Some(For) | Some(While) | Some(Loop) => true
+        _ => false
+    }
+}
+
+/// `'outer` where a quote would otherwise open a Char literal.
+fn quoted_label(lx: inout Lexer, start: Int) -> Bool {
+    let first = byte(lx.bytes, lx.at)
+    if !(is_letter(first) || first == 0x5f) {
+        return false
+    }
+    let end = name_end(lx.bytes, lx.at)
+    if byte(lx.bytes, end) == 0x27 {
+        return false
+    }
+    loop_label(&lx, start, end, true)
+}
+
+/// `@name(...)` or `#[...]`, read to its end so the refusal is one token.
+fn attribute(lx: inout Lexer, start: Int, code: Int) -> Bool {
+    var end = lx.at
+    if code == 0x40 {
+        end = name_end(lx.bytes, lx.at)
+        if end == lx.at {
+            return false
+        }
+    } else {
+        if byte(lx.bytes, end) == 0x21 {
+            end += 1
+        }
+        if byte(lx.bytes, end) != 0x5b {
+            return false
+        }
+    }
+    if byte(lx.bytes, end) == 0x28 || byte(lx.bytes, end) == 0x5b {
+        end = arguments_end(lx.bytes, end)
+    }
+    let stop = if end < lx.bytes.len() { end } else { lx.bytes.len() }
+    while lx.at < stop {
+        bump(&lx)
+    }
+    let shape = if code == 0x40 { "`@`" } else { "`#[...]`" }
+    let message =
+        "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
+    error(&lx, "closed-punctuation", start, lx.at, message)
+    emit(&lx, Error, start)
+    true
+}
+
+fn arguments_end(bytes: Bytes, from: Int) -> Int {
+    var end = from
+    var depth = 0
+    while end < bytes.len() {
+        let next = byte(bytes, end)
+        if is_line_end(next) {
+            return end
+        }
+        if next == 0x28 || next == 0x5b {
+            depth += 1
+        } else if next == 0x29 || next == 0x5d {
+            depth -= 1
+        } else if next == 0x22 {
+            end = attribute_string_end(bytes, end + 1)
+            if byte(bytes, end) != 0x22 {
+                return end
+            }
+        }
+        end += 1
+        if depth == 0 {
+            return end
+        }
+    }
+    end
+}
+
+fn attribute_string_end(bytes: Bytes, from: Int) -> Int {
+    var end = from
+    while end < bytes.len() {
+        let next = byte(bytes, end)
+        if is_line_end(next) || next == 0x22 {
+            return end
+        }
+        if next == 0x5c {
+            end += 1
+        }
+        end += 1
+    }
+    end
+}
+
+fn closed_punctuation(lx: inout Lexer, start: Int, code: Int) {
+    let message = match code {
+        0x40 =>
+            "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
+        0x23 => "comments start with `//`; `#` has no syntax in Wizzy"
+        0x24 => "string interpolation is `{{expression}}`, without `$`"
+        0x27 => "Wizzy has no Char literals: use a one-character String like `\"x\"`"
+        0x60 =>
+            "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
+        _ => "a backslash never continues a line; it is an escape only inside a String"
+    }
+    error(&lx, "closed-punctuation", start, lx.at, message)
+    emit(&lx, Error, start)
+}
+
+fn invalid_character(lx: inout Lexer, start: Int, code: Int) {
+    if code < 0x20 || (code >= 0x7f && code <= 0x9f) {
+        error(
+            &lx,
+            "invalid-character",
+            start,
+            lx.at,
+            "the control character U+{code:04X} is not part of Wizzy's syntax",
+        )
+    } else {
+        let shown = text_of(lx.bytes, start, lx.at)
+        error(
+            &lx,
+            "invalid-character",
+            start,
+            lx.at,
+            "`{shown}` is not part of Wizzy's syntax",
+        )
+    }
+    emit(&lx, Error, start)
+}

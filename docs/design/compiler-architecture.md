@@ -958,3 +958,53 @@ version survived, and it lands at M4 in the [program map](../../ROADMAP.md#progr
 The runtime substrate (the scheduler, reference-counting primitives, the allocator, and
 code generation) may stay Rust until replacing a component creates concrete value:
 self-hosting means the compiler, not zero Rust.
+
+### The compiler in Wizzy
+
+The production compiler written in Wizzy lives in [`compiler/`](../../compiler), a package
+the corpus runner checks, formats, tests and runs like any project
+([ADR-0220](../decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).
+It is a new program, not a translation of stage 0, and it is built front to back; a stage
+holds when its observable output equals stage 0's.
+
+- **Graphs are tables of scalars.** Every compiler graph is a struct of column `List`s
+  indexed by a typed id struct per table (`TokenId`, `NodeId`, `TypeId`), as
+  [ADR-0207](../decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md)
+  requires. Children of variable count live in a shared column addressed by a start and a
+  count. A pass never holds a node as a value: it holds an id and reads columns.
+- **Tokens are two columns**, kinds and start offsets. Tokens partition the source, so a
+  token ends where the next one starts and the start column has one entry more than the
+  kinds, the source's length. The lexer dispatches on a byte and decodes UTF-8 only where a
+  byte at or above `0x80` can matter. What is open while lexing, strings and interpolation
+  holes, is a stack of frames that never change while open; what changes inside them, the
+  bracket depth of the innermost hole and the line starts of open multiline strings, lives in
+  the lexer's own fields, and a hole keeps the values it suspends.
+- **The syntax tree is one lossless table in postorder,** built directly by the parser: a
+  node is appended when it closes, after its children, and stores its kind, its first raw
+  token, the raw token after its last, and the size of its subtree. A wrapper, such as a
+  binary operator around its left operand, closes later over an earlier start mark, so the
+  parser needs no event list and no second pass. Leading trivia belongs to the node that
+  consumes the next significant token and trailing trivia to whatever consumes next, which
+  is stage 0's rule; a node's span covers its significant tokens only, and its token children
+  are the tokens of its range that no child covers. A typed view of accessor functions over
+  node kinds is what every later pass reads.
+- **A pass is a function from immutable tables to new tables.** Inputs are passed by value
+  and only read; inside, one builder value threaded by `inout` only appends. Mutable state
+  follows the frame rule above: current values in fields, suspended values on an immutable
+  stack.
+- **Diagnostics are produced anywhere and ordered once.** Each carries the phase that made
+  it and its order within that phase. The answer sorts once on module order, start, end,
+  phase and that order, and removes a diagnostic equal to the previous one, which is stage 0's
+  order and its rule for duplicates.
+- **The session is a value.** An edit builds a candidate session from the previous one, and
+  publishing is assigning it, so a stopped or failed edit publishes nothing by
+  construction. Reuse compares an entry's recorded inputs with the current ones by derived
+  equality.
+
+Each stage is compared with stage 0 through a canonical text dump that both write:
+`wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The
+dump is structural: the tree is written depth first from its root with no node numbers, so
+neither compiler's numbering is part of the comparison. Request limits on work and storage
+are outside it, as [tooling.md](tooling.md) makes them. The Wizzy compiler's images need not
+equal stage 0's byte for byte: they must verify and behave the same, and byte equality holds
+between the Wizzy compiler's own generations.

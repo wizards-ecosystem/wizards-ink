@@ -1,0 +1,106 @@
+// The canonical text of what the frontend makes of a source, line for line the one stage 0 writes
+// (`wizc::syntax::dump`), so the two can be compared byte for byte.
+
+import lexer.Lexed
+import report.Diagnostic
+import token.TokenKind
+import token.Tokens
+import tree.NodeId
+import tree.Spans
+import tree.Tree
+
+/// The lexer's tokens, its diagnostics, and which of them were made inside which hole.
+pub fn lexed(lexed: Lexed) -> List<String> {
+    var lines = List<String>()
+    let tokens = lexed.tokens
+    for index in 0..tokens.kinds.len() {
+        lines.push(
+            "token {kind_name(tokens.kinds[index])} {tokens.starts[index]} {tokens.starts[index + 1]}",
+        )
+    }
+    for diagnostic in lexed.diagnostics {
+        diagnostic_lines(&lines, diagnostic)
+    }
+    for index in 0..lexed.diagnostics.len() {
+        if let Some(brace) = lexed.diagnostics[index].hole {
+            lines.push("inside {index} {brace}")
+        }
+    }
+    for hole in lexed.holes {
+        match hole.parent {
+            Some(parent) => lines.push("hole {hole.brace} {parent}")
+            None => lines.push("hole {hole.brace} -")
+        }
+    }
+    lines
+}
+
+/// The tree from its root, depth first: a node, its token and node children in order, then `end`;
+/// then the syntax diagnostics. No node is named by its index.
+pub fn parsed(tree: Tree, tokens: Tokens, diagnostics: List<Diagnostic>) -> List<String> {
+    var lines = List<String>()
+    node_lines(&lines, tree, tree.spans(tokens), tree.root())
+    for diagnostic in diagnostics {
+        diagnostic_lines(&lines, diagnostic)
+    }
+    lines
+}
+
+fn node_lines(lines: inout List<String>, tree: Tree, spans: Spans, node: NodeId) {
+    let at = node.index
+    lines.push("node {tree.kind(node)} {spans.starts[at]} {spans.ends[at]}")
+    var next = tree.first_token[node.index]
+    for child in tree.children(node) {
+        token_lines(&lines, next, tree.first_token[child.index])
+        node_lines(&lines, tree, spans, child)
+        next = tree.token_end[child.index]
+    }
+    token_lines(&lines, next, tree.token_end[node.index])
+    lines.push("end")
+}
+
+fn token_lines(lines: inout List<String>, first: Int, end: Int) {
+    for index in first..end {
+        lines.push("token {index}")
+    }
+}
+
+/// A kind as the dump names it; only the literals are spelled differently inside the compiler.
+fn kind_name(kind: TokenKind) -> String {
+    match kind {
+        IntLiteral => "Int"
+        FloatLiteral => "Float"
+        _ => "{kind}"
+    }
+}
+
+fn diagnostic_lines(lines: inout List<String>, diagnostic: Diagnostic) {
+    lines.push(
+        "diagnostic error {diagnostic.code} {diagnostic.start} {diagnostic.end} {quoted(diagnostic.message)}",
+    )
+    for fixit in diagnostic.fixits {
+        let applicability = if fixit.machine { "machine" } else { "maybe" }
+        lines.push("fixit {applicability} {quoted(fixit.message)}")
+        for edit in fixit.edits {
+            lines.push("edit {edit.start} {edit.end} {quoted(edit.replacement)}")
+        }
+    }
+}
+
+/// Text between quotes, with only the quote, the backslash and control characters escaped.
+fn quoted(text: String) -> String {
+    var parts = List<String>()
+    for character in text.chars() {
+        let code = character.code_point()
+        let part = match character {
+            "\"" => "\\\""
+            "\\" => "\\\\"
+            "\n" => "\\n"
+            "\r" => "\\r"
+            "\t" => "\\t"
+            _ => if code < 0x20 || code == 0x7f { "\\u{{{code:X}}}" } else { character }
+        }
+        parts.push(part)
+    }
+    "\"{parts.join("")}\""
+}

@@ -60,7 +60,7 @@ which G-004 names as the defect to remove.
 
 ## Program
 
-[`generated/selfhost/`](../../generated/selfhost/) is a compiler-shaped rehearsal, nine
+[`generated/selfhost/`](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) is a compiler-shaped rehearsal, nine
 source modules and a test module with 47 tests passing on both backends, that the
 [retained rehearsal evidence](../../generated/README.md#rehearsal-evidence) recommends keeping
 "as an executable rehearsal" and not turning "into the bootstrap artifact" until the

@@ -116,5 +116,5 @@ the machine-readable exports. Regenerated, never edited by hand.
 
 `examples/future/` holds design sketches that only have to lex; `examples/v0.1/`,
 `examples/v0.2/`, `examples/v0.3/`, and `examples/site/` are the gated acceptance
-programs. `generated/` holds evidence populations and the compiler-shaped rehearsal.
+programs. `generated/` holds evidence populations.
 `evals/` holds the audit suite and the release rehearsal, and it fixes nothing.

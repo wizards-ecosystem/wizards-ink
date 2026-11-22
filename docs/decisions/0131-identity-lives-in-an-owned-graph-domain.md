@@ -66,10 +66,10 @@ where nothing checks it.
 ## Program
 
 The compiler is the program. The self-hosting rehearsal in
-[generated/selfhost/](../../generated/selfhost/) keeps its symbols in a name-keyed table,
+[generated/selfhost/](https://github.com/wizards-ecosystem/wizards-ink/tree/evidence-2026-11-15-m2/generated/selfhost) keeps its symbols in a name-keyed table,
 `signatures: Map<String, Signature>` and `scopes: List<Map<String, Ty>>` in
-[checker.wzi](../../generated/selfhost/src/checker.wzi), and its syntax as plain trees in
-[ast.wzi](../../generated/selfhost/src/ast.wzi). That is the flat shape a 2,298-line
+[checker.wzi](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/checker.wzi), and its syntax as plain trees in
+[ast.wzi](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11-15-m2/generated/selfhost/src/ast.wzi). That is the flat shape a 2,298-line
 rehearsal of a two-type language can afford. A compiler for the whole language needs a
 symbol graph: a scope pointing at its enclosing scope, a call site pointing at its callee,
 a callee pointing back at its callers, a type pointing at the types that mention it, with
