@@ -1,0 +1,64 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn take(ch: Channel<Ledger>) uses io {
+    print("take runs")
+}
+
+struct Box {
+    ch: Channel<Ledger>
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn hold<T>(x: T) uses io {
+    let y = x
+    print("hold has it")
+    let _ = y
+    print("hold ends")
+}
+
+fn main() uses io {
+    {
+        let ch = filled("the callee is the last user")
+        take(ch)
+        print("after the call")
+    }
+    print("first block left")
+    {
+        let b = Box(ch: filled("held by a struct"))
+        print("the struct holds {count(b.ch)}")
+    }
+    print("second block left")
+    {
+        let f = keeper(filled("held by a closure"))
+        print("{f()}")
+        print("the closure is last used")
+    }
+    print("third block left")
+    hold(filled("held by a type parameter"))
+    print("after hold")
+    let ch = filled("held by main")
+    take(ch)
+    print("main ends")
+}

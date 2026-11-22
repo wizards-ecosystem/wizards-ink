@@ -1,8 +1,21 @@
+use std::collections::HashMap;
+
 use crate::ast::{ExprId, ExprKind};
+use crate::check::world::CleanupHold;
 use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
 use super::{Compiler, scalar_type};
+
+fn leave_context(contexts: &mut HashMap<Reg, u32>, dst: Reg) {
+    let count = contexts
+        .get_mut(&dst)
+        .expect("an expression result context");
+    *count -= 1;
+    if *count == 0 {
+        contexts.remove(&dst);
+    }
+}
 
 pub(super) type Continuation<'this, T = ()> = Box<dyn FnOnce(&mut Compiler<'this>, T) + 'this>;
 
@@ -32,15 +45,18 @@ impl<'checked> Compiler<'checked> {
                         self.end_diverging(dst, node.span, call);
                     }
                     self.set_scalar_hint(dst, scalar);
+                    let held = dst >= self.frame().temps_start()
+                        && ty.is_some_and(|ty| {
+                            self.checked.world.cleanup_hold(ty) != CleanupHold::None
+                        });
                     *self.frame_mut().result_contexts.entry(dst).or_default() += 1;
+                    if held {
+                        *self.frame_mut().held_results.entry(dst).or_default() += 1;
+                    }
                     self.defer(move |this| {
-                        let contexts = &mut this.frame_mut().result_contexts;
-                        let count = contexts
-                            .get_mut(&dst)
-                            .expect("an expression result context");
-                        *count -= 1;
-                        if *count == 0 {
-                            contexts.remove(&dst);
+                        leave_context(&mut this.frame_mut().result_contexts, dst);
+                        if held {
+                            leave_context(&mut this.frame_mut().held_results, dst);
                         }
                         this.clear_scalar_hint(dst);
                     });

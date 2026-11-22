@@ -1,0 +1,140 @@
+// run
+// rules: R-CLEAN, R-UNWIND, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+struct Box {
+    ch: Channel<Ledger>
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn panics() uses io {
+    let r1 = Ledger(name: "panic: r1, the oldest")
+    let a = filled("panic: a channel")
+    let r2 = Ledger(name: "panic: r2")
+    let f = keeper(filled("panic: a closure"))
+    let b = Box(ch: filled("panic: a struct, the newest"))
+    print("{count(a)} {f()} {count(b.ch)}")
+    panic("boom")
+}
+
+fn nested() uses io {
+    let a = filled("nested: the outer channel, older")
+    {
+        let b = filled("nested: the inner channel, newer")
+        print("{count(a)} {count(b)}")
+        panic("boom")
+    }
+}
+
+fn fails() -> Result<Int, String> {
+    Err("refused")
+}
+
+fn tries() -> Result<Int, String> uses io {
+    let r = Ledger(name: "try: r, the oldest")
+    let a = filled("try: a channel")
+    let f = keeper(filled("try: a closure, the newest"))
+    print("{count(a)} {f()}")
+    let n = try fails()
+    Ok(n)
+}
+
+fn returns(early: Bool) uses io {
+    let a = filled("return: the outer channel, the oldest")
+    {
+        let r = Ledger(name: "return: r")
+        let f = keeper(filled("return: the inner closure, the newest"))
+        if early {
+            return
+        }
+        print("not reached {f()}")
+    }
+    print("not reached {count(a)}")
+}
+
+fn loops() uses io {
+    var i = 0
+    while i < 3 {
+        let r = Ledger(name: "turn {i}: r, the older")
+        let a = filled("turn {i}: a channel, the newer")
+        i += 1
+        if i == 1 {
+            continue
+        }
+        if i == 2 {
+            break
+        }
+        print("not reached {count(a)}")
+    }
+    print("the loop is left")
+}
+
+fn sibling() -> Int {
+    panic("a sibling fails")
+}
+
+fn child(gate: Channel<Int>) -> Int uses io {
+    let r = Ledger(name: "cancel: r, the oldest")
+    let a = filled("cancel: a channel")
+    let f = keeper(filled("cancel: a closure, the newest"))
+    print("the child holds {count(a)} {f()}")
+    let _: Int? = gate.receive()
+    0
+}
+
+fn main() uses io {
+    let panicked = supervise {
+        panics()
+    }
+    match panicked {
+        Ok(_) => print("not reached")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    let nested_outcome = supervise {
+        nested()
+    }
+    match nested_outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    match tries() {
+        Ok(_) => print("not reached")
+        Err(error) => print("try failed: {error}")
+    }
+    returns(true)
+    print("returned")
+    loops()
+    let gate: Channel<Int> = channel(0)
+    let cancelled = supervise {
+        scope {
+            let _ = spawn child(gate)
+            let _ = spawn sibling()
+        }
+    }
+    match cancelled {
+        Ok(_) => print("not reached")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    print("main ends")
+}

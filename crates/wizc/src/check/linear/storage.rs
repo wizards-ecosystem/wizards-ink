@@ -369,6 +369,8 @@ pub(super) enum Ownership {
     Borrowed,
     /// A `read` parameter: the caller owns it, so this frame never moves or cleans it.
     Read,
+    /// A copyable binding that may reach a channel: never moved, released at its block's end.
+    Held,
 }
 
 impl Ownership {
@@ -393,6 +395,10 @@ impl Ownership {
         admit(budget, 1, || Self::Read)
     }
 
+    pub(super) fn held(budget: &dyn Budget) -> Result<Self> {
+        admit(budget, 1, || Self::Held)
+    }
+
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
         match self {
             Self::Live { moved } => {
@@ -403,6 +409,7 @@ impl Ownership {
             Self::Maybe { at } => Self::maybe(budget, *at),
             Self::Borrowed => Self::borrowed(budget),
             Self::Read => Self::read(budget),
+            Self::Held => Self::held(budget),
         }
     }
 }
@@ -412,7 +419,9 @@ impl Retirement for Ownership {
         budget.work(1)?;
         match self {
             Self::Live { moved } => add(budget, 1, moved.retirement_work_in(budget)?),
-            Self::Moved { .. } | Self::Maybe { .. } | Self::Borrowed | Self::Read => Ok(1),
+            Self::Moved { .. } | Self::Maybe { .. } | Self::Borrowed | Self::Read | Self::Held => {
+                Ok(1)
+            }
         }
     }
 }

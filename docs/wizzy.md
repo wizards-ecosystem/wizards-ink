@@ -265,12 +265,12 @@ It prints:
 
 [examples/site/expected/resources.stdout](../examples/site/expected/resources.stdout)
 
-A named binding holds its value until its block ends, and a parameter until its function
-returns. Whatever is still live then is cleaned up newest first, which for a resource is
-an implicit `close`. The same cleanup runs on every exit: `return`, a failing `try`,
-`break`, a panic or cancellation. `let _ = value` cleans a value up on the spot. A
-temporary goes with what consumes it: passed to a function, it is released when that call
-returns.
+A named binding holds its value until its block ends, and a by-value parameter until its
+function returns; a `read` or `inout` parameter is the caller's. Whatever is still live then is
+cleaned up newest first, which for a resource is an implicit `close`. The same cleanup runs on
+every exit: `return`, a failing `try`, `break`, `continue`, a panic or cancellation.
+`let _ = value` cleans a value up on the spot. A temporary goes with what consumes it: passed to
+a function, it is released when that call returns; iterated by `for`, when the loop ends.
 
 [examples/v0.2/resources.wzi](../examples/v0.2/resources.wzi#combine)
 

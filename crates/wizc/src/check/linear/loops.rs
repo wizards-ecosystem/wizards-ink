@@ -1,6 +1,7 @@
 use crate::ast::{self, ExprId};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
+use crate::check::world::CleanupHold;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
@@ -136,15 +137,19 @@ impl<'budget> Walk<'budget> {
                 pat,
                 iterable,
                 body,
-            } => (*body, Some(*pat), self.linear_iterator(*iterable)?),
+            } => (*body, Some(*pat), self.loop_iterator(*iterable)?),
             ast::LoopKind::While { body, .. } | ast::LoopKind::Infinite { body } => {
                 (*body, None, None)
             }
         };
         let floor = self.block_starts.len();
-        if let Some((slot, ty, at)) = iterator {
+        if let Some((slot, ty, at, linear)) = iterator {
             self.open_block()?;
-            self.declare(slot, at, ty)?;
+            if linear {
+                self.declare(slot, at, ty)?;
+            } else {
+                self.declare_held(slot, at, ty)?;
+            }
         }
         if let ast::LoopKind::Iter { iterable, .. } = kind {
             self.consume_result(*iterable)?;
@@ -176,7 +181,7 @@ impl<'budget> Walk<'budget> {
             span,
             body,
             binder: binder.is_some(),
-            iterator: iterator.map(|(slot, _, _)| slot),
+            iterator: iterator.map(|(slot, ..)| slot),
             before,
             zero_run: entered && matches!(kind, ast::LoopKind::Iter { .. }),
             restores,
@@ -276,10 +281,18 @@ impl<'budget> Walk<'budget> {
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
     }
 
-    fn linear_iterator(&self, iterable: ExprId) -> Result<Option<(u32, &'budget Ty, Span)>> {
+    /// The loop owns its iterable while it runs: a linear one it consumes element by element, a
+    /// copyable one that may reach a channel it holds until the loop ends ([ADR-0209]).
+    fn loop_iterator(&self, iterable: ExprId) -> Result<Option<(u32, &'budget Ty, Span, bool)>> {
         self.budget.lookup(4)?;
-        let Some(ty) = self.linear_entry(iterable) else {
-            return Ok(None);
+        let (ty, linear) = if let Some(ty) = self.linear_entry(iterable) {
+            (ty, true)
+        } else {
+            self.budget.lookup(4)?;
+            match self.tables.expr_tys.get(&iterable) {
+                Some(ty) if self.world.cleanup_hold(ty) != CleanupHold::None => (ty, false),
+                _ => return Ok(None),
+            }
         };
         self.budget.lookup(4)?;
         let slot = self
@@ -288,7 +301,7 @@ impl<'budget> Walk<'budget> {
             .get(&iterable)
             .copied()
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        Ok(Some((slot, ty, self.expr_span(iterable)?)))
+        Ok(Some((slot, ty, self.expr_span(iterable)?, linear)))
     }
 
     fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {

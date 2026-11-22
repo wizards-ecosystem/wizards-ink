@@ -50,6 +50,9 @@ impl State {
                 Self::insert(&mut state.may_cells, reg);
             }
         }
+        for shadow in body.shadow_start..body.shadow_end {
+            Self::insert(&mut state.initialized, shadow);
+        }
         state
     }
 
@@ -380,7 +383,9 @@ impl State {
                 self.read(src, site)?;
                 self.write(dst);
             }
-            Op::Cleanup(scratch, plan) => self.cleanup(program, scratch, plan, site, summary)?,
+            Op::Cleanup(scratch, plan) => {
+                self.cleanup(program, body, scratch, plan, site, summary)?;
+            }
             Op::List(dst, start, count) | Op::Tuple(dst, start, count) => {
                 for reg in start..start + count {
                     self.take(reg, site)?;
@@ -572,6 +577,7 @@ impl State {
     fn cleanup(
         &mut self,
         program: &Program,
+        body: &Body,
         scratch: Reg,
         plan: u32,
         site: CodeLocation,
@@ -579,6 +585,9 @@ impl State {
     ) -> Result<(), ExecutionError> {
         let entries = &program.cleanups[plan as usize].entries;
         for drop in entries {
+            if body.is_shadow(drop.slot) {
+                continue;
+            }
             self.read_owned(drop.slot, site, summary)?;
             self.invalidate(drop.slot);
             self.take(drop.slot, site)?;

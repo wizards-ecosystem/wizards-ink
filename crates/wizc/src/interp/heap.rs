@@ -23,7 +23,11 @@ use crate::runtime::observations::Crossing;
 use super::value::Value;
 
 const MT_BIT: usize = 1 << (usize::BITS - 1);
-const COUNT_MASK: usize = !MT_BIT;
+/// The cached answer to whether a node's payload reaches a channel ([ADR-0209]): 0 not yet
+/// known, 1 no, 2 yes; `make_mut` forgets it.
+const REACH_SHIFT: u32 = usize::BITS - 3;
+const REACH_MASK: usize = 0b11 << REACH_SHIFT;
+const COUNT_MASK: usize = !(MT_BIT | REACH_MASK);
 const IMMORTAL: usize = usize::MAX;
 
 thread_local! {
@@ -661,13 +665,37 @@ impl<T: 'static> Heap<T> {
             record_cow_clone(replacement.elements());
             *self = replacement;
         }
+        let word = self.word();
+        if word & REACH_MASK != 0 {
+            // SAFETY: a unique live handle points to its initialized node header.
+            unsafe { self.ptr.as_ref().header.word.set(word & !REACH_MASK) };
+        }
         // SAFETY: the uniqueness check or replacement leaves this as the sole
         // handle to an initialized node confined to this thread.
         unsafe { &mut *(&raw mut (*self.ptr.as_ptr()).value).cast::<T>() }
     }
 
+    /// The node's cached answer to whether its payload reaches a channel ([ADR-0209]).
+    pub(crate) fn reach(&self) -> u8 {
+        let word = self.word();
+        if word == IMMORTAL {
+            1
+        } else {
+            ((word & REACH_MASK) >> REACH_SHIFT) as u8
+        }
+    }
+
+    pub(crate) fn set_reach(&self, reach: u8) {
+        let word = self.word();
+        if word != IMMORTAL {
+            let word = (word & !REACH_MASK) | ((reach as usize) << REACH_SHIFT);
+            // SAFETY: confinement excludes concurrent access to a live node's header.
+            unsafe { self.ptr.as_ref().header.word.set(word) };
+        }
+    }
+
     pub(crate) fn is_unique(&self) -> bool {
-        self.word() == 1
+        (self.word() & !REACH_MASK) == 1
     }
 
     pub(super) fn strong_count(&self) -> usize {
@@ -724,7 +752,7 @@ impl<T: 'static> Heap<T> {
         assert!(count > 0, "a live heap handle has a positive count");
         // SAFETY: confinement excludes concurrent access, and this live handle
         // keeps the node allocated while its count is decremented.
-        unsafe { self.ptr.as_ref().header.word.set(count - 1) };
+        unsafe { self.ptr.as_ref().header.word.set(word - 1) };
         record_release();
         count == 1
     }
@@ -772,7 +800,7 @@ impl<T: 'static> Clone for Heap<T> {
             assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
             // SAFETY: confinement excludes concurrent count access, and `self`
             // keeps the initialized node alive through the increment.
-            unsafe { self.ptr.as_ref().header.word.set(count + 1) };
+            unsafe { self.ptr.as_ref().header.word.set(word + 1) };
             record_retain();
         }
         Self {

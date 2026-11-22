@@ -1,0 +1,31 @@
+1 1 1
+closed panic: a struct, the newest
+closed panic: a closure
+closed panic: r2
+closed panic: a channel
+closed panic: r1, the oldest
+failed: boom
+1 1
+closed nested: the inner channel, newer
+closed nested: the outer channel, older
+failed: boom
+1 1
+closed try: a closure, the newest
+closed try: a channel
+closed try: r, the oldest
+try failed: refused
+closed return: the inner closure, the newest
+closed return: r
+closed return: the outer channel, the oldest
+returned
+closed turn 0: a channel, the newer
+closed turn 0: r, the older
+closed turn 1: a channel, the newer
+closed turn 1: r, the older
+the loop is left
+the child holds 1 1
+closed cancel: a closure, the newest
+closed cancel: a channel
+closed cancel: r, the oldest
+failed: a sibling fails
+main ends

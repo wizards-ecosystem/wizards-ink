@@ -1,0 +1,25 @@
+peek 1
+the binding still holds it
+closed lent to read
+read block left
+peek_fn 1
+the closure binding still holds it
+closed a closure lent to read
+read closure block left
+touch sees 1
+after touch 1
+closed lent to inout
+inout block left
+replace assigned
+closed replaced through inout
+after replace 1
+closed the replacement
+replace block left
+two holds 1 1
+closed the newer argument
+closed the older argument
+after two
+two_held runs
+closed the newer generic argument
+closed the older generic argument
+main ends

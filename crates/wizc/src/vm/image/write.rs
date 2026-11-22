@@ -387,6 +387,12 @@ impl Writer {
         self.seq(&body.code, |writer, op| writer.op(*op));
         self.seq(&body.spans, |writer, span| writer.span(*span));
         self.bool(body.retires_argument);
+        self.seq(&body.shadows, |writer, shadow| writer.u32(*shadow));
+        self.u32(body.shadow_start);
+        self.u32(body.shadow_end);
+        self.seq(&body.shadow_cleanups, |writer, plan| writer.u32(*plan));
+        self.bool(body.holds_copies);
+        self.bool(body.holds_channels);
     }
 
     fn failure_metadata(&mut self, metadata: &FailureMetadata) {

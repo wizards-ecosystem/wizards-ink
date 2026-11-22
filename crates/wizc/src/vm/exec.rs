@@ -203,6 +203,8 @@ pub struct Vm<'program> {
     scopes: Vec<Option<Scope>>,
     free_scopes: BTreeSet<usize>,
     next_channel: u64,
+    /// Whether any shadow was ever filled; until then every shadow-only cleanup is a no-op.
+    shadows_kept: bool,
     /// The host operations parked tasks wait on, by the task that submitted each.
     host_ops: BTreeMap<crate::runtime::host::OpId, TaskKey>,
     current: usize,
@@ -351,9 +353,18 @@ impl Vm<'_> {
         {
             return result;
         }
+        // Native code keeps no value to its block's end, so a body that may hold one runs on the
+        // VM while any channel is live ([ADR-0209]); a cleanup the VM is running stays with it.
         #[cfg(not(target_family = "wasm"))]
-        if let Some(native) = self.native {
-            if resident {
+        if let Some(native) = self.native
+            && !continuing_cleanup
+        {
+            if info.holds_copies && crate::interp::value::channels_live() {
+                if resident {
+                    self.export_native(index);
+                    return Ok(None);
+                }
+            } else if resident {
                 self.resume_plan(index);
                 self.frames[index]
                     .native
@@ -361,16 +372,17 @@ impl Vm<'_> {
                     .expect("a resident continuation keeps its native state")
                     .reclaim_tree_arena();
                 return self.step_native(index);
-            }
-            let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
-            let refused = native
-                .guarded_region(body, pc)
-                .is_some_and(|region| self.frames[index].native_refused.contains(&region));
-            let supported = native.supports_region(body, pc);
-            if supported && !suppressed && !refused {
-                self.resume_plan(index);
-                self.import_native(index);
-                return self.step_native(index);
+            } else {
+                let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
+                let refused = native
+                    .guarded_region(body, pc)
+                    .is_some_and(|region| self.frames[index].native_refused.contains(&region));
+                let supported = native.supports_region(body, pc);
+                if supported && !suppressed && !refused {
+                    self.resume_plan(index);
+                    self.import_native(index);
+                    return self.step_native(index);
+                }
             }
         }
         let frame = &mut self.frames[index];
@@ -438,6 +450,9 @@ impl Vm<'_> {
                 self.set_slot(base, dst, value);
             }
             Op::Release(reg) => {
+                if !info.shadows.is_empty() {
+                    self.keep_shadow(index, base, reg);
+                }
                 let persistent = self.frames[index]
                     .persistent_slots
                     .is_some_and(|count| (reg as usize) < count);
@@ -622,6 +637,9 @@ impl Vm<'_> {
                 },
             ) => {
                 let slot = self.clone_absolute_slot(base + src as usize);
+                if !info.shadows.is_empty() {
+                    self.forget_shadow(index, base, root);
+                }
                 self.write_root_slot(root, slot);
             }
             Op::Store(
@@ -636,6 +654,9 @@ impl Vm<'_> {
                 },
             ) => {
                 let slot = self.move_reg(base, src);
+                if !info.shadows.is_empty() {
+                    self.forget_shadow(index, base, root);
+                }
                 self.write_root_slot(root, slot);
             }
 
@@ -867,20 +888,30 @@ impl Vm<'_> {
                 return Ok(Some(self.finish_frame_slot(value)?));
             }
             Op::Cleanup(scratch, cleanup) => {
+                let shadows_only = info.shadow_cleanups.contains(&cleanup);
+                if shadows_only && !self.shadows_kept {
+                    return Ok(None);
+                }
                 let starts = self.frames[index].cleanup.as_ref().is_none_or(|state| {
                     state.pc != pc || !matches!(&state.after, CleanupAfter::Instruction)
                 });
-                if starts {
-                    self.begin_frame_cleanup(
-                        index,
-                        base,
-                        scratch,
-                        pc,
-                        cleanup,
-                        Site { module, span },
-                    );
+                if starts && shadows_only && self.only_empty_shadows(base, cleanup) {
+                    for drop in &self.program.cleanups[cleanup as usize].entries {
+                        self.regs[base + drop.slot as usize] = Slot::Uninit;
+                    }
+                } else {
+                    if starts {
+                        self.begin_frame_cleanup(
+                            index,
+                            base,
+                            scratch,
+                            pc,
+                            cleanup,
+                            Site { module, span },
+                        );
+                    }
+                    return self.drive_frame_cleanup(index);
                 }
-                return self.drive_frame_cleanup(index);
             }
 
             Op::List(dst, start, count) => {

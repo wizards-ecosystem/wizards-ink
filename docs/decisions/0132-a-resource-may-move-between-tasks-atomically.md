@@ -1,6 +1,7 @@
 # ADR-0132: A resource may move between tasks atomically
 
 - Status: accepted
+- Amended by: [ADR-0209](0209-observable-cleanup-is-lexical.md) (a value left in a buffer is closed when the channel's last handle is released at its lexical point)
 - Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (the amendment of ADR-0088's owners has no form left to apply to)
 - Amended on 2026-10-10 by [ADR-0155](0155-milestone-evidence-follows-delivery-stages.md): current tasks, channels and resources qualify at M1; capability delegation, foreign resources, supervision and actors extend the same ownership model in their delivery stages.
 - Amended by: [ADR-0184](0184-a-capability-is-a-value-its-minting-module-narrows.md) (the delegation primitive is `delegate`, `Delegated<C>` and `receive`)

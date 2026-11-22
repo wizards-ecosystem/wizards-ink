@@ -1,0 +1,70 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn take(ch: Channel<Ledger>) uses io {
+    print("take runs")
+}
+
+struct Box {
+    ch: Channel<Ledger>
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn give() -> Channel<Ledger> uses io {
+    return filled("returned")
+}
+
+fn main() uses io {
+    print("{count(filled("an argument"))} printed after the callee returned")
+    print("{filled("a receiver").count()} printed after the receiver's call")
+    match filled("a bound scrutinee") {
+        ch => print("the arm holds {count(ch)}")
+    }
+    print("after the bound match")
+    match filled("an unbound scrutinee") {
+        _ => print("the wildcard arm runs")
+    }
+    print("after the wildcard match")
+    for ch in [filled("a loop element")] {
+        print("the loop body holds {count(ch)}")
+    }
+    print("after the loop")
+    print(
+        "{count(Box(ch: filled("in a temporary struct")).ch)} read from a temporary struct",
+    )
+    {
+        let returned = give()
+        print("the caller holds {count(returned)}")
+    }
+    print("after the returned block")
+    scope {
+        let task = spawn count(filled("a spawn argument"))
+        print("spawned {task.join()}")
+    }
+    print("after the scope")
+    let _ = filled("an abandoned temporary")
+    print("after the abandonment")
+    print("{[filled("in a temporary list")].len()} counted from a temporary list")
+    print("main ends")
+}

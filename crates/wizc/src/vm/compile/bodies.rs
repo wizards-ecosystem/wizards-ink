@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::{FnId, ModuleId};
+use crate::check::world::CleanupHold;
 use crate::span::Span;
 use crate::vm::code::{
     Body, BodyId, CleanupDrop, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand,
@@ -165,6 +166,12 @@ impl Compiler<'_> {
             code: Vec::new(),
             spans: Vec::new(),
             retires_argument: false,
+            shadows: Vec::new(),
+            shadow_start: 0,
+            shadow_end: 0,
+            shadow_cleanups: Vec::new(),
+            holds_copies: false,
+            holds_channels: false,
         });
         BodyId(self.program.bodies.len() as u32 - 1)
     }
@@ -312,6 +319,53 @@ impl Compiler<'_> {
         self.finish_body(id, plan);
     }
 
+    /// Each copyable slot that may reach a channel is kept to its block's end: a slot whose type
+    /// holds a channel, a by-value parameter and a shared cell, none of which is released early,
+    /// by its own register; another whose type is a function or a type parameter by a shadow that
+    /// keeps the value only when it reaches a channel at run time ([ADR-0209]). A `read` or
+    /// `inout` parameter is the caller's, though one whose type holds a channel still keeps its
+    /// body off the native tier.
+    fn copy_holds(
+        &self,
+        module: ModuleId,
+        info: Option<&crate::check::BodyInfo>,
+        bounds: &[crate::check::traits::TraitSet],
+        (slots, params): (u32, &[ParamDecl]),
+    ) -> (Vec<Option<Reg>>, bool, bool) {
+        let Some(info) = info else {
+            return (Vec::new(), false, false);
+        };
+        let mut shadows = vec![None; slots as usize];
+        let mut holds = false;
+        let mut channels = false;
+        let mut next = slots;
+        for (slot, ty) in info.slot_tys.iter().enumerate().take(slots as usize) {
+            let param = params.get(slot).map(|param| param.mode);
+            let lent = matches!(param, Some(ParamMode::Read | ParamMode::Inout));
+            if self.ownership_class(module, ty, bounds) != OwnershipClass::Counted {
+                continue;
+            }
+            match self.checked.world.cleanup_hold(ty) {
+                CleanupHold::None => {}
+                CleanupHold::Lexical if lent => channels = true,
+                _ if lent => {}
+                CleanupHold::Tested if param.is_some() || info.cells.contains(&(slot as u32)) => {
+                    holds = true;
+                }
+                CleanupHold::Lexical => {
+                    holds = true;
+                    channels = true;
+                }
+                CleanupHold::Tested => {
+                    holds = true;
+                    shadows[slot] = Some(next);
+                    next += 1;
+                }
+            }
+        }
+        (shadows, holds, channels)
+    }
+
     fn new_frame(&self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
         let BodyPlan {
             module,
@@ -324,6 +378,9 @@ impl Compiler<'_> {
         let info = self.tables(module).bodies.get(&info_key);
         let param_bounds = self.tables(module).bodies[&bounds_key].param_bounds.clone();
         let slots = info.map_or(0, |info| info.slots);
+        let (shadows, holds_copies, holds_channels) =
+            self.copy_holds(module, info, &param_bounds, (slots, &plan.params));
+        let shadow_count = shadows.iter().flatten().count() as u32;
         let slot_ownership = info
             .map(|info| {
                 info.slot_tys
@@ -342,8 +399,8 @@ impl Compiler<'_> {
             module,
             code: Vec::new(),
             spans: Vec::new(),
-            next_temp: slots,
-            max_reg: slots,
+            next_temp: slots + shadow_count,
+            max_reg: slots + shadow_count,
             scalar: info
                 .map(|body| body.slot_tys.iter().map(is_scalar_ty).map(Some).collect())
                 .unwrap_or_default(),
@@ -376,9 +433,14 @@ impl Compiler<'_> {
             span_plans: HashMap::new(),
             acquisitions: Vec::new(),
             result_contexts: HashMap::new(),
+            held_results: HashMap::new(),
+            held_temps: Vec::new(),
             pattern_alternatives: HashMap::new(),
             loops: Vec::new(),
             scopes: Vec::new(),
+            shadows,
+            holds_copies,
+            holds_channels,
             param_bounds,
             dictionaries,
             lexical_fn,
@@ -461,6 +523,18 @@ impl Compiler<'_> {
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
+        target.holds_copies = frame.holds_copies;
+        target.holds_channels = frame.holds_channels;
+        if frame.shadows.iter().any(Option::is_some) {
+            target.shadows = vec![Reg::MAX; target.registers as usize];
+            for (slot, shadow) in frame.shadows.iter().enumerate() {
+                if let Some(shadow) = shadow {
+                    target.shadows[slot] = *shadow;
+                }
+            }
+        }
+        target.shadow_start = slots;
+        target.shadow_end = slots + frame.shadows.iter().flatten().count() as u32;
         target.retires_argument = closure.is_none()
             && lexical_fn.is_some_and(|function| {
                 self.checked.world.fn_info(function).body == body
@@ -474,7 +548,29 @@ impl Compiler<'_> {
             &mut self.program,
             id,
             &frame.acquisitions,
+            &frame.held_temps,
+            &frame.slot_ownership,
             &mut self.plans,
         );
+        let body = &self.program.bodies[id.0 as usize];
+        if !body.shadows.is_empty() {
+            let mut plans: Vec<u32> = body
+                .code
+                .iter()
+                .filter_map(|op| match op {
+                    Op::Cleanup(_, plan) => Some(*plan),
+                    _ => None,
+                })
+                .filter(|&plan| {
+                    let plan = &self.program.cleanups[plan as usize];
+                    plan.retiring.is_none()
+                        && plan.vacancies.is_empty()
+                        && plan.entries.iter().all(|drop| body.is_shadow(drop.slot))
+                })
+                .collect();
+            plans.sort_unstable();
+            plans.dedup();
+            self.program.bodies[id.0 as usize].shadow_cleanups = plans;
+        }
     }
 }

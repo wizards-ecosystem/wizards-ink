@@ -233,6 +233,70 @@ impl World {
         &self.trait_tables
     }
 
+    /// Whether a non-linear value of `ty` can reach a channel, so its release is observable ([ADR-0209]).
+    pub fn cleanup_hold(&self, ty: &Ty) -> CleanupHold {
+        let mut seen = HashSet::new();
+        self.hold_in(ty, &mut seen)
+    }
+
+    fn hold_all<'ty>(
+        &self,
+        parts: impl IntoIterator<Item = &'ty Ty>,
+        seen: &mut HashSet<(bool, u32)>,
+    ) -> CleanupHold {
+        parts.into_iter().fold(CleanupHold::None, |held, part| {
+            held.max(self.hold_in(part, seen))
+        })
+    }
+
+    fn hold_in(&self, ty: &Ty, seen: &mut HashSet<(bool, u32)>) -> CleanupHold {
+        match ty {
+            Ty::Chan(_) => CleanupHold::Lexical,
+            Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => CleanupHold::Tested,
+            Ty::Tuple(items) => self.hold_all(items, seen),
+            Ty::List(item) | Ty::Set(item) | Ty::Deque(item) | Ty::Heap(item) => {
+                self.hold_in(item, seen)
+            }
+            Ty::Map(key, value) => self.hold_in(key, seen).max(self.hold_in(value, seen)),
+            Ty::Struct(id, args) => {
+                let held = self.hold_all(args, seen);
+                if !seen.insert((true, id.0)) {
+                    return held;
+                }
+                let fields: Vec<Ty> = self
+                    .struct_info(*id)
+                    .fields
+                    .iter()
+                    .map(|(_, field)| field.instantiate(args))
+                    .collect();
+                held.max(self.hold_all(&fields, seen))
+            }
+            Ty::Enum(id, args) => {
+                let held = self.hold_all(args, seen);
+                if !seen.insert((false, id.0)) {
+                    return held;
+                }
+                let payloads: Vec<Ty> = self
+                    .enum_info(*id)
+                    .variants
+                    .iter()
+                    .flat_map(|(_, payload)| payload.iter().map(|part| part.instantiate(args)))
+                    .collect();
+                held.max(self.hold_all(&payloads, seen))
+            }
+            Ty::Task(_)
+            | Ty::Int
+            | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Never
+            | Ty::Error => CleanupHold::None,
+        }
+    }
+
     pub(super) fn is_linear_in(
         &self,
         budget: &dyn Budget,
@@ -681,6 +745,15 @@ impl ValueDef {
             _ => &[],
         }
     }
+}
+
+/// How a non-linear value's release is ordered: `Lexical` holds it to its block's end, `Tested`
+/// holds it there only when it reaches a channel at run time, `None` releases it whenever.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum CleanupHold {
+    None,
+    Tested,
+    Lexical,
 }
 
 #[derive(Debug)]

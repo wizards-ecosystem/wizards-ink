@@ -206,6 +206,8 @@ impl<'checked> Compiler<'checked> {
         let kind = &self.ast(module).pat(pat).kind;
         match kind {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
+            // A copyable part a wildcard matches stays with the value it was read from ([ADR-0209]).
+            ast::PatKind::Wildcard(_) if !self.wildcard_owns(pat) => {}
             ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
             ast::PatKind::Tuple(elements) => self.tuple_pattern(walk, pat, value, elements),
             ast::PatKind::Path { .. } => match self.tables(module).pattern_resolutions.get(&pat) {
@@ -378,6 +380,19 @@ impl<'checked> Compiler<'checked> {
             }));
             walk.pending
                 .push(Step::Visit(alternatives[next_index], value));
+        }
+    }
+
+    /// Whether a wildcard's slot owns a value its cleanup closes: a linear one, or one of a
+    /// `resource` type parameter.
+    fn wildcard_owns(&self, pat: PatId) -> bool {
+        match self.tables(self.module()).pattern_resolutions.get(&pat) {
+            Some(PatRes::Binding(slot)) => {
+                self.frame_tables().linear_pat(pat)
+                    || self.frame().slot_ownership.get(*slot as usize)
+                        == Some(&OwnershipClass::Linear)
+            }
+            _ => false,
         }
     }
 

@@ -1251,8 +1251,9 @@ structural order, and evaluates the body. A `bind` statement, a parameter, a loo
 and a closure parameter abandon what their wildcards match in the same way when they
 bind, before the code after them runs. `return`, `break`, and `continue` become their signal.
 `loop(iterate(q, xs), body)` obtains the next item in the iterable's specified order,
-binds it, and runs the body. A body value or `continue` consumes one loop-back-edge fuel
-unit, checks cancellation, and advances. `break` returns `()`;
+binds it, and runs the body. The loop holds a non-linear `xs` until it ends, and the binder
+holds its item, a copy of a non-linear element, until that iteration ends. A body value or
+`continue` consumes one loop-back-edge fuel unit, checks cancellation, and advances. `break` returns `()`;
 `return`/panic/resource-limit/cancel/terminate propagate. `bytes(o_0 ... o_(n-1))` yields
 `fixed(u8, o_0)` through `fixed(u8, o_(n-1))` in octet order. An inclusive range at `Int.MAX` finishes after
 yielding it without incrementing. For `stride(r)`, where `r` holds the start `s`, the end `e` and
@@ -1359,7 +1360,22 @@ builtin calls. A recursive force is impossible in a checked program; a recovery 
 
 `[R-CLEAN]` Leaving a block/frame normally computes `[S-CLEANUP-PLAN]` for each still-live
 owner in reverse ownership-acquisition order. A binding acquires ownership at its
-declaration; a context-owner place acquires it when its operand becomes a value. The task
+declaration; a context-owner place acquires it when its operand becomes a value. Every
+named binding holds its value until its block ends and every by-value parameter until its
+function returns, whatever its type: reading, passing or destructuring a binding's `Copy` value
+copies it, so the binding still holds it
+([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). A `read` parameter holds
+nothing, and an `inout` parameter's final value goes back to its place (`[R-CALL]`). A context
+owner has no binding and goes with the reduction that takes its value: into a callee frame as a
+by-value parameter, released when that frame retires; lent as a `loan` or `owned_read`, released
+when the call's outcome is delivered (`[R-CALL]`); into a binding or a destination as that
+owner; destructured by the pattern of a `bind` or a `match` arm, consumed, each part the pattern
+binds becoming that binding's and each part a wildcard matches abandoned at once
+(`[R-CONTROL]`), so an arm holds what it binds until it ends; iterated by a loop, held by the
+loop until it ends. A binding of a non-linear
+value is an owner here too, with the empty plan, so the step that releases it is the step of
+this sequence, newest first among the resources; when that release removes the last value
+reaching a channel, `[R-CHANNEL]` runs the queue's plan at that point of the sequence. The task
 enters `unwind(value(v), plan)`. Each plan entry invokes close with the exempt admission
 of `[R-CALL]`; its guest body may consume fuel, cross the driver, spawn inside a nested
 scope, or suspend. Ordinary helper calls remain budgeted. On success the original value
@@ -1369,7 +1385,8 @@ later failures are suppressed and remaining cleanup continues under `[R-UNWIND]`
 `[R-UNWIND]` An abrupt signal first cancels open child scopes, then builds cleanup plans
 for every still-live owner in frames from inner to outer. This includes operands already
 produced by a partially evaluated expression, interleaved with bindings newest owner
-first.
+first. In each frame they are the owners `[R-CLEAN]` would release there and in its order, the
+non-linear bindings among them, so every exit of a block releases one sequence.
 `cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
 the active signal. A cleanup panic, resource-limit or termination is appended to the
 primary signal's suppressed list, its own cleanup plan is run, and the remaining original plan continues.
@@ -1387,7 +1404,9 @@ supplies, an unvisited part of a consuming
 iterator, or a value displaced by `[R-MAP]`) invokes the same plan and transition, not a
 separate destructor path. Its owner is cleared before cleanup begins, so cleanup failure
 cannot cause a second cleanup of the same value. Assignment never supplies this transition
-for a live linear place; `[S-BIND]` rejects that program.
+for a live linear place; `[S-BIND]` rejects that program. A binding of a non-linear value that `[R-CLEAN]`
+makes an owner is released by the same transition, with the empty plan; if it held the last
+value reaching a channel, the queue's plan follows it in this sequence.
 
 ---
 
@@ -1447,8 +1466,8 @@ every child retires, the owner marks every child handle exited, abandons the res
 join took under `[R-DROP]` in spawn order, delivers the body value, and frees the scope.
 Every other exit retires the scope between its body's owners and the owners older than
 it: `return`, `break`, `continue`, a failing `try`, and every `[R-UNWIND]` signal,
-including the failure `[R-CHILD-FAIL]` delivers. The owners the body acquired are cleaned
-first, newest first. Then the owner waits for every child to retire (an abrupt signal has
+including the failure `[R-CHILD-FAIL]` delivers. The owners the body acquired, its non-linear
+bindings among them (`[R-CLEAN]`), are cleaned first, newest first. Then the owner waits for every child to retire (an abrupt signal has
 already cancelled the live ones under `[R-UNWIND]`), marks every child handle exited,
 abandons the results no join took under `[R-DROP]` in spawn order, and frees the scope;
 nested scopes retire innermost first. Only then are the owners live at scope entry
@@ -1541,9 +1560,16 @@ still pending at the entry's end and is delivered at `t`'s next checkpoint.
 
 `[R-CHANNEL]` `channel(n)` panics for `n < 0`; otherwise it allocates the least channel id
 with capacity `n`, open, and empty FIFO structures. The channel, not a handle, owns each
-queued value. When the last value reaching channel `i` is cleaned or overwritten, `i`
-retires and the task performing that step abandons the queued values in FIFO order under
-`[R-DROP]` before its next step.
+queued value. A value reaches channel `i` while a binding, parameter, context owner, queue
+slot, task result, closure environment or aggregate held by one of these contains
+`channel(i)`; it stops reaching it only where `[R-CLEAN]`, `[R-UNWIND]` or `[R-DROP]` releases
+the owner, where `[R-CALL]` cleans a primitive's argument remainder or retires a frame and with
+it the closure value the frame was called through, or where an assignment overwrites it. When
+the last value reaching `i` is released, `i` retires and the task performing that step abandons
+the queued values in FIFO order under `[R-DROP]` as the next entries of the plan it is running,
+before the entry after it; an assignment runs no plan, so they follow it directly. A release of
+a value that reaches no channel has no observation, so an engine may perform it at any point
+after the value's last use, or reuse its storage, without changing a run of this relation.
 
 `[R-SEND]` Sending to a closed channel panics. If a receiver waits, the value transfers
 atomically to the oldest receiver and both tasks become runnable. Otherwise, when queue
@@ -1563,8 +1589,10 @@ cancellation racing a handoff is resolved by whichever whole machine transition 
 first, so a message is either fully transferred or remains owned by its sender. A send,
 receive or join that fails or is cancelled while it holds a payload hands that payload to
 its task's unwind: a sender owns its value unless the send already completed, and a
-receiver owns a value already delivered to it. Every linear payload therefore has exactly
-one owner and one cleanup.
+receiver owns a value already delivered to it. Closing does not retire the channel: values
+still queued after a close stay until a receive takes them or `[R-CHANNEL]` retires it at the
+lexical release of its last handle. Every linear payload therefore has exactly one owner and
+one cleanup.
 
 `[R-DEADLOCK]` If `result` is absent, no task is runnable/current, at least one nonretired
 task is blocked, and no driver reply is pending, the root receives panic

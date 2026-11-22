@@ -19,7 +19,7 @@ use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_
 
 use super::code::{
     Body, BodyId, CaptureSrc, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass, ParamMode,
-    Program, Proj, Reg, Root, Writeback,
+    Program, Proj, Reg, Root, Writeback, shadow_in,
 };
 use super::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
@@ -33,6 +33,10 @@ pub(crate) struct OwnershipFlow {
 
 impl OwnershipFlow {
     pub(crate) fn new(program: &Program, body: &Body) -> Self {
+        Self::of_tables(Tables::of(program), body)
+    }
+
+    fn of_tables(tables: Tables<'_>, body: &Body) -> Self {
         let starts = block_heads(body);
         let mut initial = vec![OwnershipClass::None; body.registers as usize];
         for (slot, param) in body.params.iter().enumerate() {
@@ -44,7 +48,7 @@ impl OwnershipFlow {
             initial,
             |_, pcs, state: &mut Vec<OwnershipClass>| {
                 for pc in pcs {
-                    Self::step(program, body, pc, state);
+                    Self::step_in(tables, body, pc, state);
                 }
             },
             |previous, state| join_classes(previous, state),
@@ -76,6 +80,25 @@ impl OwnershipFlow {
     }
 
     fn step(program: &Program, body: &Body, pc: usize, state: &mut [OwnershipClass]) {
+        Self::step_in(Tables::of(program), body, pc, state);
+    }
+
+    fn walk_in(
+        &self,
+        tables: Tables<'_>,
+        body: &Body,
+        mut visit: impl FnMut(usize, &[OwnershipClass]),
+    ) {
+        for (block, entry) in self.states.iter().enumerate() {
+            let mut state = entry.clone();
+            for pc in block_range(&self.starts, block, body.code.len()) {
+                visit(pc, &state);
+                Self::step_in(tables, body, pc, &mut state);
+            }
+        }
+    }
+
+    fn step_in(program: Tables<'_>, body: &Body, pc: usize, state: &mut [OwnershipClass]) {
         let op = body.code[pc];
         let stored = match op {
             Op::TupleWrite(Root::Local(dst), 0, _, _, ownership) => Some((dst, ownership)),
@@ -99,7 +122,7 @@ impl OwnershipFlow {
             _ => Vec::new(),
         };
         for reg in 0..state.len() as Reg {
-            if consumes(op, reg, &program.captures) || clears(op, reg) {
+            if consumes(op, reg, program.captures) || clears(op, reg) {
                 state[reg as usize] = OwnershipClass::None;
             }
         }
@@ -175,6 +198,9 @@ impl<'program> Tables<'program> {
 struct RetainedRegisters<'body> {
     params: Reg,
     cells: &'body [Reg],
+    /// A binding a shadow keeps to its block's end leaves its register only by `Release`,
+    /// whose run-time test fills the shadow ([ADR-0209]).
+    shadows: &'body [Reg],
     cleanup_slots: Vec<Reg>,
     unwound: &'body [Reg],
     borrowed_roots: Vec<Reg>,
@@ -187,12 +213,28 @@ impl RetainedRegisters<'_> {
             return false;
         };
         !live[src as usize]
+            && !self.shadowed(src)
             && src >= self.params
             && (path == 0 || !self.borrowed_values[src as usize])
             && !self.cells.contains(&src)
             && !self.cleanup_slots.contains(&src)
             && !self.unwound.contains(&src)
             && !self.borrowed_roots.contains(&src)
+    }
+
+    fn shadowed(&self, reg: Reg) -> bool {
+        shadow_in(self.shadows, reg).is_some()
+    }
+
+    fn dead_copy(&self, source: Operand, live: &[bool]) -> Option<Reg> {
+        match source {
+            local_operand!(src, OperandMode::Copy)
+                if !live[src as usize] && !self.shadowed(src) =>
+            {
+                Some(src)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -381,15 +423,30 @@ fn strengthen_inout_seating(program: &mut Program) {
     }
 }
 
+/// A by-value argument may be lent when the callee only reads it; a parameter the callee's
+/// cleanup releases, one held to its return ([ADR-0209]), owns its argument.
 fn borrowable_params(program: &Program) -> Vec<Vec<bool>> {
     program
         .bodies
         .iter()
         .map(|body| {
+            let cleaned: Vec<Reg> = body
+                .code
+                .iter()
+                .filter_map(|op| match op {
+                    Op::Cleanup(_, plan) => Some(&program.cleanups[*plan as usize].entries),
+                    _ => None,
+                })
+                .flatten()
+                .map(|drop| drop.slot)
+                .collect();
             body.params
                 .iter()
-                .map(|param| {
-                    param.ownership != OwnershipClass::Linear && param.mode == ParamMode::ByValue
+                .enumerate()
+                .map(|(reg, param)| {
+                    param.ownership != OwnershipClass::Linear
+                        && param.mode == ParamMode::ByValue
+                        && !cleaned.contains(&(reg as Reg))
                 })
                 .collect()
         })
@@ -428,11 +485,12 @@ fn optimize_body(
             fns,
             dictionary_calls,
             borrowable,
+            owned: &unwound,
         },
     );
     strengthen_copies(body, tables.cleanups, &unwound, &live_out);
     // The rewrites preserve liveness: a moving load's added definition is also a use.
-    borrow_projection_bases(body, tables, &live_out);
+    borrow_projection_bases(body, tables, &live_out, &unwound);
     insert_releases(body, tables, &unwound);
 }
 
@@ -445,6 +503,7 @@ fn strengthen_copies(
     let retained = RetainedRegisters {
         params: body.param_count(),
         cells: &body.cells,
+        shadows: &body.shadows,
         cleanup_slots: body
             .code
             .iter()
@@ -474,31 +533,26 @@ fn strengthen_copies(
 
 fn strengthen_copy(op: Op, live: &[bool], retained: &RetainedRegisters<'_>) -> Op {
     match op {
-        Op::Assign(dst, source) if dead_copy(source, live).is_some() => {
+        Op::Assign(dst, source) if retained.dead_copy(source, live).is_some() => {
             Op::Assign(dst, as_move(source))
         }
         Op::Load(dst, source) if retained.load_moves(source, live) => {
             Op::Load(dst, as_move(source))
         }
         Op::Store(target @ Place { path: 0, .. }, source)
-            if dead_copy(source, live).is_some_and(|src| root_local(target.root) != Some(src)) =>
+            if retained
+                .dead_copy(source, live)
+                .is_some_and(|src| root_local(target.root) != Some(src)) =>
         {
             Op::Store(target, as_move(source))
         }
-        Op::WritePath(target, source) if dead_copy(source, live).is_some() => {
+        Op::WritePath(target, source) if retained.dead_copy(source, live).is_some() => {
             Op::WritePath(target, as_move(source))
         }
-        Op::Some(dst, source) if dead_copy(source, live).is_some() => {
+        Op::Some(dst, source) if retained.dead_copy(source, live).is_some() => {
             Op::Some(dst, as_move(source))
         }
         other => other,
-    }
-}
-
-fn dead_copy(source: Operand, live: &[bool]) -> Option<Reg> {
-    match source {
-        local_operand!(src, OperandMode::Copy) if !live[src as usize] => Some(src),
-        _ => None,
     }
 }
 

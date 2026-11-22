@@ -1,6 +1,7 @@
 # ADR-0145: WIR-M states every move
 
 - Status: accepted
+- Amended by: [ADR-0209](0209-observable-cleanup-is-lexical.md) (the last use of a value that may reach a channel never becomes a transfer; its release keeps it to its block's end when, at run time, it reaches one, as ADR-0209's note of 2026-11-21 says)
 - Amended by: [ADR-0147](0147-an-abnormal-exit-plan-follows-the-frame.md) (section 7, the
   fifth bullet of section 8, migration step 1 and acceptance: a call holds one plan before
   it dispatches and another after, and a writeback names its return plan)

@@ -1,13 +1,13 @@
 use crate::span::Span;
 use crate::vm::code::{
-    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg,
-    local_operand,
+    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg, Root,
+    local_operand, resume_plan,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
 
 use super::liveness::{Flow, body_flows, solve_liveness};
-use super::{Tables, borrowed_roots};
+use super::{OwnershipFlow, Tables, block_heads, block_range, forward_blocks};
 
 struct ReleasePlan {
     after: Vec<Vec<Reg>>,
@@ -55,9 +55,14 @@ pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>, unwound: &[Re
     if body.code.is_empty() {
         return;
     }
-    let flows = body_flows(body, tables);
+    let mut flows = body_flows(body, tables);
+    use_borrowed_roots(body, &mut flows);
+    let temporaries = use_planned_temporaries(body, tables, &mut flows);
     let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-    let pinned = pinned_registers(body, unwound);
+    let mut pinned = pinned_registers(body, unwound);
+    for (pinned, temporary) in pinned.iter_mut().zip(&temporaries) {
+        *pinned &= !temporary;
+    }
     let plan = plan_releases(
         body,
         tables.captures,
@@ -114,13 +119,120 @@ fn pinned_registers(body: &Body, unwound: &[Reg]) -> Vec<bool> {
             pinned[reg] = true;
         }
     }
-    for reg in borrowed_roots(&body.code) {
-        pinned[reg as usize] = true;
-    }
     for &reg in unwound {
         pinned[reg as usize] = true;
     }
     pinned
+}
+
+/// A copyable temporary an unwind plan names is read by that plan's instruction, so it lives
+/// exactly as long as a plan may release it, and is not pinned as a linear owner is ([ADR-0209]).
+fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) -> Vec<bool> {
+    let mut temporaries = vec![false; body.registers as usize];
+    let mut linear = vec![false; body.registers as usize];
+    let mut named = vec![Vec::new(); body.code.len()];
+    OwnershipFlow::of_tables(tables, body).walk_in(tables, body, |pc, classes| {
+        let plan = body.unwind[pc];
+        for plan in [plan, resume_plan(tables.cleanups, plan)] {
+            for drop in &tables.cleanups[plan as usize].entries {
+                if drop.slot < body.shadow_end {
+                    continue;
+                }
+                if classes[drop.slot as usize] == OwnershipClass::Linear {
+                    linear[drop.slot as usize] = true;
+                } else {
+                    temporaries[drop.slot as usize] = true;
+                    named[pc].push(drop.slot);
+                }
+            }
+        }
+    });
+    for (flow, named) in flows.iter_mut().zip(named) {
+        for reg in named {
+            if !linear[reg as usize] && !flow.uses.contains(&reg) {
+                flow.uses.push(reg);
+            }
+        }
+    }
+    for (temporary, linear) in temporaries.iter_mut().zip(linear) {
+        *temporary &= !linear;
+    }
+    temporaries
+}
+
+/// A register that holds a borrow reads its root wherever it is read, so the root lives exactly as
+/// long as something borrows it, and a temporary register is not kept for the rest of its body
+/// because it was borrowed once ([ADR-0209]).
+fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
+    let registers = body.registers as usize;
+    let step = |pc: usize, flow: &Flow, roots: &mut Vec<Vec<Reg>>| {
+        let moved = match body.code[pc] {
+            Op::Assign(dst, local_operand!(src, OperandMode::Move))
+            | Op::Load(dst, local_operand!(src, OperandMode::Move))
+            | Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                local_operand!(src, OperandMode::Move),
+            ) => Some((dst, std::mem::take(&mut roots[src as usize]))),
+            Op::Load(dst, local_operand!(root, _, OperandMode::Borrow)) => {
+                let mut borrowed = roots[root as usize].clone();
+                if !borrowed.contains(&root) {
+                    borrowed.push(root);
+                }
+                Some((dst, borrowed))
+            }
+            _ => None,
+        };
+        for &reg in &flow.defs {
+            roots[reg as usize].clear();
+        }
+        if let Some((dst, borrowed)) = moved {
+            roots[dst as usize] = borrowed;
+        }
+    };
+    let starts = block_heads(body);
+    let entries = forward_blocks(
+        &body.code,
+        &starts,
+        vec![Vec::new(); registers],
+        |_, pcs, roots: &mut Vec<Vec<Reg>>| {
+            for pc in pcs {
+                step(pc, &flows[pc], roots);
+            }
+        },
+        |previous, incoming| {
+            let mut changed = false;
+            for (mine, theirs) in previous.iter_mut().zip(incoming) {
+                for &root in theirs {
+                    if !mine.contains(&root) {
+                        mine.push(root);
+                        changed = true;
+                    }
+                }
+            }
+            changed
+        },
+    );
+    for (block, entry) in entries.into_iter().enumerate() {
+        let Some(mut roots) = entry else {
+            continue;
+        };
+        for pc in block_range(&starts, block, body.code.len()) {
+            let read: Vec<Reg> = flows[pc]
+                .uses
+                .iter()
+                .flat_map(|&reg| roots[reg as usize].iter().copied())
+                .collect();
+            step(pc, &flows[pc], &mut roots);
+            for root in read {
+                if !flows[pc].uses.contains(&root) {
+                    flows[pc].uses.push(root);
+                }
+            }
+        }
+    }
 }
 
 fn plan_releases(

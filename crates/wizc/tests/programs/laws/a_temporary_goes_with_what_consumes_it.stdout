@@ -1,0 +1,26 @@
+closed an argument
+1 printed after the callee returned
+closed a receiver
+1 printed after the receiver's call
+the arm holds 1
+closed a bound scrutinee
+after the bound match
+closed an unbound scrutinee
+the wildcard arm runs
+after the wildcard match
+the loop body holds 1
+closed a loop element
+after the loop
+closed in a temporary struct
+1 read from a temporary struct
+the caller holds 1
+closed returned
+after the returned block
+closed a spawn argument
+spawned 1
+after the scope
+closed an abandoned temporary
+after the abandonment
+closed in a temporary list
+1 counted from a temporary list
+main ends

@@ -1,0 +1,18 @@
+closed arguments: the evaluated argument, the newest
+closed arguments: r, the oldest
+failed: boom
+closed closures: the evaluated closure, the newest
+closed closures: r, the oldest
+failed: boom
+closed receiver: the evaluated receiver, the newest
+closed receiver: r, the oldest
+failed: boom
+closed elements: e1, the newest
+closed elements: e0
+closed elements: a binding
+closed elements: r, the oldest
+failed: boom
+closed scrutinee: the matched temporary, the newest
+closed scrutinee: r, the oldest
+failed: boom
+main ends

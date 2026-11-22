@@ -16,7 +16,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn admit_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
         let moved = match &status.ownership {
             Ownership::Live { moved } => moved.copied_paths(self.budget)?,
-            Ownership::Borrowed => empty_path_list(self.budget)?,
+            Ownership::Borrowed | Ownership::Held => empty_path_list(self.budget)?,
             _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
         };
         let ty = status.ty.copy_in(self.budget)?;
@@ -38,6 +38,21 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         let status = Status::new(self.budget, name, ty, Ownership::live(self.budget)?)?;
+        self.state.insert(self.budget, slot, status)?;
+        push_scalar(
+            self.budget,
+            &mut self.block_slots,
+            &mut self.block_slot_capacity,
+            || slot,
+        )
+    }
+
+    /// A copyable binding whose value may reach a channel joins its block's cleanup sequence.
+    pub(super) fn declare_held(&mut self, slot: u32, name: Span, ty: &'budget Ty) -> Result<()> {
+        if self.state.contains(self.budget, slot)? {
+            return Ok(());
+        }
+        let status = Status::new(self.budget, name, ty, Ownership::held(self.budget)?)?;
         self.state.insert(self.budget, slot, status)?;
         push_scalar(
             self.budget,
@@ -75,6 +90,8 @@ impl<'budget> Walk<'budget> {
                     &mut self.block_slot_capacity,
                     || slot,
                 )?;
+            } else if param.inout || param.read {
+                // The caller's place owns a lent value, so no cleanup here releases it.
             } else if slot == 0
                 && self.closing.is_some()
                 && matches!(self.ast.pat(param.pattern).kind, ast::PatKind::Wildcard(_))
@@ -191,7 +208,7 @@ impl<'budget> Walk<'budget> {
             };
             if matches!(
                 status.ownership,
-                Ownership::Live { .. } | Ownership::Borrowed
+                Ownership::Live { .. } | Ownership::Borrowed | Ownership::Held
             ) {
                 push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
             }
@@ -349,6 +366,14 @@ impl<'budget> Walk<'budget> {
                 .get(self.budget, *slot)?
                 .map(|status| &status.ownership)
             {
+                Some(Ownership::Held) => {
+                    let status = self
+                        .state
+                        .get(self.budget, *slot)?
+                        .expect("known held slot");
+                    push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
+                    push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+                }
                 Some(Ownership::Live { .. }) => {
                     own_argument |= *slot == 0 && self.closing.is_some();
                     let status = self

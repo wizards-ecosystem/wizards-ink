@@ -121,9 +121,14 @@ every other path that arrives there.
 
 Normal scope end, `return`, a failing `try`, `break`, `continue`, panic, resource-limit,
 cancellation, and process termination close whatever they leave behind, newest first
-([ADR-0082](../decisions/0082-linearity-is-structural.md)). All owners use one reverse
-ownership-acquisition order: expression intermediates acquire ownership when evaluated,
-and named bindings when declared:
+([ADR-0082](../decisions/0082-linearity-is-structural.md)). The same sequence releases every
+binding of the scope, not only resources: a channel handle held to the end of a block is
+released in its place among the closes, and when it is the channel's last handle the values
+queued in the channel are closed right there, oldest first, before the next older owner
+([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). An abrupt exit releases
+exactly the owners the normal end would release at that point, in the same order. All owners
+use one reverse ownership-acquisition order: expression intermediates acquire ownership when
+evaluated, and named bindings when declared:
 
 ```wzi
 fn combine(first: String, second: String) -> Result<Int, String> uses io {
@@ -196,7 +201,8 @@ structural aggregate, extracting a linear field or element is a partial move tra
 its place; it cannot be read again until the whole value is reassembled. A declared
 resource remains one linear leaf: direct extraction of one of its linear fields is
 rejected, while a consuming pattern first takes the whole resource and then transfers its
-fields. A `for` over a linear iterable consumes it and moves each element into the binder.
+fields. A `for` over a linear iterable consumes it and moves each element into the binder; a
+`for` over a copyable one holds it until the loop ends.
 Operations such as `pop` and `remove` transfer ownership rather than copying.
 
 A struct update `Type(..base, field: value)` uses its base by value, so a linear base

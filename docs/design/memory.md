@@ -187,6 +187,33 @@ suite that forces migration (G-093's acceptance). This binds the multicore sched
 OS thread. **Biased RC is rejected** (bias keys on OS-thread identity, so every
 post-migration op would hit the slow path).
 
+**When a release happens is an optimization only where nothing can see it.** A binding holds
+its value until its block ends and a by-value parameter until its function returns, while a
+`read` or `inout` parameter is the caller's; a temporary goes with what takes it, so a temporary
+argument is released when the callee returns and an iterated temporary when its loop ends;
+values are released newest first in the same sequence that closes resources, on every way out of
+a block ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). The one release a program can
+observe is the one that retires a channel, because the channel then closes the values still
+queued in it. So the engine keeps every value that may reach a channel to its lexical point and
+releases every other value whenever it likes: at its last use, by moving it instead of copying
+it, or by reusing its storage. A binding whose type contains `Channel<_>` is always kept, and so
+is a by-value parameter or a binding a closure shares whose type may reach a channel, each by its
+own register. Any other binding whose type is a function type or mentions a type parameter is
+tested at its release: it is never moved or borrowed, so its value leaves its register only by
+the release at its last use, which asks the value's cached answer to "reaches a channel" (two
+bits of each heap object's count word, forgotten whenever `make_mut` hands out the payload for
+writing), and a value that reaches one stays in a shadow register that the block's cleanup
+releases; until any shadow has been filled, a block end whose only owners are shadows is one
+instruction that tests one flag. The VM's unwind, call and cleanup plans name these owners with
+the linear ones, and with each evaluated temporary that may reach a channel from its write to its
+last use, in acquisition order, and the WIR-M verifier rejects a body whose plans
+disagree with one order or leave out a held binding at any exit. Every other binding is compiled
+as before.
+The test is skipped while no channel is live, and a value that reaches a channel is drained whole
+where it is released rather than through the deferred queue. Today's VM implements this; the
+native tier compiles no body with a channel-typed binding, and runs a body with a function-typed
+or generic binding natively only while no channel is live, when no value can reach one.
+
 **The allocator is part of the model.** Migration makes alloc-thread ≠ free-thread
 routine; the multicore engine requires mimalloc-style cross-thread delayed free (mimalloc
 is also Koka's allocator). No migration exists today, so neither does this free path.
@@ -379,6 +406,7 @@ and makes no cost claim.
 | `spawn` | O(1) to create a task; captures are copied, linear ones moved | Captures share storage with the parent copy-on-write; a task record is reused after retirement |
 | Suspension (`join`, `send`, `receive`, fuel) | O(1) to park and resume | A context switch swaps frame and register vectors |
 | Cleanup | Every resource closes exactly once, in reverse order | Large drops go to a per-task deferred queue drained at 256 values per turn |
+| Release of a copyable value | Lexical where it can be observed: a value that may reach a channel is released when its block ends, in the cleanup order of resources; any other value whenever the engine likes | Last use, move and reuse for every binding whose type cannot reach a channel. A function-typed or generic local is never moved or borrowed: its last use is a copy and a release, one count increment, one decrement and one instruction more than a move, and in-place reuse holds after the release; each release of it and each store into it tests one flag of its body, and a block end whose only owners are shadows is one instruction. A by-value parameter whose type may reach a channel is never moved, so a write to a local copied from it copies the written storage once, and its argument is never lent: the caller copies it, one count increment and decrement. An evaluated temporary that may reach a channel is named by the unwind plans until its last use and is never turned into a borrow meanwhile, the same count pair; no instruction is added. While a channel is live, the release asks the cached two-bit answer and walks the value the first time; a value that reaches a channel is kept to its block's end and drained whole outside the per-turn budget; and a release that leaves more than 1024 values to drain walks the rest once, outside that budget, to find the ones that reach a channel, with a fixed number of allocations, none per value |
 | Fallback | None: the native tier gives the VM's answer | A body or region the native tier does not compile runs on the VM; a guard that fails falls back at that loop |
 
 Three tools expose the optimization column. `wzi explain-memory` reads the compiled code

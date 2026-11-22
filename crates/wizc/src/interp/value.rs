@@ -875,6 +875,7 @@ pub struct ChanState {
 
 impl HeapPayload for ChanState {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
+        channel_retired();
         super::heap::retire_owned(self.queue.drain(..), work);
         // A parked sender's entry is a copy: the sender still owns its value.
         work.extend(self.senders.drain(..).map(|sender| sender.value));
@@ -1127,6 +1128,29 @@ pub(super) fn drain_values(mut work: Vec<Value>) {
     drain_values_for(&mut work, 1024);
     if work.is_empty() {
         return;
+    }
+    if channels_live() {
+        // A channel's queue closes where its last handle goes, never on the deferred queue.
+        let (mut pending, mut visited) = (Vec::new(), Vec::new());
+        let reaches: Vec<bool> = work
+            .iter()
+            .map(|value| value.reaches_channel_using(&mut pending, &mut visited))
+            .collect();
+        drop((pending, visited));
+        let (mut reaching, mut kept) = (Vec::new(), Vec::new());
+        for (value, reaches) in work.into_iter().zip(reaches) {
+            if reaches {
+                reaching.push(value);
+            } else {
+                kept.push(value);
+            }
+        }
+        work = kept;
+        let drained = drain_values_for(&mut reaching, usize::MAX);
+        super::heap::record_unbudgeted_drained(drained);
+        if work.is_empty() {
+            return;
+        }
     }
     if let Err(mut work) = super::heap::defer_values(work) {
         let drained = drain_values_for(&mut work, usize::MAX);
@@ -1415,4 +1439,145 @@ fn pair_up_entries<'value>(
                 true
             })
         })
+}
+
+thread_local! {
+    static LIVE_CHANNELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a channel the running machine created, until its state retires.
+pub(crate) fn channel_opened() {
+    LIVE_CHANNELS.set(LIVE_CHANNELS.get() + 1);
+}
+
+fn channel_retired() {
+    LIVE_CHANNELS.set(LIVE_CHANNELS.get().saturating_sub(1));
+}
+
+pub(crate) fn channels_live() -> bool {
+    LIVE_CHANNELS.get() > 0
+}
+
+const REACH_UNKNOWN: u8 = 0;
+const REACH_NO: u8 = 1;
+const REACH_YES: u8 = 2;
+
+impl Value {
+    /// Whether releasing this value could retire a channel, so its release is observable ([ADR-0209]).
+    /// A node caches its answer until `make_mut` hands out its payload.
+    pub(crate) fn reaches_channel(&self) -> bool {
+        self.reaches_channel_using(&mut Vec::new(), &mut Vec::new())
+    }
+
+    /// The same answer, walking with the caller's buffers; a leaf or a cached node allocates nothing.
+    pub(crate) fn reaches_channel_using<'value>(
+        &'value self,
+        pending: &mut Vec<&'value Self>,
+        visited: &mut Vec<&'value Self>,
+    ) -> bool {
+        if !channels_live() {
+            return false;
+        }
+        match self.reach() {
+            Some(REACH_NO) => return false,
+            Some(REACH_YES) => return true,
+            Some(_) => {}
+            None => return matches!(self, Self::Chan(_)),
+        }
+        pending.clear();
+        visited.clear();
+        pending.push(self);
+        while let Some(value) = pending.pop() {
+            match value.reach() {
+                Some(REACH_NO) => continue,
+                Some(REACH_YES) => {
+                    self.set_reach(REACH_YES);
+                    return true;
+                }
+                Some(_) => visited.push(value),
+                None => {}
+            }
+            match value {
+                Self::Chan(_) => {
+                    self.set_reach(REACH_YES);
+                    return true;
+                }
+                Self::Tuple(values)
+                | Self::Heap(values)
+                | Self::Struct { fields: values, .. }
+                | Self::Enum {
+                    payload: values, ..
+                } => pending.extend(values.iter()),
+                Self::List(list) => pending.extend(list.storage.iter()),
+                Self::Map(map) => pending.extend(map.iter().map(|entry| &entry.1)),
+                Self::Deque(values) => pending.extend(values.iter()),
+                Self::Closure(closure) => {
+                    for capture in &closure.captures {
+                        match capture {
+                            Capture::Snapshot(value) => pending.push(value),
+                            Capture::Cell(_) => {
+                                self.set_reach(REACH_YES);
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Self::Int(_)
+                | Self::Float(_)
+                | Self::Fixed(_)
+                | Self::Raw(_)
+                | Self::Bool(_)
+                | Self::Unit
+                | Self::Str(_)
+                | Self::Bytes(_)
+                | Self::Set(_)
+                | Self::Fn(_)
+                | Self::Builtin(_)
+                | Self::StructCtor(_)
+                | Self::VariantCtor(..)
+                | Self::Task(_)
+                | Self::Fault(_)
+                | Self::Lease(_)
+                | Self::Secret(_) => {}
+            }
+        }
+        for value in visited.drain(..) {
+            if value.reach() == Some(REACH_UNKNOWN) {
+                value.set_reach(REACH_NO);
+            }
+        }
+        false
+    }
+
+    fn reach(&self) -> Option<u8> {
+        match self {
+            Self::Tuple(values)
+            | Self::Heap(values)
+            | Self::Struct { fields: values, .. }
+            | Self::Enum {
+                payload: values, ..
+            } => Some(values.reach()),
+            Self::List(list) => Some(list.storage.reach()),
+            Self::Map(map) => Some(map.reach()),
+            Self::Deque(values) => Some(values.reach()),
+            Self::Closure(closure) => Some(closure.reach()),
+            _ => None,
+        }
+    }
+
+    fn set_reach(&self, reach: u8) {
+        match self {
+            Self::Tuple(values)
+            | Self::Heap(values)
+            | Self::Struct { fields: values, .. }
+            | Self::Enum {
+                payload: values, ..
+            } => values.set_reach(reach),
+            Self::List(list) => list.storage.set_reach(reach),
+            Self::Map(map) => map.set_reach(reach),
+            Self::Deque(values) => values.set_reach(reach),
+            Self::Closure(closure) => closure.set_reach(reach),
+            _ => {}
+        }
+    }
 }

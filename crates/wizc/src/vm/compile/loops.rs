@@ -1,6 +1,7 @@
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
+use crate::check::world::CleanupHold;
 use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
@@ -17,6 +18,9 @@ struct ForLoop {
     range: bool,
     tombstoned: bool,
     linear: bool,
+    /// The loop owns its iterable until it ends: a linear one by consuming it, a copyable one
+    /// that may reach a channel by holding it ([ADR-0209]).
+    owned: bool,
     span: Span,
 }
 
@@ -54,6 +58,12 @@ impl Compiler<'_> {
         let item = self.temp();
         let collection = self.tables(module).iter_slots[&iterable];
         let linear = self.frame_tables().linear_expr(iterable);
+        let owned = linear
+            || self
+                .tables(module)
+                .expr_tys
+                .get(&iterable)
+                .is_some_and(|ty| self.checked.world.cleanup_hold(ty) != CleanupHold::None);
         let for_loop = ForLoop {
             pat,
             body,
@@ -64,6 +74,7 @@ impl Compiler<'_> {
             range: range || stride,
             tombstoned,
             linear,
+            owned,
             span,
         };
         if let Some(window) = self.literal_reversed_range(iterable) {
@@ -125,6 +136,7 @@ impl Compiler<'_> {
             tombstoned,
             linear,
             span,
+            ..
         } = for_loop;
         let module = self.module();
         let top = self.here();
@@ -380,7 +392,7 @@ impl Compiler<'_> {
             body,
             index,
             limit,
-            linear,
+            owned,
             span,
             ..
         } = for_loop;
@@ -426,7 +438,7 @@ impl Compiler<'_> {
         if let Some(jump) = done {
             self.patch(jump, exhausted);
         }
-        if linear {
+        if owned {
             self.abandon(span);
         }
         let end = self.here();

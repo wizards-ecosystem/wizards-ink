@@ -1,0 +1,78 @@
+// run
+// rules: R-CONTROL, R-CLEAN, R-UNWIND, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn unwinds() uses io {
+    let r = Ledger(name: "unwind: a resource older than the loop")
+    for ch in [filled("unwind: e0"), filled("unwind: e1")] {
+        print("the unwinding body holds {count(ch)}")
+        panic("boom")
+    }
+}
+
+fn main() uses io {
+    for ch in [filled("break: e0"), filled("break: e1")] {
+        print("the breaking body holds {count(ch)}")
+        break
+    }
+    print("after the break")
+    for ch in [
+        filled("every turn: e0"),
+        filled("every turn: e1"),
+        filled("every turn: e2"),
+    ] {
+        print("a body holds {count(ch)}")
+    }
+    print("after the full loop")
+    {
+        for f in [
+            keeper(filled("temporary closures: f0")),
+            keeper(filled("temporary closures: f1")),
+        ] {
+            print("a closure body holds {f()}")
+        }
+        print("after the closure loop")
+    }
+    print("the closure block is left")
+    {
+        let fs = [
+            keeper(filled("named closures: n0")),
+            keeper(filled("named closures: n1")),
+        ]
+        for f in fs {
+            print("a named body holds {f()}")
+        }
+        print("after the named loop")
+    }
+    print("the named block is left")
+    let unwound = supervise {
+        unwinds()
+    }
+    match unwound {
+        Ok(_) => print("not reached")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+    print("main ends")
+}

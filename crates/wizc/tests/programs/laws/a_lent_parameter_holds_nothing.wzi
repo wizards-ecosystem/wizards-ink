@@ -1,0 +1,84 @@
+// run
+// rules: R-CALL, R-CLEAN
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn peek(ch: read Channel<Ledger>) -> Int {
+    count(ch)
+}
+
+fn peek_fn(f: read fn() -> Int) -> Int {
+    f()
+}
+
+fn touch(ch: inout Channel<Ledger>) uses io {
+    print("touch sees {count(ch)}")
+}
+
+fn replace(ch: inout Channel<Ledger>) uses io {
+    ch = filled("the replacement")
+    print("replace assigned")
+}
+
+fn two(older: Channel<Ledger>, newer: Channel<Ledger>) uses io {
+    print("two holds {count(older)} {count(newer)}")
+}
+
+fn two_held<T>(older: T, newer: T) uses io {
+    print("two_held runs")
+}
+
+fn main() uses io {
+    {
+        let ch = filled("lent to read")
+        print("peek {peek(ch)}")
+        print("the binding still holds it")
+    }
+    print("read block left")
+    {
+        let f = keeper(filled("a closure lent to read"))
+        print("peek_fn {peek_fn(f)}")
+        print("the closure binding still holds it")
+    }
+    print("read closure block left")
+    {
+        var ch = filled("lent to inout")
+        touch(&ch)
+        print("after touch {count(ch)}")
+    }
+    print("inout block left")
+    {
+        var ch = filled("replaced through inout")
+        replace(&ch)
+        print("after replace {count(ch)}")
+    }
+    print("replace block left")
+    two(filled("the older argument"), filled("the newer argument"))
+    print("after two")
+    two_held(
+        keeper(filled("the older generic argument")),
+        keeper(filled("the newer generic argument")),
+    )
+    print("main ends")
+}

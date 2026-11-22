@@ -527,11 +527,59 @@ impl Vm<'_> {
         self.materialize(slot)
     }
 
+    /// When a shadowed register is released at its last use, a value that reaches a channel stays
+    /// in the register's shadow until the block ends ([ADR-0209]). A guard's view of a scrutinee
+    /// it has not taken owns nothing.
+    pub(super) fn keep_shadow(&mut self, index: usize, base: usize, reg: Reg) {
+        let Some(shadow) = self.program.body(self.frames[index].body).shadow_of(reg) else {
+            return;
+        };
+        if !crate::interp::value::channels_live() {
+            return;
+        }
+        let at = base + reg as usize;
+        let reaches = match &self.regs[at] {
+            Slot::Direct(value) => value.reaches_channel(),
+            Slot::Cell(cell) => cell.borrow().reaches_channel(),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(_) => true,
+            _ => false,
+        };
+        if reaches {
+            self.shadows_kept = true;
+            self.regs[base + shadow as usize] = self.clone_absolute_slot(at);
+        }
+    }
+
+    /// Whether every shadow a shadow-only plan names is empty, so it has nothing to release.
+    pub(super) fn only_empty_shadows(&self, base: usize, plan: u32) -> bool {
+        self.program.cleanups[plan as usize]
+            .entries
+            .iter()
+            .all(|drop| {
+                matches!(
+                    self.regs[base + drop.slot as usize],
+                    Slot::Unit | Slot::Uninit
+                )
+            })
+    }
+
+    /// A store into a shadowed binding releases the copy the shadow kept of its old value.
+    pub(super) fn forget_shadow(&mut self, index: usize, base: usize, root: Root) {
+        let Root::Local(reg) = root else {
+            return;
+        };
+        if let Some(shadow) = self.program.body(self.frames[index].body).shadow_of(reg) {
+            self.regs[base + shadow as usize] = Slot::Uninit;
+        }
+    }
+
     /// A cleanup owner taken out of its place, emptying a captured cell: a copy left beside the
     /// value would hand `close` a second reference the interpreter never makes.
     pub(super) fn take_cleanup_reg(&mut self, base: usize, reg: Reg) -> Value {
         let at = base + reg as usize;
         match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
+            Slot::Uninit => Value::unit(),
             Slot::Cell(cell) => {
                 let value = std::mem::replace(&mut *cell.borrow_mut(), Value::unit());
                 self.regs[at] = Slot::Cell(cell);

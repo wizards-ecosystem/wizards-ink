@@ -2,6 +2,7 @@
 
 - Status: accepted (amends ADR-0003, 0004, 0005, 0008, 0009, 0010, 0012, 0014);
   `Float` clauses superseded by ADR-0058 and ADR-0069
+- Amended by: [ADR-0209](0209-observable-cleanup-is-lexical.md) (the budgeted deferred-free queue never holds a value that reaches a channel)
 - Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
   (immortal counts: the process root owns every immortal node for the life of the process)
 - Date: 2026-08-23

@@ -1,0 +1,70 @@
+// run
+// rules: R-CONTROL, R-DROP, R-CLEAN
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn main() uses io {
+    {
+        let t = (1, keeper(filled("a named tuple")))
+        let (n, _) = t
+        print("the named block ends {n}")
+    }
+    print("the named block is left")
+    {
+        let (n, _) = (2, keeper(filled("a temporary tuple's discarded part")))
+        print("the temporary block holds {n}")
+    }
+    print("the temporary block is left")
+    {
+        let (k, f) = (3, keeper(filled("a temporary tuple's bound part")))
+        print("bound {k} {f()}")
+        print("the bound block ends")
+    }
+    print("the bound block is left")
+    match (
+        filled("a temporary scrutinee's bound part"),
+        filled("a temporary scrutinee's discarded part"),
+    ) {
+        (x, _) => print("the arm holds {count(x)}")
+    }
+    print("after the temporary match")
+    {
+        let pair = (
+            filled("a named scrutinee's first part"),
+            filled("a named scrutinee's second part"),
+        )
+        match pair {
+            (x, _) => print("the arm holds {count(x)}")
+        }
+        print("the binding still holds both parts")
+    }
+    print("the named match block is left")
+    let maybe: Option<fn() -> Int> = Some(keeper(filled("a guarded binding")))
+    match maybe {
+        Some(f) if f() > 5 => print("not reached")
+        Some(f) => print("the second arm holds {f()}")
+        None => print("not reached")
+    }
+    print("main ends")
+}

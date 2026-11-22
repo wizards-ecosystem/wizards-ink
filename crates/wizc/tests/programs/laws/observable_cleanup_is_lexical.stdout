@@ -1,0 +1,18 @@
+take runs
+after the call
+closed the callee is the last user
+first block left
+the struct holds 1
+closed held by a struct
+second block left
+1
+the closure is last used
+closed held by a closure
+third block left
+hold has it
+hold ends
+closed held by a type parameter
+after hold
+take runs
+main ends
+closed held by main

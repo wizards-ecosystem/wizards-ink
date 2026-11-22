@@ -77,6 +77,9 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
         .enumerate()
         .map(|(pc, op)| {
             let mut flow = flow(op, tables);
+            for drop in &program.cleanups[body.unwind[pc] as usize].entries {
+                flow.read(drop.slot);
+            }
             for vacancy in &program.cleanups[body.unwind[pc] as usize].vacancies {
                 flow.read_root(vacancy.root);
                 flow.read_path(&program.paths[vacancy.path as usize]);

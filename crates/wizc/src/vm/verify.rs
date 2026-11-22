@@ -116,6 +116,25 @@ impl BodyVerifier<'_> {
                 "non-results and scalar results have no ownership",
             )?;
         }
+        self.site.require(
+            body.shadow_start <= body.shadow_end
+                && body.shadow_end <= body.registers
+                && (body.shadows.is_empty() || body.shadows.len() == body.registers as usize)
+                && body
+                    .shadows
+                    .iter()
+                    .all(|&shadow| shadow == Reg::MAX || body.is_shadow(shadow)),
+            "shadow registers lie within their frame",
+        )?;
+        for &plan in &body.shadow_cleanups {
+            let plan = self.plan(plan, "a shadow-only cleanup names a plan")?;
+            self.site.require(
+                plan.retiring.is_none()
+                    && plan.vacancies.is_empty()
+                    && plan.entries.iter().all(|drop| body.is_shadow(drop.slot)),
+                "a shadow-only cleanup names only shadows",
+            )?;
+        }
         for &cell in &body.cells {
             self.reg(cell)?;
         }

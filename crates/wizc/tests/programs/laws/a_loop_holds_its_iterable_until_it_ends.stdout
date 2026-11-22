@@ -1,0 +1,29 @@
+the breaking body holds 1
+closed break: e1
+closed break: e0
+after the break
+a body holds 1
+a body holds 1
+a body holds 1
+closed every turn: e2
+closed every turn: e1
+closed every turn: e0
+after the full loop
+a closure body holds 1
+a closure body holds 1
+closed temporary closures: f1
+closed temporary closures: f0
+after the closure loop
+the closure block is left
+a named body holds 1
+a named body holds 1
+after the named loop
+closed named closures: n1
+closed named closures: n0
+the named block is left
+the unwinding body holds 1
+closed unwind: e1
+closed unwind: e0
+closed unwind: a resource older than the loop
+failed: boom
+main ends

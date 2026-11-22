@@ -77,10 +77,28 @@ struct FrameBuilder {
     span_plans: HashMap<Span, u32>,
     acquisitions: Vec<crate::vm::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
+    /// Temporaries being evaluated whose value may reach a channel, so an unwind releases them
+    /// in its sequence ([ADR-0209]).
+    held_results: HashMap<Reg, u32>,
+    /// Where each such temporary is written: an owner from that instruction on.
+    held_temps: Vec<(usize, Reg)>,
     pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopContext>,
     /// Open scopes, innermost last, each with the slots live when it opened.
     scopes: Vec<Vec<u32>>,
+    /// Per slot, the register that keeps a copy to the block's end when the slot's value
+    /// reaches a channel at its last use ([ADR-0209]).
+    shadows: Vec<Option<Reg>>,
+    /// Whether a plan of this body names a copyable owner kept to its block's end.
+    holds_copies: bool,
+    holds_channels: bool,
+}
+
+impl FrameBuilder {
+    /// The first register past the checker's slots and their shadows.
+    fn temps_start(&self) -> Reg {
+        (self.shadows.len() + self.shadows.iter().flatten().count()) as Reg
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -290,7 +308,8 @@ impl<'checked> Compiler<'checked> {
             }
             return;
         };
-        let mut entries: Vec<CleanupDrop> = drops.iter().map(CleanupDrop::from).collect();
+        let mut entries: Vec<CleanupDrop> =
+            drops.iter().map(|drop| self.owner_drop(drop)).collect();
         for scope in (depth as usize..open).rev() {
             let found = self.frame_mut().scopes[scope].clone();
             let (inner, outer): (Vec<_>, Vec<_>) = entries
@@ -333,7 +352,7 @@ impl<'checked> Compiler<'checked> {
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)
-                .map(CleanupDrop::from),
+                .map(|drop| self.owner_drop(drop)),
         );
         if entries.is_empty() {
             return;

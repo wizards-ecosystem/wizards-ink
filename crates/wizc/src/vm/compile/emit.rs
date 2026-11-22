@@ -47,6 +47,12 @@ impl Compiler<'_> {
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
         frame.result_ownership.push(ownership);
+        if ownership != OwnershipClass::Linear
+            && let Some(reg) = assigned
+            && frame.held_results.contains_key(&reg)
+        {
+            frame.held_temps.push((frame.code.len() - 1, reg));
+        }
         if ownership == OwnershipClass::Linear
             && let Some(reg) = assigned
             && frame.result_contexts.contains_key(&reg)

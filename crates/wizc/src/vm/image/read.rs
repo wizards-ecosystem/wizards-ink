@@ -586,6 +586,12 @@ impl Reader<'_> {
         let code = self.seq(1, Reader::op)?;
         let spans = self.seq(8, Reader::span)?;
         let retires_argument = self.bool()?;
+        let shadows = self.seq(4, Reader::u32)?;
+        let shadow_start = self.u32()?;
+        let shadow_end = self.u32()?;
+        let shadow_cleanups = self.seq(4, Reader::u32)?;
+        let holds_copies = self.bool()?;
+        let holds_channels = self.bool()?;
         Ok(Body {
             failure_metadata,
             name,
@@ -606,6 +612,12 @@ impl Reader<'_> {
             code,
             spans,
             retires_argument,
+            shadows,
+            shadow_start,
+            shadow_end,
+            shadow_cleanups,
+            holds_copies,
+            holds_channels,
         })
     }
 

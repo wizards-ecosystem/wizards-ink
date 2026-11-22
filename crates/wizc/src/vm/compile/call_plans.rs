@@ -10,19 +10,28 @@ impl Compiler<'_> {
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
-            .map(CleanupDrop::from)
+            .map(|drop| self.owner_drop(drop))
             .collect()
     }
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
         let tables = self.frame_tables();
         let entries = match tables.writeback_drops(expr, ordinal) {
-            Some(drops) => drops.iter().map(CleanupDrop::from).collect(),
+            Some(drops) => drops.iter().map(|drop| self.owner_drop(drop)).collect(),
             // A call after a statement that diverged is compiled but never reached.
             None if tables.pre_call_drops(expr).is_none() => Vec::new(),
             None => panic!("checked writeback delivery state"),
         };
         self.intern_plan(CleanupPlan::scope(entries))
+    }
+
+    /// A checker owner as a plan entry: a slot kept by a shadow is cleaned through it ([ADR-0209]).
+    pub(super) fn owner_drop(&self, drop: &crate::check::linear::Drop) -> CleanupDrop {
+        let mut entry = CleanupDrop::from(drop);
+        if let Some(Some(shadow)) = self.frame().shadows.get(drop.slot as usize) {
+            entry.slot = *shadow;
+        }
+        entry
     }
 
     pub(super) fn intern_plan(&mut self, plan: CleanupPlan) -> u32 {
@@ -42,7 +51,7 @@ impl Compiler<'_> {
         }
         let plan = match self.frame_tables().unwind_drops(span) {
             Some(drops) => {
-                let entries = drops.iter().map(CleanupDrop::from).collect();
+                let entries = drops.iter().map(|drop| self.owner_drop(drop)).collect();
                 self.intern_plan(CleanupPlan::scope(entries))
             }
             None => 0,

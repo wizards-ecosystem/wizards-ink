@@ -598,7 +598,7 @@ writes, and the writer copies first.
 | (V1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
 | (V2) Ownership soundness: in a reachable configuration, a place the ownership map of `[S-JUDGMENT]` calls `live` holds a value and one it calls `moved` holds the hole marker | `specified` (it is part of T1, which is not argued) |
 | (V3) Cell confinement: a closure holds a cell (a captured `var` it may write) only when it is written directly as the argument for a parameter the callee only calls, by name, in its own synchronous body; any other use of that parameter, including passing it on, makes it escaping, and an escaping closure captures copies. No closure captures a linear value | `specified` by `[S-CLOSURE]`, which states both, and `implemented` in `crates/wizc/src/check/escape.rs` and the linear checker (`resource-captured`) |
-| (V4) The memory engines of the bytecode VM and the native tier are instances of the sharing machine defined below | `assumed`; the corpus agreement of the two engines and the matrix are `tested` evidence for it, not proof. It fails in one place: the VM releases a channel handle at its last use, where the sharing machine keeps the root until its block ends, and the release is observable through the closes channel retirement runs (`a_dropped_channel_closes_its_buffer_in_the_dropping_task`) |
+| (V4) The memory engines of the bytecode VM and the native tier are instances of the sharing machine defined below | `assumed`; the corpus agreement of the two engines and the matrix are `tested` evidence for it, not proof. Where a release is observable, because the value reaches a channel, the engines release it at the lexical point `[R-CLEAN]` names; elsewhere they release at last use, which no observation sees ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)) |
 
 ### Definitions
 
@@ -820,9 +820,10 @@ hole. ∎
 - That the VM and the native tier implement the sharing machine (V4), or that their
   reference counts are exact rather than conservative. A leak keeps (R2) and is a cost; an
   undercount would break Lemma 1 and is exactly what V4 assumes away.
-- Channel retirement timing. When a `Copy` value stops reaching a channel decides
-  when `[R-CHANNEL]` closes its queue, and `core.md` does not define it; the VM and a
-  scope-based reading of Core disagree, which is an observation the implementation changes.
+- Release points. The sharing machine releases a root where Core does. An engine that
+  releases a value earlier, at its last use, changes no observation only when the value
+  reaches no channel (`[R-CHANNEL]`); the engines keep every value that does to its lexical
+  point, and that they compute "reaches a channel" soundly is part of V4.
 - Multicore. Counts are updated by one host thread today; T5 under migration (G-093) owns
   the atomicity premise.
 - Code outside Core: a native binding is lent `Bytes` as a copy for the call and a component
@@ -915,7 +916,7 @@ remains at the first.
 (`[S-VALUE]`: a non-`Copy` read is a move), the copied captures of `[S-SPAWN]`,
 `[S-SUPERVISE]` and `[S-CLOSURE]` (`Copy` required), `[R-RESTART]`'s fresh copies (its
 captures are `Copy`, `restart-needs-copy-captures`), `[R-JOIN]` of a `Copy` result, and a
-`Data` payload of `[R-SEND]`. None applies to a linear value. A `Channel` handle is `Copy`,
+`Copy` payload of `[R-SEND]`. None applies to a linear value. A `Channel` handle is `Copy`,
 but the channel, not the handle, owns the queue (`[R-CHANNEL]`). ∎
 
 **Lemma 5 (no loss).** Every transition that removes a linear value from a root either
@@ -1043,15 +1044,17 @@ roots.
 - A send, receive or join that fails or is cancelled while it holds a payload hands it to its
   task's unwind: a sender owns its value unless the send completed, a receiver owns a value
   delivered to it.
-- Retirement: when the last value reaching channel `i` leaves the configuration, the task
-  performing that step abandons the queued values in FIFO order under `[R-DROP]` before its
-  next step. A queue cannot hold a channel handle, because a payload needs `Transfer` and
-  `Channel` has only `Copy`, so reachability of `i` is well founded and the step is defined.
-  The argument uses only that retirement happens once, in one task, and abandons the whole
-  queue; it does not depend on which step drops the last handle. `core.md` does not say when
-  a `Copy` local stops reaching a channel, and the implementation and a scope-based reading
-  disagree about it (the dropped-channel row of the matrix below), which changes when a close prints but
-  not how many times.
+- Retirement: a value stops reaching channel `i` only where `[R-CLEAN]`, `[R-UNWIND]` or
+  `[R-DROP]` releases its owner, where `[R-CALL]` cleans a primitive's argument remainder or
+  retires a frame and the closure it was called through, or where an assignment overwrites it.
+  When the last one is released, the releasing task abandons the queued values in FIFO order
+  under `[R-DROP]` as the next entries of the plan it is running, or, at an assignment, which
+  runs no plan, as a plan of their own right after it. So retirement is itself a plan step, and
+  the queue's values move from the queue slots into plan entries in one step, the plan case
+  above. On an abrupt exit that plan is the one `[R-UNWIND]` builds, with the frame's
+  non-linear bindings in it in the order `[R-CLEAN]` gives them. A queue cannot
+  hold a channel handle, because a payload needs `Transfer` and `Channel` has only `Copy`, so
+  reachability of `i` is well founded and the step is defined.
 
 **Termination** (`[R-TERMINATE]`). Every task, the root included, is cancelled and runs
 shielded cleanup, so each frame's owners take the plan case, and the machine finishes only
@@ -1106,21 +1109,28 @@ it distinguished is a row here.
 
 | Row | Program | What Core predicts |
 | --- | --- | --- |
-| Cancel during send | `a_cancelled_sender_closes_the_value_it_still_holds` | a sender blocked on a full channel and then cancelled closes the value it holds; the buffered value stays with the channel and is closed when the channel retires |
+| Cancel during send | `a_cancelled_sender_closes_the_value_it_still_holds` | a sender blocked on a full channel and then cancelled closes the value it holds; the buffered value stays with the channel and is closed when `main`'s binding of it is released, after `main ends` |
 | Cancel during receive, before delivery | `a_cancelled_receiver_leaves_the_channel_before_a_later_send` | a receiver cancelled while waiting leaves the channel (O3), so a later rendezvous send reaches the next receiver and the value is closed once, by it |
 | Cancel during receive, after delivery | `a_receiver_cancelled_after_delivery_closes_what_it_was_given` | a receiver handed a value and cancelled before it runs closes the delivered value as it unwinds |
 | Cancel during join | `a_join_interrupted_by_a_failure_closes_the_result_once` | a joiner woken into a scope failure owns the result if it took it, and the scope closes it if not; either way it is closed once |
 | Closed channel with a waiting sender | `a_closed_channel_hands_a_waiting_sender_its_value_back` | closing wakes the blocked sender into the closed-channel panic still owning its value, which it closes; the buffered value drains to a later receive |
 | Rendezvous | `a_rendezvous_hands_over_only_to_a_waiting_receiver` | at capacity zero a send completes only into a waiting receiver, in either arrival order; an unmatched sender cancelled at a scope failure closes its value |
-| Refill from a waiting sender | `a_waiting_sender_refills_the_slot_a_receive_frees` | a receive from a full channel moves the oldest waiting sender's value into the freed slot in the same step; it is closed when the channel retires |
-| Dropped channel with buffered resources | `a_dropped_channel_closes_its_buffer_in_the_dropping_task` | the task that drops the last handle closes the queue oldest first, once; the VM retires the channel at the handle's last use, before the code after it in the same block, which `core.md` does not decide |
+| Refill from a waiting sender | `a_waiting_sender_refills_the_slot_a_receive_frees` | a receive from a full channel moves the oldest waiting sender's value into the freed slot in the same step; it is closed when `main`'s binding of the channel is released, after `scope left` |
+| Dropped channel with buffered resources | `a_dropped_channel_closes_its_buffer_in_the_dropping_task` | the queue closes oldest first, once, in the task whose block releases the last handle, when that block ends: after `fill returns`, not at the last `send` |
 | Unjoined results at a failing scope | `a_failing_scope_closes_its_unjoined_results_after_its_body` | the body's owners close first, then the results no join took in spawn order, then the owners older than the scope |
 | Deadlock with delivered results | `a_deadlock_cancels_blocked_children_before_closing_results` | the root's deadlock panic cancels the blocked child, which closes what it holds; the delivered result is closed next and the root's own owner last |
 | A close blocked at a deadlock | `a_close_blocked_at_a_deadlock_never_finishes` | a task blocked inside a `close` is shielded from cancellation and left where it is; the resource inside the value it was closing is never closed, which is T11's exception |
+| A temporary goes with what takes it | `a_temporary_goes_with_what_consumes_it` | an argument or by-value receiver is released at the callee's return, a lent list at the end of the call that read it, a bound scrutinee at the end of its arm, a returned value at the end of its binding's block, an iterated list when its loop ends, a wildcard-matched scrutinee or `let _` at once |
+| A lent parameter holds nothing | `a_lent_parameter_holds_nothing` | a channel or a closure lent to a `read` parameter, and a channel lent to an `inout` one, stays with the caller's binding and closes at the end of its block; a channel an `inout` call replaces closes when the new value is put back; by-value parameters, generic ones included, close newest first when their function returns |
+| Every exit releases one sequence | `every_exit_releases_one_sequence` | a panic, an inner block's panic, a failing `try`, an early `return`, `continue`, `break` and a sibling's cancellation each release the block's resources, channels, closures and structs holding a channel newest first, interleaved as declared |
+| A loop holds its iterable | `a_loop_holds_its_iterable_until_it_ends` | a temporary list of channels or closures closes newest first when its loop ends, after the last turn, at a `break` or on a panic, before the resource declared before the loop; a named list stays with its binding to its block's end |
+| An evaluated temporary is the newest owner | `an_evaluated_temporary_is_the_newest_owner_on_unwind` | a channel or closure already evaluated as an argument, a receiver, a list element or a `match` scrutinee closes before the older bindings when a later operand or a guard panics |
+| A pattern copies a binding and consumes a temporary | `a_pattern_copies_a_binding_and_consumes_a_temporary` | destructuring a named tuple leaves it with its binding to its block's end; a temporary's part matched by `_` closes at once, a bound part with its binding; a temporary scrutinee's bound part when its arm ends; a named scrutinee and a guarded binding stay with their bindings |
+| Observable release is lexical | `observable_cleanup_is_lexical` | a channel's buffer closes where the last binding or parameter holding it is released: after the block in which a callee was its last user, a struct holds it, or a closure of type `fn() -> Int` holds it; at the return of a generic `hold<T>`; at the end of `main` |
 | A close that panics or spawns | `a_failing_close_does_not_skip_the_next_one` | among unjoined results and among buffered values, a close that panics does not skip the next close, a close may open a scope and spawn, and the first failure is the primary |
 | Refused admission | `a_refused_call_closes_the_argument_it_was_given` | a by-value argument of a call refused at the depth limit is closed once; an explicit `close` refused at the limit is replaced by the exempt implicit close |
 | Cancelled before start | `a_child_cancelled_before_it_starts_closes_its_capture` | a child cancelled before its first step closes the capture it took |
-| Termination | `an_exit_closes_every_task_and_buffer` | `exit` cancels every task: a blocked child closes what it holds, the root closes its owners and the channel's buffer, and the code is the requested one |
+| Termination | `an_exit_closes_every_task_and_buffer` | `exit` cancels every task: a blocked child closes what it holds, the root releases its owners newest first, so the binding declared after the channel closes before the channel's buffer, and the code is the requested one |
 | Map literal collision | `a_map_literal_closes_the_value_a_repeated_key_displaces` | the displaced value is closed before the map is delivered, the kept values as the loop consumes them |
 | Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | for a linear result the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
 | A `transfer yes` binding handle | `a_binding_handle_crosses_tasks_only_with_transfer_yes` (`check-fail`) | a handle whose clause ends `transfer yes` moves into a task and through a channel; a task-bound handle is refused (`resource-captured`). The corpus loads no native library, so this row is the static half; the run half is not covered |

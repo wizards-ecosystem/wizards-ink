@@ -303,6 +303,7 @@ impl Vm<'_> {
         for drop in &program.cleanups[cleanup as usize].entries {
             let value = self.take_cleanup_reg(base, drop.slot);
             leaves.extend(cleanup_plan(value, &self.program.world, &drop.moved));
+            leaves.extend(self.retired_leaves());
         }
         let shield_depth = self.task(self.current).open.len();
         let observations = self.cleanup_observations(
@@ -542,7 +543,8 @@ impl Vm<'_> {
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
         let value = self.take_cleanup_reg(base, drop.slot);
-        let leaves = cleanup_plan(value, &self.program.world, &drop.moved);
+        let mut leaves = cleanup_plan(value, &self.program.world, &drop.moved);
+        leaves.extend(self.retired_leaves());
         self.queue_unwind_leaves(leaves, drop.slot);
         true
     }

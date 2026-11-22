@@ -3,7 +3,7 @@ use crate::compiler_control::CompilerError;
 use crate::span::Span;
 
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
-use super::storage::{Path, Result, State};
+use super::storage::{Ownership, Path, Result, State};
 use super::{Flow, PlaceRoot, Walk, is_published_closure_body, owned_vec};
 
 impl<'budget> Walk<'budget> {
@@ -416,7 +416,11 @@ impl<'budget> Walk<'budget> {
             let Some(slot) = slot else {
                 continue;
             };
-            if !self.state.contains(self.budget, slot)? {
+            if self
+                .state
+                .get(self.budget, slot)?
+                .is_none_or(|status| matches!(status.ownership, Ownership::Held))
+            {
                 continue;
             }
             if !spawned {

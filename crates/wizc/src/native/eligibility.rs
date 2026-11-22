@@ -103,6 +103,7 @@ pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Ve
         .map(|(body, excluded)| {
             !excluded
                 && body.cells.is_empty()
+                && !body.holds_channels
                 && !body.has_linear()
                 && body
                     .code
@@ -230,7 +231,7 @@ pub(super) fn op_is_native(
     classes: &[OwnershipClass],
 ) -> bool {
     let op = body.code[pc];
-    if body.result_ownership[pc] == OwnershipClass::Linear {
+    if body.holds_channels || body.result_ownership[pc] == OwnershipClass::Linear {
         return false;
     }
     if native_regs(op, program)

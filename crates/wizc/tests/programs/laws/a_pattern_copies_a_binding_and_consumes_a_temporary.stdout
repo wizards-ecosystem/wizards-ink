@@ -1,0 +1,22 @@
+the named block ends 1
+closed a named tuple
+the named block is left
+closed a temporary tuple's discarded part
+the temporary block holds 2
+the temporary block is left
+bound 3 1
+the bound block ends
+closed a temporary tuple's bound part
+the bound block is left
+closed a temporary scrutinee's discarded part
+the arm holds 1
+closed a temporary scrutinee's bound part
+after the temporary match
+the arm holds 1
+the binding still holds both parts
+closed a named scrutinee's second part
+closed a named scrutinee's first part
+the named match block is left
+the second arm holds 1
+main ends
+closed a guarded binding

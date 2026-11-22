@@ -1,10 +1,10 @@
+fill returns
 closed a
 closed b
 closed c
-fill returns
 after fill
-closed in the child
 child returns
+closed in the child
 after scope
-closed left in main
 main ends
+closed left in main

@@ -295,8 +295,12 @@ channel buffer, a waiting receiver, the new task or the task's handle takes it, 
 owner holds it until a receiver, the task body or a `join` takes it in turn. Whatever
 interrupts a handoff (cancellation, a panic, a closed channel, or a refused task) leaves
 the value with the side that owned it last, and that side closes it as it unwinds. A
-channel that is dropped with messages still buffered closes each resource it holds when
-its last handle goes, in the task that drops that handle. A task result no one joins is
+channel that is dropped with messages still buffered closes each resource it holds, oldest
+first, when the binding, parameter or value holding its last handle is released: at the end of
+that binding's block, at the return of that by-value parameter's function (a temporary handle
+passed by value is that parameter), at the end of the loop iterating a temporary that holds it,
+in the cleanup sequence of the task that releases it ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)). A handle
+held by a struct, a closure or a value of a type parameter counts the same way. A task result no one joins is
 held by the scope that started the task, which closes it when it exits, in the scope's
 own task. Nothing closes a value twice, and in a program that finishes nothing is left
 unclosed, except what a task holds while it is blocked inside a `close` when the program

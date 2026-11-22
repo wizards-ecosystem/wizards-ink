@@ -63,6 +63,7 @@ impl Walk<'_> {
                 continue;
             }
             let ownership = match &status.ownership {
+                Ownership::Held => continue,
                 Ownership::Live { moved } if moved.is_empty() => ObservedOwnership::Live,
                 Ownership::Live { .. } => ObservedOwnership::PartiallyMoved,
                 Ownership::Moved { .. } => ObservedOwnership::Moved,

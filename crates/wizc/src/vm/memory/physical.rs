@@ -2,11 +2,15 @@ use std::collections::HashMap;
 
 use crate::vm::code::{
     Body, BodyId, CaptureSrc, CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand,
-    OwnershipClass, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
+    OwnershipClass, Place, PlanKind, Program, Proj, Reg, Root, Writeback, local_operand,
+    local_place,
 };
 
+use super::liveness::{Flow, body_flows, solve_liveness};
 use super::releases::{consumes, in_range};
-use super::{Acquisition, OwnershipFlow, block_heads, block_range, forward_blocks, root_class};
+use super::{
+    Acquisition, OwnershipFlow, Tables, block_heads, block_range, forward_blocks, root_class,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 struct PhysicalOwner {
@@ -14,24 +18,32 @@ struct PhysicalOwner {
     acquired: usize,
 }
 
+/// Every owner of a frame, linear or a copyable binding held to its block's end ([ADR-0209]),
+/// ordered newest first by acquisition, so each exit's plan releases them in one sequence.
 #[derive(Clone, PartialEq, Eq, Default)]
 struct PhysicalState {
     owners: Vec<PhysicalOwner>,
+    /// Evaluated temporaries that may reach a channel, from their write to their last use or the
+    /// instruction that takes them.
+    temps: Vec<PhysicalOwner>,
     /// The register holding the argument a `close` retires, which no plan names.
     retiring: Option<Reg>,
 }
 
 impl PhysicalState {
-    fn initial(body: &Body) -> Self {
+    fn initial(body: &Body, held: &[bool]) -> Self {
         let retiring = body.retires_argument.then_some(0);
         Self {
             retiring,
+            temps: Vec::new(),
             owners: body
                 .params
                 .iter()
                 .enumerate()
                 .rev()
-                .filter(|(reg, param)| param.owns_linear() && retiring != Some(*reg as Reg))
+                .filter(|(reg, param)| {
+                    (param.owns_linear() || held[*reg]) && retiring != Some(*reg as Reg)
+                })
                 .map(|(reg, _)| PhysicalOwner {
                     drop: CleanupDrop::intact(reg as Reg),
                     acquired: reg,
@@ -59,6 +71,8 @@ impl PhysicalState {
 
     fn sort(&mut self) {
         self.owners
+            .sort_by_key(|owner| std::cmp::Reverse(owner.acquired));
+        self.temps
             .sort_by_key(|owner| std::cmp::Reverse(owner.acquired));
     }
 
@@ -152,7 +166,86 @@ impl PhysicalState {
         }
     }
 
+    /// A held binding leaves only through the cleanup that names it; it, and the shadow of a
+    /// shadowed binding, is acquired when its register is first written.
     fn transfer(&mut self, input: &PhysicalInput<'_>, pc: usize) {
+        let held: Vec<PhysicalOwner> = self
+            .owners
+            .iter()
+            .filter(|owner| input.held[owner.drop.slot as usize])
+            .cloned()
+            .collect();
+        self.transfer_linear(input, pc);
+        self.owners
+            .retain(|owner| !input.held[owner.drop.slot as usize]);
+        let op = input.body.code[pc];
+        let cleaned: &[CleanupDrop] = match op {
+            Op::Cleanup(_, cleanup) => &input.cleanups[cleanup as usize].entries,
+            _ => &[],
+        };
+        self.owners.extend(
+            held.into_iter()
+                .filter(|owner| cleaned.iter().all(|drop| drop.slot != owner.drop.slot)),
+        );
+        if let Some(reg) = op.assigned_reg()
+            && !matches!(op, Op::Load(_, operand) if operand.mode == OperandMode::Borrow)
+        {
+            for owner in [Some(reg), input.body.shadow_of(reg)].into_iter().flatten() {
+                if input.held[owner as usize]
+                    && self.owners.iter().all(|held| held.drop.slot != owner)
+                {
+                    self.owners.push(PhysicalOwner {
+                        drop: CleanupDrop::intact(owner),
+                        acquired: input.body.params.len() + pc + 1,
+                    });
+                }
+            }
+        }
+        self.transfer_temps(input, pc);
+        self.sort();
+    }
+
+    /// A held temporary moves with its value, is taken by an instruction that consumes it, and is
+    /// no longer owned once it is overwritten or dead.
+    fn transfer_temps(&mut self, input: &PhysicalInput<'_>, pc: usize) {
+        let op = input.body.code[pc];
+        let moved = match op {
+            Op::Assign(dst, local_operand!(src, OperandMode::Move))
+            | Op::Load(dst, local_operand!(src, OperandMode::Move))
+            | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => self
+                .temps
+                .iter()
+                .position(|temp| temp.drop.slot == src)
+                .map(|at| (dst, self.temps.remove(at))),
+            _ => None,
+        };
+        let defs = &input.flows[pc].defs;
+        self.temps.retain(|temp| {
+            !consumes(op, temp.drop.slot, input.captures) && !defs.contains(&temp.drop.slot)
+        });
+        if let Some((dst, mut temp)) = moved {
+            temp.drop.slot = dst;
+            self.temps.push(temp);
+        }
+        for &reg in input.held_temps.get(&pc).into_iter().flatten() {
+            self.temps.retain(|temp| temp.drop.slot != reg);
+            self.temps.push(PhysicalOwner {
+                drop: CleanupDrop::intact(reg),
+                acquired: input.body.params.len() + pc + 1,
+            });
+        }
+        self.temps
+            .retain(|temp| input.live_out[pc][temp.drop.slot as usize]);
+    }
+
+    /// Every owner, newest first.
+    fn all(&self) -> Vec<CleanupDrop> {
+        let mut all: Vec<&PhysicalOwner> = self.owners.iter().chain(&self.temps).collect();
+        all.sort_by_key(|owner| std::cmp::Reverse(owner.acquired));
+        all.into_iter().map(|owner| owner.drop.clone()).collect()
+    }
+
+    fn transfer_linear(&mut self, input: &PhysicalInput<'_>, pc: usize) {
         let op = input.body.code[pc];
         let result_class = input.body.result_ownership[pc];
         let acquired = input.body.params.len() + pc + 1;
@@ -256,6 +349,8 @@ impl PhysicalState {
     ) {
         self.owners
             .retain(|owner| !in_range(owner.drop.slot, start, count));
+        self.temps
+            .retain(|temp| !in_range(temp.drop.slot, start, count));
         for writeback in &input.writebacks[writebacks as usize] {
             self.move_operand(input, writeback.source);
         }
@@ -280,6 +375,9 @@ impl PhysicalState {
     }
 
     fn entries(&self, anchor: &CleanupPlan) -> Vec<CleanupDrop> {
+        if !self.temps.is_empty() {
+            return self.all();
+        }
         if anchor.entries.len() == self.owners.len()
             && self.owners.iter().all(|owner| {
                 anchor
@@ -324,6 +422,17 @@ impl PhysicalState {
                 self.owners.push(incoming.clone());
             }
         }
+        for incoming in &other.temps {
+            if let Some(temp) = self
+                .temps
+                .iter_mut()
+                .find(|temp| temp.drop.slot == incoming.drop.slot)
+            {
+                temp.acquired = temp.acquired.max(incoming.acquired);
+            } else {
+                self.temps.push(incoming.clone());
+            }
+        }
         self.sort();
         *self != previous
     }
@@ -331,6 +440,12 @@ impl PhysicalState {
 
 struct PhysicalInput<'body> {
     body: &'body Body,
+    /// The held temporaries each instruction writes, and what is live after it.
+    held_temps: &'body HashMap<usize, Vec<Reg>>,
+    flows: &'body [Flow],
+    live_out: &'body [Vec<bool>],
+    /// Per register, whether it is a copyable owner the checker holds to its block's end.
+    held: &'body [bool],
     paths: &'body [Vec<Proj>],
     captures: &'body [Vec<CaptureSrc>],
     writebacks: &'body [Vec<Writeback>],
@@ -341,6 +456,10 @@ struct PhysicalInput<'body> {
 
 struct Disposition<'program> {
     body: &'program mut Body,
+    held_temps: &'program HashMap<usize, Vec<Reg>>,
+    flows: &'program [Flow],
+    live_out: &'program [Vec<bool>],
+    held: &'program [bool],
     paths: &'program [Vec<Proj>],
     captures: &'program [Vec<CaptureSrc>],
     writebacks: &'program mut Vec<Vec<Writeback>>,
@@ -354,6 +473,10 @@ impl Disposition<'_> {
     fn input(&self) -> PhysicalInput<'_> {
         PhysicalInput {
             body: self.body,
+            held_temps: self.held_temps,
+            flows: self.flows,
+            live_out: self.live_out,
+            held: self.held,
             paths: self.paths,
             captures: self.captures,
             writebacks: self.writebacks,
@@ -430,23 +553,14 @@ impl Disposition<'_> {
         let resume = match op {
             Op::Call(..) => {
                 let pending = delivery.expect("a call transfer state");
-                let entries = pending.owners.into_iter().map(|owner| owner.drop).collect();
-                self.intern(entries, PlanKind::Scope, pending.retiring)
+                self.intern(pending.all(), PlanKind::Scope, pending.retiring)
             }
-            Op::Cleanup(..) => {
-                let entries = after
-                    .owners
-                    .iter()
-                    .map(|owner| owner.drop.clone())
-                    .collect();
-                self.intern(entries, PlanKind::Scope, after.retiring)
-            }
+            Op::Cleanup(..) => self.intern(after.all(), PlanKind::Scope, after.retiring),
             Op::MapLit(_, window, pairs, _) => {
                 let entries = before
-                    .owners
-                    .iter()
-                    .filter(|owner| !in_range(owner.drop.slot, window, pairs * 2))
-                    .map(|owner| owner.drop.clone())
+                    .all()
+                    .into_iter()
+                    .filter(|owner| !in_range(owner.slot, window, pairs * 2))
                     .collect();
                 self.intern(entries, PlanKind::Scope, before.retiring)
             }
@@ -464,6 +578,12 @@ impl Disposition<'_> {
     }
 }
 
+struct Temps<'body> {
+    held: &'body HashMap<usize, Vec<Reg>>,
+    flows: &'body [Flow],
+    live_out: &'body [Vec<bool>],
+}
+
 struct VacancyClaim {
     pc: usize,
     plan: u32,
@@ -476,11 +596,34 @@ pub(in crate::vm) fn annotate_disposition(
     program: &mut Program,
     id: BodyId,
     events: &[Acquisition],
+    temps: &[(usize, Reg)],
+    slot_ownership: &[OwnershipClass],
     plans: &mut HashMap<CleanupPlan, u32>,
 ) {
     let (acquisitions, bindings) = acquisition_tables(program.body(id), events);
     let starts = block_heads(program.body(id));
-    let states = physical_block_states(program, id, &starts, &acquisitions, &bindings);
+    let held = held_registers(program, id, slot_ownership);
+    let held = held.as_slice();
+    let mut held_temps = HashMap::<usize, Vec<Reg>>::new();
+    for &(pc, reg) in temps {
+        held_temps.entry(pc).or_default().push(reg);
+    }
+    let body = program.body(id);
+    let flows = body_flows(body, Tables::of(program));
+    let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
+    let temps = Temps {
+        held: &held_temps,
+        flows: &flows,
+        live_out: &live_out,
+    };
+    let states = physical_block_states(
+        program,
+        id,
+        &starts,
+        (&acquisitions, &bindings),
+        held,
+        &temps,
+    );
     let Program {
         bodies,
         cleanups,
@@ -491,6 +634,10 @@ pub(in crate::vm) fn annotate_disposition(
     } = program;
     let mut disposition = Disposition {
         body: &mut bodies[id.0 as usize],
+        held_temps: temps.held,
+        flows: temps.flows,
+        live_out: temps.live_out,
+        held,
         paths,
         captures,
         writebacks,
@@ -518,6 +665,33 @@ pub(in crate::vm) fn annotate_vacancies(
             apply_vacancy_claim(program, plans, index, claim);
         }
     }
+}
+
+/// The copyable owners the checker's plans name: a binding's own register or its shadow.
+fn held_registers(program: &Program, id: BodyId, slot_ownership: &[OwnershipClass]) -> Vec<bool> {
+    let body = program.body(id);
+    let mut held = vec![false; body.registers as usize];
+    let returns = body.code.iter().flat_map(|op| match *op {
+        Op::Call(_, _, _, _, writebacks) => program.writebacks[writebacks as usize]
+            .iter()
+            .map(|writeback| writeback.return_plan)
+            .collect(),
+        _ => Vec::new(),
+    });
+    let cleanups = body.code.iter().filter_map(|op| match *op {
+        Op::Cleanup(_, plan) => Some(plan),
+        _ => None,
+    });
+    for plan in body.unwind.iter().copied().chain(cleanups).chain(returns) {
+        for drop in &program.cleanups[plan as usize].entries {
+            if body.is_shadow(drop.slot)
+                || slot_ownership.get(drop.slot as usize) == Some(&OwnershipClass::Counted)
+            {
+                held[drop.slot as usize] = true;
+            }
+        }
+    }
+    held
 }
 
 fn field_path(path: &[Proj]) -> Option<Vec<u32>> {
@@ -568,12 +742,17 @@ fn physical_block_states(
     program: &Program,
     id: BodyId,
     starts: &[usize],
-    acquisitions: &HashMap<usize, Vec<Acquisition>>,
-    bindings: &HashMap<Reg, usize>,
+    (acquisitions, bindings): (&HashMap<usize, Vec<Acquisition>>, &HashMap<Reg, usize>),
+    held: &[bool],
+    temps: &Temps<'_>,
 ) -> Vec<Option<PhysicalState>> {
     let body = &program.bodies[id.0 as usize];
     let input = PhysicalInput {
         body,
+        held_temps: temps.held,
+        flows: temps.flows,
+        live_out: temps.live_out,
+        held,
         paths: &program.paths,
         captures: &program.captures,
         writebacks: &program.writebacks,
@@ -584,7 +763,7 @@ fn physical_block_states(
     forward_blocks(
         &body.code,
         starts,
-        PhysicalState::initial(body),
+        PhysicalState::initial(body, held),
         |_, pcs, state: &mut PhysicalState| {
             for pc in pcs {
                 state.transfer(&input, pc);

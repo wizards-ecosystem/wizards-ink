@@ -16,6 +16,8 @@ pub(super) struct CallBorrows<'pass> {
     pub(super) fns: &'pass [BodyId],
     pub(super) dictionary_calls: &'pass [DictionaryCallDecl],
     pub(super) borrowable: &'pass [Vec<bool>],
+    /// Registers a plan names own their value, so none of them is made a borrow.
+    pub(super) owned: &'pass [Reg],
 }
 
 impl CallBorrows<'_> {
@@ -176,7 +178,11 @@ pub(super) fn borrow_call_arguments(
         let Some((value, owner)) = copy_of_whole_local(body.code[load]) else {
             continue;
         };
-        if value == owner || body.cells.contains(&owner) || *class == OwnershipClass::Linear {
+        if value == owner
+            || body.cells.contains(&owner)
+            || *class == OwnershipClass::Linear
+            || borrows.owned.contains(&value)
+        {
             continue;
         }
         if borrows.reaches_borrowing_call(body, &entries, load, owner, value) {
@@ -192,14 +198,19 @@ pub(super) fn borrow_call_arguments(
     }
 }
 
-pub(super) fn borrow_projection_bases(body: &mut Body, tables: Tables<'_>, live_out: &[Vec<bool>]) {
+pub(super) fn borrow_projection_bases(
+    body: &mut Body,
+    tables: Tables<'_>,
+    live_out: &[Vec<bool>],
+    owned: &[Reg],
+) {
     let flows = body_flows(body, tables);
     let entries = branch_entries(&body.code);
     for load in 0..body.code.len() {
         let Some((value, owner)) = copy_of_whole_local(body.code[load]) else {
             continue;
         };
-        if value == owner || body.cells.contains(&owner) {
+        if value == owner || body.cells.contains(&owner) || owned.contains(&value) {
             continue;
         }
         for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {

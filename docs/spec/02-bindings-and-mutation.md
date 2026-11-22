@@ -59,6 +59,22 @@ removes even that when it proves a value is uniquely held. Performance is an
 implementation concern ([design/memory.md](../design/memory.md)); the *meaning* above is
 unconditional and identical on every backend.
 
+A binding holds its value until its block ends and a by-value parameter until its function
+returns, whatever the value's type; passing, reading or destructuring a binding copies its value,
+so the binding still holds it. A `read` parameter holds nothing, and an `inout` parameter's value
+goes back to the caller's place, which holds it. A temporary, the value of an expression no
+binding names, goes with whatever takes it: passed by value it becomes the parameter and is
+released when the callee returns, lent to a `read` parameter it is released when that call
+returns, bound it becomes the binding, destructured by a pattern each bound part becomes its
+binding and each part matched by `_` is released at once, iterated by `for` it is held by the
+loop until the loop ends while each element is the binder's until its turn ends, returned it
+goes to the caller, and matched by `_` or `let _` it is released at once. Releases happen newest
+first, in one sequence with the cleanup of resources, and every way out of a block releases the
+same sequence ([chapter 12](12-resources.md#every-exit-cleans-up)). Only a release that retires a channel can
+be observed, because it closes the values still queued in it; the engine may release any other
+value earlier, at its last use, or reuse its storage, since no program can tell
+([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)).
+
 There is no way in v0.1 to create shared mutable aliasing. Future explicit constructs
 (`Shared<T>`, actors) are the only planned ways to opt into sharing,
 [design/concurrency.md](../design/concurrency.md).

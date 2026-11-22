@@ -633,11 +633,34 @@ pub struct Body {
     pub spans: Vec<Span>,
     /// A resource's own `close`: once it starts, no cleanup plan hands its argument back to it.
     pub retires_argument: bool,
+    /// Per register, the shadow that keeps its value to the block's end when it reaches a
+    /// channel at its last use ([ADR-0209]); `Reg::MAX` for none, empty when no register has one.
+    pub shadows: Vec<Reg>,
+    /// The registers below `shadow_start` are the checker's slots; the shadows are the registers
+    /// `shadow_start..shadow_end`.
+    pub shadow_start: Reg,
+    pub shadow_end: Reg,
+    /// The cleanup plans whose every owner is a shadow: nothing to release while none is filled.
+    pub shadow_cleanups: Vec<u32>,
+    /// Whether a cleanup plan names a copyable owner kept to its block's end ([ADR-0209]).
+    pub holds_copies: bool,
+    /// Whether a binding's type holds a channel, so its plans may retire one.
+    pub holds_channels: bool,
 }
 
 impl Body {
     pub(crate) fn param_count(&self) -> u32 {
         self.params.len() as u32
+    }
+
+    /// A shadow is an optional owner: it holds a copy only when the run-time test filled it.
+    pub(crate) fn is_shadow(&self, reg: Reg) -> bool {
+        (self.shadow_start..self.shadow_end).contains(&reg)
+    }
+
+    /// The shadow that keeps `reg`'s binding to its block's end, when it has one.
+    pub(crate) fn shadow_of(&self, reg: Reg) -> Option<Reg> {
+        shadow_in(&self.shadows, reg)
     }
 
     pub(crate) fn has_linear(&self) -> bool {
@@ -650,6 +673,13 @@ impl Body {
                 .any(|capture| capture.ownership == OwnershipClass::Linear)
             || self.result_ownership.contains(&OwnershipClass::Linear)
     }
+}
+
+pub(crate) fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
+    shadows
+        .get(reg as usize)
+        .copied()
+        .filter(|&shadow| shadow != Reg::MAX)
 }
 
 #[derive(Debug)]

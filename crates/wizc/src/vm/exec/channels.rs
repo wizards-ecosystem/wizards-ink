@@ -156,6 +156,7 @@ impl Vm<'_> {
         }
         let id = self.next_channel;
         self.next_channel = id.checked_add(1).expect("channel identities are exhausted");
+        crate::interp::value::channel_opened();
         Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
             id,
             capacity: *capacity as usize,

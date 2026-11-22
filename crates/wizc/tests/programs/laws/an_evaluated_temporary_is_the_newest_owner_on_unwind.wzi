@@ -1,0 +1,105 @@
+// run
+// rules: R-UNWIND, R-CALL, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn keeper(ch: Channel<Ledger>) -> fn() -> Int {
+    fn() -> Int { count(ch) }
+}
+
+fn boom() -> Int {
+    panic("boom")
+}
+
+fn take(ch: Channel<Ledger>, n: Int) -> Int {
+    n
+}
+
+fn take_fn(f: fn() -> Int, n: Int) -> Int {
+    n
+}
+
+fn arguments() uses io {
+    let r = Ledger(name: "arguments: r, the oldest")
+    let n = take(filled("arguments: the evaluated argument, the newest"), boom())
+    print("not reached {n}")
+}
+
+fn closures() uses io {
+    let r = Ledger(name: "closures: r, the oldest")
+    let n = take_fn(keeper(filled("closures: the evaluated closure, the newest")), boom())
+    print("not reached {n}")
+}
+
+fn receiver() uses io {
+    let r = Ledger(name: "receiver: r, the oldest")
+    let n = filled("receiver: the evaluated receiver, the newest").take(boom())
+    print("not reached {n}")
+}
+
+fn elements() uses io {
+    let r = Ledger(name: "elements: r, the oldest")
+    let older = filled("elements: a binding")
+    let xs = [
+        filled("elements: e0"),
+        filled("elements: e1, the newest"),
+        filled("elements: {boom()}"),
+    ]
+    print("not reached {xs.len()} {count(older)}")
+}
+
+fn scrutinee() uses io {
+    let r = Ledger(name: "scrutinee: r, the oldest")
+    match filled("scrutinee: the matched temporary, the newest") {
+        ch if count(ch) + boom() > 0 => print("not reached")
+        _ => print("not reached")
+    }
+}
+
+fn report(outcome: Result<(), Fault>) uses io {
+    match outcome {
+        Ok(_) => print("not reached")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+}
+
+fn main() uses io {
+    let arguments_outcome = supervise {
+        arguments()
+    }
+    report(arguments_outcome)
+    let closures_outcome = supervise {
+        closures()
+    }
+    report(closures_outcome)
+    let receiver_outcome = supervise {
+        receiver()
+    }
+    report(receiver_outcome)
+    let elements_outcome = supervise {
+        elements()
+    }
+    report(elements_outcome)
+    let scrutinee_outcome = supervise {
+        scrutinee()
+    }
+    report(scrutinee_outcome)
+    print("main ends")
+}

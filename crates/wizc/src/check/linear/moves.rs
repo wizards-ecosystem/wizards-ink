@@ -1,6 +1,7 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
+use crate::check::world::CleanupHold;
 use crate::check::{NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -91,6 +92,9 @@ impl<'budget> Walk<'budget> {
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
+        if matches!(status.ownership, Ownership::Held) {
+            return path.finish(self.budget);
+        }
         if slot == 0
             && path.is_empty()
             && self.closing.is_some()
@@ -256,11 +260,25 @@ impl<'budget> Walk<'budget> {
                     && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(pat)
                 {
                     self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                } else {
+                    self.hold_binding(*pat)?;
                 }
             }
             Ok(())
         })();
         retire::finish(self.budget, nodes, result)
+    }
+
+    fn hold_binding(&mut self, pat: ast::PatId) -> Result<()> {
+        self.budget.lookup(4)?;
+        if !matches!(self.ast.pat(pat).kind, ast::PatKind::Wildcard(_))
+            && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat)
+            && let Some(ty) = self.tables.pat_tys.get(&pat)
+            && self.world.cleanup_hold(ty) != CleanupHold::None
+        {
+            self.declare_held(*slot, self.ast.pat(pat).span, ty)?;
+        }
+        Ok(())
     }
 
     /// The scrutinee owns its value until an arm takes it, after the arm's guard if it has one.
@@ -292,6 +310,8 @@ impl<'budget> Walk<'budget> {
                     } else {
                         self.declare(*slot, self.ast.pat(*pat).span, ty)?;
                     }
+                } else {
+                    self.hold_binding(*pat)?;
                 }
             }
             Ok(())
@@ -422,6 +442,7 @@ impl<'budget> Walk<'budget> {
                 *at,
                 "the containing value is not available to assign through",
             ),
+            Ownership::Held => Ok(()),
             Ownership::Borrowed | Ownership::Read => self.report(
                 "resource-overwritten",
                 span,
@@ -493,7 +514,7 @@ impl<'budget> Walk<'budget> {
                 Some(Ownership::Live { moved }) => moved
                     .first_conflict(self.budget, path)?
                     .map(|at| ("this part of the value was already moved", at)),
-                Some(Ownership::Borrowed | Ownership::Read) | None => None,
+                Some(Ownership::Borrowed | Ownership::Read | Ownership::Held) | None => None,
             },
         )
     }
@@ -663,7 +684,9 @@ fn merge_replacement(
                 .map(|at| Ownership::maybe(budget, at))
                 .transpose()
         }
-        (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
+        (Ownership::Held, _)
+        | (_, Ownership::Held)
+        | (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
         (Ownership::Moved { at }, _)
         | (_, Ownership::Moved { at })
         | (Ownership::Live { .. }, Ownership::Maybe { at }) => {

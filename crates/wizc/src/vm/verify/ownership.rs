@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use crate::vm::code::{
     BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj, binary,
@@ -18,6 +19,9 @@ const CLAIM: &str = "cleanup claims equal independently derived linear ownership
 const JOIN: &str = "linear ownership agrees at every control-flow join";
 const VACANCY: &str = "vacancy claims equal stable selected transfers";
 const CLASS: &str = "ownership declarations agree with transferred payloads";
+const HELD: &str = "every exit releases each copyable binding held to its block's end";
+const ORDER: &str = "every exit releases its block's owners in the one declared order";
+const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -99,10 +103,18 @@ struct State {
     possible_cells: Vec<bool>,
     occupied: Vec<bool>,
     entry: bool,
+    /// The copyable owners held to their block's end that are bound here ([ADR-0209]).
+    held: Vec<bool>,
+    /// The first register past the checker's slots and shadows.
+    temporaries: Reg,
+    /// When each held binding was bound and each temporary written, so a plan's newest comes first.
+    stamps: Vec<usize>,
+    /// The checker's slots and shadows a cleanup operand names: a binding's register or its shadow.
+    owners: Rc<[bool]>,
 }
 
 impl State {
-    fn entry(body: &Body) -> Self {
+    fn entry(body: &Body, owners: Rc<[bool]>) -> Self {
         let mut locals = vec![None; body.registers as usize];
         for (slot, parameter) in locals.iter_mut().zip(&body.params) {
             let mut payload = Payload::new(parameter.ownership);
@@ -113,6 +125,9 @@ impl State {
             && let Some(Some(argument)) = locals.first_mut()
         {
             argument.retiring = true;
+        }
+        for shadow in body.shadow_start..body.shadow_end {
+            locals[shadow as usize] = Some(Payload::new(Class::None));
         }
         Self {
             locals,
@@ -132,7 +147,80 @@ impl State {
                 .map(|reg| (reg as usize) < body.params.len())
                 .collect(),
             entry: true,
+            held: (0..body.registers as usize)
+                .map(|reg| {
+                    owners[reg]
+                        && body.params.get(reg).is_some_and(|param| {
+                            param.mode == ParamMode::ByValue && param.ownership != Class::Linear
+                        })
+                })
+                .collect(),
+            stamps: (0..body.registers as usize).collect(),
+            temporaries: body.shadow_end,
+            owners,
         }
+    }
+
+    /// A copyable owner, and the shadow of a shadowed binding, is held from its first write; a
+    /// temporary is stamped at each write and keeps its stamp when it moves.
+    fn acquire_held(&mut self, body: &Body, reg: Reg, op: Op, pc: usize) {
+        if matches!(op, Op::Load(_, operand) if operand.mode == Mode::Borrow) {
+            return;
+        }
+        let stamp = body.params.len() + pc + 1;
+        if reg >= body.shadow_end {
+            self.stamps[reg as usize] = match op {
+                Op::Assign(_, local_operand!(src, Mode::Move))
+                | Op::Load(_, local_operand!(src, Mode::Move))
+                | Op::Store(_, local_operand!(src, Mode::Move)) => self.stamps[src as usize],
+                _ => stamp,
+            };
+        }
+        if self.owners[reg as usize]
+            && !self.held[reg as usize]
+            && self.locals[reg as usize]
+                .as_ref()
+                .is_some_and(|payload| payload.class != Class::Linear)
+        {
+            self.held[reg as usize] = true;
+            self.stamps[reg as usize] = stamp;
+        }
+        if let Some(shadow) = body.shadow_of(reg)
+            && self.owners[shadow as usize]
+            && !self.held[shadow as usize]
+        {
+            self.held[shadow as usize] = true;
+            self.stamps[shadow as usize] = stamp;
+        }
+    }
+
+    fn holds_claimed(
+        &self,
+        program: &Program,
+        plan: u32,
+        site: CodeLocation,
+    ) -> Result<(), ExecutionError> {
+        let entries = &program.cleanups[plan as usize].entries;
+        site.require(
+            self.held
+                .iter()
+                .enumerate()
+                .all(|(reg, &held)| !held || entries.iter().any(|drop| drop.slot == reg as Reg)),
+            HELD,
+        )?;
+        let stamps: Vec<usize> = entries
+            .iter()
+            .map(|drop| drop.slot)
+            .filter(|&reg| {
+                self.held[reg as usize]
+                    || (reg >= self.temporaries
+                        && self.locals[reg as usize]
+                            .as_ref()
+                            .is_some_and(|payload| !payload.linear() && !payload.borrowed))
+            })
+            .map(|reg| self.stamps[reg as usize])
+            .collect();
+        site.require(stamps.windows(2).all(|pair| pair[0] >= pair[1]), ORDER)
     }
 
     fn slot(&self, root: Root) -> Option<&Payload> {
@@ -489,6 +577,7 @@ impl State {
         if self.cells[reg as usize] {
             return Ok(());
         }
+        site.require(!self.held[reg as usize], LEAVES)?;
         self.changing(program, reg, site)?;
         let payload = self.locals[reg as usize].as_ref();
         site.require(
@@ -527,6 +616,7 @@ impl State {
     fn run_cleanup(
         &mut self,
         program: &Program,
+        body: &Body,
         scratch: Reg,
         plan: u32,
         unwind: u32,
@@ -536,14 +626,15 @@ impl State {
             .entries
             .iter()
             .any(|drop| self.local_is_linear(drop.slot));
-        self.cleanup(program, plan, site)?;
+        self.cleanup(program, body, plan, site)?;
         if may_close {
             self.changing(program, scratch, site)?;
             site.require(!self.local_is_linear(scratch), DISPOSE)?;
             self.locals[scratch as usize] = None;
             self.occupied[scratch as usize] = true;
         }
-        self.claims(program, resume_plan(&program.cleanups, unwind), true, site)
+        self.claims(program, resume_plan(&program.cleanups, unwind), true, site)?;
+        self.holds_claimed(program, resume_plan(&program.cleanups, unwind), site)
     }
 
     fn returned(
@@ -571,7 +662,8 @@ impl State {
                 self.locals[reg] = None;
             }
         }
-        site.require(!self.holds_linear(), DISPOSE)
+        site.require(!self.holds_linear(), DISPOSE)?;
+        site.require(!self.held.contains(&true), HELD)
     }
 
     fn take_product(
@@ -657,6 +749,7 @@ impl State {
     fn cleanup(
         &mut self,
         program: &Program,
+        body: &Body,
         plan: u32,
         site: CodeLocation,
     ) -> Result<(), ExecutionError> {
@@ -665,6 +758,10 @@ impl State {
             self.locals[reg as usize] = None;
         }
         for drop in &program.cleanups[plan as usize].entries {
+            self.held[drop.slot as usize] = false;
+            if body.is_shadow(drop.slot) {
+                continue;
+            }
             self.locals[drop.slot as usize] = None;
             self.vacancies
                 .retain(|place| place.root != Root::Local(drop.slot));
@@ -696,6 +793,14 @@ impl State {
         if self.entry && !other.entry {
             self.entry = false;
             changed = true;
+        }
+        for (held, other) in self.held.iter_mut().zip(&other.held) {
+            changed |= *other && !*held;
+            *held |= *other;
+        }
+        for (stamp, other) in self.stamps.iter_mut().zip(&other.stamps) {
+            changed |= *other > *stamp;
+            *stamp = (*stamp).max(*other);
         }
         for (left, right) in self
             .locals
@@ -773,6 +878,12 @@ fn step(
     let op = body.code[pc];
     let class = body.result_ownership[pc];
     let mut produced = Payload::new(class);
+    if let Some(reg) = moved_local(op) {
+        site.require(
+            !state.held[reg as usize] && body.shadow_of(reg).is_none(),
+            LEAVES,
+        )?;
+    }
     match op {
         Op::Assign(_, source)
             if source.mode == Mode::Move
@@ -826,6 +937,13 @@ fn step(
                 .class;
             let value = state.operand(program, source, selected, site)?;
             state.write(program, body, target, value, site)?;
+            if let Place {
+                root: Root::Local(reg),
+                path: 0,
+            } = target
+            {
+                state.acquire_held(body, reg, op, pc);
+            }
             return Ok(());
         }
         Op::TupleWrite(root, path, source, source_path, selected) => {
@@ -838,7 +956,7 @@ fn step(
         }
         Op::Release(reg) => state.release(program, reg, site)?,
         Op::Cleanup(scratch, plan) => {
-            state.run_cleanup(program, scratch, plan, body.unwind[pc], site)?;
+            state.run_cleanup(program, body, scratch, plan, body.unwind[pc], site)?;
         }
         Op::Return(reg) => state.returned(program, body, reg, site)?,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => {
@@ -852,6 +970,11 @@ fn step(
                 program,
                 resume_plan(&program.cleanups, body.unwind[pc]),
                 true,
+                site,
+            )?;
+            state.holds_claimed(
+                program,
+                resume_plan(&program.cleanups, body.unwind[pc]),
                 site,
             )?;
         }
@@ -905,8 +1028,100 @@ fn step(
     }
     if let Some(dst) = op.assigned_reg() {
         state.assign(program, dst, produced, op, site)?;
+        state.acquire_held(body, dst, op, pc);
     }
     Ok(())
+}
+
+/// The local a moving operand takes its value from.
+fn moved_local(op: Op) -> Option<Reg> {
+    match op {
+        Op::Assign(_, operand)
+        | Op::Load(_, operand)
+        | Op::ReadPath(_, operand)
+        | Op::Some(_, operand)
+        | Op::Decompose(_, operand, _)
+        | Op::Store(_, operand)
+        | Op::WritePath(_, operand)
+        | Op::IterElem(_, operand, _)
+            if operand.mode == Mode::Move =>
+        {
+            match operand.place.root {
+                Root::Local(reg) => Some(reg),
+                Root::Capture(_) => None,
+            }
+        }
+        Op::TupleWrite(_, _, reg, _, _) => Some(reg),
+        _ => None,
+    }
+}
+
+/// Whether every plan of the body releases its owners in one order: each plan, cut down to the
+/// owners cleanup operands name, is a restriction of a single sequence, so the consecutive
+/// pairs of all plans form no cycle.
+fn plans_agree(program: &Program, body: &Body, owners: &[bool]) -> bool {
+    let mut plans: Vec<u32> = body
+        .unwind
+        .iter()
+        .flat_map(|&plan| [plan, resume_plan(&program.cleanups, plan)])
+        .chain(body.code.iter().flat_map(|op| {
+            match *op {
+                Op::Cleanup(_, plan) => vec![plan],
+                Op::Call(_, _, _, _, writebacks) => program.writebacks[writebacks as usize]
+                    .iter()
+                    .map(|writeback| writeback.return_plan)
+                    .collect(),
+                _ => Vec::new(),
+            }
+        }))
+        .collect();
+    plans.sort_unstable();
+    plans.dedup();
+    let mut after: Vec<Vec<Reg>> = vec![Vec::new(); owners.len()];
+    for plan in plans {
+        let named: Vec<Reg> = program.cleanups[plan as usize]
+            .entries
+            .iter()
+            .map(|drop| drop.slot)
+            .filter(|&slot| owners[slot as usize])
+            .collect();
+        for pair in named.windows(2) {
+            let next = &mut after[pair[0] as usize];
+            if !next.contains(&pair[1]) {
+                next.push(pair[1]);
+            }
+        }
+    }
+    let mut waiting = vec![0_usize; owners.len()];
+    for next in after.iter().flatten() {
+        waiting[*next as usize] += 1;
+    }
+    let mut ready: Vec<usize> = (0..owners.len()).filter(|&reg| waiting[reg] == 0).collect();
+    let mut ordered = 0;
+    while let Some(reg) = ready.pop() {
+        ordered += 1;
+        for &next in &after[reg] {
+            waiting[next as usize] -= 1;
+            if waiting[next as usize] == 0 {
+                ready.push(next as usize);
+            }
+        }
+    }
+    ordered == owners.len()
+}
+
+fn cleanup_owners(program: &Program, body: &Body) -> Rc<[bool]> {
+    let mut owners = vec![false; body.registers as usize];
+    for op in &body.code {
+        if let Op::Cleanup(_, plan) = *op {
+            for drop in &program.cleanups[plan as usize].entries {
+                if drop.slot < body.shadow_end {
+                    owners[drop.slot as usize] = true;
+                }
+            }
+        }
+    }
+    owners.into()
 }
 
 fn compatible(actual: Class, declared: Class) -> bool {
@@ -969,9 +1184,11 @@ fn verify_body(
         return Ok(Vec::new());
     }
     let mut returned = Vec::new();
+    let owners = cleanup_owners(program, body);
+    site.require(plans_agree(program, body, &owners), ORDER)?;
     let starts = block_starts(body);
     let mut incoming = vec![None; starts.len() - 1];
-    incoming[0] = Some(State::entry(body));
+    incoming[0] = Some(State::entry(body, owners));
     let mut queued = vec![false; incoming.len()];
     queued[0] = true;
     let mut pending = VecDeque::from([0]);
@@ -983,6 +1200,7 @@ fn verify_body(
             let site = site.at(pc);
             if !state.entry || !entry_instruction(body.code[pc]) {
                 state.claims(program, body.unwind[pc], true, site)?;
+                state.holds_claimed(program, body.unwind[pc], site)?;
             }
             if let Op::Return(reg) = body.code[pc] {
                 returned.push(state.local(reg, site)?.class);
@@ -1077,8 +1295,10 @@ fn call(
         site.require(compatible(product, result), CLASS)?;
     }
     seated.claims(program, resume_plan(&program.cleanups, plan), true, site)?;
+    seated.holds_claimed(program, resume_plan(&program.cleanups, plan), site)?;
     for (writeback, value) in finals {
         seated.claims(program, writeback.return_plan, true, site)?;
+        seated.holds_claimed(program, writeback.return_plan, site)?;
         let place = writeback.source.place;
         if writeback.source.mode == Mode::Copy {
             // Successful delivery replaces a retained equal-typed destination.

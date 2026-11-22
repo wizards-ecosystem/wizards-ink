@@ -462,7 +462,7 @@ impl Compiler<'_> {
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
-            .map(|drop| drop.slot)
+            .map(|drop| self.owner_drop(drop).slot)
             .collect();
         self.emit(Op::ScopeEnter, span);
         self.frame_mut().scopes.push(entry);

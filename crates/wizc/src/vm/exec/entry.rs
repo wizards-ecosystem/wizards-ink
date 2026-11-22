@@ -393,6 +393,7 @@ impl<'program> Vm<'program> {
             scopes: Vec::new(),
             free_scopes: BTreeSet::new(),
             next_channel: 0,
+            shadows_kept: false,
             host_ops: BTreeMap::new(),
             current: 0,
             ready: VecDeque::new(),
