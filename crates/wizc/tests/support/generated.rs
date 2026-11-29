@@ -1,5 +1,6 @@
 //! Programs nobody wrote: the generator, the facts it records about every piece, and the runner on each backend.
-//! No generated form suspends, so a piece's effects are its output and its traps.
+//! No form of `program` suspends, so a piece's effects are its output and its traps; `rich_program` adds tasks,
+//! channels, resources, errors and supervision for the VM and native code.
 
 #![allow(
     dead_code,
@@ -14,6 +15,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wizc::interp::{self, ModuleUnit};
 use wizc::{project, vm};
+
+#[cfg(not(target_family = "wasm"))]
+#[path = "elaborate.rs"]
+mod elaborate;
 
 pub(super) const PRELUDE: &str =
     include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
@@ -1176,6 +1181,177 @@ fn plain_function(
     (item, argument)
 }
 
+/// The declarations every rich program shares: a resource and its `close`, a task body, a producer and a `Result`.
+const RICH: &str = include_str!("../fixtures/embedded/templates/differential/rich-01.wzi");
+
+/// `program` with the forms the tree walker does not run: tasks joined in a scope, a channel filled by a task, a
+/// resource closed by hand, one a failing `try` abandons, and a supervised body. For the VM and native code.
+pub(super) fn rich_program(rng: &mut impl Choices) -> Vec<Piece> {
+    let mut pieces = vec![Piece::item(RICH)];
+    let mut scope = Scope {
+        names: Vec::new(),
+        direct: false,
+    };
+    let mut functions = 0;
+    for _ in 0..(2 + rng.below(6)) {
+        match rng.below(16) {
+            0 => bind_value(rng, &mut pieces, &mut scope),
+            1 => counted_loop(rng, &mut pieces, &mut scope),
+            2 => inout_call(rng, &mut pieces, &mut scope),
+            3 => mutated_copy(rng, &mut pieces, &mut scope),
+            4 => branch_statement(rng, &mut pieces, &mut scope),
+            5 => rebuilt_shape_loop(rng, &mut pieces, &mut scope),
+            6 => function_and_call(rng, &mut pieces, &mut scope, &mut functions),
+            7 | 8 => joined_tasks(rng, &mut pieces, &mut scope),
+            9 => channel_round(rng, &mut pieces, &mut scope),
+            10 | 11 => held_resource(rng, &mut pieces, &mut scope),
+            12 | 13 => fallible_call(rng, &mut pieces, &mut scope, &mut functions),
+            14 => supervised(rng, &mut pieces, &scope),
+            _ => pieces.push(Piece::statement_of(
+                print_any(rng, &scope.names),
+                Vec::new(),
+                true,
+            )),
+        }
+    }
+    pieces.push(Piece::statement_of(
+        print_any(rng, &scope.names),
+        Vec::new(),
+        true,
+    ));
+    pieces
+}
+
+/// A rich statement binding one `Int` of `main` from `template`, its holes filled with `Int` expressions and its
+/// other names made from this statement's number.
+fn rich_statement(
+    rng: &mut impl Choices,
+    pieces: &mut Vec<Piece>,
+    scope: &mut Scope,
+    template: &str,
+    holes: usize,
+    names: &[&str],
+) {
+    let at = scope.names.len();
+    let name = format!("v{at}");
+    let values = (0..holes).map(|_| expr(rng, Ty::Int, 2, scope)).collect();
+    let locals: Vec<(&str, Code)> = names
+        .iter()
+        .map(|key| (*key, Code::text(format!("{key}{at}"))))
+        .collect();
+    let mut named: Vec<(&str, &Code)> = locals.iter().map(|(key, code)| (*key, code)).collect();
+    let bound = Code::local(&name, Ty::Int);
+    named.push(("name", &bound));
+    let code = fill_named(template, values, &named).trapping();
+    pieces.push(Piece::statement_of(
+        code,
+        vec![(name.clone(), Ty::Int)],
+        true,
+    ));
+    scope.names.push((name, Ty::Int));
+}
+
+fn joined_tasks(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    rich_statement(
+        rng,
+        pieces,
+        scope,
+        include_str!("../fixtures/embedded/templates/differential/rich-02.wzi"),
+        2,
+        &["first", "second"],
+    );
+}
+
+fn channel_round(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    rich_statement(
+        rng,
+        pieces,
+        scope,
+        include_str!("../fixtures/embedded/templates/differential/rich-03.wzi"),
+        1,
+        &["channel", "task"],
+    );
+}
+
+fn held_resource(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &mut Scope) {
+    rich_statement(
+        rng,
+        pieces,
+        scope,
+        include_str!("../fixtures/embedded/templates/differential/rich-04.wzi"),
+        2,
+        &["token"],
+    );
+}
+
+// A function whose failing `try` abandons the resource it holds, and a match of its `Result` in `main`.
+fn fallible_call(
+    rng: &mut impl Choices,
+    pieces: &mut Vec<Piece>,
+    scope: &mut Scope,
+    functions: &mut usize,
+) {
+    let function = Code::function(&format!("g{functions}"));
+    *functions += 1;
+    let item = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/rich-05.wzi"),
+        Vec::new(),
+        &[("function", &function)],
+    )
+    .trapping();
+    pieces.push(Piece {
+        item: true,
+        ..Piece::statement_of(item, Vec::new(), true)
+    });
+    let template = include_str!("../fixtures/embedded/templates/differential/rich-06.wzi")
+        .replace("{function}", &function.render());
+    rich_statement(rng, pieces, scope, &template, 1, &["ok", "reason"]);
+}
+
+fn supervised(rng: &mut impl Choices, pieces: &mut Vec<Piece>, scope: &Scope) {
+    let at = scope.names.len();
+    let (ok, fault) = (
+        Code::text(format!("ok{at}")),
+        Code::text(format!("fault{at}")),
+    );
+    let code = fill_named(
+        include_str!("../fixtures/embedded/templates/differential/rich-07.wzi"),
+        vec![expr(rng, Ty::Int, 2, scope)],
+        &[("ok", &ok), ("fault", &fault)],
+    )
+    .trapping();
+    pieces.push(Piece::statement_of(code, Vec::new(), true));
+}
+
+/// A generator run's choices played back: each draw takes the next recorded value below its bound, and 0 once
+/// they run out, so every edit of the sequence still names a well-typed program (Hypothesis, ECOOP 2020).
+pub(super) struct Replayed<'choices> {
+    pub choices: &'choices [usize],
+    pub at: usize,
+}
+
+impl Choices for Replayed<'_> {
+    fn below(&mut self, n: usize) -> usize {
+        let choice = self.choices.get(self.at).copied().unwrap_or(0) % n;
+        self.at += 1;
+        choice
+    }
+}
+
+/// Draws from `inner`, kept so the run can be played back and shrunk.
+pub(super) struct Recorded<C> {
+    pub inner: C,
+    pub choices: Vec<usize>,
+}
+
+impl<C: Choices> Choices for Recorded<C> {
+    fn below(&mut self, n: usize) -> usize {
+        let choice = self.inner.below(n);
+        self.choices.push(choice);
+        choice
+    }
+}
+
 /// A program that parses and checks, or why not: the shrinker must reject a candidate that no longer compiles.
 fn front(source: String) -> Result<(Vec<project::ModuleData>, wizc::check::Checked), String> {
     let modules = project::with_prelude(vec![
@@ -1248,47 +1424,8 @@ fn native_runs(
         .fn_body(main)
         .is_some_and(|body| native.supports_region(body, 0));
 
-    let mut outcomes = Vec::new();
-    for use_native in [false, true] {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let panic = {
-            let mut driver = wizc::runtime::ProductionDriver::new(
-                vec!["main.wzi".to_string()],
-                interp::eval::TEST_SEED,
-                &mut stdout,
-                &mut stderr,
-            );
-            let result = if use_native {
-                let mut machine = vm::Vm::new_native(&program, checked, &mut driver, &native)
-                    .map_err(|error| error.to_string())?;
-                wizc::native::reset_transitions();
-                // A host panic under native execution is an answer the shrinker can compare.
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    machine.call_named_fn(main)
-                }))
-            } else {
-                let mut machine = vm::Vm::new(&program, checked, &mut driver)
-                    .map_err(|error| error.to_string())?;
-                Ok(machine.call_named_fn(main))
-            };
-            match result {
-                Ok(Ok(_)) => String::new(),
-                Ok(Err(panic)) => interp::render_panic(&panic, units),
-                Err(payload) => {
-                    format!(
-                        "host panic: {}",
-                        panic_message(&*payload).unwrap_or_default()
-                    )
-                }
-            }
-        };
-        outcomes.push((
-            String::from_utf8(stdout).expect("guest stdout is UTF-8"),
-            String::from_utf8(stderr).expect("guest stderr is UTF-8"),
-            panic,
-        ));
-    }
+    let bytecode = run_engine(&program, checked, units, None)?;
+    let native_run = run_engine(&program, checked, units, Some(&native))?;
     let transitions = wizc::native::transitions();
     let admission = if entered && transitions.vm_fallbacks == 0 {
         Admission::Complete
@@ -1297,9 +1434,195 @@ fn native_runs(
     } else {
         Admission::Vm
     };
-    let native = outcomes.pop().expect("native outcome");
-    let bytecode = outcomes.pop().expect("bytecode outcome");
-    Ok(((bytecode, native), admission))
+    Ok(((bytecode, native_run), admission))
+}
+
+/// `main` on the VM, or with `native` code, under the production driver: its stdout, stderr and panic.
+#[cfg(not(target_family = "wasm"))]
+fn run_engine(
+    program: &vm::Program,
+    checked: &wizc::check::Checked,
+    units: &[ModuleUnit<'_>],
+    native: Option<&wizc::native::NativeProgram>,
+) -> Result<NativeObserved, String> {
+    let main = checked
+        .main_fn()
+        .ok_or_else(|| "generated program has no main".to_string())?;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let panic = {
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            vec!["main.wzi".to_string()],
+            interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let result = if let Some(native) = native {
+            let mut machine = vm::Vm::new_native(program, checked, &mut driver, native)
+                .map_err(|error| error.to_string())?;
+            wizc::native::reset_transitions();
+            // A host panic under native execution is an answer the shrinker can compare.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.call_named_fn(main)))
+        } else {
+            let mut machine =
+                vm::Vm::new(program, checked, &mut driver).map_err(|error| error.to_string())?;
+            Ok(machine.call_named_fn(main))
+        };
+        match result {
+            Ok(Ok(_)) => String::new(),
+            Ok(Err(panic)) => interp::render_panic(&panic, units),
+            Err(payload) => {
+                format!(
+                    "host panic: {}",
+                    panic_message(&*payload).unwrap_or_default()
+                )
+            }
+        }
+    };
+    Ok((
+        String::from_utf8(stdout).expect("guest stdout is UTF-8"),
+        String::from_utf8(stderr).expect("guest stderr is UTF-8"),
+        panic,
+    ))
+}
+
+/// A program checked and compiled once, which each party runs.
+#[cfg(not(target_family = "wasm"))]
+pub(super) struct Front<'program> {
+    pub modules: &'program [project::ModuleData],
+    pub checked: &'program wizc::check::Checked,
+    pub units: &'program [ModuleUnit<'program>],
+    pub program: &'program vm::Program,
+}
+
+/// What a party made of `main`: stdout, stderr with any failure, and the exit code, as the corpus observes a run.
+pub(super) type Seen = (Vec<u8>, String, u8);
+
+/// A party's run, `None` when the program lies outside what that party runs.
+#[cfg(not(target_family = "wasm"))]
+type Party = fn(&Front<'_>) -> Result<Option<Seen>, String>;
+
+/// The parties a generated program must agree on; another one is one more line.
+#[cfg(not(target_family = "wasm"))]
+pub(super) const PARTIES: &[(&str, Party)] = &[
+    ("the VM", |front| Ok(Some(seen_on(front, None)))),
+    ("native code", |front| {
+        let native = wizc::native::NativeProgram::compile(front.program)?;
+        Ok(Some(seen_on(front, Some(&native))))
+    }),
+    ("unoptimized native code", |front| {
+        let native = wizc::native::NativeProgram::compile_unoptimized(front.program)?;
+        Ok(Some(seen_on(front, Some(&native))))
+    }),
+    ("the reference oracle", |front| Ok(oracle_seen(front))),
+];
+
+#[cfg(not(target_family = "wasm"))]
+fn seen_on(front: &Front<'_>, native: Option<&wizc::native::NativeProgram>) -> Seen {
+    let launch = wizc::authority::Launch::unflagged_for(front.program);
+    let profile = wizc::execution::ExecutionProfile::default();
+    let mut driver =
+        wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+    driver.args = vec!["main.wzi".to_string()];
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        vm::run_main_on(
+            front.checked,
+            front.units,
+            &launch,
+            &mut driver,
+            profile,
+            native.map(|native| vm::NativeTier {
+                program: front.program,
+                native,
+            }),
+        )
+    }));
+    let mut stderr = driver.stderr.clone();
+    let exit = if let Ok(outcome) = outcome {
+        if let Some(message) = outcome.failure.or(outcome.entry_error) {
+            stderr.push_str(&message);
+            stderr.push('\n');
+        }
+        outcome.code
+    } else {
+        stderr.push_str("host panic\n");
+        101
+    };
+    (driver.stdout.clone(), stderr, exit)
+}
+
+/// The program elaborated into Core and run on the oracle (ADR-0224), where its elaboration covers it; a stuck
+/// machine is an answer of its own, so it shows as a disagreement and shrinks.
+#[cfg(not(target_family = "wasm"))]
+fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
+    let elaborated = elaborate::elaborate(front.checked, front.modules).ok()?;
+    let input = wizcore::Input {
+        args: vec!["main.wzi".to_string()],
+        limit: wizc::execution::ExecutionProfile::default().max_call_depth(),
+    };
+    let budget = wizcore::Budget {
+        steps: 5_000_000,
+        watch: false,
+    };
+    match wizcore::run(&elaborated.program, &input, budget) {
+        Ok(run) => Some((run.stdout, run.stderr, run.exit)),
+        Err(wizcore::Stop::Budget { .. }) => None,
+        Err(wizcore::Stop::Stuck(stuck)) => Some((
+            Vec::new(),
+            format!(
+                "the oracle is stuck: {:?} at {}: {}",
+                stuck.monitor, stuck.rule, stuck.redex
+            ),
+            u8::MAX,
+        )),
+    }
+}
+
+/// What every party made of one program, in `PARTIES` order, or why it never ran.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn parties_outcome(source: &str) -> Result<Vec<Option<Seen>>, String> {
+    let source = source.to_string();
+    // The oracle's values recurse as deep as the data a program builds.
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let (modules, checked) = front(source)?;
+            let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
+            let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+            let front = Front {
+                modules: &modules,
+                checked: &checked,
+                units: &units,
+                program: &program,
+            };
+            PARTIES.iter().map(|(_, party)| party(&front)).collect()
+        })
+        .expect("the compiler thread starts")
+        .join()
+        .expect("the compiler thread finishes")
+}
+
+/// `pieces` with a probe after each statement of `main` that prints every binding made so far: the program's
+/// state at each region exit, compared across engines as JIT-Picking compares its probes (Bernhard et al., CCS 2022).
+pub(super) fn probed(pieces: &[Piece]) -> Vec<Piece> {
+    let mut bound: Vec<String> = Vec::new();
+    let mut probed = Vec::new();
+    for piece in pieces {
+        probed.push(piece.clone());
+        if piece.item {
+            continue;
+        }
+        bound.extend(piece.binds.iter().map(|(name, _)| name.clone()));
+        if !bound.is_empty() {
+            let holes: Vec<String> = bound.iter().map(|name| format!("{{{name}}}")).collect();
+            probed.push(Piece::statement(format!(
+                "    print(\"probe {}\")\n",
+                holes.join(" ")
+            )));
+        }
+    }
+    probed
 }
 
 /// One program's run on both backends, or why it never ran.

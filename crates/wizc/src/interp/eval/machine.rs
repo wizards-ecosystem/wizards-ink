@@ -529,6 +529,14 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         self.interp.tables(self.module())
     }
 
+    fn frame_drops(&self, at: Span) -> Option<&'checked [Drop]> {
+        self.frame_tables().drops(self.frame().body?, at)
+    }
+
+    fn frame_unwind_drops(&self, at: Span) -> Option<&'checked [Drop]> {
+        self.frame_tables().unwind_drops(self.frame().body?, at)
+    }
+
     fn begin_expr(&mut self, expr: ExprId, own: bool) -> Action {
         let mark = self.frame().temps.len();
         self.conts.push(Cont::FinishExpr { expr, mark, own });
@@ -884,8 +892,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             Cont::Discard { span, expr } => {
                 let result = self.frame_tables().linear_temp(expr);
                 let drops = self
-                    .frame_tables()
-                    .drops(span)
+                    .frame_drops(span)
                     .into_iter()
                     .flatten()
                     .filter(|drop| Some(drop.slot) == result)
@@ -1580,8 +1587,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         value: Value,
     ) -> Action {
         let drops = self
-            .frame_tables()
-            .drops(span)
+            .frame_drops(span)
             .into_iter()
             .flatten()
             .filter(|drop| self.frame().temps.contains(&drop.slot))
@@ -1611,8 +1617,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let span = self.interp.ast(module).expr(expr).span;
         let children = self.frame().temps[mark..].to_vec();
         let drops: Vec<OwnedDrop> = self
-            .frame_tables()
-            .drops(span)
+            .frame_drops(span)
             .into_iter()
             .flatten()
             .filter(|drop| children.contains(&drop.slot))

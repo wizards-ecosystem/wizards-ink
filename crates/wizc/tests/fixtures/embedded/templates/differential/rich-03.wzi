@@ -1,0 +1,6 @@
+    let {channel}: Channel<Int> = channel(2)
+    scope {{
+        let {task} = spawn produce({channel}, {})
+        {task}.join()
+    }}
+    let {name} = ({channel}.receive() ?? 0) + ({channel}.receive() ?? 0)

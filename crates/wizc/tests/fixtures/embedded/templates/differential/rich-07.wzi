@@ -1,0 +1,6 @@
+    match supervise {{
+        worker({})
+    }} {{
+        Ok({ok}) => print("supervised {{{ok}}}")
+        Err({fault}) => print("failed: {{{fault}.message()}}")
+    }}

@@ -1,0 +1,100 @@
+// run
+// rules: S-SPAWN, R-SPAWN, S-SUPERVISE, R-CLEAN, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Pair {
+    left: Pair?
+    weight: Int
+}
+
+fn leaf(weight: Int) -> Pair {
+    Pair(left: None, weight: weight)
+}
+
+fn filled(name: String) -> Channel<Ledger>? uses io {
+    let ch: Channel<Ledger> = channel(2)
+    ch.send(Ledger(name: name))
+    Some(ch)
+}
+
+fn nothing() -> Channel<Ledger>? {
+    None
+}
+
+fn produce(out: Channel<Int>, n: Int) {
+    out.send(n)
+}
+
+fn drained(first: Channel<Ledger>?) -> Int uses io {
+    var next = first
+    var rounds = 0
+    while let Some(c) = next {
+        c.send(Ledger(name: "sent in round {rounds}"))
+        print("round {rounds} ends")
+        next = None
+        rounds = rounds + 1
+    }
+    rounds
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(8)
+    scope {
+        let bare = spawn produce(
+            ch,
+            {
+                var next = leaf(5).left
+                var total = 1
+                while let Some(q) = next {
+                    total = total + q.weight
+                    next = q.left
+                }
+                total
+            },
+        )
+        bare.join()
+        let held = spawn produce(
+            ch,
+            {
+                var next = filled("spawned")
+                var rounds = 0
+                while let Some(c) = next {
+                    c.send(Ledger(name: "sent in the loop"))
+                    print("the loop body ends")
+                    next = None
+                    rounds = rounds + 1
+                }
+                rounds + 1
+            },
+        )
+        held.join()
+        let missed = spawn produce(ch, drained(nothing()) + 3)
+        missed.join()
+        ch.send(drained(filled("scope")) + 3)
+    }
+    let supervised = supervise {
+        var next = Some(leaf(5))
+        var total = 0
+        while let Some(q) = next {
+            total = total + q.weight
+            next = q.left
+        }
+        total
+    }
+    match supervised {
+        Ok(n) => ch.send(n)
+        Err(fault) => print("{fault.message()}")
+    }
+    ch.close()
+    while let Some(n) = ch.receive() {
+        print("{n}")
+    }
+}

@@ -1,0 +1,5 @@
+panic: the first close fails
+  --> a_failing_close_in_a_task_leaves_every_other_owner_closed_once.wzi:10:9
+  in close at a_failing_close_in_a_task_leaves_every_other_owner_closed_once.wzi:23:20
+  in main at a_failing_close_in_a_task_leaves_every_other_owner_closed_once.wzi:17:1
+

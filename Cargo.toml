@@ -7,6 +7,7 @@ members = [
     "crates/wizrt",
     "crates/wizrun",
     "crates/wizrt-target-witness",
+    "fuzz",
 ]
 
 [workspace.package]

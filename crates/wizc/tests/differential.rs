@@ -11,7 +11,9 @@ use wizc::project::{self, ModuleData};
 use wizc::span::Span;
 
 #[cfg(not(target_family = "wasm"))]
-use generated::native_outcome;
+use generated::{
+    PARTIES, Recorded, Replayed, Seen, native_outcome, parties_outcome, probed, rich_program,
+};
 use generated::{
     PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, per_seed, program,
 };
@@ -70,6 +72,191 @@ fn assert_native_regions_agree(cases: usize) {
                 "{}",
                 native_report(&statements, seed, case)
             );
+        }
+    });
+}
+
+/// The program a choice sequence names, rich or plain, probed after each statement of `main`.
+#[cfg(not(target_family = "wasm"))]
+fn probed_source(rich: bool, choices: &[usize]) -> String {
+    let mut replayed = Replayed { choices, at: 0 };
+    let pieces = if rich {
+        rich_program(&mut replayed)
+    } else {
+        program(&mut replayed)
+    };
+    assemble(&probed(&pieces))
+}
+
+/// Which party first disagrees with the VM on `source`, and what each made of it; a party outside its fragment
+/// abstains.
+#[cfg(not(target_family = "wasm"))]
+fn disagreement(source: &str) -> Option<String> {
+    disagreement_in(&parties_outcome(source).ok()?)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn disagreement_in(outcomes: &[Option<Seen>]) -> Option<String> {
+    let vm = outcomes[0].as_ref()?;
+    PARTIES
+        .iter()
+        .zip(outcomes)
+        .skip(1)
+        .find_map(|((party, _), outcome)| {
+            outcome.as_ref().filter(|seen| *seen != vm).map(|seen| {
+                format!(
+                    "{party} diverged from {}\n  {}: {vm:?}\n  {party}: {seen:?}",
+                    PARTIES[0].0, PARTIES[0].0
+                )
+            })
+        })
+}
+
+/// Rich and plain generated programs, every party on each; a disagreement shrinks by its choice sequence.
+#[cfg(not(target_family = "wasm"))]
+fn assert_parties_agree(cases: usize) {
+    let joined: usize = per_seed(SEEDS, |seed| {
+        let mut joined = 0;
+        for rich in [true, false] {
+            let mut rng = Recorded {
+                inner: Rng(seed ^ 0x5249_4348 ^ u64::from(rich)),
+                choices: Vec::new(),
+            };
+            for case in 0..cases {
+                rng.choices.clear();
+                let _ = if rich {
+                    rich_program(&mut rng)
+                } else {
+                    program(&mut rng)
+                };
+                let source = probed_source(rich, &rng.choices);
+                let outcomes = parties_outcome(&source);
+                if let Err(why) = &outcomes {
+                    // The same refusal, whatever body or instruction it names once the program is smaller.
+                    let kind = why.rsplit(": ").next().unwrap_or_default().to_string();
+                    let smallest = probed_source(
+                        rich,
+                        &shrink::smallest_choices(&rng.choices, |choices| {
+                            parties_outcome(&probed_source(rich, choices))
+                                .is_err_and(|why| why.ends_with(&kind))
+                        }),
+                    );
+                    let why =
+                        parties_outcome(&smallest).expect_err("the shrunk program still fails");
+                    panic!(
+                        "seed {seed}, case {case}: the generator wrote a program that {why}\n{smallest}"
+                    );
+                }
+                let outcomes = outcomes.unwrap_or_default();
+                if outcomes.iter().all(Option::is_some) {
+                    joined += 1;
+                }
+                if disagreement_in(&outcomes).is_some() {
+                    let smallest = probed_source(
+                        rich,
+                        &shrink::smallest_choices(&rng.choices, |choices| {
+                            disagreement(&probed_source(rich, choices)).is_some()
+                        }),
+                    );
+                    let why = disagreement(&smallest).expect("the shrunk program still disagrees");
+                    panic!("seed {seed}, case {case}: {why}\n{smallest}");
+                }
+            }
+        }
+        joined
+    })
+    .into_iter()
+    .sum();
+    eprintln!(
+        "parties: the reference oracle joined {joined} of {} generated programs",
+        SEEDS.len() * 2 * cases
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party() {
+    assert_parties_agree(1);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+#[ignore = "long party differential soak"]
+fn generated_programs_with_tasks_resources_and_errors_agree_on_every_party_in_a_larger_corpus() {
+    assert_parties_agree(60);
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// The error codes the checker gives `source`.
+fn error_codes(source: &str) -> std::collections::BTreeSet<&'static str> {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    modules
+        .iter()
+        .zip(checked.module_tables())
+        .filter(|(module, _)| !module.is_prelude())
+        .flat_map(|(_, tables)| &tables.diagnostics)
+        .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .chain(
+            modules
+                .iter()
+                .flat_map(|module| module.syntax_diagnostics())
+                .map(|diagnostic| diagnostic.code),
+        )
+        .collect()
+}
+
+#[cfg(not(target_family = "wasm"))]
+/// Violations written where the generator knows what each name holds, as Hephaestus overwrites types (Chaliasos
+/// et al., PLDI 2022): a token closed twice, and a fallible function without its `uses io` whose close prints,
+/// written out or left to the abandonment a failing `try` and the function's end perform.
+fn rich_mutants(source: &str) -> Vec<(&'static str, &'static str, String)> {
+    let mut mutants = Vec::new();
+    if let Some(line) = source
+        .lines()
+        .find(|line| line.trim_start().starts_with("close(token"))
+    {
+        mutants.push((
+            "a token closed twice",
+            "use-after-move",
+            source.replacen(&format!("{line}\n"), &format!("{line}\n{line}\n"), 1),
+        ));
+    }
+    let header = ") -> Result<Int, String> uses io {";
+    if source.contains(header) {
+        let pure = source.replacen(header, ") -> Result<Int, String> {", 1);
+        mutants.push((
+            "a fallible function without the effect of its close",
+            "missing-effect",
+            pure.clone(),
+        ));
+        mutants.push((
+            "a fallible function without the effect of its implicit close",
+            "missing-effect",
+            pure.replacen("    close(held)\n", "", 1),
+        ));
+    }
+    mutants
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn rule_violations_in_rich_programs_are_refused_with_their_codes() {
+    per_seed(SEEDS, |seed| {
+        let mut rng = Rng(seed ^ 0x0054_4f4d);
+        for case in 0..SAMPLE_CASES {
+            let source = assemble(&rich_program(&mut rng));
+            for (what, code, mutant) in rich_mutants(&source) {
+                let codes = error_codes(&mutant);
+                assert!(
+                    codes.contains(code),
+                    "seed {seed}, case {case}: {what} is refused with {codes:?}, not `{code}`\n{mutant}"
+                );
+            }
         }
     });
 }
@@ -187,9 +374,8 @@ fn formatting_does_not_change_what_a_program_does() {
     });
 }
 
-/// `cargo test -p wizc --test differential -- --ignored --nocapture`.
 #[test]
-#[ignore = "a soak, not a gate: run it on purpose"]
+#[ignore = "long soak, run by the nightly soak"]
 fn a_long_soak_finds_nothing_either() {
     let seeds: Vec<u64> = (0..400).collect();
     let counts = per_seed(&seeds, |seed| {
@@ -236,7 +422,7 @@ fn a_long_soak_finds_nothing_either() {
 /// A cancelled request ends in the answer or the typed cancellation and publishes nothing.
 #[test]
 fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() {
-    let measured = per_seed(&SEEDS[..4], |seed| {
+    per_seed(&SEEDS[..4], |seed| {
         let mut rng = Rng(seed ^ 0x4255_4447_4554);
         let statements = program(&mut rng);
         let source = assemble(&statements);
@@ -260,13 +446,11 @@ fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() 
             Ok(&unbounded),
             "seed {seed}: the answer under the need is the unbounded answer\n{source}"
         );
-        if seed < 5 {
-            assert_eq!(
-                work_needed(&modules),
-                need,
-                "seed {seed}: the need is deterministic\n{source}"
-            );
-        }
+        assert_eq!(
+            work_needed(&modules),
+            need,
+            "seed {seed}: the need is deterministic\n{source}"
+        );
 
         let request = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
         let handle = request.cancel_handle();
@@ -294,5 +478,4 @@ fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() 
             Err(other) => panic!("seed {seed}: a cancellation race ended in {other:?}"),
         }
     });
-    assert_eq!(measured.len(), 4);
 }

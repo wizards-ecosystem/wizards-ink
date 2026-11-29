@@ -162,8 +162,10 @@ impl<'checked> Interp<'checked> {
                     let value = frame.read_slot(index as u32);
                     let span = self.ast(frame.module).pat(pattern).span;
                     let leaves = self.pattern_leaves(frame, pattern, &value);
-                    discards |=
-                        !leaves.is_empty() || self.tables(frame.module).drops(span).is_some();
+                    discards |= !leaves.is_empty()
+                        || frame.body.is_some_and(|body| {
+                            self.tables(frame.module).drops(body, span).is_some()
+                        });
                     bound.push((leaves, span));
                     self.bind_irrefutable(frame, pattern, value);
                 }

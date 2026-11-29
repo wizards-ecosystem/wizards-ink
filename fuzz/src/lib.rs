@@ -10,6 +10,7 @@ use wizc::diagnostics::Diagnostic;
 use wizc::interp::{self, ModuleUnit};
 use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
+use wizc::syntax::tree::Child;
 use wizc::vm;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -34,6 +35,30 @@ impl generated::Choices for ByteChoices<'_> {
     }
 }
 
+/// The invariant the fuzz target `name` (a `[[bin]]` of this crate) holds every input to.
+pub fn target(name: &str) -> Option<fn(&[u8])> {
+    Some(match name {
+        "lexer" => check_tokens,
+        "parser" => check_tree,
+        "formatter_idempotence" => check_formatting,
+        "backend_differential" => check_backends,
+        "package_file_parser" => check_package_file,
+        "package_resolver" => check_package_resolution,
+        "wirm_image" => check_image,
+        "checker" => check_program,
+        "portable_artifact" => check_portable_artifact,
+        "engine_parties" => check_parties,
+        _ => return None,
+    })
+}
+
+/// The entry point of every fuzz target: its invariant over standard input.
+pub fn run(name: &str) {
+    let check =
+        target(name).unwrap_or_else(|| panic!("no invariant is written for fuzz target {name}"));
+    check(&input());
+}
+
 pub fn input() -> Vec<u8> {
     let mut bytes = Vec::new();
     std::io::stdin()
@@ -41,6 +66,69 @@ pub fn input() -> Vec<u8> {
         .read_to_end(&mut bytes)
         .expect("read fuzz input");
     bytes
+}
+
+/// Lexing tiles the source with tokens on character boundaries, from its start to its end.
+pub fn check_tokens(data: &[u8]) {
+    let source = source(data);
+    let lexed = wizc::syntax::lex(&source).expect("bounded source lexes within profile v1");
+    let mut cursor = 0_u32;
+    for token in &lexed.tokens {
+        assert_eq!(token.span.start, cursor);
+        assert!(token.span.end >= token.span.start);
+        assert!(source.is_char_boundary(token.span.start as usize));
+        assert!(source.is_char_boundary(token.span.end as usize));
+        cursor = token.span.end;
+    }
+    assert_eq!(cursor as usize, source.len());
+}
+
+/// Parsing is lossless, and every node's span and child index lies inside the source and the tree.
+pub fn check_tree(data: &[u8]) {
+    let source = source(data);
+    let lexed = wizc::syntax::lex(&source).expect("bounded source lexes within profile v1");
+    let parsed = wizc::syntax::parse(&source).expect("bounded source parses within profile v1");
+    assert_eq!(parsed.tree.reconstruct(&lexed, &source), source);
+    assert!((parsed.tree.root.0 as usize) < parsed.tree.nodes.len());
+    for node in &parsed.tree.nodes {
+        assert!(node.span.end >= node.span.start);
+        assert!((node.span.end as usize) <= source.len());
+        for child in &node.children {
+            match child {
+                Child::Node(id) => assert!((id.0 as usize) < parsed.tree.nodes.len()),
+                Child::Token(index) => assert!((*index as usize) < lexed.tokens.len()),
+            }
+        }
+    }
+}
+
+/// Formatting a formattable source gives a fixed point.
+pub fn check_formatting(data: &[u8]) {
+    let source = source(data);
+    let Ok(once) = wizc::fmt::format(&source) else {
+        return;
+    };
+    let twice = wizc::fmt::format(&once).expect("formatter output remains formattable");
+    assert_eq!(once, twice);
+}
+
+/// A generated program gives the same answer on the tree walker, the VM and native code.
+pub fn check_backends(data: &[u8]) {
+    if data.len() > 4096 {
+        return;
+    }
+    let Some(source) = generated_source(data) else {
+        return;
+    };
+    compare_backends(&source).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// A generated rich program agrees on every party ([`compare_parties`]).
+pub fn check_parties(data: &[u8]) {
+    if data.len() > 4096 {
+        return;
+    }
+    compare_parties(data).unwrap_or_else(|error| panic!("{error}"));
 }
 
 pub fn generated_source(data: &[u8]) -> Option<String> {
@@ -80,6 +168,27 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
             (String::from_utf8_lossy(&walked), walked_panic),
             (String::from_utf8_lossy(&compiled), compiled_panic)
         ));
+    }
+    Ok(())
+}
+
+/// A rich generated program, probed after every statement of `main`, gives the same output and exit to every party
+/// that covers it: the VM, native code, unoptimized native code and the reference oracle, compared at each probe
+/// as JIT-Picking compares its state hashes (Bernhard et al., CCS 2022).
+pub fn compare_parties(data: &[u8]) -> Result<(), String> {
+    let Some(mut choices) = ByteChoices::new(data) else {
+        return Ok(());
+    };
+    let source = generated::assemble(&generated::probed(&generated::rich_program(&mut choices)));
+    let outcomes = generated::parties_outcome(&source)
+        .map_err(|why| format!("the generator wrote a program that {why}\n{source}"))?;
+    for ((party, _), outcome) in generated::PARTIES.iter().zip(&outcomes).skip(1) {
+        if outcome.is_some() && *outcome != outcomes[0] {
+            return Err(format!(
+                "{party} diverged from the VM\n{source}\nvm: {:?}\n{party}: {outcome:?}",
+                outcomes[0]
+            ));
+        }
     }
     Ok(())
 }
@@ -246,7 +355,7 @@ fn oracle(root: &[(Identity, Version)], table: &Table) -> Needs {
         }
         reached.extend(more);
     }
-    let mut best: std::collections::BTreeMap<Identity, Version> = Default::default();
+    let mut best: std::collections::BTreeMap<Identity, Version> = std::collections::BTreeMap::new();
     for (id, v) in reached {
         let held = best.entry(id).or_insert(v);
         *held = (*held).max(v);
@@ -266,7 +375,7 @@ pub fn check_package_resolution(data: &[u8]) {
         u32::from(byte) % bound
     };
     let names = ["a", "b", "c", "d", "e"];
-    let mut table: Table = Default::default();
+    let mut table = Table::new();
     for name in names {
         for minor in 0..3 {
             let mut needs = Vec::new();

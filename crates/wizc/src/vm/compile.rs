@@ -47,6 +47,8 @@ enum LoopLimit {
 struct FrameBuilder {
     failure_metadata: FailureMetadata,
     module: ModuleId,
+    /// The checker's key for this body's cleanup plans: a closure's expression, or the body itself.
+    body: ExprId,
     param_bounds: Vec<TraitSet>,
     captures: Vec<CaptureDecl>,
     /// Linear captures of a spawned body and the slots they move into first.
@@ -302,7 +304,7 @@ impl<'checked> Compiler<'checked> {
     /// Each scope above `depth` closes after what it acquired and before what it found live.
     fn leave_scopes(&mut self, at: Span, depth: u32) {
         let open = self.frame_mut().scopes.len();
-        let Some(drops) = self.frame_tables().drops(at) else {
+        let Some(drops) = self.frame_tables().drops(self.frame().body, at) else {
             for _ in depth as usize..open {
                 self.emit(Op::ScopeExit, at);
             }
@@ -348,7 +350,7 @@ impl<'checked> Compiler<'checked> {
         let result = tables.linear_temp(expr);
         entries.extend(
             tables
-                .drops(at)
+                .drops(self.frame().body, at)
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)

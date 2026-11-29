@@ -8,21 +8,10 @@ publish = false
 [dependencies]
 wizc = { path = "../crates/wizc" }
 wizrt = { path = "../crates/wizrt" }
+wizcore = { path = "../crates/wizcore" }
 
-[workspace]
-members = ["."]
-resolver = "3"
-
-[lints.rust]
-rust_2018_idioms = { level = "warn", priority = -1 }
-
-[lints.clippy]
-dbg_macro = "warn"
-todo = "warn"
-unimplemented = "warn"
-allow_attributes = "warn"
-single_char_lifetime_names = "warn"
-elidable_lifetime_names = "warn"
+[lints]
+workspace = true
 
 [[bin]]
 name = "lexer"
@@ -83,6 +72,13 @@ bench = false
 [[bin]]
 name = "portable_artifact"
 path = "fuzz_targets/portable_artifact.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_parties"
+path = "fuzz_targets/engine_parties.rs"
 test = false
 doc = false
 bench = false

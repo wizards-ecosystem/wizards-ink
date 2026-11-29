@@ -1,10 +1,7 @@
 use super::*;
 
-// A native library's callbacks run only in production, which no corpus program reaches.
-pub(super) const RUST_TESTED: &[(Rule, &str)] = &[
-    (Rule::GEvidence, "crates/wizc/tests/native_binding.rs"),
-    (Rule::RDirty, "crates/wizc/tests/native_binding.rs"),
-];
+// Only a native library's callbacks reach these, and no corpus program loads one (STATUS.md).
+pub(super) const RUST_TESTED: &[Rule] = &[Rule::GEvidence, Rule::RDirty];
 
 macro_rules! core_rules {
     ($rules:ident, $named:ident, $ty:ty, { $($pattern:pat => [$($rule:ident),+]),+ $(,)? }) => {

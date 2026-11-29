@@ -141,6 +141,7 @@ impl<'budget> Walk<'budget> {
         self.closing = outer.closing;
         self.spawned = outer.spawned;
         self.body = outer.body;
+        self.owner = outer.owner;
         Ok(())
     }
 
@@ -300,7 +301,7 @@ impl<'budget> Walk<'budget> {
         if drops.is_empty() {
             retire::finish(self.budget, drops, Ok(()))?;
         } else {
-            self.drops.append(self.budget, at, drops)?;
+            self.drops.append(self.budget, (self.owner, at), drops)?;
         }
         for slot in slots {
             self.budget.work(1)?;
@@ -423,7 +424,7 @@ impl<'budget> Walk<'budget> {
         if live.is_empty() {
             retire::finish(self.budget, live, Ok(()))?;
         } else {
-            self.drops.append(self.budget, at, live)?;
+            self.drops.append(self.budget, (self.owner, at), live)?;
         }
         self.budget.sort(
             u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
@@ -438,9 +439,9 @@ impl<'budget> Walk<'budget> {
         let live = self.live_drops(excluded)?;
         if live.is_empty() {
             retire::finish(self.budget, live, Ok(()))?;
-            self.unwind_drops.remove(self.budget, at)
+            self.unwind_drops.remove(self.budget, (self.owner, at))
         } else {
-            self.unwind_drops.set(self.budget, at, live)
+            self.unwind_drops.set(self.budget, (self.owner, at), live)
         }
     }
 }

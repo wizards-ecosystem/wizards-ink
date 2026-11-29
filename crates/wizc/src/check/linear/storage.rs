@@ -754,8 +754,8 @@ impl PlanKey for (ExprId, u32) {
     const BYTES: u64 = 8;
 }
 
-impl PlanKey for Span {
-    const BYTES: u64 = 8;
+impl PlanKey for (ExprId, Span) {
+    const BYTES: u64 = 12;
 }
 
 pub(super) struct BodyPatch {
@@ -987,8 +987,8 @@ impl Retirement for TempPlan {
 pub(in crate::check) struct ModuleOutput {
     pub(super) temps: TempPlan,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
-    pub(super) drops: PlanMap<Span>,
-    pub(super) unwind_drops: PlanMap<Span>,
+    pub(super) drops: PlanMap<(ExprId, Span)>,
+    pub(super) unwind_drops: PlanMap<(ExprId, Span)>,
     pub(super) pre_call_drops: PlanMap<ExprId>,
     pub(super) writeback_drops: PlanMap<(ExprId, u32)>,
 }
@@ -1007,10 +1007,11 @@ impl ModuleOutput {
             budget.work(1)?;
             diagnostics.try_push_with(budget, || rebinding.diagnostic_transferred(diagnostic))?;
         }
-        let drops = self.drops.rebound(rebinding, |span| rebinding.span(span))?;
-        let unwind_drops = self
-            .unwind_drops
-            .rebound(rebinding, |span| rebinding.span(span))?;
+        let planned = |(body, span): (ExprId, Span)| -> Result<(ExprId, Span)> {
+            Ok((rebinding.expr(body)?, rebinding.span(span)?))
+        };
+        let drops = self.drops.rebound(rebinding, planned)?;
+        let unwind_drops = self.unwind_drops.rebound(rebinding, planned)?;
         let pre_call_drops = self
             .pre_call_drops
             .rebound(rebinding, |expr| rebinding.expr(expr))?;

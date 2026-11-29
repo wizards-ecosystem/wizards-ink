@@ -1,0 +1,26 @@
+resource Token {
+    id: Int
+}
+
+fn close(t: Token) uses io {
+    match t {
+        Token(id: id) => print("closed {id}")
+    }
+}
+
+fn worker(n: Int) -> Int {
+    twice(n) + 1
+}
+
+fn produce(out: Channel<Int>, n: Int) {
+    out.send(n)
+    out.send(twice(n))
+}
+
+fn checked(n: Int) -> Result<Int, String> {
+    if n % 3 == 0 {
+        Err("{n} divides by three")
+    } else {
+        Ok(n)
+    }
+}

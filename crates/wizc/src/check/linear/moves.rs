@@ -457,7 +457,7 @@ impl<'budget> Walk<'budget> {
                         let residue = self.admit_drop(slot, status)?;
                         let mut drops = empty_drop_list(self.budget)?;
                         push_drop(self.budget, &mut drops, residue)?;
-                        self.drops.set(self.budget, span, drops)?;
+                        self.drops.set(self.budget, (self.owner, span), drops)?;
                     }
                     let status = self
                         .state

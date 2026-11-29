@@ -39,6 +39,7 @@ pub(super) struct ClosureState<'state> {
     pub(super) closing: Option<StructId>,
     pub(super) spawned: Option<(ExprId, u32)>,
     pub(super) body: Span,
+    pub(super) owner: ExprId,
 }
 
 pub(super) struct MatchState<'arms> {

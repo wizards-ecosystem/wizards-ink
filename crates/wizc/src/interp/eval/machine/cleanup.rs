@@ -16,8 +16,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
         let drops = self
-            .frame_tables()
-            .drops(span)
+            .frame_drops(span)
             .map(<[_]>::to_vec)
             .unwrap_or_default()
             .into_iter()
@@ -74,7 +73,7 @@ impl Machine<'_, '_> {
             unreachable!("only panics unwind frames")
         };
         let module = self.module();
-        let tables = self.frame_tables();
+        let planned = self.frame_unwind_drops(panic.unwind_span);
         let drops = self
             .frames
             .last_mut()
@@ -82,8 +81,7 @@ impl Machine<'_, '_> {
             .entry_drops
             .take()
             .unwrap_or_else(|| {
-                tables
-                    .unwind_drops(panic.unwind_span)
+                planned
                     .map(<[_]>::to_vec)
                     .unwrap_or_default()
                     .into_iter()

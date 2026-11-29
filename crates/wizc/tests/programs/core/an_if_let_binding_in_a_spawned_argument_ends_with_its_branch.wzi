@@ -1,0 +1,85 @@
+// run
+// rules: S-SPAWN, R-SPAWN, S-SUPERVISE, R-CLEAN, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Pair {
+    left: Pair?
+    weight: Int
+}
+
+fn leaf(weight: Int) -> Pair {
+    Pair(left: None, weight: weight)
+}
+
+fn filled(name: String) -> Channel<Ledger>? uses io {
+    let ch: Channel<Ledger> = channel(2)
+    ch.send(Ledger(name: name))
+    Some(ch)
+}
+
+fn nothing() -> Channel<Ledger>? {
+    None
+}
+
+fn produce(out: Channel<Int>, n: Int) {
+    out.send(n)
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(8)
+    scope {
+        let bare = spawn produce(
+            ch,
+            if let Some(q) = leaf(5).left { q.weight } else { 1 },
+        )
+        bare.join()
+        let held = spawn produce(
+            ch,
+            if let Some(c) = filled("spawned") {
+                c.send(Ledger(name: "sent in the branch"))
+                print("the branch ends")
+                2
+            } else {
+                0
+            },
+        )
+        held.join()
+        let missed = spawn produce(
+            ch,
+            if let Some(c) = nothing() {
+                c.send(Ledger(name: "never"))
+                0
+            } else {
+                3
+            },
+        )
+        missed.join()
+        ch.send(
+            if let Some(c) = filled("scope") {
+                c.send(Ledger(name: "sent in the scope's branch"))
+                4
+            } else {
+                0
+            },
+        )
+    }
+    let supervised = supervise {
+        if let Some(q) = Some(leaf(5)) { q.weight } else { 0 }
+    }
+    match supervised {
+        Ok(n) => ch.send(n)
+        Err(fault) => print("{fault.message()}")
+    }
+    ch.close()
+    while let Some(n) = ch.receive() {
+        print("{n}")
+    }
+}

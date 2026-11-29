@@ -1,0 +1,5 @@
+    let {name} = scope {{
+        let {first} = spawn worker({})
+        let {second} = spawn worker({})
+        {first}.join() + {second}.join()
+    }}

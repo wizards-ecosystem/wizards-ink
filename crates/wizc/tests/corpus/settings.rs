@@ -4,14 +4,6 @@ use super::*;
 /// code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
 /// PLDI 2011) and wasmtime's differential fuzzing compares configurations.
 fn settings_agree(case: &Case) -> Vec<String> {
-    // A project that is refused before it loads holds its refusal in the run test and runs on no engine.
-    if case
-        .project
-        .as_deref()
-        .is_some_and(|root| project::load_project(root).is_err())
-    {
-        return Vec::new();
-    }
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
         Err(error) => return vec![error],

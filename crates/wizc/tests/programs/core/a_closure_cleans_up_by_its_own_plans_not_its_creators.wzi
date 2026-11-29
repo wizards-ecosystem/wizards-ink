@@ -1,0 +1,102 @@
+// run
+// rules: S-SPAWN, R-SPAWN, S-SUPERVISE, S-CLOSURE, R-CLEAN, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Pair {
+    left: Pair?
+    weight: Int
+}
+
+fn leaf(weight: Int) -> Pair {
+    Pair(left: None, weight: weight)
+}
+
+fn filled(name: String) -> Channel<Ledger>? uses io {
+    let ch: Channel<Ledger> = channel(2)
+    ch.send(Ledger(name: name))
+    Some(ch)
+}
+
+fn nothing() -> Channel<Ledger>? {
+    None
+}
+
+fn produce(out: Channel<Int>, n: Int) {
+    out.send(n)
+}
+
+fn relay(out: Channel<Int>, f: fn() -> Int uses io) uses io {
+    out.send(f())
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(8)
+    let local =
+        fn() -> Int {
+            match (leaf(5).left) {
+                Some(q) => q.weight
+                None => 1
+            }
+        }
+    ch.send(local())
+    scope {
+        let held = spawn relay(
+            ch,
+            fn() -> Int {
+                match filled("spawned") {
+                    Some(c) => {
+                        c.send(Ledger(name: "sent in the closure"))
+                        print("the closure's arm ends")
+                        2
+                    }
+                    None => 0
+                }
+            },
+        )
+        held.join()
+        let missed = spawn relay(
+            ch,
+            fn() -> Int {
+                match nothing() {
+                    Some(c) => {
+                        c.send(Ledger(name: "never"))
+                        0
+                    }
+                    None => 3
+                }
+            },
+        )
+        missed.join()
+        let scoped =
+            fn() -> Int {
+                if let Some(q) = Some(leaf(4)) { q.weight } else { 0 }
+            }
+        ch.send(scoped())
+    }
+    let supervised = supervise {
+        let inside =
+            fn() -> Int {
+                match Some(leaf(5)) {
+                    Some(q) => q.weight
+                    None => 0
+                }
+            }
+        inside()
+    }
+    match supervised {
+        Ok(n) => ch.send(n)
+        Err(fault) => print("{fault.message()}")
+    }
+    ch.close()
+    while let Some(n) = ch.receive() {
+        print("{n}")
+    }
+}

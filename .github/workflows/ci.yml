@@ -47,9 +47,7 @@ jobs:
           python-version: "3.13.7"
       - run: actionlint
       - run: cargo fmt --all -- --check
-      - run: cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
 
   # Line endings, path separators, filesystem case and float formatting differ by platform.
   test:
@@ -236,7 +234,6 @@ jobs:
         with:
           tool: cargo-audit@0.22.2
       - run: cargo audit --deny warnings
-      - run: cargo audit --file fuzz/Cargo.lock --deny warnings
 
   # `scripts/nightly.py` defines what each nightly job runs; this installs its tools and keeps its manifest.
   nightly:

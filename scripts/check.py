@@ -2,7 +2,7 @@
 
 `commit` (the default) runs formatting, Clippy with warnings fatal, and the workspace tests.
 `merge` runs once, on the day's combined tree before `main` moves to it (ADR-0150): the
-commit tier, then Clippy for WebAssembly, the release `wzi` build, the fuzz crate's format check and seed tests (it is a workspace of its own), the platform seam's static check, and the site's install, format check, check and build. The WebAssembly Clippy pass needs the
+commit tier, then Clippy for WebAssembly, the release `wzi` build, the platform seam's static check, and the site's install, format check, check and build. The WebAssembly Clippy pass needs the
 `wasm32-unknown-unknown` target installed, which rustup does from `rust-toolchain.toml`.
 
 `--report DIR` writes a manifest a milestone record can cite; it binds a revision only when
@@ -37,8 +37,6 @@ MERGE = (
         "--", "-D", "warnings",
     ),
     ("cargo", "build", "--release", "--locked", "-p", "wzi"),
-    ("cargo", "fmt", "--manifest-path", "fuzz/Cargo.toml", "--all", "--check"),
-    ("cargo", "test", "--manifest-path", "fuzz/Cargo.toml", "--locked"),
     (sys.executable, "scripts/os_handoff_gate.py"),
     ("pnpm", "--dir", "site", "install", "--frozen-lockfile"),
     ("pnpm", "--dir", "site", "format:check"),

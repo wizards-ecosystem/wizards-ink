@@ -79,7 +79,7 @@ evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
 | Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy for `wasm32-unknown-unknown`, the release `wzi` build, the fuzz crate's format check and seed tests, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, Miri, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
@@ -88,16 +88,22 @@ checks that the VM and the native tier agree on each `main`. A sample of the run
 ignored soak run, must also agree with frame reuse off and as unoptimized native code, the configuration differential
 of Csmith (Yang et al., PLDI 2011) and wasmtime's fuzzing. Each sampled concurrent program also runs under PCT
 schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must not panic the host, leave a file,
-host operation or heap node the FIFO run does not, or fail to replay. Debug builds run Cranelift's register-allocation
-checker over every native body.
+host operation or heap node the FIFO run does not, or fail to replay. A sampled program with a statement its recorded
+run never reaches, as a probe that would panic there shows, must give the same output with that statement deleted
+(equivalence modulo inputs, Le, Afshari and Su, PLDI 2014). Each accepted program also gets one violation of an
+effect, a capability crossing, an exclusivity or a linearity rule written in at a site it has, which the checker must
+refuse with that rule's code (Hephaestus, Chaliasos et al., PLDI 2022). Debug builds run Cranelift's
+register-allocation checker over every native body.
 A directory with a `wzi.toml` is run as one project, and a `// fix` program pins what `wzi fix` makes of an old form,
 which must then check clean. Programs under `crates/wizc/tests/programs/levels/<level>/` are read at that language
 level, and a fix project whose `src/main.wzi` opens `// to: <level>` pins what `wzi fix --to` moves it to. A program's opening comments may seed the files its run sees and claim the Core rules it
 exercises, and the runner fails while any Core rule is claimed by no passing program.
 Generated programs feed a differential check between backends and a metamorphic check,
-sampled in the commit tier and swept in the ignored soak run. The nightly fuzz targets are
-`lexer`, `parser`, `formatter_idempotence`, `backend_differential`, `package_file_parser`,
-`package_resolver`, `wirm_image`, `checker` and `portable_artifact`, driven by AFL++ (Fioraldi et al., WOOT 2020). About a dozen property tests pin user contracts such as formatter
+sampled in the commit tier and swept in the ignored soak run. Those, and richer ones with tasks, channels, resources,
+errors and supervision, probed after every statement as JIT-Picking probes (Bernhard et al., CCS 2022), must agree on
+the VM, native code, unoptimized native code and, where it covers them, the reference oracle; a failure shrinks by its choice sequence, as Hypothesis shrinks (MacIver and
+Donaldson, ECOOP 2020). Every fuzz target in `fuzz/Cargo.toml` replays its kept seeds and regressions in the commit
+tier, and AFL++ (Fioraldi et al., WOOT 2020) drives its nightly campaign. About a dozen property tests pin user contracts such as formatter
 idempotence, lockfile round trips and SHA-256 and HMAC vectors, and thin boundary tests
 cover the CLI, the language server, capabilities and each host boundary. No test binds
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;

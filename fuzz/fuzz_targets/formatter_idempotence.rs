@@ -1,9 +1,3 @@
 fn main() {
-    let data = wizards_ink_fuzz::input();
-    let source = wizards_ink_fuzz::source(&data);
-    let Ok(once) = wizc::fmt::format(&source) else {
-        return;
-    };
-    let twice = wizc::fmt::format(&once).expect("formatter output remains formattable");
-    assert_eq!(once, twice);
+    wizards_ink_fuzz::run(env!("CARGO_BIN_NAME"));
 }

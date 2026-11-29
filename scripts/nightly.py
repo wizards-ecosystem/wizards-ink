@@ -48,8 +48,9 @@ MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizc", "--lib", "
 # `wizzy_asan` poisons the heap's pooled blocks, the manual poisoning AddressSanitizer
 # documents for a pooling allocator (Serebryany et al., USENIX ATC 2012).
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,
-# PLDI 2011; wasmtime's differential fuzzing) and under PCT schedules (Burckhardt et al.,
-# ASPLOS 2010).
+# PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
+# ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
+# violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 JOBS: dict[str, tuple[Command, ...]] = {
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "fuzz": ((PY, "scripts/fuzz_matrix.py"),),

@@ -247,12 +247,20 @@ impl ModuleTables {
         self.linear_temps.get(&expr).copied()
     }
 
-    pub(crate) fn drops(&self, at: crate::span::Span) -> Option<&[linear::Drop]> {
-        self.drops.get(&at).map(Vec::as_slice)
+    pub(crate) fn drops(
+        &self,
+        body: ast::ExprId,
+        at: crate::span::Span,
+    ) -> Option<&[linear::Drop]> {
+        self.drops.get(&(body, at)).map(Vec::as_slice)
     }
 
-    pub(crate) fn unwind_drops(&self, at: crate::span::Span) -> Option<&[linear::Drop]> {
-        self.unwind_drops.get(&at).map(Vec::as_slice)
+    pub(crate) fn unwind_drops(
+        &self,
+        body: ast::ExprId,
+        at: crate::span::Span,
+    ) -> Option<&[linear::Drop]> {
+        self.unwind_drops.get(&(body, at)).map(Vec::as_slice)
     }
 
     pub(crate) fn pre_call_drops(&self, call: ast::ExprId) -> Option<&[linear::Drop]> {

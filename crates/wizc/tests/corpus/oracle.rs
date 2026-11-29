@@ -202,10 +202,7 @@ fn built_for(case: &Case) -> Option<Built> {
 #[ignore = "every run program against the oracle, its owners counted as it goes; run by the nightly soak"]
 fn every_covered_program_agrees_with_the_oracle() {
     let started = std::time::Instant::now();
-    let cases: Vec<Case> = cases()
-        .into_iter()
-        .filter(|case| case.mode == Mode::Run)
-        .collect();
+    let cases: Vec<Case> = cases().into_iter().filter(runs).collect();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let tally = Mutex::new(OracleTally::default());

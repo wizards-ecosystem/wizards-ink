@@ -37,8 +37,8 @@ use crate::span::Span;
 use publish::publish;
 use storage::{PlanMap, Result, State, TempPlan};
 
-/// What every scope exit cleans, keyed by the expression that leaves it.
-pub type Drops = HashMap<Span, Vec<Drop>>;
+/// What every scope exit cleans, keyed by the body it runs in and the span that leaves it.
+pub type Drops = HashMap<(ExprId, Span), Vec<Drop>>;
 
 type CallDrops = HashMap<ExprId, Vec<Drop>>;
 type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
@@ -95,8 +95,8 @@ struct Walk<'budget> {
     tables: &'budget ModuleTables,
     temps: &'budget TempPlan,
     diagnostics: &'budget mut TransferredVec<Diagnostic>,
-    drops: &'budget mut PlanMap<Span>,
-    unwind_drops: &'budget mut PlanMap<Span>,
+    drops: &'budget mut PlanMap<(ExprId, Span)>,
+    unwind_drops: &'budget mut PlanMap<(ExprId, Span)>,
     pre_call_drops: &'budget mut PlanMap<ExprId>,
     writeback_drops: &'budget mut PlanMap<(ExprId, u32)>,
     state: State<'budget>,
@@ -125,6 +125,8 @@ struct Walk<'budget> {
     spawned: Option<(ExprId, u32)>,
     /// The body being walked, which bounds where a binding can be used again.
     body: Span,
+    /// The body whose plans the walk records: a function's, a test's or a default's body, or a closure.
+    owner: ExprId,
     /// The walked function's own type parameter bounds.
     bounds: &'budget [TraitSet],
 }
@@ -137,6 +139,7 @@ impl<'budget> Walk<'budget> {
         ast: &'budget ast::Module,
         tables: &'budget ModuleTables,
         module_plan: &'budget mut ModuleOutput,
+        owner: ExprId,
     ) -> Result<Self> {
         let ModuleOutput {
             temps,
@@ -181,6 +184,7 @@ impl<'budget> Walk<'budget> {
             observed: None,
             spawned: None,
             body: Span::new(0, 0),
+            owner,
             bounds: &[],
         })
     }
@@ -547,6 +551,7 @@ fn analyze_body(
         ast,
         &context.tables[index],
         module_plan,
+        body,
     )?;
     walk.body = walk.expr_span(body)?;
     walk.observe = observe;

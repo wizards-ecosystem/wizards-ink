@@ -493,6 +493,7 @@ impl<'budget> Walk<'budget> {
             closing: self.closing.take(),
             spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
             body: std::mem::replace(&mut self.body, self.ast.expr(body).span),
+            owner: std::mem::replace(&mut self.owner, expr),
         })
     }
 }

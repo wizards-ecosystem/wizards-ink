@@ -81,6 +81,8 @@ pub(super) struct Walk<'budget> {
     pub(super) calls: OrderedSet<FnId>,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
     erased: bool,
+    /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
+    root: Option<ExprId>,
 }
 
 impl<'budget> Walk<'budget> {
@@ -124,10 +126,12 @@ impl<'budget> Walk<'budget> {
             calls,
             diagnostics,
             erased: false,
+            root: None,
         })
     }
 
     pub(super) fn enter_fn(&mut self, id: FnId) -> Result<(), CompilerError> {
+        self.root = Some(self.world.fn_info(id).body);
         self.push_scope(None, &[], Some(id))?;
         for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
             self.budget.work(1)?;
@@ -161,7 +165,8 @@ impl<'budget> Walk<'budget> {
         Ok(false)
     }
 
-    pub(super) fn enter_test(&mut self) -> Result<(), CompilerError> {
+    pub(super) fn enter_test(&mut self, body: ExprId) -> Result<(), CompilerError> {
+        self.root = Some(body);
         self.push_scope(None, &[], None)
     }
 
@@ -704,15 +709,23 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn abandon(&mut self, at: Span) -> Result<(), CompilerError> {
         let tables = self.tables;
-        self.budget.lookup(8)?;
-        if let Some(drops) = tables.drops.get(&at) {
+        let Some(body) = self
+            .scopes
+            .last()
+            .and_then(|scope| scope.body)
+            .or(self.root)
+        else {
+            return Ok(());
+        };
+        self.budget.lookup(12)?;
+        if let Some(drops) = tables.drops(body, at) {
             for drop in drops {
                 self.budget.work(1)?;
                 self.absorb_cleanup(&drop.ty)?;
             }
         }
-        self.budget.lookup(8)?;
-        if let Some(drops) = tables.unwind_drops.get(&at) {
+        self.budget.lookup(12)?;
+        if let Some(drops) = tables.unwind_drops(body, at) {
             for drop in drops {
                 self.budget.work(1)?;
                 self.absorb_cleanup(&drop.ty)?;

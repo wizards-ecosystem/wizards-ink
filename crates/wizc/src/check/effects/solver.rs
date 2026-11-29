@@ -756,7 +756,7 @@ fn check_initializers(
         budget.work(1)?;
         let slots = SlotEffects::new_in(budget)?;
         let mut walker = inputs.walker(tables, module, analysis, true, slots)?;
-        walker.enter_test()?;
+        walker.enter_test(value)?;
         walker.expr(value, position)?;
         let Outcome {
             effects,
@@ -931,7 +931,7 @@ fn walk_test(
     let info = &inputs.world.tests[index];
     let mut walker = inputs.walker(tables, info.module, analysis, report, slots)?;
     progress.enter(inputs.budget, inputs.world.fns.len() + index)?;
-    walker.enter_test()?;
+    walker.enter_test(info.body)?;
     walker.expr(info.body, Position::Value)?;
     walker.finish()
 }

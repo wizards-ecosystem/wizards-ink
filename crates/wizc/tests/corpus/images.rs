@@ -7,14 +7,6 @@ fn image_of(case: &Case, root: Option<&Path>) -> Result<Vec<u8>, String> {
 
 /// Two compilations of a program, the second of a project from another checkout, give one image.
 fn one_image(case: &Case) -> Option<String> {
-    // A project that is refused before it loads holds its refusal in the run test and has no image.
-    if case
-        .project
-        .as_deref()
-        .is_some_and(|root| project::load_project(root).is_err())
-    {
-        return None;
-    }
     let first = image_of(case, case.project.as_deref());
     let second = match &case.project {
         Some(root) => {
@@ -42,7 +34,7 @@ fn one_image(case: &Case) -> Option<String> {
 fn images_are_deterministic(sample: usize) {
     let failures: Vec<String> = cases()
         .iter()
-        .filter(|case| case.mode == Mode::Run)
+        .filter(|case| runs(case))
         .enumerate()
         .filter(|(index, case)| index % sample == 0 || case.project.is_some())
         .filter_map(|(_, case)| one_image(case))

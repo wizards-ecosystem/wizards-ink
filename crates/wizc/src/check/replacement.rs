@@ -104,11 +104,14 @@ impl BodyProof<'_> {
                     pattern.span
                 }
             };
-            budget.lookup(8)?;
-            budget.lookup(8)?;
-            for drops in [tables.drops.get(&span), tables.unwind_drops.get(&span)]
-                .into_iter()
-                .flatten()
+            budget.lookup(12)?;
+            budget.lookup(12)?;
+            for drops in [
+                tables.drops.get(&(self.body, span)),
+                tables.unwind_drops.get(&(self.body, span)),
+            ]
+            .into_iter()
+            .flatten()
             {
                 block_drops(budget, slots, drops)?;
             }

@@ -397,6 +397,7 @@ impl Compiler<'_> {
                 .unwrap_or_default(),
             slot_ownership,
             module,
+            body: info_key,
             code: Vec::new(),
             spans: Vec::new(),
             next_temp: slots + shadow_count,

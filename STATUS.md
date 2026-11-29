@@ -245,6 +245,9 @@ plugins, and `supervise`.
   the check and the load is excluded only by NTFS refusing to rename a directory that holds an open
   file, which no test exercises.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
+- No check ties `G-EVIDENCE` and `R-DIRTY` to a test. Only a native library's callbacks reach them, no corpus
+  program loads a native library, and the VM records no rule firings, so the corpus's Core gate exempts both.
+  `crates/wizc/tests/native_binding.rs` runs those callbacks; weakening it leaves the gate green.
 - A running program has no memory budget. The guest call-depth budget stops explicit
   recursion near its 65,536 default, but implicit cleanup is exempt and depth bounds neither
   total live frames, task creation, memory nor steps

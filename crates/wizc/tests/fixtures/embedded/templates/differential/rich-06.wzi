@@ -1,0 +1,4 @@
+    let {name} = match {function}({}) {{
+        Ok({ok}) => {ok}
+        Err({reason}) => {reason}.byte_count()
+    }}

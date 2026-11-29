@@ -157,7 +157,7 @@ impl Compiler<'_> {
         };
         let Some(residue) = self
             .frame_tables()
-            .drops(span)
+            .drops(self.frame().body, span)
             .and_then(|drops| drops.iter().find(|drop| drop.slot == slot))
         else {
             return;

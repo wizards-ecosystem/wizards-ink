@@ -1700,6 +1700,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wizards-ink-fuzz"
+version = "0.0.0"
+dependencies = [
+ "wizc",
+ "wizcore",
+ "wizrt",
+]
+
+[[package]]
 name = "wizc"
 version = "0.3.0"
 dependencies = [

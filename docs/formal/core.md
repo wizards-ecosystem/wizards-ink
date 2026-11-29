@@ -38,8 +38,8 @@ the install diff, which [§9](#9-deliberate-boundary) bounds.
 
 **Fixtures.** The corpus programs that exercise a rule claim it in a `// rules:` header, and
 `crates/wizc/tests/corpus.rs` fails while any rule is claimed by no passing program, a rule
-other than an `S-` rule only by a `run` program, except `G-EVIDENCE` and `R-DIRTY`, which it
-names as reached by `crates/wizc/tests/native_binding.rs`
+other than an `S-` rule only by a `run` program, except `G-EVIDENCE` and `R-DIRTY`, which only a
+native library's callbacks reach and which it exempts; `STATUS.md` records that no check ties them to a test
 ([ADR-0204](../decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md)).
 
 ---

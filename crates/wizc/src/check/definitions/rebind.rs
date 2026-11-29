@@ -301,8 +301,8 @@ impl Rebinding<'_> {
         map!(expr, fn_flows, |value| self.row(value));
         map!(expr, expr_tys, |value| self.ty(value));
         map!(pat, pat_tys, |value| self.ty(value));
-        map!(span, drops, |value| self.drop_plan(value));
-        map!(span, unwind_drops, |value| self.drop_plan(value));
+        map!(planned, drops, |value| self.drop_plan(value));
+        map!(planned, unwind_drops, |value| self.drop_plan(value));
         self.map(
             writeback_drops,
             &mut target.writeback_drops,
@@ -337,6 +337,10 @@ impl Rebinding<'_> {
                 .ok_or_else(|| self.invalid());
         }
         self.id(&module.exprs, id.0)
+    }
+
+    fn planned(&self, (body, span): (ExprId, Span)) -> Result<(ExprId, Span), CompilerError> {
+        Ok((self.expr(body)?, self.span(span)?))
     }
 
     pub(in crate::check) fn expr(&self, id: ExprId) -> Result<ExprId, CompilerError> {

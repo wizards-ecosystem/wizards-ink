@@ -1,4 +1,7 @@
-"""Build, replay and fuzz the AFL targets, and write target/fuzz-matrix/execution.json."""
+"""Build and fuzz the AFL targets from their kept seeds, and write target/fuzz-matrix/execution.json.
+
+The fuzz crate's seed test replays every seed and regression on every change; this script only runs campaigns.
+"""
 
 import argparse
 import json
@@ -13,18 +16,6 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "fuzz-matrix"
 BUILD = ROOT / "target" / "fuzz-build"
 MANIFEST = ROOT / "fuzz" / "Cargo.toml"
-TARGETS = (
-    "lexer",
-    "parser",
-    "formatter_idempotence",
-    "backend_differential",
-    "package_file_parser",
-    "package_resolver",
-    "wirm_image",
-    "checker",
-    "portable_artifact",
-)
-REPLAY_SECONDS = 10
 BUILD_SECONDS = 3600
 KILL_SLACK_SECONDS = 120
 ENV = {
@@ -58,6 +49,21 @@ def run(argv, log, seconds, stdin=None):
     return reason
 
 
+def targets():
+    """The fuzz crate's `[[bin]]` targets, as its manifest declares them."""
+    done = subprocess.run(
+        ["cargo", "metadata", "--manifest-path", str(MANIFEST), "--no-deps", "--format-version", "1",
+         "--offline"],
+        cwd=ROOT, env=ENV, capture_output=True, text=True, check=True,
+    )
+    return [
+        target["name"]
+        for package in json.loads(done.stdout)["packages"]
+        for target in package["targets"]
+        if "bin" in target["kind"]
+    ]
+
+
 def seeds(target):
     for kind in ("corpus", "regressions"):
         directory = ROOT / "fuzz" / kind / target
@@ -82,10 +88,6 @@ def fuzz_target(target, seconds):
     binary = BUILD / "debug" / target
     for name, path in seeds(target):
         shutil.copyfile(path, staged / name)
-        with open(path, "rb") as seed:
-            reason = run([binary], root / "replay.log", REPLAY_SECONDS, stdin=seed)
-        if reason:
-            return {"status": "fail", "failure": f"seed {path.relative_to(ROOT)} {reason}"}
     if not any(staged.iterdir()):
         return {"status": "fail", "failure": "no corpus or regression seeds"}
 
@@ -131,10 +133,11 @@ def version(*argv):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", action="append", choices=TARGETS, help="repeatable; default all")
+    declared = targets()
+    parser.add_argument("--target", action="append", choices=declared, help="repeatable; default all")
     parser.add_argument("--seconds-per-target", type=int, default=300)
     args = parser.parse_args()
-    targets = list(dict.fromkeys(args.target or TARGETS))
+    chosen = list(dict.fromkeys(args.target or declared))
     seconds = args.seconds_per_target
     if seconds <= 0:
         parser.error("--seconds-per-target must be positive")
@@ -147,13 +150,13 @@ def main():
         "targets": {},
     }
     build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked"]
-    for target in targets:
+    for target in chosen:
         build += ["--bin", target]
     reason = run(build, OUT / "build.log", BUILD_SECONDS)
     if reason:
         report["failure"] = f"build {reason}"
     else:
-        for target in targets:
+        for target in chosen:
             report["targets"][target] = fuzz_target(target, seconds)
             print(f"{target}: {report['targets'][target]['status']}", flush=True)
         failed = [name for name, result in report["targets"].items() if result["status"] != "pass"]

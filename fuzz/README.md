@@ -15,10 +15,11 @@ case in a fresh forkserver child.
 | `wirm_image` | Decoding a WIR-M image never panics and allocates in proportion to its input, and an image that decodes and verifies re-encodes to its own bytes |
 | `checker` | Checking a program that parses cleanly never panics, finds the same diagnostics twice, and under a work budget the first byte picks either finds them within it or stops at it |
 | `portable_artifact` | A portable artifact that decodes re-encodes to its own bytes, and running any input ends within its step, frame, register and output bounds without a panic |
+| `engine_parties` | A generated program with tasks, channels, resources, errors and supervision, probed after every statement, gives the same output and exit on the VM, native code, unoptimized native code and, where it covers the program, the reference oracle |
 
 ## Tracked seed corpora
 
-The checked corpus contains 52 seeds and 285,390 bytes. The selection considered the
+The checked corpus contains 58 seeds and 285,402 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
@@ -39,10 +40,11 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `wirm_image` | The bytes of one image, limited to 1 MiB | 4 | 270,810 |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
+| `engine_parties` | A nonempty cyclic byte-choice stream into the rich generator, limited to 4,096 bytes | 6 | 12 |
 
-Before AFL starts, the runner replays every corpus and regression input through the matching
-target; a seed that crashes fails the run. Fuzz-workspace tests also check the exact backend
-selector choices and replay every package seed. The tracked corpus is not the output of `cargo
+Each target's invariant is a function in `src/lib.rs`, and the binary only feeds it standard input.
+The crate's seed test replays every corpus and regression input of every `[[bin]]` through its
+invariant, and another holds the package seeds to the document grammar. The tracked corpus is not the output of `cargo
 afl cmin`; `cargo afl tmin` reduces a retained crash or hang.
 
 On 2026-09-13, at commit `b12c8fe`, the one-second local qualification and a 300-second
@@ -69,15 +71,16 @@ python3 scripts/fuzz_matrix.py --target lexer --seconds-per-target 300
 ```
 
 Omit `--target` to run every target; repeat it to pick several. The script builds offline
-with `cargo afl build --locked`, replays the seeds, then fuzzes each target for
+with `cargo afl build --locked`, then fuzzes each target from its seeds for
 `--seconds-per-target` under a wall-clock deadline that kills the whole process group. The run
-fails when a build or seed fails, a campaign does not run its full time, or AFL saves any crash
+fails when the build fails, a campaign does not run its full time, or AFL saves any crash
 or hang. It exits zero and writes `target/fuzz-matrix/execution.json` with status `pass` only
 when all of that holds. The report lists each target's requested and actual run seconds,
 executions, corpus count, crashes and hangs. AFL's output is under
 `target/fuzz-matrix/targets/<target>/afl-output/default/`.
 
 When a run finds a crash or hang, reproduce it from that directory, reduce it with `cargo afl
-tmin`, then add one stable reproducer to `fuzz/regressions/<target>/` and run the script again
-to prove it is deterministic. Keep a separate fixture only for a distinct root cause or
+tmin`, then add one stable reproducer to `fuzz/regressions/<target>/`. The crate's seed test
+(part of `cargo test --workspace`, the commit tier) replays every seed and regression of every target
+against the target's invariant in `src/lib.rs`, so the fix is held on every change. Keep a separate fixture only for a distinct root cause or
 invariant.

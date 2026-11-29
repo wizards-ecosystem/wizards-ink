@@ -1,0 +1,35 @@
+// run
+// rules: S-SPAWN, R-SPAWN, R-CLEAN, R-UNWIND, R-CHANNEL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    print("closing {l.name}")
+    if l.name == "first" {
+        panic("the first close fails")
+    }
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn main() uses io {
+    let ch: Channel<Int> = channel(2)
+    let held = Ledger(name: "held by main")
+    scope {
+        let first = Ledger(name: "first")
+        let second = Ledger(name: "second")
+        let task = spawn {
+            let inner = Ledger(name: "inner")
+            let length = match Some(inner.name) {
+                Some(name) => name.len()
+                None => 0
+            }
+            ch.send(length)
+            print("the task read {first.name} and {second.name}")
+        }
+        task.join()
+    }
+    print("never {held.name} {ch.receive() ?? 0}")
+}

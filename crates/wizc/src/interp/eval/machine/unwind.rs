@@ -84,11 +84,10 @@ impl Machine<'_, '_> {
                 primary.suppressed.push(failure);
             }
             after => {
-                let tables = self.frame_tables();
+                let planned = self.frame_unwind_drops(state.span);
                 let frame = self.frames.last_mut().expect("cleanup owner frame");
                 let caller = frame.entry_drops.get_or_insert_with(|| {
-                    tables
-                        .unwind_drops(state.span)
+                    planned
                         .into_iter()
                         .flatten()
                         .cloned()

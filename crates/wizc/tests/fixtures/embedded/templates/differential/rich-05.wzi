@@ -1,0 +1,6 @@
+fn {function}(n: Int) -> Result<Int, String> uses io {{
+    let held = Token(id: n)
+    let value = try checked(n)
+    close(held)
+    Ok(worker(value))
+}}

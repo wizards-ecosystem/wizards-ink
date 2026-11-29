@@ -49,7 +49,7 @@ impl Compiler<'_> {
         if let Some(plan) = self.frame_mut().span_plans.get(&span) {
             return *plan;
         }
-        let plan = match self.frame_tables().unwind_drops(span) {
+        let plan = match self.frame_tables().unwind_drops(self.frame().body, span) {
             Some(drops) => {
                 let entries = drops.iter().map(|drop| self.owner_drop(drop)).collect();
                 self.intern_plan(CleanupPlan::scope(entries))
