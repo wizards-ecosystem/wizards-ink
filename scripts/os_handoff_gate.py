@@ -19,7 +19,7 @@ HOST_BUDGET = {
         "wasmparser",
         "getrandom",
     },
-    "wzi": HOST_TOOLING | {"wizc", "clap", "serde", "serde_json", "getrandom", "same-file"},
+    "wzi": HOST_TOOLING | {"wizc", "wizrt", "clap", "serde", "serde_json", "getrandom", "same-file"},
 }
 SEAM_DEPENDENCIES = {
     "wizrt": set(),

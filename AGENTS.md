@@ -72,9 +72,8 @@ contributor, human or AI. Design docs are law:
   policy only with owner authorization and evidence, never by generalizing a patch.
 - Governing records, tests, and the task contract are never edited to make a patch
   look compliant.
-- Review the cumulative diff from the task base, not only the latest patch:
-  `scripts/check_change_contract.py` reports every changed path against the declared
-  scope. The workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
+- Review the cumulative diff from the task base, not only the latest patch. The workflow
+  is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
 
 ## Tests
 

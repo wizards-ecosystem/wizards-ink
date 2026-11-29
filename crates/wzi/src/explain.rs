@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use super::console::{self, WriteFailure, eoutln, out, outln};
 use super::{Failure, Format, exit_code, fail};
 
 pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
@@ -23,15 +24,15 @@ pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> 
             );
         }
     };
-    if json {
-        println!(
+    let written = if json {
+        outln!(
             "{}",
             serde_json::to_string_pretty(&explained).expect("decisions serialize")
-        );
+        )
     } else {
-        print!("{}", wizc::memory::render(&explained));
-    }
-    ExitCode::SUCCESS
+        out!("{}", wizc::memory::render(&explained))
+    };
+    console::exit(written, ExitCode::SUCCESS)
 }
 
 pub(super) fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
@@ -40,39 +41,49 @@ pub(super) fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
             Ok(codes) => codes,
             Err(error) => return fail(Format::of(json), error),
         };
-        if json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&codes).expect("codes serialize")
-            );
-        } else {
-            for code in codes {
-                println!("{code}");
-            }
-        }
-        return ExitCode::SUCCESS;
+        return console::exit(list_codes(&codes, json), ExitCode::SUCCESS);
     }
     let Some(code) = code else {
-        eprintln!("error: which code? `wzi explain --list` shows the ones with a long-form answer");
-        return ExitCode::FAILURE;
+        return console::exit(
+            eoutln!(
+                "error: which code? `wzi explain --list` shows the ones with a long-form answer"
+            ),
+            ExitCode::FAILURE,
+        );
     };
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "code": code,
-                "explanation": wizc::explain::explain(code),
-            }))
-            .expect("explanation serializes")
+        return console::exit(
+            outln!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "code": code,
+                    "explanation": wizc::explain::explain(code),
+                }))
+                .expect("explanation serializes")
+            ),
+            exit_code(wizc::explain::explain(code).is_some()),
         );
-        return exit_code(wizc::explain::explain(code).is_some());
     }
     let Some(text) = wizc::explain::explain(code) else {
-        eprintln!(
-            "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one"
+        return console::exit(
+            eoutln!(
+                "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one"
+            ),
+            ExitCode::FAILURE,
         );
-        return ExitCode::FAILURE;
     };
-    println!("{code}\n\n{text}");
-    ExitCode::SUCCESS
+    console::exit(outln!("{code}\n\n{text}"), ExitCode::SUCCESS)
+}
+
+fn list_codes(codes: &[&str], json: bool) -> Result<(), WriteFailure> {
+    if json {
+        return outln!(
+            "{}",
+            serde_json::to_string_pretty(&codes).expect("codes serialize")
+        );
+    }
+    for code in codes {
+        outln!("{code}")?;
+    }
+    Ok(())
 }

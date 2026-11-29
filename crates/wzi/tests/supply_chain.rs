@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
-use wizc::package::{Keys, Signer, Version};
+use wizc::package::{Keys, Signer, Value, Version};
 
 mod support;
 
@@ -580,16 +580,26 @@ fn releases(
     scratch: &Path,
     publisher: &str,
 ) -> Vec<Release> {
+    let request = CompilerRequest::new(CompilerProfile::default());
     let mut found = Vec::new();
     for entry in std::fs::read_dir(registry.join("index")).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         let rows = std::fs::read_to_string(entry.path().join("versions.toml")).unwrap();
-        for block in rows.split("[[version]]").skip(1) {
-            let field = |key: &str| {
-                block
-                    .lines()
-                    .find_map(|line| line.strip_prefix(&format!("{key} = \"")))
-                    .map(|rest| rest.trim_end_matches('"').to_string())
+        let index = wizc::package::parse_doc(&request, "versions.toml", &rows).unwrap();
+        for row in index
+            .sections
+            .iter()
+            .filter(|section| section.name == "version")
+        {
+            let value = |key: &str| {
+                row.entries
+                    .iter()
+                    .find(|entry| entry.key == key)
+                    .map(|entry| &entry.value)
+            };
+            let field = |key: &str| match value(key) {
+                Some(Value::Str(text)) => Some(text.clone()),
+                _ => None,
             };
             let version = field("version").unwrap();
             let signer = field("publisher");
@@ -607,7 +617,7 @@ fn releases(
             found.push(Release {
                 name: name.clone(),
                 version,
-                yanked: block.contains("yanked = true"),
+                yanked: value("yanked") == Some(&Value::Bool(true)),
                 signed: signer.is_some(),
                 source,
             });

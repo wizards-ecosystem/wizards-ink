@@ -1,7 +1,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::{Format, edit, exit_code, fail};
+use super::console::{self, eout, eoutln};
+use super::{Format, edit, fail};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| {
@@ -12,43 +13,43 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
     });
     let (base_text, ours_text, theirs_text) = match sides {
         Ok(sides) => sides,
-        Err(message) => {
-            eprintln!("error: {message}");
-            return ExitCode::FAILURE;
-        }
+        Err(message) => return console::exit(eoutln!("error: {message}"), ExitCode::FAILURE),
     };
     let target = out.unwrap_or(ours);
     let target_is_ours = same_file::is_same_file(target, ours).is_ok_and(|same| same);
     let expected = target_is_ours.then_some(ours_text.as_bytes());
     match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
         Ok(wizc::merge::Outcome::Merged(text)) => {
-            exit_code(publish_merge(target, text.as_bytes(), expected))
+            match edit::publish(target, text.as_bytes(), expected) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(failure) => fail(Format::Human, failure),
+            }
         }
         // Git keeps what the driver wrote on an unmerged path, so declining must still write the fallback.
         Ok(wizc::merge::Outcome::Conflict(reason)) => {
-            let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
-            if !publish_merge(target, &text, expected) {
-                return ExitCode::FAILURE;
+            let Fallback { text, clean, notes } =
+                fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
+            if let Err(failure) = edit::publish(target, &text, expected) {
+                return fail(Format::Human, failure);
             }
+            let written = eout!("{notes}");
             if clean {
-                ExitCode::SUCCESS
+                console::exit(written, ExitCode::SUCCESS)
             } else {
-                eprintln!("wzi merge: {reason}. Left for you to resolve");
-                ExitCode::FAILURE
+                console::exit(
+                    written.and_then(|()| eoutln!("wzi merge: {reason}. Left for you to resolve")),
+                    ExitCode::FAILURE,
+                )
             }
         }
         Err(error) => fail(Format::Human, error),
     }
 }
 
-fn publish_merge(target: &Path, text: &[u8], expected: Option<&[u8]>) -> bool {
-    match edit::publish(target, text, expected) {
-        Ok(()) => true,
-        Err(failure) => {
-            eprintln!("error: {}", failure.message());
-            false
-        }
-    }
+struct Fallback {
+    text: Vec<u8>,
+    clean: bool,
+    notes: String,
 }
 
 fn fallback_merge(
@@ -57,7 +58,7 @@ fn fallback_merge(
     theirs: &Path,
     ours_text: &str,
     theirs_text: &str,
-) -> (Vec<u8>, bool) {
+) -> Fallback {
     let merged = std::process::Command::new("git")
         .arg("merge-file")
         .arg("--stdout")
@@ -72,36 +73,38 @@ fn fallback_merge(
         .arg(theirs)
         .output();
     match merged {
-        Ok(merged) if merged.status.success() => {
-            if !merged.stderr.is_empty() {
-                eprint!("{}", String::from_utf8_lossy(&merged.stderr));
-            }
-            (merged.stdout, true)
-        }
         Ok(merged)
-            if merged
-                .status
-                .code()
-                .is_some_and(|code| (1..=127).contains(&code))
-                && !merged.stdout.is_empty() =>
+            if merged.status.success()
+                || (merged
+                    .status
+                    .code()
+                    .is_some_and(|code| (1..=127).contains(&code))
+                    && !merged.stdout.is_empty()) =>
         {
-            if !merged.stderr.is_empty() {
-                eprint!("{}", String::from_utf8_lossy(&merged.stderr));
+            Fallback {
+                clean: merged.status.success(),
+                notes: String::from_utf8_lossy(&merged.stderr).into_owned(),
+                text: merged.stdout,
             }
-            (merged.stdout, false)
         }
-        Ok(merged) => {
-            eprintln!(
-                "wzi merge: git merge-file failed with {}: {}",
+        Ok(merged) => Fallback {
+            text: whole_file_markers(ours_text, theirs_text),
+            clean: false,
+            notes: format!(
+                "wzi merge: git merge-file failed with {}: {}
+",
                 merged.status,
                 String::from_utf8_lossy(&merged.stderr).trim()
-            );
-            (whole_file_markers(ours_text, theirs_text), false)
-        }
-        Err(error) => {
-            eprintln!("wzi merge: git merge-file is unavailable: {error}");
-            (whole_file_markers(ours_text, theirs_text), false)
-        }
+            ),
+        },
+        Err(error) => Fallback {
+            text: whole_file_markers(ours_text, theirs_text),
+            clean: false,
+            notes: format!(
+                "wzi merge: git merge-file is unavailable: {error}
+"
+            ),
+        },
     }
 }
 

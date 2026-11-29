@@ -153,3 +153,7 @@ than removing the marker. Also revisit if `scripts/lanes.py` needs a transitive 
 answer either question, which would mean the two relations no longer reduce to one step.
 
 **Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** `scripts/declare_rows.py` left the tree on this date, and the tag `evidence-2026-11-15-m2` keeps it. No tool now refuses a held row with an open edge. The rule is unchanged. The integrator checks every edge, start and hold alike, while writing a record by hand, and the milestone's review reads the check again. Nothing fails if both miss an open edge. `scripts/lanes.py` still computes readiness from start edges.
+
+> **Tooling note, 2026-11-23.** `scripts/lanes.py` has also left the tree
+> ([ADR-0144](0144-concurrent-work-is-partitioned-by-lane.md), its note of this date). The rule
+> is unchanged; the integrator reads readiness from the start edges by hand.

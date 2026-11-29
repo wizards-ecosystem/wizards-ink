@@ -108,6 +108,17 @@ half-migrated table fails its own test.
 them, plus `python scripts/lanes.py --check` in the `tidy` CI job. The report names every
 ready row and shows none unassigned.
 
+> **Tooling note, 2026-11-23.** `scripts/lanes.py` and `scripts/check_change_contract.py`
+> have left the tree; the tag `evidence-2026-11-15-m2` keeps both. Each read prose tables or a
+> contract file, which the rule that no script checks prose forbids, and since
+> [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
+> the integrator holds rows and milestones by hand from retained evidence. The `tidy` CI step
+> this Acceptance names never ran. Nothing now computes readiness or checks a task's paths:
+> the integrator reads readiness from ROADMAP.md's `Status` column and edges, and review reads
+> a task's diff against its request. [docs/lanes.md](../lanes.md) keeps the integrator, the
+> reserved paths and the parked rows as prose, and no lane is active. The mentions of
+> `lanes.py` in ADR-0149, ADR-0162 and ADR-0178 describe that tool as it then was.
+
 ## Rationale
 
 Both halves of the problem were failures of encoding rather than of intent. The graph was

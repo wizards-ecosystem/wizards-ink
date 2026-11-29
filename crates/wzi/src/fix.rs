@@ -7,8 +7,8 @@ use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::level::Level;
 
 use super::{
-    CommitChange, Failure, Format, commit_changes, compiler, exit_code, fail, fail_request,
-    open_session_with_request, plural,
+    CommitChange, Failure, Format, commit_changes, compiler, console, exit_code, fail,
+    fail_request, open_session_with_request, plural,
 };
 
 impl From<FixError> for Failure {
@@ -43,8 +43,10 @@ pub(super) fn fix(
     if !check_only && let Err(error) = commit_changes(&changes) {
         return fail(format, error);
     }
-    output.print();
-    exit_code(!withheld && (!check_only || changes.is_empty()))
+    console::exit(
+        output.print(),
+        exit_code(!withheld && (!check_only || changes.is_empty())),
+    )
 }
 
 type Plan = (Vec<CommitChange>, bool, compiler::PreparedOutput);

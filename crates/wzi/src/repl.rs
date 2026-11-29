@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use super::console::{self, eoutln};
 use super::run::warn_unconfined_child;
 use super::{ExecutionArgs, Format, allowance_error, audit, fail, stdio};
 
@@ -18,7 +19,9 @@ pub(super) fn repl(
         .and_then(|repl| repl.permits("process").map(|process| (repl, process)));
     match opened {
         Ok((repl, process)) => {
-            warn_unconfined_child(repl.allowance().mode(), process);
+            if let Err(failure) = warn_unconfined_child(repl.allowance().mode(), process) {
+                return failure.exit_code();
+            }
             let mut repl = if audit.is_some() {
                 repl.audited()
             } else {
@@ -30,14 +33,13 @@ pub(super) fn repl(
                 None => code,
             }
         }
-        Err(wizc::repl::ReplError::Allowance(error)) => {
-            eprintln!("error: {}", allowance_error(&error));
-            ExitCode::FAILURE
-        }
+        Err(wizc::repl::ReplError::Allowance(error)) => console::exit(
+            eoutln!("error: {}", allowance_error(&error)),
+            ExitCode::FAILURE,
+        ),
         Err(wizc::repl::ReplError::Compiler(error)) => fail(Format::Human, error),
         Err(wizc::repl::ReplError::Rejected(error)) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
+            console::exit(eoutln!("{error}"), ExitCode::FAILURE)
         }
     }
 }
@@ -49,9 +51,10 @@ fn finish_audit(repl: &mut wizc::repl::Repl, path: &Path, code: ExitCode) -> Exi
         .and_then(|report| report.map_or(Ok(()), |report| audit::write(path, &report)));
     match written {
         Ok(()) => code,
-        Err(failure) => {
-            eprintln!("error: audit report: {}", super::FailureMessage(&failure));
-            ExitCode::FAILURE
-        }
+        Err(super::Failure::Output(failure)) => failure.exit_code(),
+        Err(failure) => console::exit(
+            eoutln!("error: audit report: {}", super::FailureMessage(&failure)),
+            ExitCode::FAILURE,
+        ),
     }
 }

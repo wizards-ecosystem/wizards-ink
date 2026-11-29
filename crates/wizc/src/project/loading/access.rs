@@ -68,12 +68,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         root: &Path,
     ) -> Result<Option<crate::package::Project>, CompilerError> {
         let relative = self.relative_with_request(request, root)?;
-        let directory = if relative.as_os_str().is_empty() {
-            self.directory.try_clone()
-        } else {
-            self.directory.open_dir(&relative)
-        }
-        .map_err(|error| {
+        let directory = self.open_relative_dir(&relative).map_err(|error| {
             match LoadError::unreadable_in(request.control(), root, &error) {
                 Ok(load) => CompilerError::Load(load),
                 Err(other) => other,
@@ -100,7 +95,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         {
             open_and_visit(
                 request,
-                || self.directory.open_dir(relative),
+                || self.open_relative_dir(&relative),
                 directory,
                 failure,
                 invalid,

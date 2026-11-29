@@ -63,7 +63,7 @@ The delegate records decisions at the same evidence level required of the owner.
 
 A delegation of paths is written down as a lane in [docs/lanes.md](docs/lanes.md): the
 repository paths one contributor may write, and the ready roadmap rows they are working.
-The owner writes that page, as with the roadmap, and a task contract still grants the
+The owner writes that page, as with the roadmap, and a task's request still names the
 exact paths for one task ([CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries)).
 
 One integrator owns `main`: the owner, or a contributor the owner names in

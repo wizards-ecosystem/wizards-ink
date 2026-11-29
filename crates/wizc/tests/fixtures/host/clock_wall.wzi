@@ -1,5 +1,12 @@
+// linux: host-reported
+// windows: host-reported
+// macos: host-reported
+// world: {"nowMs":1700000000000}
+// reported simulation: host: 1700000000000
+
 import std.time
 
 fn main() uses io, time {
+    print("after 2020 {time.now_ms() > 1577836800000}")
     print("host: {time.now_ms()}")
 }

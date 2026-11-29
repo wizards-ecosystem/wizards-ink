@@ -1,3 +1,10 @@
+// linux: defined
+// windows: defined
+// macos: defined
+// world: {"directories":["/work"],"roots":["/work"],"signals":[[100,"interrupt"]]}
+// signal: interrupt
+// exit: 130
+
 import std.fs
 import std.time
 

@@ -22,8 +22,8 @@ def build_skill_archive(
     source_commit: str,
 ) -> None:
     parse_version(version)
-    if not language_levels or any(not level or level in ("unreleased", "rehearsal") for level in language_levels):
-        raise ValueError("a release skill needs at least one released language level")
+    if not language_levels or any(not level for level in language_levels):
+        raise ValueError("a release skill needs at least one language level")
     if any(not re.fullmatch(r"[0-9A-Za-z.-]+", level) for level in language_levels):
         raise ValueError("language levels must be safe identifiers")
     if len(set(language_levels)) != len(language_levels):

@@ -113,10 +113,9 @@ Stop if a step fails; do not work around a gate or upload a locally modified rep
    `CLOUDFLARE_ACCESS_CLIENT_ID`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET`.
    `CLOUDFLARE_ACCOUNT_ID` is the account identifier in the inventory. Read the other
    values from the two Credential Manager entries.
-4. Set repository variable `WIZZY_LANGUAGE_LEVEL` to the released level. Set
-   `WIZZY_PREVIOUS_LANGUAGE_LEVEL` only when an immediately previous supported level
-   exists. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full lowercase SHA of E. Its record
-   must name C, the intended release version, and those same advertised levels.
+4. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full lowercase SHA of E. Its record
+   must name C, the intended release version, and the levels `wzi levels` at C reports,
+   which are the ones the release advertises.
 5. Run a secret-free configuration review: the deployment token must still have only
    Workers Scripts Write, and the Access service token must still be admitted only by
    `Wizzy GitHub preview probe`.
@@ -129,7 +128,7 @@ Run the release workflow manually from the exact candidate branch:
 gh workflow run release.yml \
   --ref main \
   -f tag=vX.Y.Z \
-  -f language_level=X.Y \
+\
   -f evidence_commit=FULL_EVIDENCE_COMMIT_SHA \
   -f deploy_preview=true
 ```

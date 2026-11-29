@@ -5,6 +5,7 @@ use wizc::authority::audit::{Mode, audited};
 use wizc::authority::{AuditLog, Launch};
 use wizc::interp::RunOutcome;
 
+use super::console::{self, WriteFailure, eout, eoutln, outln};
 use super::{
     Analyzed, ExecutionArgs, Format, audit, edit, fail, observations, open_clean_session, units,
 };
@@ -49,16 +50,11 @@ pub(super) fn run(
         Ok(manifest) => manifest,
         Err(error) => return fail(Format::Human, error),
     };
-    let analyzed = Analyzed {
-        modules: session.modules,
-        checked: session.checked,
-    };
+    let analyzed = Analyzed::from(session);
     let (launch, mode) = match permitted(&analyzed, allow, deny_all) {
-        Ok(permitted) => permitted,
-        Err(message) => {
-            eprintln!("{message}");
-            return ExitCode::FAILURE;
-        }
+        Ok(Ok(permitted)) => permitted,
+        Ok(Err(message)) => return console::exit(eoutln!("{message}"), ExitCode::FAILURE),
+        Err(failure) => return failure.exit_code(),
     };
     let launched = match locked_sources(file, &analyzed.modules) {
         Ok(launched) => launched,
@@ -73,8 +69,10 @@ pub(super) fn run(
         None => ".".to_string(),
     };
     if analyzed.checked.main_fn().is_none() {
-        eprintln!("error: `{what}` has no `fn main()`: `wzi test` runs a file's test blocks");
-        return ExitCode::FAILURE;
+        return console::exit(
+            eoutln!("error: `{what}` has no `fn main()`: `wzi test` runs a file's test blocks"),
+            ExitCode::FAILURE,
+        );
     }
     let mut program_args = vec![what];
     program_args.extend(args);
@@ -85,13 +83,17 @@ pub(super) fn run(
     {
         Ok(destination) => destination,
         Err(error) => {
-            eprintln!("error: observation destination: {error}");
-            return ExitCode::FAILURE;
+            return console::exit(
+                eoutln!("error: observation destination: {error}"),
+                ExitCode::FAILURE,
+            );
         }
     };
     if let Err(error) = wizc::runtime::host::signals::install() {
-        eprintln!("error: signal handlers: {error}");
-        return ExitCode::FAILURE;
+        return console::exit(
+            eoutln!("error: signal handlers: {error}"),
+            ExitCode::FAILURE,
+        );
     }
     let mut log = audit_path.map(|_| {
         let mut log = AuditLog::new(mode, &units).acknowledging(launched.acknowledged);
@@ -99,9 +101,9 @@ pub(super) fn run(
         log
     });
     let mut observation_error = None;
+    let mut stdout = console::Guest::new(std::io::stdout());
+    let mut stderr = console::Guest::new(std::io::stderr());
     let outcome = {
-        let mut stdout = std::io::stdout();
-        let mut stderr = std::io::stderr();
         let mut driver =
             wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
         if let Some(destination) = &destination {
@@ -127,8 +129,17 @@ pub(super) fn run(
             })
         }
     };
-    let audit_failed = audit::publish(audit_path, log, manifest);
-    let code = report_outcome(&analyzed, &outcome, seed, observation_error.as_ref());
+    let audit_failed = match audit::publish(audit_path, log, manifest) {
+        Ok(failed) => failed,
+        Err(failure) => return failure.exit_code(),
+    };
+    if let Some(closed) = stdout.closed().or(stderr.closed()) {
+        return closed;
+    }
+    let code = match report_outcome(&analyzed, &outcome, seed, observation_error.as_ref()) {
+        Ok(code) => code,
+        Err(failure) => return failure.exit_code(),
+    };
     if audit_failed && outcome.code == 0 && observation_error.is_none() {
         return ExitCode::FAILURE;
     }
@@ -159,17 +170,15 @@ pub(super) fn build(file: Option<&Path>, output: &Path, offline: bool) -> ExitCo
     let units = units(&session.modules);
     let bytes = match wizc::artifact::build(&session.checked, &units) {
         Ok(bytes) => bytes,
-        Err(error) => {
-            eprintln!("error: {error}");
-            return ExitCode::FAILURE;
-        }
+        Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
     };
     if let Err(failure) = edit::publish_new(output, &bytes) {
-        eprintln!("error: {}", failure.message());
-        return ExitCode::FAILURE;
+        return fail(Format::Human, failure);
     }
-    println!("wrote {} bytes to {}", bytes.len(), output.display());
-    ExitCode::SUCCESS
+    console::exit(
+        outln!("wrote {} bytes to {}", bytes.len(), output.display()),
+        ExitCode::SUCCESS,
+    )
 }
 
 /// Why a `--allow` flag could not be read, in the words every frontend uses.
@@ -183,46 +192,52 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
     }
 }
 
-/// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]).
+/// The root capability `main` receives after `--allow` narrowing at launch ([docs/design/authority.md]), or why it receives none.
 fn permitted(
     analyzed: &Analyzed,
     allow: &[String],
     deny_all: bool,
-) -> Result<(Launch, Mode), String> {
+) -> Result<Result<(Launch, Mode), String>, WriteFailure> {
     use wizc::authority::{Allowance, LaunchRefusal};
-    let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
-        .map_err(|error| format!("error: {}", allowance_error(&error)))?;
+    let allowance = match Allowance::parse(analyzed.checked.world(), allow, deny_all) {
+        Ok(allowance) => allowance,
+        Err(error) => return Ok(Err(format!("error: {}", allowance_error(&error)))),
+    };
     match Launch::authorize(&analyzed.checked, &analyzed.modules, &allowance) {
         Ok(launch) => {
             warn_unconfined_child(
                 allowance.mode(),
                 allowance.permits(analyzed.checked.world(), "process"),
-            );
-            warn_unconfined_native(launch.natives());
-            Ok((launch, allowance.mode()))
+            )?;
+            warn_unconfined_native(launch.natives())?;
+            Ok(Ok((launch, allowance.mode())))
         }
-        Err(LaunchRefusal { withheld }) => Err(withheld.explain("this program", "uses")),
+        Err(LaunchRefusal { withheld }) => Ok(Err(withheld.explain("this program", "uses"))),
     }
 }
 
 /// A restricted launch that grants `process` says so before anything runs ([ADR-0186]).
-pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) {
+pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) -> Result<(), WriteFailure> {
     if mode == Mode::Restricted && grants_process {
-        eprintln!(
+        eoutln!(
             "warning[unconfined-child]: this launch grants `process`, and a child process runs with this host's authority; none of the other grants confine it"
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// A launch that grants a native binding it reaches says so before anything runs ([ADR-0208], [ADR-0212]).
-pub(super) fn warn_unconfined_native(natives: &[wizc::authority::NativeReach]) {
+pub(super) fn warn_unconfined_native(
+    natives: &[wizc::authority::NativeReach],
+) -> Result<(), WriteFailure> {
     for reach in natives {
-        eprintln!(
+        eoutln!(
             "warning[unconfined-native]: this launch grants the {} binding `{}`, which runs with this host's authority; none of the other grants confine it",
             reach.class.name(),
             reach.binding
-        );
+        )?;
     }
+    Ok(())
 }
 
 fn report_outcome(
@@ -230,27 +245,29 @@ fn report_outcome(
     outcome: &RunOutcome,
     seed: u64,
     observation_error: Option<&observations::Error>,
-) -> ExitCode {
+) -> Result<ExitCode, WriteFailure> {
     if let Some(error) = &outcome.entry_error {
-        eprintln!("{error}");
+        eoutln!("{error}")?;
     }
     if let Some(failure) = &outcome.failure {
-        eprint!("{failure}");
+        eout!("{failure}")?;
         if uses_random(analyzed) {
-            eprintln!("  reproduce with --seed {seed}");
+            eoutln!("  reproduce with --seed {seed}")?;
         }
     }
     if let Some(error) = observation_error {
-        eprintln!(
+        eoutln!(
             "error: observation publication (guest exit {}): {error}",
             outcome.code
-        );
+        )?;
     }
-    ExitCode::from(if outcome.code == 0 && observation_error.is_some() {
-        1
-    } else {
-        outcome.code
-    })
+    Ok(ExitCode::from(
+        if outcome.code == 0 && observation_error.is_some() {
+            1
+        } else {
+            outcome.code
+        },
+    ))
 }
 
 /// Whether anything this program can reach draws from `std.random`.

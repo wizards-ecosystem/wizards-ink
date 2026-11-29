@@ -15,4 +15,8 @@ categories = ["no-std", "compilers"]
 [lints]
 workspace = true
 
+[features]
+# What a host process that runs Wizzy needs from the standard library; a target build never enables it.
+std = []
+
 [dependencies]

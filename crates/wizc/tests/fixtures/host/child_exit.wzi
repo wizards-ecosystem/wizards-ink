@@ -1,3 +1,8 @@
+// linux: defined
+// windows: defined
+// macos: defined
+// world: {"processes":[{"exe":"wz-child","code":3}]}
+
 import std.process
 
 fn main(caps: Caps) uses io, process {

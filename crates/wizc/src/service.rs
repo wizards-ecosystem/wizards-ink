@@ -11,7 +11,7 @@ pub use answers::{
     QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_json, prepare_query_answer,
     prepare_query_error, publish_when_prepared, rename_query_error, request_error,
 };
-pub use catalogue::{Param, ParamKind, ParamRule, QUERIES, Query};
+pub use catalogue::{OPEN, Param, ParamKind, ParamRule, QUERIES, Query};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

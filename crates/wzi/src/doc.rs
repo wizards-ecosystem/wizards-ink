@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use super::console::{self, out, outln};
 use super::{Format, edit, fail, open_clean_session};
 
 pub(super) fn doc(
@@ -32,14 +33,10 @@ pub(super) fn doc(
         wizc::docgen::render(&session, visibility)
     };
     let Some(path) = out else {
-        print!("{page}");
-        return ExitCode::SUCCESS;
+        return console::exit(out!("{page}"), ExitCode::SUCCESS);
     };
     match edit::publish(path, page.as_bytes(), None) {
-        Ok(()) => {
-            println!("{}", path.display());
-            ExitCode::SUCCESS
-        }
+        Ok(()) => console::exit(outln!("{}", path.display()), ExitCode::SUCCESS),
         Err(failure) => fail(format, failure),
     }
 }

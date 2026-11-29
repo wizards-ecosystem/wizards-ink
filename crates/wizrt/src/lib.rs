@@ -5,6 +5,9 @@
 
 extern crate alloc;
 
+/// How a host binary ends when the reader of its output has gone.
+#[cfg(feature = "std")]
+pub mod closed;
 mod codec;
 mod driver;
 mod execute;

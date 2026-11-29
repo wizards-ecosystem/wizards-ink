@@ -1,5 +1,7 @@
 use std::fmt;
 
+use super::console::WriteFailure;
+
 use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
@@ -39,9 +41,9 @@ pub(super) struct PreparedOutput {
 }
 
 impl PreparedOutput {
-    pub(super) fn print(self) {
-        print!("{}", self.stdout);
-        eprint!("{}", self.stderr);
+    pub(super) fn print(self) -> Result<(), WriteFailure> {
+        super::console::out!("{}", self.stdout)?;
+        super::console::eout!("{}", self.stderr)
     }
 }
 

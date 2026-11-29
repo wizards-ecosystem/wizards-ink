@@ -16,7 +16,7 @@ use super::{EffectAnalysis, EffectId, tables_of};
 pub(super) fn marker(budget: &dyn Budget, world: &World) -> Result<EffectId, CompilerError> {
     Ok(world
         .effects
-        .lookup_in(budget, "ambient")?
+        .lookup_in(budget, world::AMBIENT)?
         .expect("the standard `ambient` effect"))
 }
 

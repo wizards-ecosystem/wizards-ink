@@ -7,10 +7,13 @@ use crate::admission::{charge_lookup, checked_capacity};
 
 use super::answers::{QueryError, request_error};
 
+/// The query that opens a program, which every program query answers about.
+pub const OPEN: &str = "open";
+
 pub const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Open,
-        name: "open",
+        name: OPEN,
         summary: "Open an entry file and everything it imports, or a project directory.",
         params: &[
             text(

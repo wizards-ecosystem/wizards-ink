@@ -4,9 +4,12 @@ use super::capabilities::CapOp;
 use crate::check::types::materialize::Materializer;
 use crate::numeric::{Family, IntOp, Target};
 
+/// The effect of reaching the host without a capability.
+pub const AMBIENT: &str = "ambient";
+
 /// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
 pub const STD_EFFECTS: &[&str] = &[
-    "ambient",
+    AMBIENT,
     "env",
     "fs.read",
     "fs.write",

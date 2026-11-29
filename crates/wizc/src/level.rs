@@ -55,6 +55,15 @@ impl Level {
         Self::SUPPORTED.iter().copied().find(|level| *level > self)
     }
 
+    /// The supported level just below this one, which a release names beside the current one.
+    pub fn previous(self) -> Option<Self> {
+        Self::SUPPORTED
+            .iter()
+            .copied()
+            .rev()
+            .find(|level| *level < self)
+    }
+
     /// The supported identifiers as a diagnostic lists them.
     pub fn listed() -> String {
         Self::SUPPORTED

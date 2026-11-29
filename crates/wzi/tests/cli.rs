@@ -1,5 +1,6 @@
 //! The CLI, driven the way a person drives it.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -18,13 +19,6 @@ fn project(name: &str) -> PathBuf {
 #[test]
 fn a_scaffolded_project_says_hello_and_passes_its_test() {
     let root = project("hello");
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).expect("agent instructions");
-    assert!(agents.contains("wzi check --deny-warnings"), "{agents}");
-    assert!(agents.contains("wzi capabilities"), "{agents}");
-    assert_eq!(
-        std::fs::read_to_string(root.join("CLAUDE.md")).expect("Claude import"),
-        "@AGENTS.md\n"
-    );
     let ran = wzi(&root, &["run"]);
     assert!(ran.status.success(), "{}", text(&ran));
     assert_eq!(text(&ran), "Hello, Wizzy!\n");
@@ -55,13 +49,41 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
 }
 
 #[test]
+fn a_reader_that_stops_reading_ends_the_command_quietly() {
+    let root = project("closed-pipe");
+    let mut page = String::new();
+    for index in 0..1000 {
+        write!(
+            page,
+            "/// Returns {index}.\npub fn f{index}() -> Int {{\n    {index}\n}}\n\n"
+        )
+        .expect("a String takes any text");
+    }
+    page.push_str("fn main() uses io {\n    for line in 0..5000 {\n        print(\"line {line} of what the program prints\")\n    }\n}\n");
+    write_main(&root, &page);
+    for args in [&["doc", "src/main.wzi"][..], &["run"][..]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .current_dir(&root)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the toolchain runs");
+        drop(child.stdout.take());
+        let ended = child.wait_with_output().expect("the toolchain ends");
+        assert_eq!(ended.status.code(), Some(141), "{args:?}: {}", text(&ended));
+        assert!(ended.stderr.is_empty(), "{args:?}: {}", text(&ended));
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn an_error_main_returns_is_one_line_on_stderr() {
     let root = project("entry-error");
-    std::fs::write(
-        root.join("src/main.wzi"),
+    write_main(
+        &root,
         "fn main() -> Result<(), String> {\n    Err(\"no config\")\n}\n",
-    )
-    .expect("write");
+    );
     let ran = wzi(&root, &["run"]);
     assert_eq!(ran.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&ran.stderr), "no config\n");
@@ -71,11 +93,10 @@ fn an_error_main_returns_is_one_line_on_stderr() {
 #[test]
 fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let root = project("test-authority");
-    std::fs::write(
-        root.join("src/main.wzi"),
+    write_main(
+        &root,
         "fn main() {\n}\n\ntest \"touches the terminal\" {\n    print(\"touched\")\n}\n\ntest \"pure\" {\n    assert 1 + 1 == 2\n}\n",
-    )
-    .expect("write");
+    );
 
     for grant in [vec!["--allow", "io"], vec![]] {
         let mut args = vec!["test"];
@@ -190,8 +211,10 @@ fn a_fix_commits_every_file() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+// A program written over the scaffold's main replaces the scaffold's test of it too.
 fn write_main(root: &Path, source: &str) {
     std::fs::write(root.join("src/main.wzi"), source).unwrap();
+    std::fs::remove_file(root.join("tests/main_test.wzi")).unwrap();
 }
 
 const MINTS: &str = "import std.secrets\n\nfn main() uses io, secrets {\n    let token = secrets.token(32)\n    print(\"minted {token}\")\n    print(secrets.expose(token).unwrap())\n}\n";

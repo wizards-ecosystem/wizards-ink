@@ -386,6 +386,7 @@ impl Projection<'_, '_> {
             let row = crate::authority::Requirement {
                 effect: copy_prepaid_text(meter, path)?,
                 full_authority: crate::authority::is_full_authority(path),
+                ambient: crate::authority::is_ambient(path),
                 reached_by,
             };
             push_admitting_shell(meter, &mut rows, &mut capacity, row)?;

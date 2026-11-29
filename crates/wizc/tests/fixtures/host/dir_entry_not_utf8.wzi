@@ -1,3 +1,10 @@
+// linux: unsupported
+// windows: unsupported
+// macos: defined
+// world: {"directories":["/work"],"roots":["/work"]}
+// entry: not-utf8
+// fault: fs.list_dir 1 a directory entry is not valid UTF-8
+
 import std.fs
 
 fn main(caps: Caps) uses fs.read, io {

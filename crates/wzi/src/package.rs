@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -8,6 +8,7 @@ use wizc::package::{
     self, Acknowledgment, Description, Keys, Locks, Outcome, Project, Report, Signer, Version,
 };
 
+use super::console::{self, WriteFailure, eout, eoutln, out, outln};
 use super::{Failure, Format, fail, fail_request};
 
 #[derive(clap::Subcommand)]
@@ -178,17 +179,17 @@ fn version(text: &str) -> Result<Version, Failure> {
     })
 }
 
-fn locked(outcome: &Locks) {
+fn locked(outcome: &Locks) -> Result<(), WriteFailure> {
     for warning in &outcome.warnings {
-        eprintln!("warning[near-name]: {warning}");
+        eoutln!("warning[near-name]: {warning}")?;
     }
-    print!("{}", outcome.report.render());
+    out!("{}", outcome.report.render())?;
     let noun = if outcome.members.len() == 1 {
         "package"
     } else {
         "packages"
     };
-    println!(
+    outln!(
         "{} {} {noun}",
         if outcome.changed {
             "locked"
@@ -196,10 +197,11 @@ fn locked(outcome: &Locks) {
             "already locked:"
         },
         outcome.members.len()
-    );
+    )?;
     for (name, version) in &outcome.members {
-        println!("  {name} {version}");
+        outln!("  {name} {version}")?;
     }
+    Ok(())
 }
 
 fn refused(report: &Report) -> Failure {
@@ -212,21 +214,15 @@ fn refused(report: &Report) -> Failure {
     }
 }
 
-fn confirm(
-    report: &Report,
-    mut input: impl BufRead,
-    mut output: impl Write,
-) -> Result<Vec<Acknowledgment>, Failure> {
+fn confirm(report: &Report, mut input: impl BufRead) -> Result<Vec<Acknowledgment>, Failure> {
     let mut rows = Vec::new();
     for (change, delta) in report.denied() {
-        let _ = write!(
-            output,
+        eout!(
             "acknowledge {} {} {}? [y/N] ",
             change.package,
             change.version,
             delta.fact.name()
-        );
-        let _ = output.flush();
+        )?;
         let mut answer = String::new();
         if input.read_line(&mut answer).is_err() || !answer.trim().eq_ignore_ascii_case("y") {
             return Err(refused(report));
@@ -242,15 +238,12 @@ fn confirm(
 
 fn with_request<T>(
     run: impl FnOnce(&CompilerRequest) -> Result<T, Failure>,
-    report: impl FnOnce(T),
+    report: impl FnOnce(T) -> Result<(), WriteFailure>,
 ) -> ExitCode {
     let request = CompilerRequest::new(CompilerProfile::default());
     match run(&request) {
         Ok(value) => match request.try_publish() {
-            Ok(()) => {
-                report(value);
-                ExitCode::SUCCESS
-            }
+            Ok(()) => console::exit(report(value), ExitCode::SUCCESS),
             Err(error) => fail(Format::Human, error),
         },
         Err(Failure::Compiler(error)) => fail_request(Format::Human, &request, error),
@@ -269,14 +262,14 @@ fn lock(
                 match run(request, &accepted)? {
                     Outcome::Locked(outcome) => return Ok(outcome),
                     Outcome::Denied(report) => {
-                        print!("{}", report.render());
+                        out!("{}", report.render())?;
                         if non_interactive
                             || !accepted.is_empty()
                             || !std::io::stdin().is_terminal()
                         {
                             return Err(refused(&report));
                         }
-                        accepted = confirm(&report, std::io::stdin().lock(), std::io::stderr())?;
+                        accepted = confirm(&report, std::io::stdin().lock())?;
                     }
                 }
             }
@@ -363,11 +356,11 @@ fn audit(json: bool, acknowledge: Option<&[String]>, offline: bool) -> ExitCode 
             if audited.report.denied().is_empty() {
                 Ok(shown)
             } else {
-                println!("{shown}");
+                outln!("{shown}")?;
                 Err(refused(&audited.report))
             }
         },
-        |shown| println!("{shown}"),
+        |shown| outln!("{shown}"),
     )
 }
 
@@ -379,14 +372,13 @@ fn trust(json: bool, offline: bool) -> ExitCode {
         },
         |steps| {
             if json {
-                println!(
+                return outln!(
                     "{}",
                     serde_json::to_string_pretty(&steps).expect("trust rows serialize")
                 );
-                return;
             }
             if steps.is_empty() {
-                println!("no build steps: `wzi.toml` declares no `[build.<step>]`");
+                outln!("no build steps: `wzi.toml` declares no `[build.<step>]`")?;
             }
             for step in steps {
                 let ran_tools = if step.runs == 0 {
@@ -396,23 +388,24 @@ fn trust(json: bool, offline: bool) -> ExitCode {
                 };
                 for tool in ran_tools {
                     let name = tool.split(':').next().unwrap_or(tool);
-                    eprintln!(
+                    eoutln!(
                         "warning[unconfined-tool]: step `{}` ran `{name}`, a child process with this host's authority; its trust row pins its sha256 and nothing else confines it",
                         step.step
-                    );
+                    )?;
                 }
                 let ran = match step.runs {
                     0 => "from the build cache".to_string(),
                     1 => "ran once".to_string(),
                     runs => format!("ran {runs} times with the same outputs"),
                 };
-                println!(
+                outln!(
                     "trusted {} ({}, {ran}): {}",
                     step.step,
                     step.plugin,
                     step.outputs.join(", ")
-                );
+                )?;
             }
+            Ok(())
         },
     )
 }
@@ -449,10 +442,10 @@ fn new_key(file: &Path) -> Result<String, Failure> {
 
 fn key(file: &Path) -> ExitCode {
     match new_key(file) {
-        Ok(public) => {
-            println!("wrote {} (public key {public})", file.display());
-            ExitCode::SUCCESS
-        }
+        Ok(public) => console::exit(
+            outln!("wrote {} (public key {public})", file.display()),
+            ExitCode::SUCCESS,
+        ),
         Err(failure) => fail(Format::Human, failure),
     }
 }
@@ -480,7 +473,7 @@ fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> 
             if let Some(key) = registry_key {
                 let _ = write!(signed, " (registry key {key})");
             }
-            println!(
+            outln!(
                 "{} {} {} ({}){signed}",
                 if published.already {
                     "already published"
@@ -490,7 +483,7 @@ fn publish(registry: &Path, key: Option<&Path>, registry_key: Option<&Path>) -> 
                 published.name,
                 published.version,
                 published.tree
-            );
+            )
         },
     )
 }
@@ -504,9 +497,9 @@ fn yank(name: &str, requested: &str, registry: &Path, undo: bool) -> ExitCode {
         |changed| {
             let verb = if undo { "unyanked" } else { "yanked" };
             if changed {
-                println!("{verb} {name} {requested}");
+                outln!("{verb} {name} {requested}")
             } else {
-                println!("{name} {requested} was already {verb}");
+                outln!("{name} {requested} was already {verb}")
             }
         },
     )

@@ -1,3 +1,12 @@
+// linux: host-reported
+// windows: host-reported
+// macos: host-reported
+// world: {"processes":[{"exe":"wz-child","stdout":["ready\n"]}]}
+// reported linux: host: Signaled(15)
+// reported windows: host: Exited(1)
+// reported macos: host: Signaled(15)
+// reported simulation: host: Signaled(15)
+
 import std.process
 
 fn main(caps: Caps) uses io, process {

@@ -16,4 +16,4 @@ categories = ["command-line-utilities"]
 workspace = true
 
 [dependencies]
-wizrt.workspace = true
+wizrt = { workspace = true, features = ["std"] }

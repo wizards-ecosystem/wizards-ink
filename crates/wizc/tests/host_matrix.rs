@@ -1,11 +1,10 @@
-//! The host-semantics matrix (docs/design/host-semantics.md): every fixture in `fixtures/host` runs under the production and the simulation driver, and the cell the table gives for this target decides what the two runs must show.
+//! The host-semantics matrix: every fixture in `fixtures/host` runs under the production and the simulation driver, and the class its header gives for this target decides what the two runs must show.
 //! `harness = false`: with the environment variable set, `main` plays the child, so the output is only what the child prints.
 
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use wizc::authority::Launch;
@@ -54,49 +53,109 @@ enum Cell {
 }
 
 fn cell(text: &str) -> Cell {
-    match text.split_whitespace().next() {
-        Some("defined") => Cell::Defined,
-        Some("host-reported") => Cell::HostReported,
-        Some("unsupported") => Cell::Unsupported,
+    match text {
+        "defined" => Cell::Defined,
+        "host-reported" => Cell::HostReported,
+        "unsupported" => Cell::Unsupported,
         _ => panic!("`{text}` is not a cell class"),
     }
 }
 
-fn target_column() -> usize {
-    if cfg!(target_os = "linux") {
-        0
-    } else if cfg!(windows) {
-        1
-    } else if cfg!(target_os = "macos") {
-        2
-    } else {
-        panic!("the matrix has no column for this target")
-    }
+/// What one fixture says of itself in its `//` header: its class on this target, the world its simulation starts from, and what both runs must show.
+struct Fixture {
+    name: String,
+    source: String,
+    class: Cell,
+    world: String,
+    signal: Option<HostSignal>,
+    exit: u8,
+    fails: Option<String>,
+    fault: Option<(String, u64, String)>,
+    reported: Option<String>,
+    simulated: Option<String>,
+    unnamed_entry: bool,
 }
 
-fn rows() -> Vec<(String, Cell)> {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/design/host-semantics.md"
-    ))
-    .unwrap();
-    text.lines()
-        .skip_while(|line| !line.starts_with("| Behavior |"))
-        .take_while(|line| line.starts_with('|'))
-        .filter_map(|line| {
-            let columns: Vec<&str> = line.split('|').map(str::trim).collect();
-            let fixture = columns.get(2)?.strip_prefix('`')?.strip_suffix('`')?;
-            Some((fixture.to_string(), cell(columns.get(3 + target_column())?)))
+fn fixtures() -> Vec<Fixture> {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/host");
+    let mut fixtures: Vec<Fixture> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+            fixture(name, std::fs::read_to_string(&path).unwrap())
         })
-        .collect()
+        .collect();
+    fixtures.sort_by(|left, right| left.name.cmp(&right.name));
+    fixtures
 }
 
-fn fixture(name: &str) -> String {
-    std::fs::read_to_string(format!(
-        "{}/tests/fixtures/host/{name}.wzi",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap()
+fn fixture(name: String, source: String) -> Fixture {
+    let target = std::env::consts::OS;
+    let mut class = None;
+    let mut world = None;
+    let mut fixture = Fixture {
+        name,
+        source: String::new(),
+        class: Cell::Defined,
+        world: String::new(),
+        signal: None,
+        exit: 0,
+        fails: None,
+        fault: None,
+        reported: None,
+        simulated: None,
+        unnamed_entry: false,
+    };
+    for line in source.lines() {
+        let Some(comment) = line.strip_prefix("// ") else {
+            break;
+        };
+        let (key, value) = comment
+            .split_once(": ")
+            .unwrap_or_else(|| panic!("{}: `{line}` is not `// key: value`", fixture.name));
+        match key.split_once(' ') {
+            None if ["linux", "windows", "macos"].contains(&key) => {
+                if key == target {
+                    class = Some(cell(value));
+                }
+            }
+            None if key == "world" => world = Some(value.to_string()),
+            None if key == "signal" => {
+                fixture.signal = Some(serde_json::from_value(value.into()).unwrap());
+            }
+            None if key == "exit" => fixture.exit = value.parse().unwrap(),
+            None if key == "fails" => fixture.fails = Some(value.to_string()),
+            None if key == "entry" && value == "not-utf8" => fixture.unnamed_entry = true,
+            None if key == "fault" => {
+                let mut parts = value.splitn(3, ' ');
+                let (Some(operation), Some(occurrence), Some(message)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    panic!(
+                        "{}: `// fault: <operation> <occurrence> <message>`",
+                        fixture.name
+                    );
+                };
+                fixture.fault = Some((
+                    operation.to_string(),
+                    occurrence.parse().unwrap(),
+                    message.to_string(),
+                ));
+            }
+            Some(("reported", "simulation")) => fixture.simulated = Some(value.to_string()),
+            Some(("reported", host)) => {
+                if host == target {
+                    fixture.reported = Some(value.to_string());
+                }
+            }
+            _ => panic!("{}: unknown header `{line}`", fixture.name),
+        }
+    }
+    fixture.class = class.unwrap_or_else(|| panic!("{} names no class for {target}", fixture.name));
+    fixture.world = world.unwrap_or_else(|| panic!("{} names no world", fixture.name));
+    fixture.source = source;
+    fixture
 }
 
 fn slash(path: impl AsRef<Path>) -> String {
@@ -138,12 +197,15 @@ fn closes(trace: &[wizc::runtime::EffectEvent]) -> usize {
         .count()
 }
 
+/// What the program wrote, and a wake for whoever waits on what it has written so far.
 #[derive(Clone, Default)]
-struct Shared(Arc<Mutex<Vec<u8>>>);
+struct Shared(Arc<(Mutex<Vec<u8>>, Condvar)>);
 
 impl Write for Shared {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        let (written, wake) = &*self.0;
+        written.lock().unwrap().extend_from_slice(bytes);
+        wake.notify_all();
         Ok(bytes.len())
     }
 
@@ -154,10 +216,23 @@ impl Write for Shared {
 
 impl Shared {
     fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        String::from_utf8(self.0.0.lock().unwrap().clone()).unwrap()
+    }
+
+    fn await_end(&self, end: &str) {
+        let (written, wake) = &*self.0;
+        let timed_out = wake
+            .wait_timeout_while(written.lock().unwrap(), Duration::from_mins(1), |bytes| {
+                !bytes.ends_with(end.as_bytes())
+            })
+            .unwrap()
+            .1
+            .timed_out();
+        assert!(!timed_out, "the program never wrote `{end}`");
     }
 }
 
+// `raise` runs the handler before it returns, so the signal has arrived when `send` does.
 fn send(signal: HostSignal) {
     #[cfg(unix)]
     {
@@ -165,9 +240,9 @@ fn send(signal: HostSignal) {
             HostSignal::Interrupt => libc::SIGINT,
             HostSignal::Terminate => libc::SIGTERM,
         };
-        // SAFETY: raising a signal at this process has no memory effects; the installed handler only sets a flag.
+        // SAFETY: raising a signal at this thread has no memory effects; the installed handler only sets a flag.
         unsafe {
-            libc::kill(libc::getpid(), number);
+            libc::raise(number);
         }
     }
     #[cfg(windows)]
@@ -195,11 +270,7 @@ fn produce(source: &str, signal: Option<HostSignal>) -> Run {
         (outcome.code, outcome.failure, closes(driver.effect_trace()))
     });
     if let Some(signal) = signal {
-        let end = Instant::now() + Duration::from_mins(1);
-        while !out.text().ends_with(WAITING) {
-            assert!(Instant::now() < end, "the program never reached its wait");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        out.await_end(WAITING);
         send(signal);
     }
     let (code, failure, closes) = running.join().unwrap();
@@ -211,43 +282,24 @@ fn produce(source: &str, signal: Option<HostSignal>) -> Run {
     }
 }
 
-fn world(name: &str) -> &'static str {
-    match name {
-        "clock_wall" => r#"{"nowMs":1700000000000}"#,
-        "child_exit" => r#"{"processes":[{"exe":"wz-child","code":3}]}"#,
-        "child_terminated" => r#"{"processes":[{"exe":"wz-child","stdout":["ready\n"]}]}"#,
-        "clock_monotonic" => "{}",
-        "signal_interrupt" => {
-            r#"{"directories":["/work"],"roots":["/work"],"signals":[[100,"interrupt"]]}"#
-        }
-        "signal_terminate" => {
-            r#"{"directories":["/work"],"roots":["/work"],"signals":[[100,"terminate"]]}"#
-        }
-        _ => r#"{"directories":["/work"],"roots":["/work"]}"#,
-    }
-}
-
-fn signal_of(name: &str) -> Option<HostSignal> {
-    match name {
-        "signal_interrupt" => Some(HostSignal::Interrupt),
-        "signal_terminate" => Some(HostSignal::Terminate),
-        _ => None,
-    }
-}
-
-fn simulate(name: &str, class: Cell, source: &str) -> Run {
-    let world = SimulationWorld::from_json(world(name)).unwrap();
+fn simulate(fixture: &Fixture, source: &str) -> Run {
+    let world = SimulationWorld::from_json(&fixture.world).unwrap();
     let (modules, checked) = checked(source);
     let units = units(&modules);
     let launch = Launch::unflagged(&checked);
     let mut driver: SimulationDriver = world.driver(3, ExecutionProfile::default());
     driver.strategy = ScheduleStrategy::Fifo;
-    if class == Cell::Unsupported {
+    // A world holds names as text, so a host that cannot name an entry is simulated by the answer that host gives.
+    if fixture.class == Cell::Unsupported {
+        let (operation, occurrence, message) = fixture
+            .fault
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} is unsupported here and scripts no fault", fixture.name));
         driver.script_fault(ScriptedFault::new(
-            "fs.list_dir",
-            1,
+            operation.as_str(),
+            *occurrence,
             std::io::ErrorKind::Unsupported,
-            "an entry is not valid UTF-8",
+            message.as_str(),
         ));
     }
     let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
@@ -259,10 +311,8 @@ fn simulate(name: &str, class: Cell, source: &str) -> Run {
     }
 }
 
-fn prepare(name: &str, root: &Path) {
-    if name != "dir_entry_not_utf8" {
-        return;
-    }
+/// A file in `root` whose name is not valid Unicode, where the host can hold one.
+fn place_unnamed_entry(root: &Path) {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::ffi::OsStrExt as _;
@@ -289,60 +339,38 @@ fn without_host_lines(run: &Run) -> Vec<&str> {
         .collect()
 }
 
-fn reported(name: &str, production: &str, simulation: &str) -> bool {
-    match name {
-        "clock_wall" => {
-            let value = |line: &str| line.strip_prefix("host: ").unwrap().parse::<i64>().unwrap();
-            value(production) > 1_600_000_000_000 && value(simulation) == 1_700_000_000_000
-        }
-        "dir_case" => {
-            let entries = if cfg!(target_os = "linux") { 2 } else { 1 };
-            production == format!("host: {entries}") && simulation == "host: 2"
-        }
-        "child_terminated" => {
-            let ended = if cfg!(windows) {
-                "host: Exited(1)"
-            } else {
-                "host: Signaled(15)"
-            };
-            production == ended && simulation == "host: Signaled(15)"
-        }
-        other => panic!("no host-reported check for {other}"),
-    }
-}
-
 fn the_cell_decides_what_the_two_drivers_must_show() {
-    for (name, class) in rows() {
-        let root = scratch(&name);
-        prepare(&name, &root);
-        let source = fixture(&name);
-        let produced = source
+    for fixture in fixtures() {
+        let Fixture { name, class, .. } = &fixture;
+        let root = scratch(name);
+        if fixture.unnamed_entry {
+            place_unnamed_entry(&root);
+        }
+        let produced = fixture
+            .source
             .replace("ROOT", &slash(&root))
             .replace("EXE", &slash(std::env::current_exe().unwrap()))
             .replace("TMP", &slash(std::env::temp_dir()));
-        let simulated = source
+        let simulated = fixture
+            .source
             .replace("ROOT", "/work")
             .replace("EXE", SIMULATED_EXE)
             .replace("TMP", "/tmp");
-        let production = produce(&produced, signal_of(&name));
-        let simulation = simulate(&name, class, &simulated);
+        let production = produce(&produced, fixture.signal);
+        let simulation = simulate(&fixture, &simulated);
         let context =
             format!("{name} ({class:?})\nproduction: {production:?}\nsimulation: {simulation:?}");
-        let (code, cancelled) = match name.as_str() {
-            "signal_interrupt" => (130, false),
-            "signal_terminate" => (1, true),
-            _ => (0, false),
-        };
         for run in [&production, &simulation] {
-            assert_eq!(run.code, code, "{context}");
-            assert_eq!(
-                run.failure
-                    .as_deref()
-                    .is_some_and(|f| f.contains("cancelled")),
-                cancelled,
-                "{context}"
-            );
-            assert!(cancelled || run.failure.is_none(), "{context}");
+            assert_eq!(run.code, fixture.exit, "{context}");
+            match &fixture.fails {
+                Some(reason) => assert!(
+                    run.failure
+                        .as_deref()
+                        .is_some_and(|failure| failure.contains(reason.as_str())),
+                    "{context}"
+                ),
+                None => assert!(run.failure.is_none(), "{context}"),
+            }
         }
         assert_eq!(production.closes, simulation.closes, "{context}");
         match class {
@@ -353,9 +381,14 @@ fn the_cell_decides_what_the_two_drivers_must_show() {
                     without_host_lines(&simulation),
                     "{context}"
                 );
-                let (host, simulated) = (host_line(&production), host_line(&simulation));
-                assert!(
-                    matches!((host, simulated), (Some(p), Some(s)) if reported(&name, p, s)),
+                let host = host_line(&production);
+                assert!(host.is_some(), "{context}");
+                if let Some(expected) = &fixture.reported {
+                    assert_eq!(host, Some(expected.as_str()), "{context}");
+                }
+                assert_eq!(
+                    host_line(&simulation),
+                    fixture.simulated.as_deref(),
                     "{context}"
                 );
             }
@@ -364,26 +397,13 @@ fn the_cell_decides_what_the_two_drivers_must_show() {
                 assert!(production.stdout.contains("unsupported:"), "{context}");
             }
         }
-        if signal_of(&name).is_some() {
+        if fixture.signal.is_some() {
             assert_eq!(production.closes, 1, "{context}");
             assert!(!signals::pending(), "{context}");
         }
         println!("matrix {} {name} {class:?} ok", std::env::consts::OS);
         let _ = std::fs::remove_dir_all(root);
     }
-}
-
-fn every_fixture_has_a_row_and_every_row_a_fixture() {
-    let rows: BTreeSet<String> = rows().into_iter().map(|(name, _)| name).collect();
-    let files: BTreeSet<String> =
-        std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/host"))
-            .unwrap()
-            .map(|entry| {
-                let name = entry.unwrap().file_name().into_string().unwrap();
-                name.strip_suffix(".wzi").unwrap().to_string()
-            })
-            .collect();
-    assert_eq!(rows, files);
 }
 
 fn the_handlers_route_the_signals_by_name_and_ignore_sigpipe() {
@@ -396,11 +416,6 @@ fn the_handlers_route_the_signals_by_name_and_ignore_sigpipe() {
             (HostSignal::Terminate, HostSignal::Terminate),
         ] {
             send(signal);
-            let end = Instant::now() + Duration::from_secs(10);
-            while !signals::pending() {
-                assert!(Instant::now() < end, "the handler never ran");
-                std::thread::sleep(Duration::from_millis(5));
-            }
             assert_eq!(signals::take(), Some(expected));
         }
         // SAFETY: reading a disposition into a zeroed out-structure has no other effect.
@@ -468,10 +483,6 @@ fn main() -> ExitCode {
         .filter(|argument| !argument.starts_with('-'))
         .collect();
     let tests: Vec<(&str, fn())> = vec![
-        (
-            "every_fixture_has_a_row_and_every_row_a_fixture",
-            every_fixture_has_a_row_and_every_row_a_fixture,
-        ),
         (
             "the_handlers_route_the_signals_by_name_and_ignore_sigpipe",
             the_handlers_route_the_signals_by_name_and_ignore_sigpipe,

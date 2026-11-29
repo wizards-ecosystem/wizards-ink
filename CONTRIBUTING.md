@@ -40,6 +40,8 @@ You need five things:
 - Python 3.13, which CI pins at 3.13.7, for `scripts/check.py`.
 - Node 24.20.0 and pnpm 11.25.0 for the agent reference and the site build that
   the merge tier runs; [site/README.md](site/README.md#local-development) has the setup.
+- For the merge tier, also `actionlint` 1.7.12 and `cargo-audit` 0.22.2, the versions
+  [CI](.github/workflows/ci.yml) installs.
 
 On Windows, choose a shallow checkout path. For a deeper path, enable Git's long-path
 support before cloning with `git config --global core.longpaths true`; this changes
@@ -63,10 +65,13 @@ A check runs at the least frequent moment that still gives its signal in time
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
 Cheap checks run constantly so that a lot of code can land between the expensive ones, and
 nobody waits on the expensive ones. A lane, named in the table below, is a set of repository
-paths one contributor may write ([docs/lanes.md](docs/lanes.md)).
+paths one contributor may write ([docs/lanes.md](docs/lanes.md)); none is active.
 
-`python scripts/check.py` runs the commit tier; `--tier merge` runs the merge tier;
-`--dry-run` prints either without running it, `--keep-going` runs every check after a
+`scripts/check.py` is the one definition of every commit and merge check: it names jobs,
+and a tier is a list of them. `python scripts/check.py` runs the commit tier; `--tier merge`
+runs the merge tier; `--job <name>` runs one job, which is how every
+[CI](.github/workflows/ci.yml) and [site](.github/workflows/site.yml) job runs its checks;
+`--dry-run` prints the steps without running them, `--keep-going` runs every check after a
 failure, and `--report DIR` writes a manifest a milestone record can cite. On Linux,
 `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and writes a manifest
 with the digest of every retained report. That script is the authority for the nightly
@@ -78,8 +83,8 @@ evidence.
 | Tier | When | What | Takes |
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
-| Commit | Every commit | `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --locked --workspace --no-fail-fast` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | The commit tier, Clippy for `wasm32-unknown-unknown`, the release `wzi` build, the platform seam's static check (`scripts/os_handoff_gate.py`), and the site's install, format check, check and build | Minutes |
+| Commit | Every commit | `format`, `lint` and `test`: workspace formatting, workspace Clippy with warnings fatal, and the workspace tests, which replay every fuzz target's seeds and regressions | Minutes |
+| Merge | Once, before a lane's work merges to `main` | Every job: the commit tier, `actionlint`, Clippy for `wasm32-unknown-unknown`, the portable runtime for `x86_64-unknown-none`, the platform seam's static check (`scripts/os_handoff_gate.py`), every example checked and formatted by the release `wzi` and the portable artifact built twice, a pinned package run from a registry and then its cache alone, crate packaging with the licence texts, `cargo audit`, and the site's install, format check, check, build and Worker dry run | Minutes |
 | Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, Miri, and soak | Overnight |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
@@ -109,9 +114,9 @@ cover the CLI, the language server, capabilities and each host boundary. No test
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;
 delete a test that restates the implementation.
 
-[CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
-packaging, WebAssembly compilation, dependency advisory checks, and CLI
-acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
+[CI](.github/workflows/ci.yml) runs the merge tier's jobs on every pull request, and the
+`test` and `standalone` jobs also on Windows and macOS once the repository is public; only
+then does a job compare the program identity the hosts printed. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
 The test matrix names this member `linux-x64`. Windows and macOS tests use
 GitHub-hosted runners and run only on a public repository, so this private repository does
@@ -138,11 +143,11 @@ The integrator is the owner, or the contributor the owner names in
 2. **Hand over a pull request.** Open a pull request against `main` when your branch
    reaches a complete step: the commit tier passed, no configuration is inert, and the
    affected documentation is updated. Fill in the
-   [pull-request template](.github/pull_request_template.md), and attach the task
-   contract's digest and the contract checker's report from the task base. Merge `main`
+   [pull-request template](.github/pull_request_template.md), and state the task's
+   objective, base, paths and acceptance. Merge `main`
    into your branch at least once a day.
 3. **Get it reviewed.** Someone other than the author reviews the cumulative diff from the
-   task base against the contract's objective and acceptance, and records each finding and
+   task base against the task's objective and acceptance, and records each finding and
    its disposition on the pull request. Commits made in answer to a review are reviewed
    again. This applies to every change, the owner's included. A review does not accept a
    change; only the owner accepts.
@@ -164,73 +169,15 @@ as often as it likes under one contract. Keep the original objective, base commi
 paths, and acceptance fixed throughout the task. Review the cumulative diff from that base. Fix an observed failure where it
 occurred; a local fix becomes repository policy only with owner authorization and evidence.
 
-The contract is a small JSON file. The task's owner writes it, keeps it outside the
-candidate's working tree, and records its SHA-256 with the original request:
-
-```json
-{
-  "schemaVersion": 1,
-  "baseCommit": "0123456789abcdef0123456789abcdef01234567",
-  "objective": "One sentence naming the outcome the task exists to produce.",
-  "allowedPaths": ["crates/wizrun/src/main.rs", "crates/wizrun/README.md"],
-  "acceptance": ["One observable contract the change must satisfy, per string."]
-}
-```
-
-`baseCommit` is the task's original commit. `allowedPaths` contains exact, case-sensitive,
-repository-relative file paths: no directory grants, wildcards, or prefixes. An unlisted
-path is out of scope. A move requires both its old and new paths; mode changes count.
-
-Every path in `allowedPaths` is one the task's lane may name
-([docs/lanes.md](docs/lanes.md)): inside the lane's prefixes, or a path in no lane that the
-owner grants in the contract. A path another lane owns, or holds as a shared surface, or a
-reserved path, is never granted. `python scripts/lanes.py --covers <lane> <path>` answers
-for one path, including a file the task will create, and `--lane <name>` lists the tracked
-files already inside the lane. The registry bounds what a contract may name; the contract
-grants what one task may change. A lane that needs a path it may not name stops and asks
-the owner for a hold or a reassignment; it does not widen its own contract.
-
-Run a previously accepted copy of
-[`scripts/check_change_contract.py`](scripts/check_change_contract.py) from outside the
-candidate checkout:
-
-```sh
-python /outside/the/tree/check_change_contract.py \
-  --repo /path/to/candidate \
-  --contract /outside/the/tree/contract.json \
-  --expected-contract-sha256 <digest recorded with the request> \
-  --head <full 40-character candidate commit> \
-  --json
-```
-
-The candidate must be committed and clean, with HEAD at the requested commit and the
-base as its ancestor. The checker reads Git data only and runs nothing from the candidate.
-Every Git read is bound to the work tree and Git directory that `--repo` resolves to, with
-replacement refs and inherited `GIT_*` variables other than the configuration-file selectors
-ignored, so a hook's or a shell's `GIT_DIR` cannot point the check at another repository; the
-`git` on `PATH`, its configuration files, and the checkout's own `.git` directory are the
-reviewer's and are trusted, not verified.
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | Every path changed between base and head is allowed |
-| 1 | At least one changed path is outside the contract |
-| 2 | Comparison failed: digest mismatch, malformed contract, missing or abbreviated commit, non-ancestor base, wrong checkout HEAD, or staged, unstaged, or untracked files |
-
-A pass establishes path scope only. It does not evaluate acceptance, correctness, or owner
-approval; the report says `acceptanceStatus: not-evaluated`. Ignored build products are
-outside the check, so it is not a hermetic-build result. Tests and review establish
-correctness; only the owner accepts.
-
-The expected digest comes from the retained request. A candidate that writes both the
-contract and its digest has authorized nothing. The report's `validatorSha256` identifies
-the checker used. The checker is not an independent gate: CI does not evaluate
-task contracts or attach branch-protection or approval rules. When hosted CI is
-unavailable, run the same commands locally and report their outcomes.
+The task's owner writes its objective, base commit, exact repository-relative paths and
+acceptance with the original request. An unlisted path is out of scope, a move names both its
+paths, and a reserved path ([docs/lanes.md](docs/lanes.md#reserved-paths)) is never named.
+Review reads the cumulative diff from the base against them; no tool checks the paths, so the
+review is the check.
 
 When you resume a task after any break in the work, reread the original objective, base, paths, and acceptance
-before editing. Only an explicit owner revision, with a new digest, changes the contract;
-a contributor does not widen a task's paths, rewrite its objective, or advance its base.
+before editing. Only an explicit owner revision changes them; a contributor does not widen
+a task's paths, rewrite its objective, or advance its base.
 
 ### Change receipt
 

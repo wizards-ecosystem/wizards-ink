@@ -61,7 +61,7 @@ or teaches around it without restating it.
 | The typed calculus and the evidence vocabulary | [formal/core.md](formal/core.md), [design/formal.md](design/formal.md) | The seven evidence classes are defined once, in design/formal.md |
 | What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The site stages its status block; no other page restates a status |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A study may propose; only a roadmap row schedules, and only the owner adds or moves one |
-| Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
+| Who the integrator is, which paths only the owner changes, and why a ready row is parked | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task's request owns its exact paths; no other page restates an assignment |
 | What a milestone declaration bound | The record the milestone's page in [declarations/](declarations/m1.md) links at its tag | The roadmap row's `Status` column carries the held marker and its Acceptance links the page, which binds nothing itself |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is reviewed against its forbidden list |
@@ -104,7 +104,7 @@ the machine-readable exports. Regenerated, never edited by hand.
 3. If the fact is current state, change STATUS.md, then the acceptance
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
    public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
-   same change and run `python scripts/lanes.py`, which reports the rows that became ready.
+   same change.
 4. Regenerate the views (`node scripts/generate_agent_reference.mjs` for the agent
    reference). Links, the CLI reference and the views are reviewed against the code after a
    milestone or release, not checked per change.

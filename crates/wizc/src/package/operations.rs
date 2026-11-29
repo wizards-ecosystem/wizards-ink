@@ -153,6 +153,14 @@ fn locked_resolution(
     Ok((resolution, held))
 }
 
+/// The language level of the sources a project loads from `root`: its package file's, or the current level where it has none.
+pub fn level_at(request: &CompilerRequest, root: &Path) -> Result<Level, CompilerError> {
+    let Some(project) = Project::existing(root)? else {
+        return Ok(Level::CURRENT);
+    };
+    Ok(read_root(request, &project)?.map_or(Level::CURRENT, |file| file.level))
+}
+
 /// The package project at `project`, re-resolved offline from its lock; `None` when it has no package file.
 pub fn load_graph(
     request: &CompilerRequest,

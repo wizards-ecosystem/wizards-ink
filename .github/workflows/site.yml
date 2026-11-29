@@ -9,6 +9,7 @@ on:
       - "site/**"
       - "skills/**"
       - "scripts/generate_agent_reference.mjs"
+      - "scripts/check.py"
       - "docs/**"
       - "examples/**"
       - "benchmarks/memory/**"
@@ -36,6 +37,7 @@ on:
       - "site/**"
       - "skills/**"
       - "scripts/generate_agent_reference.mjs"
+      - "scripts/check.py"
       - "docs/**"
       - "examples/**"
       - "benchmarks/memory/**"
@@ -65,12 +67,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BASE_PATH: /
   NODE_VERSION: "24.20.0"
   PNPM_VERSION: "11.25.0"
   RUST_VERSION: "1.97.1"
-  SITE_PUBLIC: "0"
-  SITE_URL: https://wizzylang.org
 
 jobs:
   build:
@@ -82,9 +81,6 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build the public CLI
-        run: cargo build --release --locked -p wzi
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -93,22 +89,10 @@ jobs:
           corepack enable
           corepack prepare "pnpm@${PNPM_VERSION}" --activate
           test "$(pnpm --version)" = "$PNPM_VERSION"
-      - name: Install pinned site dependencies
-        working-directory: site
-        run: pnpm install --frozen-lockfile
-
-      - name: Check site formatting
-        working-directory: site
-        run: pnpm format:check
-      - name: Check content, staging, highlighting, and types
-        working-directory: site
-        run: pnpm check
-      - name: Build the static production site
-        working-directory: site
-        run: pnpm build
-      - name: Validate the Worker static asset bundle
-        working-directory: site
-        run: npx --yes wrangler@4.129.0 deploy --dry-run
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13.7"
+      - run: python scripts/check.py --job site
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

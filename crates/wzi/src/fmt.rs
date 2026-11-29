@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use wizc::admission::{
@@ -7,12 +7,11 @@ use wizc::admission::{
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, FixIt, Label, Severity};
-use wizc::level::Level;
 use wizc::project;
 use wizc::project::{FormatSource, LoadError};
 
 use super::{
-    CommitChange, Format, commit_changes, compiler, exit_code, fail, fail_request, plural,
+    CommitChange, Format, commit_changes, compiler, console, exit_code, fail, fail_request, plural,
 };
 
 #[derive(serde::Serialize)]
@@ -80,7 +79,7 @@ impl<'request> FormatRun<'request> {
             Ok(file) => file.into_parts_with_request(request)?,
             Err(error) => return self.record_unreadable(name, error),
         };
-        let level = level_of(request, &target)?;
+        let level = wizc::package::level_at(request, &project::project_root(request, &target)?)?;
         let target_name = project::path_display_with_request(request, &target)?;
         let formatted =
             wizc::fmt::format_file_with_request(request, db, &target_name, &source, level);
@@ -293,33 +292,6 @@ fn write_diff(
     Ok(())
 }
 
-/// The level of the package whose directory holds `file`, or the current level outside every package.
-fn level_of(request: &CompilerRequest, file: &Path) -> Result<Level, CompilerError> {
-    for directory in file.ancestors().skip(1) {
-        let directory = if directory.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            directory
-        };
-        let manifest = directory.join(wizc::package::PACKAGE_FILE);
-        let shown = manifest.display().to_string();
-        match std::fs::read_to_string(&manifest) {
-            Ok(text) => {
-                return Ok(wizc::package::parse_package_file(request, &shown, &text, true)?.level);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(CompilerError::Load(LoadError {
-                    code: "cannot-read",
-                    message: format!("cannot read {shown}: {error}"),
-                    path: shown,
-                }));
-            }
-        }
-    }
-    Ok(Level::CURRENT)
-}
-
 struct FormatPlan {
     changes: Vec<CommitChange>,
     output: compiler::PreparedOutput,
@@ -347,8 +319,10 @@ pub(super) fn fmt(
     {
         return fail(format, error);
     }
-    plan.output.print();
-    exit_code(!plan.failed && (!check_only || plan.changes.is_empty()))
+    console::exit(
+        plan.output.print(),
+        exit_code(!plan.failed && (!check_only || plan.changes.is_empty())),
+    )
 }
 
 fn plan_formatting(

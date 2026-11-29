@@ -10,8 +10,9 @@ use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, Com
 use wizc::package::Description;
 use wizc::project;
 
+use super::console::{WriteFailure, outln};
 use super::{
-    Failure, Format, compiler, exit_code, fail, fail_request, open_session,
+    Failure, Format, compiler, console, exit_code, fail, fail_request, open_session,
     open_session_with_request, package, report_diagnostics,
 };
 
@@ -90,8 +91,7 @@ pub(super) fn authority_transition(transition: &Transition, offline: bool) -> Ex
     if let Err(error) = request.try_publish() {
         return fail(format, error);
     }
-    output.print();
-    ExitCode::SUCCESS
+    console::exit(output.print(), ExitCode::SUCCESS)
 }
 
 pub(super) fn capabilities(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
@@ -112,8 +112,7 @@ pub(super) fn capabilities(file: Option<&Path>, json: bool, offline: bool) -> Ex
     if let Err(error) = request.try_publish() {
         return fail(Format::of(json), error);
     }
-    output.print();
-    exit_code(!incomplete)
+    console::exit(output.print(), exit_code(!incomplete))
 }
 
 #[derive(serde::Serialize)]
@@ -203,31 +202,37 @@ pub(super) fn effects(file: Option<&Path>, json: bool, offline: bool) -> ExitCod
         Err(error) => return fail(Format::of(json), error),
     };
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "diagnostics": found,
-                "effects": rows,
-            }))
-            .expect("effects serialize")
+        return console::exit(
+            outln!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "diagnostics": found,
+                    "effects": rows,
+                }))
+                .expect("effects serialize")
+            ),
+            exit_code(clean),
         );
-        return exit_code(clean);
     }
     if let Err(error) = report_diagnostics(&session, &found, Format::Human) {
         return fail(Format::Human, error);
     }
-    let mut current = String::new();
-    for row in &rows {
+    console::exit(print_effect_tree(&rows), exit_code(clean))
+}
+
+fn print_effect_tree(rows: &[FnEffects]) -> Result<(), WriteFailure> {
+    let mut current = "";
+    for row in rows {
         if row.module != current {
-            current.clone_from(&row.module);
-            println!("{current}");
+            current = &row.module;
+            outln!("{current}")?;
         }
-        println!("  {}: inferred: {}", row.function, inferred_summary(row));
+        outln!("  {}: inferred: {}", row.function, inferred_summary(row))?;
     }
     if rows.is_empty() {
-        println!("no functions");
+        outln!("no functions")?;
     }
-    exit_code(clean)
+    Ok(())
 }
 
 fn render_transition(
@@ -322,7 +327,7 @@ fn render_manifest_category(
         request.work(1)?;
         let flag = if row.full_authority {
             " (full-authority equivalent)"
-        } else if row.effect == "ambient" {
+        } else if row.ambient {
             " (red flag: reaches the host without a capability)"
         } else {
             ""

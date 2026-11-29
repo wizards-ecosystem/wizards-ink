@@ -1,3 +1,8 @@
+// linux: defined
+// windows: defined
+// macos: defined
+// world: {}
+
 import std.time
 
 fn main(caps: Caps) uses io, time {

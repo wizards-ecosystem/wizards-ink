@@ -92,6 +92,12 @@ row by row, as [GOVERNANCE.md](../../GOVERNANCE.md#releases-and-publication) req
   retains a digested manifest; `scripts/declare_rows.py` drafts a batched declaration from
   those manifests and applies it to the roadmap. `.github/workflows/ci.yml` keeps its job
   definitions, which remain the command sets of the merge and nightly tiers.
+
+  > **Tooling note, 2026-11-23.** The two definitions had diverged, so `scripts/check.py` is now
+  > the one definition of every commit and merge check: it names jobs, a tier is a list of them,
+  > and each `ci.yml` and `site.yml` job installs a toolchain and runs `check.py --job <name>`.
+  > The nightly jobs keep `scripts/nightly.py` as their definition. This note changes nothing
+  > this record decides about when each tier runs.
 - **Native and component boundaries:** none.
 - **Self-hosting:** none directly; the pace it recovers is what M1 to M4 are waiting on.
 

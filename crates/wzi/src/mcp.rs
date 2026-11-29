@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use wizc::admission::{checked_capacity, checked_sum, request_size};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::service::{
-    ParamKind, ParamRule, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
-    request_error,
+    OPEN, ParamKind, ParamRule, QUERIES, Query, QueryAnswer, QueryError, Service,
+    prepare_query_answer, request_error,
 };
 
 use crate::wire::{
@@ -234,7 +234,7 @@ impl Workspaces {
         request.reserve_vec(&mut next_open, &mut capacity, required)?;
         request.work(1)?;
         let response =
-            service.call_prepared_with_request(request, "open", arguments, &[], |result| {
+            service.call_prepared_with_request(request, OPEN, arguments, &[], |result| {
                 prepare_opened_workspace(request, result, &handle, prepare)
             })?;
         next_open.append(&mut self.open);
@@ -277,13 +277,14 @@ impl Workspaces {
     ) -> Result<R, QueryError> {
         request.poll()?;
         match name {
-            "open" => self.open(request, arguments, prepare),
+            OPEN => self.open(request, arguments, prepare),
             CLOSE_WORKSPACE => self.close(request, arguments, prepare),
             _ if QUERIES
                 .iter()
                 .any(|query| query.name == name && !query.needs_program()) =>
             {
-                Service::new().call_prepared_with_request(request, name, arguments, &[], prepare)
+                self.service()
+                    .call_prepared_with_request(request, name, arguments, &[], prepare)
             }
             _ => self.in_workspace(request, name, arguments, prepare),
         }
@@ -641,10 +642,11 @@ fn legacy_initialize_result(speaking: &str) -> Value {
         "protocolVersion": speaking,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": server_info(),
-        "instructions": "Ask the Wizzy compiler what it knows. Call `open` with a project \
-                         `root` for semantic rename, or with a loose `file` for file-local \
-                         queries; then ask `diagnostics`, `typeAt`, `allowedEffects`, \
-                         `symbols`, `rename`, or `explain`.",
+        "instructions": format!(
+            "Ask the Wizzy compiler what it knows. Call `{OPEN}` with a project `root` for \
+             semantic rename, or with a loose `file` for file-local queries; every other tool \
+             then answers about what is open."
+        ),
     })
 }
 
@@ -746,13 +748,27 @@ fn tool_description(query: &Query, modern: bool) -> String {
     } else if !modern && query.needs_program() {
         description.push_str(" Call `open` first.");
     }
-    if query.name == "open" {
-        description.push_str(" Give exactly one of `file` or `root`.");
-        if modern {
-            description.push_str(
-                " It returns a process-local handle valid until `closeWorkspace` or exit.",
-            );
+    let mut groups: Vec<&str> = Vec::new();
+    for param in query.params {
+        if let ParamRule::ExactlyOne(group) = param.rule
+            && !groups.contains(&group)
+        {
+            groups.push(group);
+            let members: Vec<String> = query
+                .params
+                .iter()
+                .filter(|member| member.rule == param.rule)
+                .map(|member| format!("`{}`", member.name))
+                .collect();
+            description.push_str(" Give exactly one of ");
+            description.push_str(&members.join(" or "));
+            description.push('.');
         }
+    }
+    if modern && query.name == OPEN {
+        description.push_str(" It returns a process-local handle valid until `");
+        description.push_str(CLOSE_WORKSPACE);
+        description.push_str("` or exit.");
     }
     description
 }

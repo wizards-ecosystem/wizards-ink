@@ -1,10 +1,12 @@
 #![warn(clippy::unwrap_used)]
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(test), warn(clippy::too_many_lines))]
 
 mod audit;
 mod authority;
 mod check;
 mod compiler;
+mod console;
 mod doc;
 mod edit;
 mod explain;
@@ -33,8 +35,9 @@ use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::project;
 
 use authority::{authority_transition, capabilities, effects};
-use check::{Analyzed, analyze, analyze_with_manifest, check, rendered_diagnostics, units};
+use check::{Analyzed, analyze, check, render_diagnostics_into_with_request, units};
 use compiler::CompilerArgs;
+use console::{WriteFailure, outln};
 use doc::doc;
 use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
@@ -84,6 +87,7 @@ impl Format {
 enum Failure {
     Message { code: &'static str, message: String },
     Compiler(CompilerError),
+    Output(WriteFailure),
 }
 
 impl Failure {
@@ -91,13 +95,7 @@ impl Failure {
         match self {
             Self::Message { code, .. } => code,
             Self::Compiler(error) => error.code(),
-        }
-    }
-
-    fn message(&self) -> std::borrow::Cow<'_, str> {
-        match self {
-            Self::Message { message, .. } => message.as_str().into(),
-            Self::Compiler(error) => error.to_string().into(),
+            Self::Output(_) => "output-failed",
         }
     }
 
@@ -118,6 +116,7 @@ impl Failure {
                     Ok(()) => Err(request.fail(CompilerError::Invalidated)),
                 }
             }
+            Self::Output(_) => request.poll(),
         }
     }
 }
@@ -125,6 +124,12 @@ impl Failure {
 impl From<CompilerError> for Failure {
     fn from(error: CompilerError) -> Self {
         Self::Compiler(error)
+    }
+}
+
+impl From<WriteFailure> for Failure {
+    fn from(failure: WriteFailure) -> Self {
+        Self::Output(failure)
     }
 }
 
@@ -166,6 +171,12 @@ impl serde::Serialize for FailureData<'_> {
                 failure.end()
             }
             Failure::Compiler(error) => error.serialize(serializer),
+            Failure::Output(output) => {
+                let mut failure = serializer.serialize_struct("Failure", 2)?;
+                failure.serialize_field("code", self.0.code())?;
+                failure.serialize_field("message", &output.to_string())?;
+                failure.end()
+            }
         }
     }
 }
@@ -177,6 +188,7 @@ impl std::fmt::Display for FailureMessage<'_> {
         match self.0 {
             Failure::Message { message, .. } => formatter.write_str(message),
             Failure::Compiler(error) => error.fmt(formatter),
+            Failure::Output(failure) => failure.fmt(formatter),
         }
     }
 }
@@ -192,10 +204,10 @@ enum PreparedFailure {
 }
 
 impl PreparedFailure {
-    fn print(self) {
+    fn print(self) -> Result<(), WriteFailure> {
         match self {
             Self::Output(output) => output.print(),
-            Self::Sarif(output) => println!("{output}"),
+            Self::Sarif(output) => outln!("{output}"),
         }
     }
 }
@@ -384,6 +396,11 @@ enum Command {
         /// Where to write the merged file
         out: Option<PathBuf>,
     },
+    /// Show the language levels this toolchain reads, the current one first
+    Levels {
+        #[arg(long)]
+        json: bool,
+    },
     /// Explain a diagnostic code at length
     Explain {
         /// A diagnostic code, such as `missing-effect`
@@ -485,10 +502,10 @@ fn main() -> ExitCode {
         Command::Capabilities {
             explain_evidence: true,
             ..
-        } => {
-            println!("{}", wizc::foreign::evidence::explain());
-            ExitCode::SUCCESS
-        }
+        } => console::exit(
+            outln!("{}", wizc::foreign::evidence::explain()),
+            ExitCode::SUCCESS,
+        ),
         Command::Capabilities { file, json, .. } => capabilities(file.as_deref(), json, offline),
         Command::Test { run } => test(&run, offline),
         Command::New { name } => new_project(&name),
@@ -541,6 +558,7 @@ fn main() -> ExitCode {
             out,
         } => merge(&base, &ours, &theirs, out.as_deref()),
         Command::Explain { code, list, json } => explain(code.as_deref(), list, json),
+        Command::Levels { json } => levels(json),
         Command::Repl {
             allow,
             deny_all,
@@ -559,6 +577,28 @@ fn main() -> ExitCode {
     }
 }
 
+fn levels(json: bool) -> ExitCode {
+    use wizc::level::Level;
+    let written = if json {
+        outln!(
+            "{}",
+            serde_json::json!({
+                "current": Level::CURRENT,
+                "previous": Level::CURRENT.previous(),
+                "supported": Level::SUPPORTED,
+            })
+        )
+    } else {
+        outln!("{} (current)", Level::CURRENT).and_then(|()| {
+            Level::SUPPORTED
+                .iter()
+                .filter(|level| **level != Level::CURRENT)
+                .try_for_each(|level| outln!("{level}"))
+        })
+    };
+    console::exit(written, ExitCode::SUCCESS)
+}
+
 fn parse_call_depth(text: &str) -> Result<u32, String> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err("max-call-depth must be a nonnegative decimal u32".to_string());
@@ -567,28 +607,24 @@ fn parse_call_depth(text: &str) -> Result<u32, String> {
         .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
 }
 
+// A failure renders under the default limits; one too large for them is answered by the limit it hit, in the same format.
 fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
     let failure = failure.into();
-    match format {
-        Format::Human => {
-            eprintln!("error: {}", FailureMessage(&failure));
-            return ExitCode::FAILURE;
-        }
-        Format::Json => {
-            let rendered = FailureReport {
-                error: FailureData(&failure),
-            };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&rendered).expect("failure serializes")
-            );
-        }
-        Format::Sarif => match wizc::api::sarif_failure(failure.code(), &failure.message()) {
-            Ok(rendered) => println!("{rendered}"),
-            Err(error) => eprintln!("error: {error}"),
-        },
+    if let Failure::Output(failure) = failure {
+        return failure.exit_code();
     }
-    ExitCode::FAILURE
+    let prepared = prepare_request_failure(&default_request(), format, &failure).or_else(|limit| {
+        prepare_request_failure(&default_request(), format, &Failure::Compiler(limit))
+    });
+    let written = match prepared {
+        Ok(prepared) => prepared.print(),
+        Err(_) => console::eoutln!("error: {}", failure.code()),
+    };
+    console::exit(written, ExitCode::FAILURE)
+}
+
+fn default_request() -> CompilerRequest {
+    CompilerRequest::new(CompilerProfile::default())
 }
 
 // The input is handed over whole, so a frontend may read it from a thread of its own.
@@ -600,15 +636,12 @@ fn stdio(
     let mut output = stdout.lock();
     match run(input, &mut output) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => console::session_failed(&error),
     }
 }
 
 fn open_session(file: Option<&Path>, format: Format, offline: bool) -> Result<Session, ExitCode> {
-    let request = CompilerRequest::new(CompilerProfile::default());
+    let request = default_request();
     let session = open_session_with_request(&request, file, offline)
         .map_err(|error| fail_request(format, &request, error))?;
     request.try_publish().map_err(|error| fail(format, error))?;
@@ -635,22 +668,33 @@ fn open_clean_session(
     Ok((session, found))
 }
 
+#[derive(serde::Serialize)]
+struct Diagnostics<'found> {
+    diagnostics: &'found [wizc::api::FileDiagnostic],
+}
+
 fn report_diagnostics(
     session: &Session,
     found: &[wizc::api::FileDiagnostic],
     format: Format,
-) -> Result<(), CompilerError> {
-    if format != Format::Human {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ "diagnostics": found }))
-                .expect("diagnostics serialize")
-        );
-        return Ok(());
+) -> Result<(), Failure> {
+    let request = default_request();
+    let mut output = compiler::Output::new(&request)?;
+    if format == Format::Human {
+        // These commands produce a page or a tree on stdout, so diagnostics go to stderr.
+        render_diagnostics_into_with_request(&request, session, found, output.stderr())?;
+    } else {
+        output
+            .stdout()
+            .push_json_pretty(&Diagnostics { diagnostics: found })?;
+        output.stdout().push_str(
+            "
+",
+        )?;
     }
-    // These commands produce a page or a tree on stdout, so diagnostics go to stderr.
-    eprint!("{}", rendered_diagnostics(&session.modules, found)?);
-    Ok(())
+    let output = output.finish()?;
+    request.try_publish()?;
+    Ok(output.print()?)
 }
 
 fn fail_request(
@@ -658,11 +702,12 @@ fn fail_request(
     request: &CompilerRequest,
     failure: impl Into<Failure>,
 ) -> ExitCode {
+    let failure = failure.into();
+    if let Failure::Output(failure) = failure {
+        return failure.exit_code();
+    }
     match publish_request_failure(request, format, failure) {
-        Ok(prepared) => {
-            prepared.print();
-            ExitCode::FAILURE
-        }
+        Ok(prepared) => console::exit(prepared.print(), ExitCode::FAILURE),
         Err(error) => fail(format, error),
     }
 }

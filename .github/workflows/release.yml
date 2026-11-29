@@ -9,9 +9,6 @@ on:
       tag:
         description: "Prospective tag to build as a release rehearsal"
         required: true
-      language_level:
-        description: "Released language level advertised by this candidate"
-        required: true
       evidence_commit:
         description: "Full retained agent evidence commit SHA; optional for build-only rehearsal"
         required: false
@@ -59,18 +56,15 @@ jobs:
         env:
           REQUESTED_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           EVIDENCE_COMMIT: ${{ github.event_name == 'push' && vars.WIZZY_AGENT_EVIDENCE_COMMIT || inputs.evidence_commit }}
-          LANGUAGE_LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.language_level || vars.WIZZY_LANGUAGE_LEVEL }}
-          PREVIOUS_LANGUAGE_LEVEL: ${{ vars.WIZZY_PREVIOUS_LANGUAGE_LEVEL }}
         run: |
           if [[ -n "$EVIDENCE_COMMIT" && ! "$EVIDENCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
             echo "agent evidence commit must be a full lowercase SHA" >&2
             exit 1
           fi
-          if [[ ! "$LANGUAGE_LEVEL" =~ ^[0-9A-Za-z.-]+$ || "$LANGUAGE_LEVEL" = unreleased ]] ||
-             [[ -n "$PREVIOUS_LANGUAGE_LEVEL" && ( ! "$PREVIOUS_LANGUAGE_LEVEL" =~ ^[0-9A-Za-z.-]+$ || "$PREVIOUS_LANGUAGE_LEVEL" = unreleased || "$PREVIOUS_LANGUAGE_LEVEL" = "$LANGUAGE_LEVEL" ) ]]; then
-            echo "release language levels must be distinct released identifiers" >&2
-            exit 1
-          fi
+          # The levels a release advertises are the ones the toolchain it builds reads.
+          levels=$(cargo run --release --locked -q -p wzi -- levels --json)
+          LANGUAGE_LEVEL=$(jq -r '.current' <<<"$levels")
+          PREVIOUS_LANGUAGE_LEVEL=$(jq -r '.previous // empty' <<<"$levels")
           version=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.name == "wzi") | .version')
           prerelease=$(python scripts/release_version.py \
@@ -176,9 +170,6 @@ jobs:
     permissions:
       contents: read
     env:
-      BASE_PATH: /
-      SITE_PUBLIC: "0"
-      SITE_URL: https://wizzylang.org
       WIZZY_DOCS_VERSION: ${{ needs.metadata.outputs.version }}
       WIZZY_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.language-level }}
       WIZZY_SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
@@ -199,21 +190,7 @@ jobs:
           corepack enable
           corepack prepare "pnpm@${PNPM_VERSION}" --activate
           test "$(pnpm --version)" = "$PNPM_VERSION"
-      - run: cargo build --release --locked -p wzi
-      - working-directory: site
-        run: pnpm install --frozen-lockfile
-      - name: verify compiler-owned examples
-        working-directory: site
-        run: pnpm examples:verify -- --wzi ../target/release/wzi
-      - name: build and check the exact Worker asset artifact
-        working-directory: site
-        run: pnpm build
-      - name: retain and verify previously published immutable snapshots
-        working-directory: site
-        run: |
-          pnpm docs:snapshots:retain -- --origin https://wizzylang.org
-          pnpm docs:machine:check
-          npx --yes wrangler@4.129.0 deploy --dry-run
+      - run: python scripts/check.py --job site --job published-site
       - name: package the portable skill
         env:
           RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}

@@ -1,13 +1,16 @@
 #![warn(clippy::unwrap_used)]
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 #![cfg_attr(not(test), warn(clippy::too_many_lines))]
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use wizrt::closed::Guest;
+
 struct Host {
-    stdout: std::io::Stdout,
-    stderr: std::io::Stderr,
+    stdout: Guest<std::io::Stdout>,
+    stderr: Guest<std::io::Stderr>,
 }
 
 impl wizrt::TargetDriver for Host {
@@ -28,30 +31,40 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args_os();
     let _program = arguments.next();
     let (Some(path), None) = (arguments.next().map(PathBuf::from), arguments.next()) else {
-        eprintln!("usage: wizrun <artifact>");
-        return ExitCode::from(2);
+        return report(format_args!("usage: wizrun <artifact>"), ExitCode::from(2));
     };
     let bytes = match read_artifact(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            eprintln!("error: cannot read {}: {error}", path.display());
-            return ExitCode::FAILURE;
+            return report(
+                format_args!("error: cannot read {}: {error}", path.display()),
+                ExitCode::FAILURE,
+            );
         }
     };
     let mut host = Host {
-        stdout: std::io::stdout(),
-        stderr: std::io::stderr(),
+        stdout: Guest::new(std::io::stdout()),
+        stderr: Guest::new(std::io::stderr()),
     };
     match wizrt::run(&bytes, &mut host) {
         Ok(_) => ExitCode::SUCCESS,
-        Err(wizrt::ExecutionError::Decode(wizrt::DecodeError::UnknownVersion)) => {
-            eprintln!("error: artifact version is unsupported");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
+        Err(wizrt::ExecutionError::Decode(wizrt::DecodeError::UnknownVersion)) => report(
+            format_args!("error: artifact version is unsupported"),
+            ExitCode::FAILURE,
+        ),
+        Err(error) => host
+            .stdout
+            .closed()
+            .or(host.stderr.closed())
+            .unwrap_or_else(|| report(format_args!("error: {error}"), ExitCode::FAILURE)),
+    }
+}
+
+/// The one path to stderr, which ends quietly when its reader has gone.
+fn report(message: std::fmt::Arguments<'_>, code: ExitCode) -> ExitCode {
+    match writeln!(std::io::stderr().lock(), "{message}") {
+        Ok(()) => code,
+        Err(error) => wizrt::closed::exit_for(&error).unwrap_or(ExitCode::FAILURE),
     }
 }
 

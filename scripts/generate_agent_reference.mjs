@@ -18,7 +18,7 @@ const fences = { wzi: "wzi", stdout: "text", toml: "toml" };
 const link = String.raw`\[([^\]]+)\]\(([^)\s#:]+\.(wzi|stdout|toml))(?:#([\w,-]+))?\)`;
 const block = new RegExp(`^${link}$`);
 const include = new RegExp(link, "g");
-const runner = /^\/\/ (run|check|check-fail|fix|(rules|file|directories): .*)$/;
+const runner = /^\/\/ (run|check|check-fail|fix|(rules|file|directories|stdin|to): .*)$/;
 const annotation = /\s*\/\/(~\^*\s+(ERROR|WARNING)\s+[\w-]+.*| #[\w-]+)$/;
 
 function itemSpan(lines, name, inline) {

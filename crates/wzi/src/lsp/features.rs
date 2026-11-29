@@ -8,8 +8,8 @@ use wizc::admission::{
     checked_capacity, checked_sum, request_size,
 };
 use wizc::api::{
-    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RenameError, RetireWithRequest,
-    Session, SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
+    FileDiagnostic, FileRename, Fit, Location, PrefixTypability, RetireWithRequest, Session,
+    SourcePositions, Symbol, SymbolKind, WorkspaceChange, WorkspaceEdits,
 };
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::FixIt;
@@ -451,16 +451,7 @@ pub(super) fn rename_at(
     let (session, offset) = selected_position(request, service, &position)?;
     session
         .rename_with_request(request, &position.path, offset, new_name)
-        .map_err(|error| match error {
-            RenameError::Rejected(failure) if failure.code == "invalid-rename-edits" => {
-                let reported = request_error(request, format_args!("{}", failure.message));
-                match failure.retire_with_request(request) {
-                    Ok(()) => reported,
-                    Err(error) => QueryError::Compiler(error),
-                }
-            }
-            error => wizc::service::rename_query_error(request, error),
-        })
+        .map_err(|error| wizc::service::rename_query_error(request, error))
 }
 
 pub(super) fn lsp_position(

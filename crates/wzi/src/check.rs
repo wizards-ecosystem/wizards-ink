@@ -8,7 +8,8 @@ use wizc::interp::ModuleUnit;
 use wizc::project::ModuleData;
 
 use super::{
-    Format, compiler, exit_code, fail, fail_request, open_session, open_session_with_request,
+    Format, compiler, console, exit_code, fail, fail_request, open_session,
+    open_session_with_request,
 };
 
 pub(super) struct Analyzed {
@@ -16,41 +17,28 @@ pub(super) struct Analyzed {
     pub(super) checked: std::sync::Arc<Checked>,
 }
 
-impl Analyzed {
-    pub(super) fn session_diagnostics(
-        &self,
-    ) -> Result<Vec<wizc::api::FileDiagnostic>, CompilerError> {
-        wizc::api::diagnostics_of(&self.modules, &self.checked)
+impl From<Session> for Analyzed {
+    fn from(session: Session) -> Self {
+        Self {
+            modules: session.modules,
+            checked: session.checked,
+        }
     }
 }
 
+/// The session, and what `wzi capabilities` reports for it when an audit's `static` needs it ([ADR-0187]).
 pub(super) fn analyze(
     file: Option<&Path>,
     format: Format,
     offline: bool,
-) -> Result<Analyzed, ExitCode> {
+    audited: bool,
+) -> Result<(Session, Option<wizc::authority::Manifest>), ExitCode> {
     let session = open_session(file, format, offline)?;
-    Ok(Analyzed {
-        modules: session.modules,
-        checked: session.checked,
-    })
-}
-
-/// The analysis plus what `wzi capabilities` reports for it, for an audit's `static` ([ADR-0187]).
-pub(super) fn analyze_with_manifest(
-    file: Option<&Path>,
-    format: Format,
-    offline: bool,
-) -> Result<(Analyzed, wizc::authority::Manifest), ExitCode> {
-    let session = open_session(file, format, offline)?;
-    let manifest = wizc::authority::manifest(&session).map_err(|error| fail(format, error))?;
-    Ok((
-        Analyzed {
-            modules: session.modules,
-            checked: session.checked,
-        },
-        manifest,
-    ))
+    let manifest = audited
+        .then(|| wizc::authority::manifest(&session))
+        .transpose()
+        .map_err(|error| fail(format, error))?;
+    Ok((session, manifest))
 }
 
 pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -108,44 +96,11 @@ pub(super) fn check(
     if let Err(error) = request.try_publish() {
         return fail(format, error);
     }
-    output.print();
-    exit_code(clean)
+    console::exit(output.print(), exit_code(clean))
 }
 
 // One prepared source per file: preparing one costs the length of the file, and diagnostics arrive grouped by file.
-pub(super) fn rendered_diagnostics(
-    modules: &[ModuleData],
-    found: &[wizc::api::FileDiagnostic],
-) -> Result<String, CompilerError> {
-    let mut rendered = String::new();
-    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
-    let mut current_file = "";
-    for entry in found {
-        if current.is_none() || current_file != entry.file {
-            let source = modules
-                .iter()
-                .find(|module| module.path == entry.file)
-                .map(|module| module.source.as_str())
-                .unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new(&entry.file, source)?);
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        let diagnostic = prepared.render(&entry.diagnostic)?;
-        let additional = diagnostic
-            .len()
-            .checked_add(2)
-            .ok_or(CompilerError::AllocationFailed)?;
-        rendered
-            .try_reserve(additional)
-            .map_err(|_| CompilerError::AllocationFailed)?;
-        rendered.push_str(&diagnostic);
-        rendered.push_str("\n\n");
-    }
-    Ok(rendered)
-}
-
-fn render_diagnostics_into_with_request<'request, 'source>(
+pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
     request: &'request CompilerRequest,
     session: &'source Session,
     found: &'source [wizc::api::FileDiagnostic],

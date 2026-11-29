@@ -7,7 +7,7 @@ use wizc::api::{
 };
 use wizc::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 
-use super::{Failure, Format, compiler, fail, fail_request, open_session_with_request};
+use super::{Failure, Format, compiler, console, fail, fail_request, open_session_with_request};
 
 pub(super) fn interface(file: Option<&Path>, json: bool, offline: bool) -> ExitCode {
     run(
@@ -157,6 +157,5 @@ fn run<T: serde::Serialize + RetireWithRequest>(
     if let Err(error) = request.try_publish() {
         return fail(format, error);
     }
-    output.print();
-    ExitCode::SUCCESS
+    console::exit(output.print(), ExitCode::SUCCESS)
 }

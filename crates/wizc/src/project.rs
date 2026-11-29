@@ -151,19 +151,6 @@ impl LoadError {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn outside_root(path: &Path, root: &Path) -> Self {
-        Self {
-            code: "outside-root",
-            path: path.display().to_string(),
-            message: format!(
-                "`{}` is outside `{}`, which is all this service answers about",
-                path.display(),
-                root.display()
-            ),
-        }
-    }
-
-    #[cfg(not(target_family = "wasm"))]
     fn outside_root_in(
         control: &CompilerControl,
         path: &Path,

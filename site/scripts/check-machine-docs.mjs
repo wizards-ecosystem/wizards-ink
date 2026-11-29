@@ -6,6 +6,12 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  firstSegment,
+  markdownPath,
+  optionalIds,
+  writerSections,
+} from "../src/lib/agent-docs.ts";
+import {
   validateSnapshotIndex,
   validateSnapshotManifest,
 } from "./snapshot-manifest.mjs";
@@ -15,15 +21,15 @@ const siteRoot = path.resolve(
   "..",
 );
 const dist = path.join(siteRoot, "dist");
-const documentationRoots = new Set([
-  "community",
-  "concepts",
-  "design",
-  "guides",
-  "learn",
-  "project",
-  "reference",
-]);
+const documentationRoots = new Set(
+  (
+    await readdir(path.join(siteRoot, "src", "content", "docs"), {
+      withFileTypes: true,
+    })
+  )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name),
+);
 
 async function filesBelow(directory, prefix = "") {
   const files = [];
@@ -77,9 +83,22 @@ export async function checkMachineDocs(root = dist) {
   const routes = [
     ...llms.matchAll(/\]\(https?:\/\/[^/]+\/([^)#?]+\.md)(?:[?#][^)]*)?\)/g),
   ];
-  assert.ok(routes.length > 10, "llms.txt has too few Markdown routes");
   for (const match of routes)
     assert.ok(names.has(match[1]), `llms.txt target is missing: ${match[1]}`);
+  const linked = new Set(routes.map((match) => match[1]));
+  const indexed = [
+    ...files.filter(
+      (name) =>
+        name.endsWith(".md") &&
+        writerSections.some(
+          (section) =>
+            firstSegment(name.slice(0, -".md".length)) === section.prefix,
+        ),
+    ),
+    ...optionalIds.map(markdownPath),
+  ];
+  for (const route of indexed)
+    assert.ok(linked.has(route), `llms.txt does not link ${route}`);
   const full = await readFile(path.join(root, "llms-full.txt"), "utf8");
   assert.doesNotMatch(full, /<WizzyExample\b/);
   assert.doesNotMatch(

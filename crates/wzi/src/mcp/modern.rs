@@ -2,7 +2,7 @@ use std::io::Write;
 
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-use wizc::service::QUERIES;
+use wizc::service::{OPEN, QUERIES};
 
 use crate::wire::{INVALID_PARAMS, METHOD_NOT_FOUND, write_line};
 
@@ -150,8 +150,8 @@ fn discover_result() -> Value {
         "supportedVersions": [MODERN_PROTOCOL],
         "capabilities": { "tools": { "listChanged": false } },
         "instructions": format!(
-            "Call `open` to create an explicit workspace, pass its `workspace` handle to every \
-             program query, and call `closeWorkspace` when finished. Up to {MAX_WORKSPACES} \
+            "Call `{OPEN}` to create an explicit workspace, pass its `workspace` handle to every \
+             program query, and call `{CLOSE_WORKSPACE}` when finished. Up to {MAX_WORKSPACES} \
              workspaces may be open in one compiler process."
         ),
         "ttlMs": TOOL_LIST_TTL_MS,

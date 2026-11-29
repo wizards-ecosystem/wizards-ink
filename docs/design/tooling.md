@@ -597,6 +597,7 @@ stay on the ordinary test path.
 | `wzi fix` | Apply compiler fix-its and semantic canonical-name migrations as one project transaction. |
 | `wzi effects [path]` | Effect tree of a module/function, with each function's inferred `fip` clause. |
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. |
+| `wzi levels` | The language levels this toolchain reads, the current one first; `--json` gives `current`, `previous` and `supported`, which a release reads instead of naming its levels by hand. |
 | `wzi serve` | The query service over stdio: one JSON object per line. |
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
 | `wzi mcp` | The Model Context Protocol, over the same queries. Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
@@ -689,6 +690,13 @@ CLI surface), and fuzzing.
    diagnostics, so they go there. Every other command produces something else, a page or an
    effect tree or a memory report, and writes its diagnostics to stderr, so that
    `wzi doc > page.html` yields a page rather than a page with errors in it.
+
+   **A reader that stops reading ends the command quietly.** When stdout or stderr is a pipe
+   whose reader has gone (`wzi doc | head`), the command stops at that write and exits with
+   status 141, what a shell reports for a process a closed pipe ended, with no message. Any
+   other failure to write is an error with status 1. A program run by `wzi run` or `wizrun`
+   that writes to such a pipe sees the write fail as its own error, so its cleanup runs, and
+   then the run ends the same way ([host-semantics.md](host-semantics.md)).
 
    **Positions count from zero in JSON and from one everywhere else.** `--json` reports
    `line` and `column` the way the LSP does, because its first consumer is an editor and

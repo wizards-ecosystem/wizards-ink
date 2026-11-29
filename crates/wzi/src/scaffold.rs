@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::console::{self, outln};
 use super::edit::{exact_contents, parent_directory};
 use super::{Failure, Format, fail};
 
@@ -138,10 +139,7 @@ pub(super) fn new_project(name: &str) -> ExitCode {
     }
     let root = PathBuf::from(name);
     match project(&root, name) {
-        Ok(()) => {
-            println!("created {name}/");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => console::exit(outln!("created {name}/"), ExitCode::SUCCESS),
         Err(failure) => fail(Format::Human, failure),
     }
 }
@@ -274,10 +272,9 @@ fn project(root: &Path, name: &str) -> Result<(), Failure> {
         Err(error) => return Err(failure(name, &error, &[])),
     };
 
-    let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
-    let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
+    let main = "pub fn greeting() -> String {\n    \"Hello, Wizzy!\"\n}\n\nfn main() uses io {\n    print(greeting())\n}\n";
+    let test = "import main\n\ntest \"the greeting names the language\" {\n    assert main.greeting() == \"Hello, Wizzy!\"\n}\n";
     let agents = "# Wizzy project\n\n\
-<!-- wzi-project-instructions: 1 -->\n\n\
 Write Wizzy from the `wizzy-language` agent skill and the compiler, not from other languages.\n\n\
 - After each change run `wzi fmt`, `wzi check --deny-warnings` and `wzi test`; repeat until the last two pass.\n\
 - Run `wzi explain <code>` for a diagnostic, and check `wzi capabilities` before running a program.\n\

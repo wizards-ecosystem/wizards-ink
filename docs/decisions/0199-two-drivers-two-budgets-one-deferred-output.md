@@ -75,6 +75,15 @@ clause "one core module runs on the OS driver with the same output as the VM" wa
 the OS owner binds and for the backend that emits the module. The owner edits the ROADMAP row to match;
 this record edits no row.
 
+> **Tooling note, 2026-11-23.** This record describes `scripts/os_handoff_gate.py` wrongly in two
+> places. The script does not run the witness and proves nothing about its output: it reads
+> `cargo metadata` and fails when `wizc` or `wzi` gains a non-dev dependency outside its
+> host-tooling budget, when `wizrt`, `wizrun` or `wizrt-target-witness` depend on anything but
+> their named siblings, or when one of those three has a build script. The witness's agreement
+> with the VM is held by `crates/wizrt-target-witness/tests/fixture.rs`, and its build for
+> `x86_64-unknown-none` by the `portable-runtime` job of `scripts/check.py`. The budgets and
+> what this record decides are unchanged.
+
 ## Rejected
 
 - **One driver trait for the host and the target.** The host driver carries `fs`, `env`, args and

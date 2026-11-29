@@ -22,27 +22,14 @@ driver, two modes), [ADR-0185](../decisions/0185-a-host-wait-is-a-completion-the
 
 ## The matrix
 
-Each row is one case. A `defined` row prints the same text under both drivers, a
-`host-reported` row prints the same text apart from its `host:` line, and an `unsupported` row
-prints `unsupported:` under both.
-
-| Behavior | Case | linux | windows | macos |
-| --- | --- | --- | --- | --- |
-| The wall clock reads milliseconds since the Unix epoch | `clock_wall` | host-reported | host-reported | host-reported (unexecuted) |
-| The monotonic clock never goes back and counts a sleep | `clock_monotonic` | defined | defined | defined (unexecuted) |
-| File octets round trip exactly | `file_bytes` | defined | defined | defined (unexecuted) |
-| A missing file is `NotFound(path)` | `file_missing` | defined | defined | defined (unexecuted) |
-| A listing is the immediate names, sorted by `String` order | `dir_listing` | defined | defined | defined (unexecuted) |
-| Names that differ only in case are one entry or two | `dir_case` | host-reported | host-reported | host-reported (unexecuted) |
-| A listed name that is not valid UTF-8 | `dir_entry_not_utf8` | unsupported | unsupported | defined (unexecuted) |
-| A child's exit code is `Exited(code)` | `child_exit` | defined | defined | defined (unexecuted) |
-| How a terminated child ended | `child_terminated` | host-reported | host-reported | host-reported (unexecuted) |
-| An interrupt ends the program as `exit(130)` after cleanup | `signal_interrupt` | defined | defined | defined (unexecuted) |
-| A terminate cancels the root after cleanup | `signal_terminate` | defined | defined | defined (unexecuted) |
-
-A cell marked `unexecuted` has not run on its target: nothing has run the matrix on those
-hosts, and until a cell has run on its target its entry is a prediction from the host code,
-not a result.
+Each case is a program in
+[crates/wizc/tests/fixtures/host/](../../crates/wizc/tests/fixtures/host/), and its opening
+comments state its class on each target, the world its simulation starts from and what the runs
+must show. A `defined` case prints the same text under both drivers, a `host-reported` case prints
+the same text apart from its `host:` line, and an `unsupported` case prints `unsupported:` under
+both. A simulated `unsupported` run is given the answer that host gives, because a simulation
+world holds names as text and cannot hold a name that is not. Nothing has run the cases on macOS,
+so a `macos` class is a prediction from the host code, not a result.
 
 ## Clocks
 
@@ -69,10 +56,10 @@ cannot become a guest `String`, so listing a directory that holds one answers `U
 for the whole listing instead of dropping the entry or substituting a character. macOS filesystems
 refuse such names, so a listing there never meets one.
 
-Two path facts are not in the table because another test owns them. A relative path must not leave
+Two path facts are not matrix cases because another test owns them. A relative path must not leave
 its directory, and on Windows a path naming a device (`CON`, `NUL`, `com1`) is `Denied`
 (`crates/wizc/tests/host_files.rs`). Whether names differing in case collide is
-the `dir_case` row.
+the `dir_case` case.
 
 ## Signals
 
@@ -82,7 +69,7 @@ Signals are the one request the host makes of the program, so they are mapped on
 | --- | --- | --- |
 | SIGINT, CTRL_C | `Interrupt` | termination: the root unwinds and runs its cleanup, then the run exits with status 130 as `exit(130)` does |
 | SIGTERM, CTRL_BREAK | `Terminate` | cancellation of the root task: the root unwinds and runs its cleanup, and the run reports `task cancelled` and exits with status 1 |
-| SIGPIPE | none | ignored: a write to a pipe with no reader returns an error |
+| SIGPIPE | none | ignored: a write to a pipe with no reader returns an error, the program unwinds and runs its cleanup, and the run exits with status 141 and no message |
 
 `wzi run` installs the handlers. The scheduler asks the driver for a signal once per turn. A
 delivered signal is also a wake source of the host wait: on Unix the handler writes a self-pipe that

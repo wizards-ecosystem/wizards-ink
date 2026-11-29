@@ -16,24 +16,17 @@ use super::paths::{
 };
 use super::{LoadError, stop_load_error};
 
-/// A retained directory capability for source loading without ambient path access.
+/// A retained directory capability for source loading without ambient path access: a relative path names a place under the root.
 #[derive(Debug)]
 pub struct ConfinedSourceRoot {
     named: PathBuf,
-    ambient_base: PathBuf,
     pub(super) directory: Dir,
 }
 
 impl ConfinedSourceRoot {
     pub fn open(root: &Path) -> Result<Self, LoadError> {
-        let ambient_base =
-            std::env::current_dir().map_err(|error| LoadError::unreadable(root, &error))?;
-        let named = if root.is_absolute() {
-            std::path::absolute(root)
-        } else {
-            std::path::absolute(ambient_base.join(root))
-        }
-        .map_err(|error| LoadError::unreadable(root, &error))?;
+        let named =
+            std::path::absolute(root).map_err(|error| LoadError::unreadable(root, &error))?;
         let named = lexically_normal(&named);
         let directory = Dir::open_ambient_dir(&named, ambient_authority())
             .map_err(|error| LoadError::unreadable(root, &error))?;
@@ -47,15 +40,7 @@ impl ConfinedSourceRoot {
                 &std::io::Error::other("the confinement root is not a directory"),
             ));
         }
-        Ok(Self {
-            named,
-            ambient_base,
-            directory,
-        })
-    }
-
-    pub fn admit(&self, path: &Path) -> Result<(), LoadError> {
-        self.relative(path).map(|_| ())
+        Ok(Self { named, directory })
     }
 
     pub fn admit_with_request(
@@ -72,27 +57,21 @@ impl ConfinedSourceRoot {
     ) -> Result<Self, CompilerError> {
         admit_aggregate_owner(request.control())?;
         let named = copy_path_with_request(request, &self.named)?;
-        let ambient_base = copy_path_with_request(request, &self.ambient_base)?;
         let directory = self.directory.try_clone().map_err(|error| {
             let error = LoadError::unreadable_in(request.control(), &self.named, &error);
             stop_load_error(request, error)
         })?;
-        Ok(Self {
-            named,
-            ambient_base,
-            directory,
-        })
+        Ok(Self { named, directory })
     }
 
-    #[expect(clippy::unused_self, reason = "every root owns the same two paths")]
+    #[expect(clippy::unused_self, reason = "every root owns one path")]
     pub(crate) fn retirement_work_with_request(
         &self,
         request: &CompilerRequest,
     ) -> Result<u64, CompilerError> {
         retire_aggregate_owner(request.control())?;
         charge_path_retirement_walk(request)?;
-        charge_path_retirement_walk(request)?;
-        Ok(AGGREGATE_RETIREMENT_WORK + 2)
+        Ok(AGGREGATE_RETIREMENT_WORK + 1)
     }
 
     pub(crate) fn inspect_nofollow_with_request(
@@ -105,6 +84,15 @@ impl ConfinedSourceRoot {
         request.poll()?;
         charge_path_retirement_walk(request)?;
         Ok(inspected)
+    }
+
+    /// The directory a confined relative path names; an empty one names the root itself, which cap-std would refuse as `NotFound`.
+    pub(super) fn open_relative_dir(&self, relative: &Path) -> std::io::Result<Dir> {
+        if relative.as_os_str().is_empty() {
+            self.directory.try_clone()
+        } else {
+            self.directory.open_dir(relative)
+        }
     }
 
     pub(super) fn relative_with_request(
@@ -124,13 +112,6 @@ impl ConfinedSourceRoot {
             })
     }
 
-    fn relative(&self, path: &Path) -> Result<PathBuf, LoadError> {
-        self.relative_path(path).map_err(|error| match error {
-            RelativeError::Unreadable(error) => LoadError::unreadable(path, &error),
-            RelativeError::OutsideRoot => LoadError::outside_root(path, &self.named),
-        })
-    }
-
     fn relative_path_with_request(
         &self,
         request: &CompilerRequest,
@@ -141,7 +122,7 @@ impl ConfinedSourceRoot {
         if forbidden_windows_path(path) {
             return Err(ConfinementError::OutsideRoot);
         }
-        let absolute = absolute_path_with_request(request, path, &self.ambient_base)?;
+        let absolute = absolute_path_with_request(request, path, &self.named)?;
         let absolute = if has_parent_component(&absolute) {
             let normal = lexically_normal_with_request(request, &absolute)?;
             charge_path_retirement_walk(request)?;
@@ -155,25 +136,6 @@ impl ConfinedSourceRoot {
         }
         relative
     }
-
-    fn relative_path(&self, path: &Path) -> Result<PathBuf, RelativeError> {
-        if forbidden_windows_path(path) {
-            return Err(RelativeError::OutsideRoot);
-        }
-        let absolute = if path.is_absolute() {
-            std::path::absolute(path)
-        } else {
-            std::path::absolute(self.ambient_base.join(path))
-        }
-        .map_err(RelativeError::Unreadable)?;
-        confined_relative(&lexically_normal(&absolute), &self.named)
-            .map_err(|()| RelativeError::OutsideRoot)
-    }
-}
-
-enum RelativeError {
-    Unreadable(std::io::Error),
-    OutsideRoot,
 }
 
 enum ConfinementError {
@@ -212,13 +174,13 @@ fn forbidden_windows_path(_path: &Path) -> bool {
 fn absolute_path_with_request(
     request: &CompilerRequest,
     path: &Path,
-    ambient_base: &Path,
+    root: &Path,
 ) -> Result<PathBuf, ConfinementError> {
     scan_bytes(request.control(), path.as_os_str().len())?;
     let absolute = if path.is_absolute() {
         copy_path_with_request(request, path)
     } else {
-        join_path_with_request(request, ambient_base, path)
+        join_path_with_request(request, root, path)
     };
     absolute.map_err(ConfinementError::Compiler)
 }
@@ -269,31 +231,6 @@ fn confined_relative_with_request(
         .strip_prefix(root)
         .map_err(|_| ConfinementError::OutsideRoot)?;
     copy_path_with_request(request, relative).map_err(ConfinementError::Compiler)
-}
-
-#[cfg(windows)]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    let path_components: Vec<_> = path.components().collect();
-    let root_components: Vec<_> = root.components().collect();
-    if path_components.len() < root_components.len()
-        || !path_components
-            .iter()
-            .zip(&root_components)
-            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
-    {
-        return Err(());
-    }
-    Ok(path_components[root_components.len()..]
-        .iter()
-        .map(|component| component.as_os_str())
-        .collect())
-}
-
-#[cfg(not(windows))]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    path.strip_prefix(root)
-        .map(Path::to_path_buf)
-        .map_err(|_| ())
 }
 
 #[cfg(windows)]

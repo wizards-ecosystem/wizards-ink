@@ -3,13 +3,14 @@ use std::path::Path;
 use wizc::authority::audit::AuditLog;
 use wizc::authority::{AuditReport, Manifest};
 
+use super::console::{WriteFailure, eoutln};
 use super::{Failure, edit};
 
 pub(super) fn write(path: &Path, report: &AuditReport) -> Result<(), Failure> {
     for name in &report.summary.unacknowledged {
-        eprintln!(
+        eoutln!(
             "warning[opaque-native]: binding `{name}` ran with full host authority and is not acknowledged under [audit] in wzi.toml"
-        );
+        )?;
     }
     let mut bytes = serde_json::to_vec_pretty(report).expect("an audit report serializes");
     bytes.push(b'\n');
@@ -21,15 +22,16 @@ pub(super) fn publish(
     path: Option<&Path>,
     log: Option<AuditLog>,
     manifest: Option<Manifest>,
-) -> bool {
+) -> Result<bool, WriteFailure> {
     let (Some(path), Some(log), Some(manifest)) = (path, log, manifest) else {
-        return false;
+        return Ok(false);
     };
     match write(path, &log.report(manifest)) {
-        Ok(()) => false,
+        Ok(()) => Ok(false),
+        Err(Failure::Output(failure)) => Err(failure),
         Err(failure) => {
-            eprintln!("error: audit report: {}", super::FailureMessage(&failure));
-            true
+            eoutln!("error: audit report: {}", super::FailureMessage(&failure))?;
+            Ok(true)
         }
     }
 }

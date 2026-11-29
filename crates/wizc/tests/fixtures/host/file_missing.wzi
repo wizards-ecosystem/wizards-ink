@@ -1,3 +1,8 @@
+// linux: defined
+// windows: defined
+// macos: defined
+// world: {"directories":["/work"],"roots":["/work"]}
+
 import std.fs
 
 fn main(caps: Caps) uses fs.read, io {

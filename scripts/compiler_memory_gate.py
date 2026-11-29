@@ -119,14 +119,13 @@ def workloads(root):
     ]
 
 
-def failure(runs, expected_exit, matches, address_space):
+# RLIMIT_AS bounds every run: a run that needs more fails to allocate and ends on the exit check.
+def failure(runs, expected_exit, matches):
     if any(r["timed_out"] for r in runs):
         return "timed out"
     for r in runs:
         if r["exit"] != expected_exit:
             return f"exit {r['exit']}, expected {expected_exit}: {r['output'][:300].decode(errors='replace')}"
-        if r["max_rss_kib"] * 1024 > address_space:
-            return "peak memory exceeded the address-space limit"
         try:
             if not matches(json.loads(r["output"])):
                 return "compiler output does not match the expectation"
@@ -166,7 +165,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="wizzy-compiler-memory-") as directory:
             for name, cwd, argv, expected_exit, matches in workloads(Path(directory)):
                 runs = [run([str(wzi), *argv], cwd, args.timeout_seconds, address_space) for _ in range(REPETITIONS)]
-                reason = failure(runs, expected_exit, matches, address_space)
+                reason = failure(runs, expected_exit, matches)
                 case = {
                     "name": name,
                     "command": ["wzi", *argv],

@@ -22,6 +22,7 @@ const FULL_AUTHORITY: &[&str] = &["process"];
 pub struct Requirement {
     pub effect: String,
     pub full_authority: bool,
+    pub ambient: bool,
     /// Public functions that need it.
     pub reached_by: Vec<String>,
 }
@@ -707,6 +708,10 @@ pub fn manifest_with_request(
     request: &CompilerRequest,
 ) -> Result<Manifest, CompilerError> {
     session.authority_manifest_with_request(request)
+}
+
+pub(super) fn is_ambient(path: &str) -> bool {
+    path == crate::check::world::AMBIENT
 }
 
 pub(super) fn is_full_authority(path: &str) -> bool {

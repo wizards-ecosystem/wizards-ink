@@ -3,9 +3,13 @@ use std::process::Command;
 use wizrt::{Body, Builtin, Callee, Image, Instruction as I, ValueType as T};
 
 fn artifact(name: &str) -> (std::path::PathBuf, Vec<u8>) {
+    printing(name, "detached")
+}
+
+fn printing(name: &str, text: &str) -> (std::path::PathBuf, Vec<u8>) {
     let image = Image::new(
         0,
-        vec!["detached".to_string()],
+        vec![text.to_string()],
         vec![
             Body::new(
                 vec![],
@@ -78,5 +82,26 @@ fn the_runner_rejects_an_oversized_sparse_file_before_reading_its_contents() {
         "artifact exceeds the {}-byte limit",
         wizrt::MAX_ARTIFACT_BYTES
     )));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_reader_that_stops_reading_ends_the_runner_quietly() {
+    let (path, bytes) = printing("closed-pipe", &"wizzy ".repeat(40_000));
+    std::fs::write(&path, bytes).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wizrun"))
+        .arg(&path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let ended = child.wait_with_output().unwrap();
+    assert_eq!(ended.status.code(), Some(141));
+    assert!(
+        ended.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&ended.stderr)
+    );
     std::fs::remove_file(path).unwrap();
 }

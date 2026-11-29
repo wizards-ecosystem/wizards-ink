@@ -166,7 +166,10 @@ impl Projection<'_, '_> {
             let origin = CaptureOrigin {
                 module: copy_prepaid_text(meter, module)?,
                 effect: copy_prepaid_text(meter, world.effects.path(effect))?,
-                provenance: copy_prepaid_text(meter, "ambient")?,
+                provenance: copy_prepaid_text(
+                    meter,
+                    crate::check::effects::CaptureProvenance::Ambient.name(),
+                )?,
             };
             push_admitting_shell(meter, &mut facts.origins, &mut origins_capacity, origin)?;
         }

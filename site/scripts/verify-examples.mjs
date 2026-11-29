@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -26,11 +26,7 @@ const binary = requestedBinary
   : defaultBinary;
 
 function normalize(value) {
-  return value
-    .replaceAll("\r\n", "\n")
-    .replaceAll("\\", "/")
-    .replaceAll(repoRoot.replaceAll("\\", "/"), "<repo>")
-    .trimEnd();
+  return value.replaceAll("\r\n", "\n").trimEnd();
 }
 
 function run(args, expectedStatus = 0, cwd = repoRoot) {
@@ -62,51 +58,77 @@ function equal(actual, wanted, label) {
   }
 }
 
-const isolatedCwd = await mkdtemp(
-  path.join(os.tmpdir(), "wizzy-site-examples-"),
-);
-try {
-  run(["fmt", "--check", "examples/site"]);
-  for (const example of runnableExamples) {
-    const relativeSource = `examples/site/${example.name}.wzi`;
-    const source = path.join(repoRoot, ...relativeSource.split("/"));
-    const executionCwd = example.name === "authority" ? isolatedCwd : repoRoot;
-    run(["check", "--deny-warnings", relativeSource]);
-    run(["test", source], 0, executionCwd);
-    const wanted = await expected(`expected/${example.name}.stdout`);
-    equal(
-      run(["run", source], 0, executionCwd).stdout,
-      wanted,
-      `${example.name} stdout`,
-    );
+// A run sees only the files its opening `// file:` and `// directories:` lines give it, as in the corpus.
+async function world(source) {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "wizzy-site-example-"),
+  );
+  for (const line of source.split("\n")) {
+    if (!line.startsWith("//")) break;
+    const comment = line.slice(2).trim();
+    if (comment.startsWith("file:")) {
+      const entry = comment.slice("file:".length).trim();
+      const space = entry.indexOf(" ");
+      const file = path.join(directory, ...entry.slice(0, space).split("/"));
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, entry.slice(space + 1));
+    } else if (comment.startsWith("directories:")) {
+      for (const name of comment.slice("directories:".length).split(","))
+        await mkdir(path.join(directory, ...name.trim().split("/")), {
+          recursive: true,
+        });
+    }
   }
-
-  for (const example of diagnosticExamples) {
-    const source = `examples/site/${example.path}`;
-    const output = run(["check", "--format", "json", source]).stdout;
-    equal(
-      output,
-      await expected(example.artifact),
-      `${example.name} diagnostic`,
-    );
-  }
-
-  const authoritySource = path.join(
-    repoRoot,
-    "examples",
-    "site",
-    "authority.wzi",
-  );
-  const denied = run(["run", authoritySource, "--allow", "io"], 1, isolatedCwd);
-  equal(
-    [denied.stdout, denied.stderr].filter(Boolean).join("\n"),
-    await expected(authorityArtifacts.denied),
-    "authority denial",
-  );
-
-  process.stdout.write(
-    `verified ${runnableExamples.length} runnable examples and ${diagnosticExamples.length} diagnostic fixture\n`,
-  );
-} finally {
-  await rm(isolatedCwd, { recursive: true, force: true });
+  return directory;
 }
+
+async function inWorld(relative, args, expectedStatus = 0) {
+  const source = path.join(repoRoot, ...relative.split("/"));
+  const directory = await world(await readFile(source, "utf8"));
+  try {
+    return run([...args, source], expectedStatus, directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+if (runnableExamples.length === 0 || diagnosticExamples.length === 0)
+  throw new Error(
+    "examples/site needs a runnable example and a diagnostic one",
+  );
+run(["fmt", "--check", "examples/site"]);
+for (const example of runnableExamples) {
+  const source = `examples/site/${example.name}.wzi`;
+  run(["check", "--deny-warnings", source]);
+  await inWorld(source, ["test"]);
+  equal(
+    (await inWorld(source, ["run"])).stdout,
+    await expected(`expected/${example.name}.stdout`),
+    `${example.name} stdout`,
+  );
+}
+
+for (const example of diagnosticExamples) {
+  const output = run([
+    "check",
+    "--format",
+    "json",
+    `examples/site/${example.path}`,
+  ]).stdout;
+  equal(output, await expected(example.artifact), `${example.name} diagnostic`);
+}
+
+const denied = await inWorld(
+  "examples/site/authority.wzi",
+  ["run", "--allow", "io"],
+  1,
+);
+equal(
+  [denied.stdout, denied.stderr].filter(Boolean).join("\n"),
+  await expected(authorityArtifacts.denied),
+  "authority denial",
+);
+
+process.stdout.write(
+  `verified ${runnableExamples.length} runnable examples and ${diagnosticExamples.length} diagnostic fixture\n`,
+);

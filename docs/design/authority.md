@@ -234,7 +234,9 @@ ambient requirement for whatever its caller supplies. A requirement's `reached_b
 come from loaded public-function summaries for both `program` and `package`, and from
 actual test summaries for `tests`. They do not describe the entry function's call paths.
 A private `main` can have an inferred requirement with no `reached_by` names when no
-public function carries that authority.
+public function carries that authority. Each requirement also says whether it is equivalent
+to holding every authority (`full_authority`, as `process` is) and whether it is the `ambient`
+effect, reaching the host without a capability (`ambient`); the human report flags both.
 
 A declaration with `unknown: true` reports known lower bounds. The top-level `unsound`
 reason identifies an incomplete manifest, which the CLI prints with a failing exit
